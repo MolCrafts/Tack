@@ -67,6 +67,8 @@ tack run --model openai/gpt-5 "task"     # another model for one run
 tack plugin add <package|tarball|path>   # install into the default profile
 tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
+
+tack run "run the auto-iterate workflow on Atomiverse against PySCF"   # see Workflows
 ```
 
 Tack flags (`--profile`, `--patch`, `--model` for `run`) come first; the first
@@ -124,6 +126,79 @@ tack run --profile supervise "npm test fails; get it passing"
 
 A research session (`tack web --profile research`) uses the same subagent
 tools for its workers, plus the in-process `subagent`.
+
+## Workflows
+
+A workflow is a JavaScript script that fans work out to subagents with
+`agent()`, `parallel()`, `pipeline()`, `phase()` and `log()`. The engine is
+DeepSeek Harness's own (`dsh-workflow-ptc`, the Claude Code dynamic-workflow
+vocabulary), and the model can still write one on the spot with DSH's
+`workflow` tool. `@tack/workflows`, on every profile except `supervise`, adds
+workflows you keep and run by name:
+
+| Where | Format |
+| --- | --- |
+| `<cwd>/.tack/workflows/*.js` | Claude Code format: `export const meta = {...}`, then the body |
+| `<cwd>/.claude/workflows/*.js` | the same files Claude Code runs |
+| shipped with Tack | `auto-iterate` (below) |
+| `<cwd>/.grok/workflows/*.rhai` | listed, not run: translate a Grok loop once into a `.js` file of the same name |
+
+The first file with a given `meta.name` wins, in that order. Files starting
+with `_` are skipped.
+
+`workflow_list` shows them; `workflow_run {name, args, provider}` runs one.
+Every `agent()` that names no `provider` runs on the run's provider:
+`codex` by default (`provider` in the `tack-workflows` row config), or
+`claude-code`, `spawn`, … for one run. Under `tack web` the run is a
+background job of the calling session (`job_output`, `job_kill`; the session
+is told when it finishes); under `tack run` the tool waits for it, because a
+headless run ends with its turn. Claude Code and Grok scripts run unchanged:
+`isolation: 'worktree'` / `isolation_worktree: true` become an instruction to
+work in a git worktree of the worker's own, `capability_mode: 'read-only'` an
+instruction to edit nothing, `output_schema` is `schema`, and `effort` and
+`agentType` are dropped (the engine itself takes `label`, `phase`, `schema`,
+`provider` and `model`).
+
+The sidebar's **Workflows** panel lists the workflows of the open
+conversation's directory, starts one with JSON `args` and a worker provider,
+and follows every run in this Tack, including those the model wrote: phase
+progress, each agent with its outcome and time, the narration, the return
+value or error, and **Cancel run** for runs started by name. The conversation
+shows the same run as DSH's workflow node, with its phases and members. Runs
+live in memory; a restarted Tack shows new runs only.
+
+**`auto-iterate`** closes a code base's gaps against a reference
+implementation without supervision, wave by wave: Census (gaps against the
+oracle, ranked, capability or performance), Research (the oracle's algorithm,
+read from its source and cited), Implement (own worktree, scoped build),
+Verify (changed tests and one regression case, accuracy against an offline
+oracle pin, wall time against the oracle), Simplify (shrink the diff, rerun
+the same commands), Merge (`--no-ff`, never push), Cleanup (worktrees, merged
+branches, build directories — every wave) and Ledger (done, blocked and
+pending in a Markdown ledger the next run reads). Capability work must stay
+within `max_ratio` × the oracle's time (default 10); performance work must beat
+the target branch by `min_speedup` (default 1.05×). It stops when no gaps
+remain, the census stalls, `max_fail_waves` waves in a row land nothing, or
+the agent budget runs out.
+
+```json
+{
+  "target": "Atomiverse",
+  "goal": "Gaussian HF and post-HF parity with PySCF, at PySCF's speed",
+  "oracle": "PySCF at /path/to/pyscf, pins from tools/pyscf_oracle",
+  "gap_sources": "docs/roadmap/hartree-fock.md, docs/roadmap/post-hf.md",
+  "build": "cmake --build build --target <touched targets>",
+  "test": "ctest -R '^(<changed tests>|<domain>/<case>)$'",
+  "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
+  "target_branch": "dev",
+  "staff": 2,
+  "max_waves": 3
+}
+```
+
+Other arguments: `mode` (`capability`, `perf`, `both`), `law` (rules added to
+every prompt; the repository's own CLAUDE.md and AGENTS.md are always read
+first), `max_agents`, `require_perf`, `ledger`, `branch_prefix`.
 
 ## Research (Molab)
 

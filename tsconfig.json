@@ -29,6 +29,7 @@
     "packages/paper-core/src",
     "packages/taskforge/src",
     "packages/attach/src",
-    "packages/attach/scripts"
+    "packages/attach/scripts",
+    "packages/workflows/src"
   ]
 }

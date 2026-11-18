@@ -57,8 +57,10 @@ const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 /** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
-/** One-shot subagent providers, after the app bundles and before Tack policy. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS];
+/** Saved workflows on DSH's workflow engine, run on those providers, with the Workflows panel. */
+const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
+/** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
