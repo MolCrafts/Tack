@@ -1201,6 +1201,11 @@
       "class": "engine",
       "decision": "use"
     },
+    "@deepseek-ai/dsh-typert-generator": {
+      "group": "typert",
+      "class": "engine",
+      "decision": "use"
+    },
     "@deepseek-ai/dsh-typert-loader": {
       "group": "typert",
       "class": "engine",
