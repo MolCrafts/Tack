@@ -31,6 +31,7 @@
     "@deepseek-ai/dsh-web-app": "0.2.1-rc.5",
     "@tack/base": "0.6.0",
     "@tack/codex": "0.1.0",
+    "@tack/attach": "0.1.0",
     "@tack/molplot": "0.1.0",
     "@tack/molvis": "0.1.0",
     "@tack/plugins": "0.4.0",

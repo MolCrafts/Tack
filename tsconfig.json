@@ -25,6 +25,8 @@
     "packages/research/src",
     "packages/molplot/src",
     "packages/molvis/src",
-    "packages/codex/src"
+    "packages/codex/src",
+    "packages/attach/src",
+    "packages/attach/scripts"
   ]
 }
