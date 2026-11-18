@@ -128,6 +128,8 @@ export function textOf(row: DumpRow): string {
 /** A `tack web` host and an authenticated caller of its client API. */
 export interface WebHost {
   call(method: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** An authenticated request to a path on the host (a plugin's own route, the page). */
+  request(path: string, init?: RequestInit): Promise<Response>;
   close(): void;
 }
 
@@ -157,6 +159,7 @@ export async function startWeb(home: string, profile: string, cwd: string, env: 
       if (body.result?.ok !== true) throw new Error(`${method} failed: ${JSON.stringify(body)}`);
       return body.result.value!;
     },
+    request: (path, init = {}) => fetch(`${origin}${path}`, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), cookie } }),
     close: () => child.kill(),
   };
 }

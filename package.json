@@ -10,7 +10,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "npm run build -w @tack/plugins -w @tack/ui -w @tack/research -w @tack/molplot -w @tack/molvis -w @tack/codex -w tack",
+    "build": "npm run build -w @tack/plugins -w @tack/ui -w @tack/research -w @tack/molplot -w @tack/molvis -w @tack/codex -w @tack/workflows -w tack",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "rslint --type-check",
     "test": "npm run build && rstest run",
