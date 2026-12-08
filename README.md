@@ -170,9 +170,9 @@ it supports:
   - Executing: `molab_start_execution`, which starts an attempt only on a
     one-shot approval through DSH's approval service; `molab_cancel_execution`
   - Recording: `molab_write_knowledge`, `molab_delete_knowledge`, for the
-    classes `Note`, `Literature`, `Report`, `Finding`, `Plan`, `Roadmap`,
-    `Todo`, `Milestone`, `Observation`, `Hypothesis`, `Decision` and
-    `Manuscript`
+    classes `Note`, `Goal`, `Literature`, `Report`, `Finding`, `Plan`,
+    `Roadmap`, `Todo`, `Milestone`, `Observation`, `Hypothesis`, `Decision`
+    and `Manuscript`
   - Notes in force: the persona variable `{{molab_active_notes}}`
 - Viewers
   - MolPlot: `molplot_chart`, `molplot_serve`

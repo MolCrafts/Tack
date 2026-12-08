@@ -41,7 +41,7 @@ export function molabWriteKnowledge(deps: ResearchDeps): ToolSpec<WriteArgs> {
         type: "object",
         additionalProperties: true,
         description:
-          "The structured fields its class declares, and no others: Literature title, authors, year, doi, venue, url, pdf_asset_id; Hypothesis verdict (open, supported, refuted, unsettled); Decision status (open while it waits for a person, made); Todo items [{id, title, status: open|done|blocked, stage?}]; Roadmap stages [{id, title, experiment?, depends_on?}]; Milestone criterion, status (open, met, missed), stage?; Note status. A Manuscript declares none.",
+          "The structured fields its class declares, and no others: Literature title, authors, year, doi, venue, url, pdf_asset_id; Hypothesis verdict (open, supported, refuted, unsettled); Decision status (open while it waits for a person, made); Todo items [{id, title, status: open|done|blocked, stage?}]; Roadmap stages [{id, title, experiment?, depends_on?}]; Milestone criterion, status (open, met, missed), stage?; Note status. A Goal or a Manuscript declares none.",
       },
     },
     async execute(args, exec) {
