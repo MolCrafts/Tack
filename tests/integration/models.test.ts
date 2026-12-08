@@ -54,6 +54,13 @@ describe("model and provider switching", () => {
     expect(row?.lines).toContain("    provider: anthropic");
   });
 
+  it("refuses a model the route does not declare and keeps the saved default", async () => {
+    const result = await tack(["model", "use", "anthropic/no-such-model"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('no model "no-such-model"');
+    expect((await tack(["model", "--profile", "default"])).stdout).toContain(`default: ${chosen}`);
+  });
+
   it("uses another model for one run without changing the saved default", async () => {
     const result = await tack(["run", "--model", "deepseek-official/deepseek-flash", "hi"]);
     expect(result.code).toBe(1);

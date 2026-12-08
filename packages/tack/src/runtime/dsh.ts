@@ -85,6 +85,9 @@ export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
 /** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots. */
 const APP_BUNDLES: readonly string[] = [RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
 
+/** The runtime module behind every agent preset row. */
+const AGENT_PRESET_MODULE = "@deepseek-ai/dsh-agent-preset";
+
 /** Credentials are shared by every profile; this profile's host plane serves the store. */
 const CREDENTIAL_PROFILE = "default";
 
@@ -283,10 +286,12 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
     const loaded = load(name);
     const ids = new Set<string>(["hmr"]);
     for (const layer of loaded.layers) {
-      if (!APP_BUNDLES.includes(layer.packageName)) continue;
-      for (const patch of layer.patches as { insert?: { id?: string }[] }[]) {
+      const app = APP_BUNDLES.includes(layer.packageName);
+      for (const patch of layer.patches as { insert?: { id?: string; name?: string }[] }[]) {
         for (const entry of patch.insert ?? []) {
-          if (typeof entry.id === "string" && !(inspectTools && ["tack-molplot", "tack-molvis"].includes(entry.id))) ids.add(entry.id);
+          if (typeof entry.id !== "string") continue;
+          // A plugin's agent presets wait on the preset service, which only an app mounts.
+          if (entry.name === AGENT_PRESET_MODULE || (app && !(inspectTools && ["tack-molplot", "tack-molvis"].includes(entry.id)))) ids.add(entry.id);
         }
       }
     }
