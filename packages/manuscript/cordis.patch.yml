@@ -13,7 +13,7 @@
 # in the text has a registered file behind it. The bibliography has no file of
 # its own: each \cite key is the name of a Literature document, and
 # `molab knowledge bib` writes references.bib from them at build time
-# (`molab validate` reports a key no Literature answers, knowledge.citation).
+# (`molab check tree` reports a key no Literature answers, knowledge.citation).
 #
 # The orchestrator writes the outline (a Plan named "outline") and starts each
 # role as its own subagent, so each role sees only what its task names:
@@ -170,7 +170,7 @@
 
                 5. Finish: the Critic once more on the kept Manuscript, layout
                 included; formatting issues go to the Author, who may change
-                layout only, never content. Run `molab validate` and fix any
+                layout only, never content. Run `molab check tree` and fix any
                 knowledge.citation error it reports. Build, import the PDF
                 with `molab asset import "Manuscript: <title>"
                 <build>/main.pdf --project <project>`, and write a Report
@@ -569,7 +569,7 @@
                 figs/<id>.py reads only registered files (the molab:asset
                 refs it names exist) and types no data value; look at each
                 figure (read_image) against its caption. Check citations:
-                `molab validate` reports no knowledge.citation error for the
+                `molab check tree` reports no knowledge.citation error for the
                 Manuscript, and what the text attributes to a work agrees
                 with its Literature document's abstract. Check the build: run
                 the build your task names; its log has no undefined citation
