@@ -3,32 +3,21 @@
  * disabled, enabled, and removed without modifying the Tack repository.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@rstest/core";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { REPO_ROOT, readJson, spawnTack, tempHome } from "../helpers.js";
-
-const EXAMPLE_DIR = join(REPO_ROOT, "examples", "plugin-echo");
-const example = readJson<{ name: string; version: string }>(join(EXAMPLE_DIR, "package.json"));
-const TOOL = "tack_echo";
+import { packEchoPlugin, spawnTack, tempHome, type PackedPlugin } from "../helpers.js";
 
 let home: string;
-let packDir: string;
-let tarball: string;
+let example: PackedPlugin;
 
 beforeAll(() => {
   home = tempHome();
-  packDir = mkdtempSync(join(tmpdir(), "tack-plugin-pack-"));
-  execFileSync("npm", ["pack", EXAMPLE_DIR, "--pack-destination", packDir, "--silent"], { stdio: "ignore" });
-  const file = readdirSync(packDir).find((entry) => entry.endsWith(".tgz"));
-  if (file === undefined) throw new Error("npm pack produced no tarball");
-  tarball = join(packDir, file);
+  example = packEchoPlugin();
 });
 
 afterAll(() => {
   rmSync(home, { recursive: true, force: true });
-  rmSync(packDir, { recursive: true, force: true });
+  rmSync(example.dir, { recursive: true, force: true });
 });
 
 const tools = async () => {
@@ -45,29 +34,29 @@ const plugins = async () => {
 
 describe("plugin lifecycle", () => {
   it("does not have the tool before install", async () => {
-    expect(await tools()).not.toContain(TOOL);
+    expect(await tools()).not.toContain(example.tool);
   });
 
   it("installs a packed plugin and enables it", async () => {
-    const result = await spawnTack(["plugin", "add", tarball], { home });
+    const result = await spawnTack(["plugin", "add", example.tarball], { home });
     expect(result.code).toBe(0);
     const list = await plugins();
     expect(list).toContain(`${example.name}@${example.version}`);
     expect(list).toContain("enabled");
     expect(list).toContain("(compatible)");
-    expect(await tools()).toContain(TOOL);
+    expect(await tools()).toContain(example.tool);
   });
 
   it("disables without uninstalling", async () => {
     expect((await spawnTack(["plugin", "disable", example.name], { home })).code).toBe(0);
     expect(await plugins()).toContain("disabled");
-    expect(await tools()).not.toContain(TOOL);
+    expect(await tools()).not.toContain(example.tool);
     expect(existsSync(join(home, "profiles", "default", "node_modules", example.name, "package.json"))).toBe(true);
   });
 
   it("re-enables", async () => {
     expect((await spawnTack(["plugin", "enable", example.name], { home })).code).toBe(0);
-    expect(await tools()).toContain(TOOL);
+    expect(await tools()).toContain(example.tool);
   });
 
   it("refuses to disable a bundle from the profile template", async () => {
@@ -79,6 +68,6 @@ describe("plugin lifecycle", () => {
     expect((await spawnTack(["plugin", "remove", example.name], { home })).code).toBe(0);
     expect(await plugins()).not.toContain(example.name);
     expect(existsSync(join(home, "profiles", "default", "node_modules", example.name))).toBe(false);
-    expect(await tools()).not.toContain(TOOL);
+    expect(await tools()).not.toContain(example.tool);
   });
 });

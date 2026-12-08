@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { contentText, type FakeModel } from "./fake-model.js";
@@ -178,4 +178,54 @@ export async function instructionsOf(host: WebHost, model: FakeModel, workdir: s
   }
   const request = model.agentRequests()[before]!;
   return request.messages.filter((message) => message.role === "system").map((message) => contentText(message.content)).join("\n");
+}
+
+/** A third-party plugin that registers one tool, packed as `npm pack` would publish it. */
+export interface PackedPlugin {
+  name: string;
+  version: string;
+  tool: string;
+  tarball: string;
+  /** Directory holding the source and the tarball; the caller removes it. */
+  dir: string;
+}
+
+const ECHO_PLUGIN = `export const name = "tack-test-echo";
+export const inject = ["tools"];
+const textObject = { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false };
+export function apply(ctx) {
+  ctx.tools.register({
+    name: "tack_echo",
+    description: "Return the given text unchanged.",
+    parameters: textObject,
+    output: { schema: textObject, render: (_args, value) => [{ type: "text", text: value.text }] },
+    async execute(args) {
+      return { text: typeof args?.text === "string" ? args.text : "" };
+    },
+  });
+}
+`;
+
+/** Write and pack a plugin with one tool, `tack_echo`, that returns its input. */
+export function packEchoPlugin(): PackedPlugin {
+  const dir = mkdtempSync(join(tmpdir(), "tack-test-plugin-"));
+  const source = join(dir, "src");
+  mkdirSync(source);
+  const manifest = {
+    name: "tack-test-echo",
+    version: "0.1.0",
+    type: "module",
+    exports: { ".": "./index.js", "./package.json": "./package.json" },
+    files: ["index.js", "cordis.patch.yml"],
+    keywords: ["tack-plugin"],
+    tack: { compat: ">=0.2.0 <1.0.0" },
+    dsh: { bundle: { patch: "./cordis.patch.yml" } },
+  };
+  writeFileSync(join(source, "package.json"), JSON.stringify(manifest, null, 2));
+  writeFileSync(join(source, "index.js"), ECHO_PLUGIN);
+  writeFileSync(join(source, "cordis.patch.yml"), "- insert:\n    - id: tack-test-echo\n      name: tack-test-echo\n");
+  execFileSync("npm", ["pack", source, "--pack-destination", dir, "--silent"], { stdio: "ignore" });
+  const file = readdirSync(dir).find((entry) => entry.endsWith(".tgz"));
+  if (file === undefined) throw new Error("npm pack produced no tarball");
+  return { name: manifest.name, version: manifest.version, tool: "tack_echo", tarball: join(dir, file), dir };
 }

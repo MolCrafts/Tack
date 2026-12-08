@@ -26,8 +26,6 @@
     "packages/molplot/src",
     "packages/molvis/src",
     "packages/codex/src",
-    "packages/paper-core/src",
-    "packages/taskforge/src",
     "packages/attach/src",
     "packages/attach/scripts",
     "packages/workflows/src"

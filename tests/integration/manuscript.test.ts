@@ -1,10 +1,10 @@
 /**
- * @tack/manuscript, installed with `tack plugin add` into the research profile
- * beside @tack/reproduce, composes cleanly: the Manuscript orchestrator starts
+ * @tack/manuscript, installed with `tack plugin add` into the research profile,
+ * composes cleanly: the Manuscript orchestrator starts
  * Literature, Figure and Author through its subagent tool and the Critic and
  * Reviewer through its review tool, each a preset declared in the
  * composition (an undeclared id fails the Agent's mount), no role can start
- * subagents of its own, and the two methods' presets coexist in one profile.
+ * subagents of its own.
  * Each role but the Reviewer carries the project's reviewed Notes from molab;
  * the Reviewer, a blind referee, reads only the PDF and the venue's
  * guidelines, so it gets none. The orchestrator still mounts when the
@@ -27,10 +27,8 @@ let dumpStderr: string;
 
 beforeAll(async () => {
   home = tempHome();
-  for (const plugin of ["reproduce", "manuscript"]) {
-    const added = await spawnTack(["plugin", "add", join(REPO_ROOT, "packages", plugin), "--profile", PROFILE], { home });
-    expect(added.code, added.stderr).toBe(0);
-  }
+  const added = await spawnTack(["plugin", "add", join(REPO_ROOT, "packages", "manuscript"), "--profile", PROFILE], { home });
+  expect(added.code, added.stderr).toBe(0);
   const result = await spawnTack(["doctor", "--dump-config", "--profile", PROFILE], { home });
   expect(result.code, result.stderr).toBe(0);
   rows = parseDumpRows(result.stdout);
@@ -40,10 +38,10 @@ beforeAll(async () => {
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 describe("manuscript plugin", () => {
-  it("composes into the research profile beside reproduce without warnings", () => {
+  it("composes into the research profile without warnings", () => {
     expect(dumpStderr.trim()).toBe("");
     const declared = agentPresets(rows);
-    for (const id of ["reproduce", "manuscript", ...ROLES]) expect(declared.has(id), id).toBe(true);
+    for (const id of ["manuscript", ...ROLES]) expect(declared.has(id), id).toBe(true);
   });
 
   it("lets the orchestrator start exactly the five roles, the reviewers through their own tool", () => {

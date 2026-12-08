@@ -38,8 +38,8 @@
 # session's model.
 #
 # Lessons are the project's Notes in force, through `{{molab_active_notes}}`,
-# as in @tack/reproduce, for every role but the Reviewer: a blind referee
-# reads only the PDF and the venue's guidelines.
+# for every role but the Reviewer: a blind referee reads only the PDF and the
+# venue's guidelines.
 
 - insert:
     # ── Orchestrator ───────────────────────────────────────────────────────

@@ -5,12 +5,11 @@
  * that tools and plugins run. Never the runtime's own wording.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@rstest/core";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contentText, FAKE_KEY, FAKE_KEY_ENV, type FakeModel, fakeProviderCommands, startFakeModel } from "../fake-model.js";
-import { REPO_ROOT, spawnTack, tempHome } from "../helpers.js";
+import { packEchoPlugin, spawnTack, tempHome } from "../helpers.js";
 
 let home: string;
 let workdir: string;
@@ -117,17 +116,15 @@ else { let data=''; process.stdin.on('data', c=>data+=c); process.stdin.on('end'
   });
 
   it("calls a plugin's tool", async () => {
-    const packDir = mkdtempSync(join(tmpdir(), "tack-agent-pack-"));
+    const plugin = packEchoPlugin();
     try {
-      execFileSync("npm", ["pack", join(REPO_ROOT, "examples", "plugin-echo"), "--pack-destination", packDir, "--silent"], { stdio: "ignore" });
-      const tarball = join(packDir, readdirSync(packDir).find((entry) => entry.endsWith(".tgz"))!);
-      expect((await tack(["plugin", "add", tarball])).code).toBe(0);
-      const { result, requests } = await turn([{ tool: "tack_echo", arguments: { text: "echoed by the plugin" } }, { text: "done" }], ["echo something"]);
+      expect((await tack(["plugin", "add", plugin.tarball])).code).toBe(0);
+      const { result, requests } = await turn([{ tool: plugin.tool, arguments: { text: "echoed by the plugin" } }, { text: "done" }], ["echo something"]);
       expect(result.code).toBe(0);
-      expect(requests[0]!.tools).toContain("tack_echo");
+      expect(requests[0]!.tools).toContain(plugin.tool);
       expect(contentText(requests[1]!.messages.find((message) => message.role === "tool")?.content)).toContain("echoed by the plugin");
     } finally {
-      rmSync(packDir, { recursive: true, force: true });
+      rmSync(plugin.dir, { recursive: true, force: true });
     }
   });
 });
