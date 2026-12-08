@@ -2,7 +2,7 @@
   "name": "@tack/molvis",
   "version": "0.1.0",
   "description": "Tack capability: open a structure in MolVis, the 3D stage or the 2D formula board, and return the live page",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

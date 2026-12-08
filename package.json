@@ -1,5 +1,6 @@
 {
   "name": "tack-monorepo",
+  "license": "BSD-3-Clause",
   "private": true,
   "type": "module",
   "workspaces": [

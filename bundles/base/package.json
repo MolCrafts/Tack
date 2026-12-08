@@ -2,7 +2,7 @@
   "name": "@tack/base",
   "version": "0.6.0",
   "description": "Tack base policy for every profile: persona, model default, and product defaults over the runtime",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "files": [
     "cordis.patch.yml"
   ],

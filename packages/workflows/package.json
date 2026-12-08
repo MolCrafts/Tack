@@ -2,7 +2,7 @@
   "name": "@tack/workflows",
   "version": "0.1.0",
   "description": "Saved workflows on DSH's workflow engine: Claude-style workflow files and translated Grok loops run by name on Tack's subagents, with a Workflows panel in Tack's browser UI",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

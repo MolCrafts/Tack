@@ -2,7 +2,7 @@
   "name": "@tack/molplot",
   "version": "0.1.0",
   "description": "Tack capability: build an interactive MolPlot chart and open the MolPlot workbench",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

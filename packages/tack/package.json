@@ -2,7 +2,7 @@
   "name": "tack",
   "version": "0.9.0",
   "description": "Tack agent harness",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "bin": {
     "tack": "lib/bin.js"

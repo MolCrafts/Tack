@@ -2,7 +2,7 @@
   "name": "@tack/research-run",
   "version": "0.1.0",
   "description": "Tack research for `tack run`: the molab tools and research persona on the headless stack",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "files": [
     "cordis.patch.yml"
   ],

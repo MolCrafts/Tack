@@ -2,7 +2,7 @@
   "name": "@tack/run",
   "version": "0.3.0",
   "description": "Tack's one-shot app composition: Tack owns the `tack run` command line",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "files": [
     "cordis.patch.yml"
   ],

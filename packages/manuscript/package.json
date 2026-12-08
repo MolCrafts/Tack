@@ -2,7 +2,7 @@
   "name": "@tack/manuscript",
   "version": "0.1.0",
   "description": "Tack method: write a project's manuscript in LaTeX from its molab record; an orchestrator with Literature, Figure and Author subagents, a Critic that holds every number and citation to its source, and a Reviewer that sees only the compiled PDF",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "files": [
     "cordis.patch.yml"
   ],
