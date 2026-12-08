@@ -15,17 +15,11 @@
     "lib",
     "cordis.patch.yml"
   ],
-  "keywords": [
-    "tack-plugin"
-  ],
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
     "build": "rslib build"
-  },
-  "tack": {
-    "compat": ">=0.2.0 <1.0.0"
   },
   "dsh": {
     "bundle": {
