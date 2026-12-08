@@ -117,7 +117,7 @@ describe("tack run", () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  it("migrates a profile created by an earlier Tack and keeps user plugins", async () => {
+  it("restores the template in an existing profile and keeps user plugins after it", async () => {
     const home = tempHome();
     const dir = join(home, "profiles", "default");
     mkdirSync(dir, { recursive: true });
@@ -127,7 +127,7 @@ describe("tack run", () => {
         name: "dsh-profile-default",
         private: true,
         dependencies: {},
-        dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless", "@tack/bundle-default", "user-plugin"] } },
+        dsh: { profile: { bundles: ["user-plugin", "@deepseek-ai/dsh-headless"] } },
       }),
     );
     expect((await spawnTack(["doctor"], { home })).code).toBe(0);

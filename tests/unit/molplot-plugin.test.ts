@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { chartPage } from "../../packages/molplot/src/chart.js";
-import { molplotTools } from "../../packages/molplot/src/index.js";
+import { apply, molplotTools } from "../../packages/molplot/src/index.js";
 
 describe("molplot", () => {
   it("puts MolPlot's element around the spec and loads MolPlot's bundle", () => {
@@ -50,5 +50,16 @@ describe("molplot", () => {
     await expect(chart!.execute({ kind: "bar", title: "Bad", categories: ["a"], series: [{ id: "e", values: [1, 2] }] })).rejects.toThrow(/values/);
     const bench = await workbench!.execute({ script: "figures.py" });
     expect(bench.meta.url).toBe("http://127.0.0.1:8772/?script=figures.py");
+  });
+
+  it("leaves no tool registered when a later registration is refused", () => {
+    let calls = 0;
+    let disposed = false;
+    const register = () => {
+      if (++calls === 2) throw new Error("registry refused");
+      return () => void (disposed = true);
+    };
+    expect(() => apply({ tools: { register } })).toThrow("registry refused");
+    expect(disposed).toBe(true);
   });
 });

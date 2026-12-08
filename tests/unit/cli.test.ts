@@ -46,6 +46,7 @@ describe("parseTackArgs", () => {
   it("parses doctor options", () => {
     expect(parseTackArgs(["doctor"])).toEqual({ mode: "doctor", profile: DEFAULT_RUN_PROFILE, dumpConfig: false, tools: false });
     expect(parseTackArgs(["doctor", "--dump-config", "--profile", "supervise"])).toEqual({ mode: "doctor", profile: "supervise", dumpConfig: true, tools: false });
+    expect(parseTackArgs(["doctor", "--tools"])).toEqual({ mode: "doctor", profile: DEFAULT_RUN_PROFILE, dumpConfig: false, tools: true });
   });
 
   it("forwards web app arguments and defaults the web profile", () => {
@@ -86,10 +87,6 @@ describe("parseTackArgs plugin", () => {
 
   it("requires a package for add, remove, enable, and disable", () => {
     for (const action of ["add", "remove", "enable", "disable"]) expect(() => parseTackArgs(["plugin", action])).toThrow(CommanderError);
-  });
-
-  it("parses doctor --tools", () => {
-    expect(parseTackArgs(["doctor", "--tools"])).toEqual({ mode: "doctor", profile: DEFAULT_RUN_PROFILE, dumpConfig: false, tools: true });
   });
 });
 

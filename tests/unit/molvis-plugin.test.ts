@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { molvisTools } from "../../packages/molvis/src/index.js";
+import { apply, molvisTools } from "../../packages/molvis/src/index.js";
 import { pageUrlFrom, viewArgs } from "../../packages/molvis/src/session.js";
 
 describe("molvis", () => {
@@ -25,5 +25,16 @@ describe("molvis", () => {
     expect(value.meta).toEqual({ url: "http://127.0.0.1:9/stage", command: "stage", target: "chain.pdb" });
     expect(value.text).toContain("http://127.0.0.1:9/stage");
     await expect(tool!.execute({})).rejects.toThrow(/structure file/);
+  });
+
+  it("leaves no tool registered when a later registration is refused", () => {
+    let calls = 0;
+    let disposed = false;
+    const register = () => {
+      if (++calls === 2) throw new Error("registry refused");
+      return () => void (disposed = true);
+    };
+    expect(() => apply({ tools: { register } })).toThrow("registry refused");
+    expect(disposed).toBe(true);
   });
 });
