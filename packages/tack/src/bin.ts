@@ -8,6 +8,7 @@ import { helpText, parseTackArgs } from "./cli.js";
 import { formatVersion, runApp } from "./commands.js";
 import { runModelAction } from "./models.js";
 import { runPluginAction } from "./plugin.js";
+import { AgentCommandError, attachRunOutput, runAgentAction } from "./agent.js";
 import { collectDoctorReport, doctorExitCode, formatDoctorReport } from "./doctor.js";
 import { resolveTackHome } from "./home.js";
 import { PROFILE_TEMPLATES, REQUIRED_ROW_IDS, bindHome, loadRuntime } from "./runtime/dsh.js";
@@ -44,6 +45,27 @@ async function main(): Promise<void> {
 
   if (invocation.mode === "help") {
     process.stdout.write(helpText());
+    return;
+  }
+
+  // `tack agent` and `tack run --attach` talk to a running `tack web` over HTTP; they boot no runtime.
+  if (invocation.mode === "agent") {
+    try {
+      const result = await runAgentAction(invocation, { home: tackHome });
+      if (invocation.action === "run") {
+        const output = attachRunOutput(result, invocation.json);
+        process.stdout.write(output.stdout);
+        process.stderr.write(output.stderr);
+        process.exitCode = output.exitCode;
+      } else {
+        process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      }
+    } catch (error) {
+      if (!(error instanceof AgentCommandError)) throw error;
+      if (invocation.action === "run" && !invocation.json) process.stderr.write(`tack: ${error.message}\n`);
+      else process.stdout.write(JSON.stringify({ error: { code: error.code, message: error.message, ...error.detail } }, null, 2) + "\n");
+      process.exitCode = 1;
+    }
     return;
   }
 

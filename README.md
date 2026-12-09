@@ -53,6 +53,8 @@ tack version             # Tack and runtime versions
 tack doctor              # runtime, home, and profile state
 tack doctor --dump-config
 tack doctor --tools      # tools registered in a profile
+tack run --attach "task" # run it on a running `tack web` instead (see Attach)
+tack agent <action>      # follow, answer and steer those sessions
 
 tack model                               # default model of each profile
 tack model list [--provider <id>]        # providers and their models
@@ -65,6 +67,8 @@ tack run --model openai/gpt-5 "task"     # another model for one run
 tack plugin add <package|tarball|path>   # install into the default profile
 tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
+
+tack run "run the auto-iterate workflow on Atomiverse against PySCF"   # see Workflows
 ```
 
 Tack flags (`--profile`, `--patch`, `--model` for `run`) come first; the first
@@ -122,6 +126,79 @@ tack run --profile supervise "npm test fails; get it passing"
 
 A research session (`tack web --profile research`) uses the same subagent
 tools for its workers, plus the in-process `subagent`.
+
+## Workflows
+
+A workflow is a JavaScript script that fans work out to subagents with
+`agent()`, `parallel()`, `pipeline()`, `phase()` and `log()`. The engine is
+DeepSeek Harness's own (`dsh-workflow-ptc`, the Claude Code dynamic-workflow
+vocabulary), and the model can still write one on the spot with DSH's
+`workflow` tool. `@tack/workflows`, on every profile except `supervise`, adds
+workflows you keep and run by name:
+
+| Where | Format |
+| --- | --- |
+| `<cwd>/.tack/workflows/*.js` | Claude Code format: `export const meta = {...}`, then the body |
+| `<cwd>/.claude/workflows/*.js` | the same files Claude Code runs |
+| shipped with Tack | `auto-iterate` (below) |
+| `<cwd>/.grok/workflows/*.rhai` | listed, not run: translate a Grok loop once into a `.js` file of the same name |
+
+The first file with a given `meta.name` wins, in that order. Files starting
+with `_` are skipped.
+
+`workflow_list` shows them; `workflow_run {name, args, provider}` runs one.
+Every `agent()` that names no `provider` runs on the run's provider:
+`codex` by default (`provider` in the `tack-workflows` row config), or
+`claude-code`, `spawn`, … for one run. Under `tack web` the run is a
+background job of the calling session (`job_output`, `job_kill`; the session
+is told when it finishes); under `tack run` the tool waits for it, because a
+headless run ends with its turn. Claude Code and Grok scripts run unchanged:
+`isolation: 'worktree'` / `isolation_worktree: true` become an instruction to
+work in a git worktree of the worker's own, `capability_mode: 'read-only'` an
+instruction to edit nothing, `output_schema` is `schema`, and `effort` and
+`agentType` are dropped (the engine itself takes `label`, `phase`, `schema`,
+`provider` and `model`).
+
+The sidebar's **Workflows** panel lists the workflows of the open
+conversation's directory, starts one with JSON `args` and a worker provider,
+and follows every run in this Tack, including those the model wrote: phase
+progress, each agent with its outcome and time, the narration, the return
+value or error, and **Cancel run** for runs started by name. The conversation
+shows the same run as DSH's workflow node, with its phases and members. Runs
+live in memory; a restarted Tack shows new runs only.
+
+**`auto-iterate`** closes a code base's gaps against a reference
+implementation without supervision, wave by wave: Census (gaps against the
+oracle, ranked, capability or performance), Research (the oracle's algorithm,
+read from its source and cited), Implement (own worktree, scoped build),
+Verify (changed tests and one regression case, accuracy against an offline
+oracle pin, wall time against the oracle), Simplify (shrink the diff, rerun
+the same commands), Merge (`--no-ff`, never push), Cleanup (worktrees, merged
+branches, build directories — every wave) and Ledger (done, blocked and
+pending in a Markdown ledger the next run reads). Capability work must stay
+within `max_ratio` × the oracle's time (default 10); performance work must beat
+the target branch by `min_speedup` (default 1.05×). It stops when no gaps
+remain, the census stalls, `max_fail_waves` waves in a row land nothing, or
+the agent budget runs out.
+
+```json
+{
+  "target": "Atomiverse",
+  "goal": "Gaussian HF and post-HF parity with PySCF, at PySCF's speed",
+  "oracle": "PySCF at /path/to/pyscf, pins from tools/pyscf_oracle",
+  "gap_sources": "docs/roadmap/hartree-fock.md, docs/roadmap/post-hf.md",
+  "build": "cmake --build build --target <touched targets>",
+  "test": "ctest -R '^(<changed tests>|<domain>/<case>)$'",
+  "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
+  "target_branch": "dev",
+  "staff": 2,
+  "max_waves": 3
+}
+```
+
+Other arguments: `mode` (`capability`, `perf`, `both`), `law` (rules added to
+every prompt; the repository's own CLAUDE.md and AGENTS.md are always read
+first), `max_agents`, `require_perf`, `ledger`, `branch_prefix`.
 
 ## Research (Molab)
 
@@ -192,6 +269,74 @@ answerer) or schedule a check (no schedule service).
 `createdBy` (the author recorded on molab writes). `MOLPLOT_PYTHON` selects
 the MolPlot interpreter; `doctor` checks that the viewer tools register.
 
+## Attach to a running `tack web`
+
+`tack run` answers a task in a local runtime and exits. `tack run --attach`
+runs the same task on a running `tack web` instead, on the Sessions the browser
+shows: it can pick the mode, permission preset and model, and start in plan
+mode, and a plan review, question or tool approval waits for an answer from
+the caller (`tack agent answer`) or the browser. `tack agent` follows and
+steers those Sessions. Both talk to `@tack/attach`, a built-in DSH plugin on
+the `web` and `research` profiles that serves nine owner-only Remote methods in
+the `attach` namespace (`agentCatalog`, `startAgentTask`, `readAgentSession`,
+`waitAgentSession`, `sendAgentMessage`, `setAgentPlanMode`,
+`routeAgentInteractions`, `answerAgentInteraction`, `stopAgentSession`) over
+the Gateway's unary HTTP carrier; the browser and other plugins call them like
+any DSH Remote.
+
+The plugin uses only DSH's own services (Session commands, the Session query,
+workspaces, agent presets, and the question and approval waterfalls), so any
+DSH distribution that mounts the web host can load it: add the `@tack/attach`
+bundle to a profile, or insert its row (`{ id: attach, name: '@tack/attach' }`),
+and the same client works there.
+
+```sh
+tack web --no-open                       # prints a launch link with a token
+tack agent login '<launch link>'         # once per tack web process
+tack agent catalog                       # workspaces, modes, permission presets, models
+tack run --attach "add tests for the parser"          # prints the answer, like a local run
+tack run --attach --plan --mode standard --permission workspace-write \
+  "add tests for the parser"                          # stops at the plan review (exit 3)
+tack agent answer <session> <interaction> --option Approve
+tack agent answer <session> <interaction> --custom "also cover empty input"   # keep planning
+tack agent wait <session> --after <cursor> --timeout 120
+tack run --attach --session-id <session> "now update the docs"   # continue a Session
+tack agent stop <session>
+```
+
+`tack run --attach` works in the current directory (registered as a workspace
+when needed) unless `--workspace` names one, and waits until the turn ends
+(exit 0, the answer on stdout) or needs an answer (exit 3: a plan goes to
+stdout, and the interactions with the `tack agent answer` commands for them to
+stderr); `--wait <seconds>` bounds the wait (exit 3 while still running).
+`--json` prints the receipt and Session state instead. `--profile` and
+`--patch` apply only to a local run; the attach options (`--workspace`,
+`--mode`, `--plan`, `--permission`, `--title`, `--route`, `--wait`, `--url`)
+need `--attach`. `tack agent` prints JSON.
+
+A task runs DSH's own Session commands: create it in the workspace with the
+chosen mode (agent preset), apply the model and permission preset, enter plan
+mode when asked, and queue the prompt. `status` and `wait` return the
+Session's state (`running`, `waiting` or `idle`), its pending interactions, and
+a condensed log (user and assistant text, thinking, tool calls and results,
+plan mode switches, turn ends) after a cursor.
+
+Questions, plan reviews and tool approvals of a task started here wait for
+`tack agent answer`: a plan review has `intent: "plan-review"`, the full plan
+in `questions[0].detail`, and the options `Approve` and `Keep planning`
+(`--custom` keeps planning with feedback); an approval takes `--allow` or
+`--reject`, once. `tack agent route <session> browser` hands what is held, and
+everything after it, to the browser; `route <session> agent` takes over only
+interactions raised afterwards. Every other Session keeps the browser as its
+answerer. Routes live in the `tack web` process and fall back to the browser
+when it restarts.
+
+`startAgentTask` takes an optional caller-minted `sessionId`
+(`session-<uuid>`) and `requestId` (a UUID); resending the same request
+returns the original receipt instead of starting a second task. The login is
+the web app's owner cookie, kept in `<TACK_HOME>/agent-auth.json` (mode 600);
+`--url` or `TACK_WEB_URL` selects another `tack web`.
+
 ## Runtime updates
 
 The runtime is pinned to one exact version, set by hand. To move to a new
@@ -203,7 +348,9 @@ release (Node 22.18 or newer runs the TypeScript scripts directly):
 3. `node scripts/runtime-closure.ts diff` lists new and removed runtime
    packages; review them and record the decisions with
    `node scripts/runtime-closure.ts write` (check its output before committing).
-4. `npm run lint && npm run typecheck && npm test`
+4. `npm run lint && npm run typecheck && npm test`. The build regenerates
+   `@tack/attach`'s Typert contracts with the pinned
+   `@deepseek-ai/dsh-typert-generator`; a changed Remote surface shows up there.
 
 Every runtime package Tack installs is reviewed in `packages/tack/runtime-closure.json`
 (source group, class, and decision: use, compose, disable, or forbidden).

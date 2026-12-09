@@ -22,6 +22,12 @@ describe("parseTackArgs", () => {
     });
   });
 
+  it("hands --json and --session-id back to the local app", () => {
+    expect(parseTackArgs(["run", "--session-id", "abc", "--json", "hi"])).toEqual({
+      mode: "run", profile: DEFAULT_RUN_PROFILE, patches: [], args: ["--json", "--session-id", "abc", "hi"],
+    });
+  });
+
   it("defaults the run profile and forwards --help to the app", () => {
     expect(parseTackArgs(["run", "--help"])).toEqual({ mode: "run", profile: DEFAULT_RUN_PROFILE, patches: [], args: ["--help"] });
     expect(parseTackArgs(["run", "-h"])).toEqual({ mode: "run", profile: DEFAULT_RUN_PROFILE, patches: [], args: ["-h"] });

@@ -9,6 +9,7 @@
  * web app's own help.
  */
 import { Command, CommanderError, InvalidArgumentError } from "commander";
+import { type AgentInvocation, AgentCommandError, answerBody, parseModel, parseRoute, parseSeconds, parseWait } from "./agent.js";
 import type { ModelInvocation } from "./models.js";
 import type { PluginAction } from "./plugin.js";
 
@@ -19,7 +20,8 @@ export type Invocation =
   | { mode: "plugin"; action: PluginAction; profile: string; names: string[] }
   | { mode: "run"; profile: string; patches: string[]; args: string[]; model?: string }
   | { mode: "web"; profile: string; patches: string[]; args: string[] }
-  | ModelInvocation;
+  | ModelInvocation
+  | AgentInvocation;
 
 export const DEFAULT_RUN_PROFILE = "default";
 export const DEFAULT_WEB_PROFILE = "web";
@@ -36,9 +38,9 @@ function selectProfile(value: string, previous: string | undefined): string {
 }
 
 const HELP_AFTER = `
-Tack flags (--profile, --patch, --model) come first; the
-first unrecognised token starts the app's own arguments, which are forwarded
-verbatim.
+Tack flags (--profile, --patch, --model; for run also --json, --session-id,
+--attach and its options) come first; the first unrecognised token starts the
+app's own arguments, which are forwarded verbatim.
 
 Examples:
   tack run "run the tests"            answer one task, print the result, exit
@@ -53,6 +55,11 @@ Examples:
   tack plugin add <package>           install a plugin into the default profile
   tack plugin list --profile supervise
                                       list the supervisor profile's plugins
+  tack run --attach --plan "add tests"
+                                      run the task on a running \`tack web\` (after \`tack agent login\`),
+                                      in plan mode; it stops at the plan review
+  tack agent answer <session> <interaction> --option Approve
+                                      answer it; \`tack agent --help\` lists the other session commands
   tack model use anthropic/claude-sonnet-4-5
                                       switch the default model in every Tack profile
   tack run --model openai/gpt-5 "task"   use another model for one run
@@ -83,14 +90,38 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
     .argument("[args...]", "arguments for the app (see: tack run --help)")
     .option("--profile <name>", `Tack profile to boot (default: ${DEFAULT_RUN_PROFILE})`, selectProfile)
     .option("--patch <path>", "extra patch overlay applied after the profile layer (repeatable)", collect)
-    .action((args: string[], options: { profile?: string; patch?: string[]; model?: string }) => {
-      const base = { mode: "run" as const, profile: options.profile ?? DEFAULT_RUN_PROFILE, patches: options.patch ?? [], args };
-      resolve(options.model !== undefined ? { ...base, model: options.model } : base);
-    })
     .option(
       "--model <provider/model>",
       "use this model for this run only (saved settings are not changed)",
-    );
+    )
+    // Shared with the app: forwarded verbatim when the run is local.
+    .option("--json", "machine-readable output")
+    .option("--session-id <id>", "continue this session")
+    // `--attach`: the task runs on a running `tack web` through its attach.* methods.
+    .option("--attach", "run the task on a running `tack web` (log in once with `tack agent login`)")
+    .option("--url <origin>", "with --attach: the `tack web` origin (default: the last login, or TACK_WEB_URL)")
+    .option("--workspace <id-or-path>", "with --attach: workspace id or absolute directory (default: the current directory)")
+    .option("--create-workspace", "with --attach: register --workspace when it is not a workspace yet")
+    .option("--mode <preset>", "with --attach: agent preset (see `tack agent catalog`)")
+    .option("--plan", "with --attach: enter plan mode first; the plan review waits for an answer")
+    .option("--permission <preset>", "with --attach: permission preset")
+    .option("--title <title>", "with --attach: session title")
+    .option("--route <who>", "with --attach: who answers interactions: agent (default) or browser", usage(parseRoute))
+    .option("--wait <seconds>", "with --attach: stop waiting after this long (default: until the turn ends or needs an answer)", usage(parseWait))
+    .action((args: string[], options: RunOptions, command: Command) => {
+      if (options.attach) {
+        try { resolve(attachRun(args, options)); }
+        catch (error) { command.error(`error: ${error instanceof Error ? error.message : String(error)}`, { code: "tack.run.attach" }); }
+        return;
+      }
+      const attachOnly = (["url", "workspace", "createWorkspace", "mode", "plan", "permission", "title", "route", "wait"] as const)
+        .filter((key) => options[key] !== undefined);
+      if (attachOnly.length > 0) command.error(`error: ${attachOnly.map(flagName).join(", ")} needs --attach`, { code: "tack.run.attach-only" });
+      // `--json` and `--session-id` belong to the local app; hand them back in front of its arguments.
+      const appArgs = [...(options.json ? ["--json"] : []), ...(options.sessionId !== undefined ? ["--session-id", options.sessionId] : []), ...args];
+      const base = { mode: "run" as const, profile: options.profile ?? DEFAULT_RUN_PROFILE, patches: options.patch ?? [], args: appArgs };
+      resolve(options.model !== undefined ? { ...base, model: options.model } : base);
+    });
 
   program
     .command("web")
@@ -197,6 +228,8 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
       });
     });
 
+  registerAgentCommands(program, resolve);
+
   const plugin = program
     .command("plugin")
     .description("install, remove, enable, disable, and list a profile's plugins")
@@ -223,6 +256,105 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
     });
 
   return program;
+}
+
+interface RunOptions {
+  profile?: string; patch?: string[]; model?: string; json?: boolean; sessionId?: string; attach?: boolean; url?: string;
+  workspace?: string; createWorkspace?: boolean; mode?: string; plan?: boolean; permission?: string; title?: string;
+  route?: "agent" | "browser"; wait?: number;
+}
+
+const flagName = (key: string): string => `--${key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`;
+
+/** `tack run --attach`: the same task, started on a running `tack web` instead of a local runtime. */
+function attachRun(args: string[], options: RunOptions): AgentInvocation {
+  const local = (["profile", "patch"] as const).filter((key) => options[key] !== undefined);
+  if (local.length > 0) throw new AgentCommandError("agent/attach-local-flag", `${local.map(flagName).join(", ")} applies to a local run, not --attach`);
+  if (args[0]?.startsWith("-") && args[0] !== "-") throw new AgentCommandError("agent/attach-option", `unknown option for --attach: ${args[0]}`);
+  if (args.length > 1 && args.includes("-")) throw new AgentCommandError("agent/task-invalid", "`-` must be the only task argument");
+  const prompt = args.join(" ");
+  if (!prompt.trim()) throw new AgentCommandError("agent/task-invalid", 'a task is required, for example: tack run --attach "run the tests"');
+  const common = { mode: "agent" as const, action: "run" as const, prompt, json: options.json === true,
+    ...(options.url !== undefined && { url: options.url }), ...(options.wait !== undefined && { wait: options.wait }) };
+  if (options.sessionId !== undefined) {
+    const fresh = (["workspace", "createWorkspace", "mode", "permission", "model", "title"] as const).filter((key) => options[key] !== undefined);
+    if (fresh.length > 0) throw new AgentCommandError("agent/attach-continue", `${fresh.map(flagName).join(", ")} applies only to a new task, not --session-id`);
+    if (!options.sessionId.trim()) throw new AgentCommandError("agent/session-invalid", "--session-id requires a non-empty session id");
+    return { ...common, sessionId: options.sessionId, body: { ...(options.plan && { planMode: true }), ...(options.route !== undefined && { route: options.route }) } };
+  }
+  return { ...common, body: {
+    ...(options.workspace !== undefined && { workspace: options.workspace }), ...(options.createWorkspace && { createWorkspace: true }),
+    ...(options.mode !== undefined && { mode: options.mode }), ...(options.plan && { planMode: true }),
+    ...(options.permission !== undefined && { permissionPreset: options.permission }),
+    ...(options.model !== undefined && { model: parseModel(options.model) }), ...(options.title !== undefined && { title: options.title }),
+    ...(options.route !== undefined && { route: options.route }),
+  } };
+}
+
+/** Convert an agent usage error into commander's own argument error. */
+function usage<T>(parse: (value: string) => T): (value: string) => T {
+  return (value) => {
+    try { return parse(value); }
+    catch (error) { throw new InvalidArgumentError(error instanceof AgentCommandError ? error.message : String(error)); }
+  };
+}
+
+const cursor = usage((value: string) => {
+  if (!/^-?\d+$/u.test(value)) throw new AgentCommandError("agent/cursor-invalid", "--after takes an integer cursor");
+  return Number(value);
+});
+
+/** `tack agent ...`: one subcommand per `attach` Remote method, plus `login`; tasks start with `tack run --attach`. */
+function registerAgentCommands(program: Command, resolve: (invocation: Invocation) => void): void {
+  const agent = program
+    .command("agent")
+    .description("drive a running `tack web` from a coding agent (JSON output)")
+    .option("--url <origin>", "the `tack web` origin (default: the last login, or TACK_WEB_URL)")
+    .addHelpText("after", "\nLog in once with the launch link `tack web` prints, start tasks with `tack run --attach`, and\nfollow them here: plan reviews, questions and tool approvals wait for `tack agent answer`\nuntil routed to the browser.\n");
+  const base = () => {
+    const url = (agent.opts() as { url?: string }).url;
+    return { mode: "agent" as const, ...(url !== undefined && { url }) };
+  };
+  const seconds = usage(parseSeconds);
+  agent.command("login").description("exchange the launch link `tack web` printed for an owner login").argument("<launch-url>")
+    .action((launchUrl: string) => resolve({ ...base(), action: "login", launchUrl }));
+  agent.command("catalog").description("list workspaces, modes, permission presets and models")
+    .action(() => resolve({ ...base(), action: "catalog" }));
+  agent.command("status").description("read a session's state, interactions and condensed log").argument("<session>")
+    .option("--after <cursor>", "only entries after this cursor", cursor)
+    .action((sessionId: string, options: { after?: number }) => resolve({ ...base(), action: "status", sessionId, ...(options.after !== undefined && { after: options.after }) }));
+  agent.command("wait").description("wait for an interaction or the end of a turn").argument("<session>")
+    .option("--after <cursor>", "only entries after this cursor", cursor)
+    .option("--timeout <seconds>", "how long to wait (default 60, at most 120)", seconds)
+    .action((sessionId: string, options: { after?: number; timeout?: number }) =>
+      resolve({ ...base(), action: "wait", sessionId, timeout: options.timeout ?? 60, ...(options.after !== undefined && { after: options.after }) }));
+  agent.command("send").description("send a follow-up message; `-` reads it from stdin").argument("<session>").argument("<message>")
+    .option("--steer", "join the running turn at its next step instead of queueing")
+    .option("--wait <seconds>", "then wait up to this long (at most 120) for an interaction or the end of the turn", seconds)
+    .action((sessionId: string, text: string, options: { steer?: boolean; wait?: number }) =>
+      resolve({ ...base(), action: "send", sessionId, text, delivery: options.steer ? "steer" : "queue", ...(options.wait !== undefined && { wait: options.wait }) }));
+  agent.command("answer").description("answer a plan review, question or tool approval").argument("<session>").argument("<interaction>")
+    .option("--option <label>", "choose an option (repeat for multi-select)", collect)
+    .option("--custom <text>", "free text, e.g. feedback that keeps planning")
+    .option("--answers <json>", "a full answers batch for several questions")
+    .option("--allow", "allow a tool approval once")
+    .option("--reject", "reject a tool approval")
+    .action((sessionId: string, interactionId: string, options: { option?: string[]; custom?: string; answers?: string; allow?: boolean; reject?: boolean }, command: Command) => {
+      try { resolve({ ...base(), action: "answer", sessionId, interactionId, body: answerBody(options) }); }
+      catch (error) { command.error(`error: ${error instanceof Error ? error.message : String(error)}`, { code: "tack.agent.answer" }); }
+    });
+  agent.command("plan").description("turn plan mode on or off").argument("<session>").argument("<state>", "on or off")
+    .action((sessionId: string, state: string, _options: unknown, command: Command) => {
+      if (state !== "on" && state !== "off") command.error("error: plan takes on or off", { code: "tack.agent.plan" });
+      resolve({ ...base(), action: "plan", sessionId, active: state === "on" });
+    });
+  agent.command("route").description("who answers interactions: agent or browser").argument("<session>").argument("<who>")
+    .action((sessionId: string, who: string, _options: unknown, command: Command) => {
+      if (who !== "agent" && who !== "browser") command.error("error: route is agent or browser", { code: "tack.agent.route" });
+      resolve({ ...base(), action: "route", sessionId, route: who as "agent" | "browser" });
+    });
+  agent.command("stop").description("stop a session's running turn").argument("<session>")
+    .action((sessionId: string) => resolve({ ...base(), action: "stop", sessionId }));
 }
 
 /** Tack's own help text. */

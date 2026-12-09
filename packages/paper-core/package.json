@@ -1,0 +1,23 @@
+{
+  "name": "@molcrafts/paper-core",
+  "version": "0.1.0",
+  "description": "Shared paper tooling for paper plugins: PDF ingest into stable blocks, claim inventories, the evidence contract, the finding/resolution ledger, residual experience, content hashing, and the storage-neutral knowledge contract. No DSH dependency.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  }
+}

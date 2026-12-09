@@ -47,6 +47,10 @@
 - id: tool-workflow
   disabled: true
 
+# Saved workflows (@tack/workflows) run on the same engine.
+- id: tack-workflows
+  disabled: true
+
 # ── Delegation ───────────────────────────────────────────────────────────────
 - insert:
     - id: tack-tool-mask

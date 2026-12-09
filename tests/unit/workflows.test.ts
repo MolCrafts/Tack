@@ -1,0 +1,269 @@
+/**
+ * @tack/workflows without a runtime: the Claude-format parser and catalog,
+ * the run board fed by the engine's `workflow/*` events, a background launch
+ * (job, durable `tool-workflow/*` session records, cancel) against a stand-in
+ * engine, and the Workflows panel API.
+ */
+import { afterEach, describe, expect, it } from "@rstest/core";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findWorkflow, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/workflows/src/index.ts";
+import { Followers, launch, type WorkflowResult } from "../../packages/workflows/src/launch.ts";
+import { workflowsRequest } from "../../packages/workflows/src/web.ts";
+import type { Workflows } from "../../packages/workflows/src/host.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function project(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "tack-wf-unit-"));
+  dirs.push(root);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+
+const FILE = (name: string, extra = "") => `// leading comment
+export const meta = {
+  name: "${name}",
+  description: "d { with a brace } and 'quotes'",
+  phases: [{ title: "A", detail: "x" }], // trailing comment
+}
+${extra}return { ok: true }
+`;
+
+/** A tiny event bus with the plugin context's `on` and a way to emit. */
+function bus() {
+  const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+  return {
+    on(event: string, listener: (...args: unknown[]) => void) {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+      return () => undefined;
+    },
+    emit(event: string, ...args: unknown[]) {
+      for (const listener of listeners.get(event) ?? []) listener(...args);
+    },
+  };
+}
+
+describe("workflow files", () => {
+  it("splits the meta literal from the body, ignoring braces in strings and comments", () => {
+    const { meta, body } = parseWorkflowSource(FILE("one"));
+    expect(meta).toEqual({ name: "one", description: "d { with a brace } and 'quotes'", phases: [{ title: "A", detail: "x" }] });
+    expect(body.trim()).toBe("return { ok: true }");
+  });
+
+  it("refuses a file without a meta block, a computed meta, or one missing its description", () => {
+    expect(() => parseWorkflowSource("return 1")).toThrow(/export const meta/);
+    expect(() => parseWorkflowSource("export const meta = { name: x, description: 'd' }\nreturn 1")).toThrow();
+    expect(() => parseWorkflowSource("export const meta = { name: 'n' }\nreturn 1")).toThrow(/description/);
+  });
+
+  it("finds .tack before .claude before the shipped loops, and lists Grok loops as untranslated", () => {
+    const root = project({
+      ".tack/workflows/a.js": FILE("same"),
+      ".claude/workflows/b.js": FILE("same") + "\n",
+      ".claude/workflows/c.js": FILE("claude-only"),
+      ".claude/workflows/_draft.js": FILE("hidden"),
+      ".tack/workflows/broken.js": "nope",
+      ".grok/workflows/hf.rhai": "let meta = #{};",
+    });
+    const listed = listWorkflows(root);
+    const byName = Object.fromEntries(listed.map((w) => [w.name, w]));
+    expect(byName.same!.origin).toBe("tack");
+    expect(byName["claude-only"]!.origin).toBe("claude");
+    expect(byName["auto-iterate"]!.origin).toBe("bundled");
+    expect(byName.hidden).toBeUndefined();
+    expect(byName.broken!.problem).toMatch(/export const meta/);
+    expect(byName.hf!.problem).toMatch(/translate/);
+    expect(() => findWorkflow(root, "hf")).toThrow(/cannot run/);
+    expect(() => findWorkflow(root, "missing")).toThrow(/available: .*auto-iterate/);
+  });
+
+  it("ships auto-iterate as a runnable Claude-format workflow", () => {
+    const loop = findWorkflow(project({}), "auto-iterate");
+    expect(loop.meta.phases!.map((phase) => phase.title)).toEqual(["Bootstrap", "Census", "Research", "Implement", "Verify", "Simplify", "Merge", "Cleanup", "Ledger"]);
+    // It compiles as the engine wraps it.
+    expect(() => new Function(`return (async () => {\n${PRELUDE}${loop.body}\n})`)).not.toThrow();
+  });
+});
+
+describe("compat prelude", () => {
+  it("maps Claude and Grok agent options onto the engine's and keeps the engine's own", async () => {
+    const seen: { prompt: string; opts: unknown }[] = [];
+    const run = new Function("hook", `return (async () => { const globalThis = { agent: hook }; ${PRELUDE}
+      await agent("p1", { label: "a", isolation: "worktree", effort: "high", agentType: "x" });
+      await agent("p2", { capability_mode: "read-only", output_schema: { type: "object" }, isolation_worktree: true, provider: "codex", model: "m", phase: "P" });
+      await agent("p3"); })()`);
+    await run(async (prompt: string, opts: unknown) => void seen.push({ prompt, opts }));
+    expect(seen[0]!.opts).toEqual({ label: "a" });
+    expect(seen[0]!.prompt).toMatch(/^p1\n\nISOLATION: /);
+    expect(seen[1]!.opts).toEqual({ schema: { type: "object" }, provider: "codex", model: "m", phase: "P" });
+    expect(seen[1]!.prompt).toMatch(/^READ-ONLY: [\s\S]*p2\n\nISOLATION: /);
+    expect(seen[2]).toEqual({ prompt: "p3", opts: undefined });
+  });
+});
+
+describe("run board", () => {
+  it("follows a run's phases, agents and settlement from the engine's events", () => {
+    const events = bus();
+    const board = new RunBoard(() => new Date("2026-11-18T00:00:00Z"));
+    board.listen(events as never);
+    const info = { id: "run-1", meta: { name: "loop", description: "d", phases: [{ title: "A" }] } };
+    events.emit("workflow/start", info);
+    events.emit("workflow/phase", info, "A");
+    events.emit("workflow/agent-start", info, { seq: 1, label: "w1", phase: "A", childId: "c1" });
+    events.emit("workflow/agent-start", info, { seq: 2, label: "w2", childId: "c2" });
+    events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
+    events.emit("workflow/log", info, "hello");
+    events.emit("workflow/end", info, { stopReason: "cancelled", agentsStarted: 2 });
+    const run = board.get("run-1")!;
+    expect(run.status).toBe("cancelled");
+    expect(run.phase).toBe("A");
+    expect(run.agents.map((agent) => agent.outcome)).toEqual(["completed", "cancelled"]);
+    expect(run.lines.map((line) => line.text)).toEqual(["A", "hello"]);
+    expect(board.canCancel("run-1")).toBe(false);
+  });
+});
+
+/** A stand-in engine: emits the run's events on `events`, settles when told. */
+function fakeEngine(events: ReturnType<typeof bus>) {
+  const started: { request: Record<string, unknown>; settle(result: WorkflowResult): void; cancelled?: string }[] = [];
+  return {
+    started,
+    start(request: Record<string, unknown>) {
+      let settle!: (result: WorkflowResult) => void;
+      const result = new Promise<WorkflowResult>((done) => (settle = done));
+      const meta = request.meta as { name: string; description: string };
+      const id = `run-${started.length + 1}`;
+      const entry = { request, settle: (value: WorkflowResult) => { events.emit("workflow/end", { id, meta }, value); settle(value); } } as (typeof started)[number];
+      started.push(entry);
+      queueMicrotask(() => events.emit("workflow/start", { id, meta }));
+      return { id, meta, result, cancel: (reason?: string) => { entry.cancelled = reason ?? "cancelled"; entry.settle({ value: null, stopReason: "cancelled", agentsStarted: 0 }); }, dispose: async () => undefined };
+    },
+  };
+}
+
+function fakeJobs() {
+  const jobs: { spec: Record<string, unknown>; lines: string[]; progress: string[]; outcome?: Promise<unknown>; hooks?: { cancel(reason?: string): void } }[] = [];
+  return {
+    jobs,
+    start(spec: { run(job: unknown): { cancel(reason?: string): void; done: Promise<unknown> } } & Record<string, unknown>) {
+      const entry: (typeof jobs)[number] = { spec, lines: [], progress: [] };
+      const hooks = spec.run({ id: `workflow-${jobs.length + 1}`, append: (text: string) => entry.lines.push(text), updateProgress: (line: string) => entry.progress.push(line) });
+      entry.outcome = hooks.done;
+      entry.hooks = hooks;
+      jobs.push(entry);
+      return `workflow-${jobs.length}`;
+    },
+  };
+}
+
+function setup() {
+  const events = bus();
+  const engine = fakeEngine(events);
+  const jobs = fakeJobs();
+  const board = new RunBoard();
+  board.listen(events as never);
+  const warnings: string[] = [];
+  const logger = { warn: (message: string) => void warnings.push(message) };
+  const followers = new Followers(events as never, logger);
+  const records: { type: string; data: unknown }[] = [];
+  const parent = { id: "session-1", session: { id: "session-1", append: (type: string, data: unknown) => void records.push({ type, data }) } };
+  const deps = { engine: engine as never, jobs: () => jobs as never, board, logger, maxResultChars: 1000 };
+  return { events, engine, jobs, board, followers, records, parent, deps, warnings };
+}
+
+describe("launching a saved workflow", () => {
+  it("runs it as an owned job, writes DSH's workflow records to the session, and settles the job with the value", async () => {
+    const t = setup();
+    const workflow = findWorkflow(project({ ".tack/workflows/x.js": FILE("x") }), "x");
+    const launched = launch(t.deps, t.followers, { workflow, args: { a: 1 }, provider: "codex", parent: t.parent as never, cwd: "/w", toolCall: { callId: "call-1" } });
+    expect(launched.jobId).toBe("workflow-1");
+    const request = t.engine.started[0]!.request;
+    expect(request.subagentProvider).toBe("codex");
+    expect(request.args).toEqual({ a: 1 });
+    expect(String(request.script)).toContain(PRELUDE);
+    expect(t.jobs.jobs[0]!.spec).toMatchObject({ kind: "workflow", label: "x", owner: "session-1", toolCall: { callId: "call-1" } });
+    await Promise.resolve();
+    const info = { id: launched.runId, meta: workflow.meta };
+    t.events.emit("workflow/phase", info, "A");
+    t.events.emit("workflow/agent-start", info, { seq: 1, label: "w", phase: "A", childId: "child-1" });
+    t.events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
+    t.engine.started[0]!.settle({ value: { ok: true }, stopReason: "completed", agentsStarted: 1 });
+    expect(await t.jobs.jobs[0]!.outcome).toEqual({ status: "completed", detail: "1 agent", result: 'workflow "x" completed (1 agent).\nReturn value:\n{\n  "ok": true\n}' });
+    expect(t.records.map((record) => record.type)).toEqual(["tool-workflow/run-start", "tool-workflow/agent-start", "tool-workflow/agent-end", "tool-workflow/run-end"]);
+    expect(t.records[1]!.data).toEqual({ runId: launched.runId, seq: 1, label: "w", phase: "A", childId: "child-1" });
+    expect(t.jobs.jobs[0]!.progress).toEqual(["A"]);
+    const run = t.board.get(launched.runId)!;
+    expect(run).toMatchObject({ status: "completed", value: { ok: true }, saved: { provider: "codex", sessionId: "session-1", jobId: "workflow-1", origin: "tack" } });
+  });
+
+  it("cancels from the board and settles the job killed", async () => {
+    const t = setup();
+    const workflow = findWorkflow(project({}), "auto-iterate");
+    const launched = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: "/w" });
+    await Promise.resolve();
+    expect(t.board.canCancel(launched.runId)).toBe(true);
+    expect(t.board.cancel(launched.runId)).toBe(true);
+    expect(t.engine.started[0]!.cancelled).toBe("cancelled from the Workflows panel");
+    expect(await t.jobs.jobs[0]!.outcome).toEqual({ status: "killed" });
+    expect((await launched.result).stopReason).toBe("cancelled");
+    expect(t.board.get(launched.runId)!.status).toBe("cancelled");
+  });
+
+  it("runs in the foreground when asked, and the caller's abort cancels it", async () => {
+    const t = setup();
+    const workflow = findWorkflow(project({}), "auto-iterate");
+    const abort = new AbortController();
+    const launched = launch(t.deps, t.followers, { workflow, provider: "spawn", parent: t.parent as never, cwd: "/w", background: false, signal: abort.signal });
+    expect(launched.jobId).toBeUndefined();
+    expect(t.jobs.jobs).toHaveLength(0);
+    abort.abort();
+    expect((await launched.result).stopReason).toBe("cancelled");
+    expect(t.engine.started[0]!.cancelled).toBe("parent step aborted");
+  });
+
+  it("keeps running when the session refuses a record, and warns once", async () => {
+    const t = setup();
+    const parent = { id: "s", session: { id: "s", append: () => { throw new Error("closed"); } } };
+    const launched = launch(t.deps, t.followers, { workflow: findWorkflow(project({}), "auto-iterate"), provider: "codex", parent: parent as never, cwd: "/w" });
+    t.engine.started[0]!.settle({ value: 1, stopReason: "completed", agentsStarted: 0 });
+    expect((await launched.result).stopReason).toBe("completed");
+    expect(t.warnings).toHaveLength(1);
+  });
+});
+
+describe("Workflows panel API", () => {
+  function api(overrides: Partial<Workflows> = {}, get: (name: string) => unknown = () => undefined) {
+    const board = new RunBoard();
+    const workflows = { board, run: () => { throw new Error("not here"); }, ...overrides } as Workflows;
+    return (request: Request) => workflowsRequest({ workflows, config: { provider: "codex", maxResultChars: 1000 }, get }, request);
+  }
+
+  it("lists runs without a session, and the catalog of a session's working directory", async () => {
+    const root = project({ ".tack/workflows/x.js": FILE("x") });
+    const agent = { session: { id: "s1", header: { cwd: root } } };
+    const handler = api({}, (name) => (name === "sessionController" ? { resolveAgent: async () => ({ agent }) } : undefined));
+    const bare = await (await handler(new Request("http://h/api/tack/workflows"))).json();
+    expect(bare).toMatchObject({ cwd: null, provider: "codex", workflows: [], runs: [] });
+    const listed = await (await handler(new Request("http://h/api/tack/workflows?session=s1"))).json() as { cwd: string; workflows: { name: string }[] };
+    expect(listed.cwd).toBe(root);
+    expect(listed.workflows.map((w) => w.name)).toEqual(["x", "auto-iterate"]);
+  });
+
+  it("refuses a run without a session or outside the web composition, and a cancel it cannot perform", async () => {
+    const handler = api();
+    const post = (body: unknown) => handler(new Request("http://h/api/tack/workflows", { method: "POST", body: JSON.stringify(body) }));
+    expect((await post({ action: "run", name: "x" })).status).toBe(400);
+    expect((await post({ action: "run", name: "x", session: "s" })).status).toBe(503);
+    expect((await post({ action: "run", name: "x", session: "s", args: [1] })).status).toBe(400);
+    expect((await post({ action: "cancel", run: "nope" })).status).toBe(409);
+    expect((await post({ action: "explode" })).status).toBe(400);
+  });
+});

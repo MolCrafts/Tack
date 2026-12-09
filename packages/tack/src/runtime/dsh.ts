@@ -44,6 +44,8 @@ const RUNTIME_BUNDLE_HEADLESS = "@deepseek-ai/dsh-headless";
 const RUNTIME_BUNDLE_WEB = "@deepseek-ai/dsh-web-app";
 /** Tack's occupants for DSH's public browser brand slots. */
 const TACK_BUNDLE_UI = "@tack/ui";
+/** Built-in DSH plugin: owner-only `attach.*` Remote methods for coding agents that drive a web host. */
+const TACK_BUNDLE_ATTACH = "@tack/attach";
 /** DSH's published Claude Code plugin. Tack loads that package's own patch. */
 const RUNTIME_BUNDLE_CLAUDE = "@deepseek-ai/dsh-subagent-claude-code";
 /** Tack's Codex provider over the official app-server protocol, behind DSH's `subagent_codex` tool. */
@@ -55,8 +57,10 @@ const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 /** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
-/** One-shot subagent providers, after the app bundles and before Tack policy. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS];
+/** Saved workflows on DSH's workflow engine, run on those providers, with the Workflows panel. */
+const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
+/** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -66,20 +70,20 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, ...RUNTIME_AGENT_PLUGINS],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
   supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_SUPERVISE],
   /**
    * `tack web --profile research`: Molab-bound research. Web-based because approving compute
    * needs an answerer and waiting on it needs the schedule service, both web-host rows.
    */
-  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH],
+  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH],
   /** `tack run --profile research-run`: the molab tools on the headless stack, for reading and recording. */
   "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH_RUN],
 };
 
 /** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots. */
-const APP_BUNDLES: readonly string[] = [RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
+const APP_BUNDLES: readonly string[] = [RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
 
 /** Credentials are shared by every profile; this profile's host plane serves the store. */
 const CREDENTIAL_PROFILE = "default";
