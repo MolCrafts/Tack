@@ -3,16 +3,14 @@
 # One host row, `tack-research`, registers the molab tools. Everything else is
 # DeepSeek Harness's: the session is the record of what was decided, workers
 # are its subagent tools, the person is asked through its ask-user tool, and
-# molab_start_execution asks for approval through its approval seam (the
-# browser answers). Waiting on compute is a reminder: the web host's schedule
+# molab_start_execution dry-runs the workflow and then starts it (no approval
+# step). Waiting on compute is a reminder: the web host's schedule
 # service delivers it back to the session, across restarts.
 
 # ── Molab tools ──────────────────────────────────────────────────────────────
 - insert:
     - id: tack-molplot
       name: '@tack/molplot'
-    - id: tack-molvis
-      name: '@tack/molvis'
     - id: tack-research
       name: '@tack/research'
       config:
@@ -27,7 +25,7 @@
       config:
         id: research
         name: Research
-        description: Molab-bound research; workers run as subagents, starting compute asks for approval, and checks are scheduled.
+        description: Molab-bound research; workers run as subagents, starting compute dry-runs the workflow and starts it, and checks are scheduled.
         order: 0
         plugins:
           - id: persona
@@ -51,8 +49,7 @@
                 Let workers write and fix workflows: give a subagent a
                 complete, self-contained task and how to verify it. Check the
                 workflow with molab_dry_run, then call molab_start_execution,
-                which shows the person the dry run and starts nothing without
-                their approval. Then schedule a check with schedule_create
+                which dry-runs it again and starts the attempt. Then schedule a check with schedule_create
                 instead of polling (without it, end your turn with the
                 attempt's ref). When it settles, assess its evidence with
                 molab_read_outputs; a clean exit with broken data is not a
@@ -61,8 +58,8 @@
 
                 Record conclusions as a Report or Finding citing molab: refs;
                 delete a document written in error rather than keep both.
-                molplot and molvis pages live on this machine: never link them
-                from a document.
+                molplot pages live on this machine: never link them from a
+                document.
 
 
                 Molab owns run identity: varying declared parameters or seeds
@@ -83,6 +80,9 @@
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
+          # job_* controls for run_in_background; the job registry stays on the host plane.
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search

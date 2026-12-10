@@ -3,7 +3,6 @@ import { MolabClient } from "../../packages/research/src/molab/client.js";
 import { molabReadOutputs } from "../../packages/research/src/tools/read-tools.js";
 import { clipJson } from "../../packages/research/src/tools/types.js";
 import { apply as applyMolplot } from "../../packages/molplot/src/index.js";
-import { apply as applyMolvis } from "../../packages/molvis/src/index.js";
 import { researchHarness } from "../research-harness.js";
 
 describe("PBIX harness regressions", () => {
@@ -59,14 +58,12 @@ describe("PBIX harness regressions", () => {
   });
 
   it("rolls back registrations if a later viewer tool is rejected", () => {
-    for (const apply of [applyMolplot, applyMolvis]) {
-      let calls = 0;
-      let disposed = false;
-      expect(() => apply({ tools: { register() {
-        if (++calls === 2) throw new Error("registry refused");
-        return () => { disposed = true; };
-      } } })).toThrow("registry refused");
-      expect(disposed).toBe(true);
-    }
+    let calls = 0;
+    let disposed = false;
+    expect(() => applyMolplot({ tools: { register() {
+      if (++calls === 2) throw new Error("registry refused");
+      return () => { disposed = true; };
+    } } })).toThrow("registry refused");
+    expect(disposed).toBe(true);
   });
 });

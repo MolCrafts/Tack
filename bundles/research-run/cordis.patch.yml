@@ -1,16 +1,13 @@
 # Tack's research composition for `tack run`, over @tack/run.
 #
 # The molab tools and the research persona on the headless stack. A headless
-# run has no approval answerer, so molab_start_execution fails closed here,
-# and no schedule service, so the run cannot wait on compute: start and
-# follow compute from `tack web --profile research`.
+# run has no schedule service, so the run cannot wait on compute: follow
+# compute from `tack web --profile research`.
 
 # ── Molab tools ──────────────────────────────────────────────────────────────
 - insert:
     - id: tack-molplot
       name: '@tack/molplot'
-    - id: tack-molvis
-      name: '@tack/molvis'
     - id: tack-research
       name: '@tack/research'
       config:
@@ -38,16 +35,16 @@
 
       Let workers write and fix workflows: give a subagent a complete,
       self-contained task and how to verify it. Check the workflow with
-      molab_dry_run, then call molab_start_execution, which shows the person
-      the dry run and starts nothing without their approval. Then schedule a
+      molab_dry_run, then call molab_start_execution, which dry-runs it again
+      and starts the attempt. Then schedule a
       check with schedule_create instead of polling (without it, end your turn
       with the attempt's ref). When it settles, assess its evidence with
       molab_read_outputs; a clean exit with broken data is not a result.
 
 
       Record conclusions as a Report or Finding citing molab: refs; delete a
-      document written in error rather than keep both. molplot and molvis
-      pages live on this machine: never link them from a document.
+      document written in error rather than keep both. molplot pages live
+      on this machine: never link them from a document.
 
 
       Molab owns run identity: varying declared parameters or seeds is a new

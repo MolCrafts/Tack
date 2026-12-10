@@ -33,7 +33,6 @@
     "@tack/codex": "0.1.0",
     "@tack/attach": "0.1.0",
     "@tack/molplot": "0.1.0",
-    "@tack/molvis": "0.1.0",
     "@tack/plugins": "0.4.0",
     "@tack/research": "0.1.0",
     "@tack/research-profile": "0.1.0",

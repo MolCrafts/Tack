@@ -310,7 +310,7 @@ Harness's own:
 | Read what exists (projects, experiments, workflows, recent/failed/running runs, assets, knowledge), each entry with the `molab:` ref the tools take; `query` searches knowledge; `section`, `offset`, `limit` page it | `molab_context` | `@tack/research` |
 | Preview a workflow without executing: waves, branches, declared runs (`source: stored` inspects saved IR and historical inventory) | `molab_dry_run` | `@tack/research` |
 | Create an experiment or a run | `molab_create_experiment`, `molab_create_run` | `@tack/research` |
-| Start one attempt of a run, after the person approves it | `molab_start_execution` | `@tack/research` over DSH approval |
+| Start one attempt of a run (after its workflow dry-runs cleanly) | `molab_start_execution` | `@tack/research` |
 | Cancel an attempt | `molab_cancel_execution` | `@tack/research` |
 | Read an attempt's results, assets, evidence and logs, paged | `molab_read_outputs` | `@tack/research` |
 | Write a `Note`, `Literature`, `Report`, `Finding`, `Plan`, `Observation` or `Hypothesis` with its sources; the same name under the same host rewrites it in place | `molab_write_knowledge` | `@tack/research` |
@@ -318,17 +318,12 @@ Harness's own:
 | Ask the person a question | `ask_user_question` | DSH |
 | Hand work to a worker | `subagent`, `subagent_claude_code`, `subagent_codex` | DSH, `@tack/codex` |
 | Come back when compute should be done | `schedule_create` | DSH |
-| Look at a chart or a structure during the session | `molplot_chart`, `molplot_serve`, `molvis_stage`, `molvis_sketch` | `@tack/molplot`, `@tack/molvis` |
+| Look at a chart during the session | `molplot_chart`, `molplot_serve` | `@tack/molplot` |
 
-**Approval before compute.** `molab_start_execution` first dry-runs the
-experiment's current workflow source, then asks the person through DSH's
-approval seam (`ctx.approval`, `@deepseek-ai/dsh-user-approval`) with a
-request that names the run, the mode, the target and the dry run's waves and
-runs. Only a one-shot `allowed-once` starts the attempt; a rejection, a
-withdrawn request, a missing approval service or an absent answerer starts
-nothing. Every request and outcome is audited in the session log. In the web
-profile the browser answers; a headless `tack run` has no answerer, so it
-fails closed there, as it does under the `never` approval policy.
+**Starting compute.** `molab_start_execution` first dry-runs the
+experiment's current workflow source, so a workflow molab cannot compile never
+reaches compute, and then starts the attempt. There is no human approval
+step.
 
 **Waiting on compute.** The Research preset mounts DSH's schedule tools: after
 starting an attempt the agent schedules its own check, and the web host's
@@ -339,8 +334,8 @@ polls nothing and writes no wait record.
 cited as its run), URLs or DOIs, and workspace files; other knowledge document
 paths become `cites` edges. A `Report` or `Finding` cites at least one
 `molab:` ref, its body is Markdown molab renders (no HTML page), and nothing
-links a page served from this machine: the MolPlot and MolVis pages are for
-looking during the session.
+links a page served from this machine: the MolPlot pages are for looking
+during the session.
 
 **Notes in force.** A persona that writes `{{molab_active_notes}}` gets the
 served scope's Notes whose `fields.status` is `active` (molab's default

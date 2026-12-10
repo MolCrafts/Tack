@@ -1,6 +1,6 @@
 /**
  * The research plugin's molab tools over an in-memory molab: the tool set,
- * the approval that guards starting compute, and knowledge writes.
+ * starting compute (dry run first, no approval step), and knowledge writes.
  */
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { parseConfig } from "../../packages/research/src/config.js";
@@ -26,7 +26,7 @@ const posts = (h: ResearchHarness) => h.molab.requests.filter((request) => reque
 
 describe("tool set", () => {
   it("is the molab tools only, each compiling under DSH's tool schema rules", () => {
-    const names = researchTools({ config: parseConfig({}) } as never).map((spec) => (toDshTool(spec, () => undefined) as { name: string }).name);
+    const names = researchTools({ config: parseConfig({}) } as never).map((spec) => (toDshTool(spec) as { name: string }).name);
     expect(names).toEqual([
       "molab_context",
       "molab_dry_run",
@@ -98,7 +98,7 @@ describe("tool set", () => {
   });
 });
 
-describe("molab_start_execution asks the person first", () => {
+describe("molab_start_execution", () => {
   let h: ResearchHarness;
   let at: { project: string; experiment: string; run: string };
 
@@ -110,81 +110,33 @@ describe("molab_start_execution asks the person first", () => {
   });
   afterEach(() => h.close());
 
-  it("starts the attempt once the person approves, after showing the dry run", async () => {
-    const value = await h.call("molab_start_execution", { ...at, target: "cluster" }, { approval: "allowed-once" });
-    expect(h.asked).toHaveLength(1);
-    const [asked] = h.asked;
-    expect(asked!.toolName).toBe("molab_start_execution");
-    expect(asked!.session).toBe("S1");
-    expect(asked!.callId).toMatch(/^call-/);
-    expect(asked!.reason).toContain(`initial attempt of run ${at.run} (${runRef(at.experiment, at.run)}) on target cluster`);
-    expect(asked!.reason).toContain("wave 1: build");
-    expect(asked!.reason).toContain("wave 2: md, analyse");
-    expect(asked!.reason).toContain('"seq": "AABB"');
+  it("starts the attempt at once after a successful dry run, with no approval step", async () => {
+    const value = await h.call("molab_start_execution", { ...at, target: "cluster" });
     expect(posts(h)).toHaveLength(1);
     expect(h.molab.executions.get(at.run)!.map((attempt) => attempt.executor.target)).toEqual(["cluster"]);
     expect(value.text).toContain(executionRef(at.experiment, at.run, "e01"));
+    expect(value.text).not.toMatch(/approv/iu);
   });
 
-  it("shows the person the Plans, Decisions and Observations the attempt rests on, never an acceptance criterion", async () => {
-    const source = [`molab:experiment/${at.experiment}`];
-    const write = (cls: string, name: string, body: string) => h.call("molab_write_knowledge", { cls, name, body, host: "experiments/screen", sources: source });
-    await write("Plan", "spec", "Reproduce Fig. 2 of the paper.");
-    await write("Decision", "Hydroxide force field", "Literature parameters, not GAFF.");
-    await write("Observation", "Source discrepancy: Table 1 units", "Level II: the table and the text disagree.");
-    await write("Milestone", "Fig. 2 conductivity", "expected 43.6 within 5%");
-
-    await h.call("molab_start_execution", at, { approval: "allowed-once" });
-
-    const reason = h.asked[0]!.reason!;
-    expect(reason).toContain("Review before approving");
-    expect(reason).toContain("- Plan: spec (experiments/screen/knowledges/spec.md)");
-    expect(reason).toContain("- Decision: Hydroxide force field (experiments/screen/knowledges/hydroxide-force-field.md)");
-    expect(reason).toContain("- Observation: Source discrepancy: Table 1 units (experiments/screen/knowledges/source-discrepancy-table-1-units.md)");
-    expect(reason).not.toContain("Fig. 2 conductivity");
-    expect(reason).not.toContain("43.6");
+  it("names the experiment by id in every ref, also when the call names it by name", async () => {
+    const byName = { ...at, experiment: "screen-1" };
+    const started = await h.call("molab_start_execution", byName);
+    expect(started.text).toContain(executionRef(at.experiment, at.run, "e01"));
+    expect(started.text).not.toContain("molab:experiment/screen-1");
+    const cancelled = await h.call("molab_cancel_execution", { ...byName, execution: "e01" });
+    expect(cancelled.text).toContain(executionRef(at.experiment, at.run, "e01"));
+    const created = await h.call("molab_create_run", { project: "P1", experiment: "screen-1", params: { seq: "ABBA" } });
+    expect(created.text).toMatch(new RegExp(`ref molab:experiment/${at.experiment}/run/`, "u"));
   });
 
-  it("tells the person when the scope records no Plan or Decision to review", async () => {
-    await h.call("molab_start_execution", at, { approval: "allowed-once" });
-    expect(h.asked[0]!.reason).toContain("Review before approving: this scope records no Plan, Decision or Observation.");
-  });
-
-  it("does not hand the review list to the model", async () => {
-    await h.call("molab_write_knowledge", { cls: "Plan", name: "spec", body: "Reproduce Fig. 2.", host: "experiments/screen", sources: [`molab:experiment/${at.experiment}`] });
-    const value = await h.call("molab_start_execution", at, { approval: "allowed-once" });
-    expect(value.text).not.toContain("Review before approving");
-  });
-
-  for (const [outcome, message] of [["rejected", /declined/], ["cancelled", /withdrawn/], ["unavailable", /no one can approve/]] as const) {
-    it(`starts nothing when the approval is ${outcome}`, async () => {
-      await expect(h.call("molab_start_execution", at, { approval: outcome })).rejects.toThrow(message);
-      expect(h.asked).toHaveLength(1);
-      expect(posts(h)).toEqual([]);
-      expect(h.molab.executions.get(at.run)).toEqual([]);
-    });
-  }
-
-  it("fails closed when the host composes no approval service", async () => {
-    await expect(h.call("molab_start_execution", at)).rejects.toThrow(/Not started: no one can approve/);
-    expect(posts(h)).toEqual([]);
-  });
-
-  it("fails closed when the call has no agent to ask on behalf of", async () => {
-    await expect(h.call("molab_start_execution", at, { approval: "allowed-once", noAgent: true })).rejects.toThrow(/no one can approve/);
-    expect(h.asked).toEqual([]);
-    expect(posts(h)).toEqual([]);
-  });
-
-  it("asks nothing and starts nothing when there is no workflow to show", async () => {
+  it("starts nothing when there is no workflow to dry-run", async () => {
     const other = h.molab.seedRun();
-    await expect(h.call("molab_start_execution", { project: "P1", ...other }, { approval: "allowed-once" })).rejects.toThrow(/no workflow is stored/);
-    expect(h.asked).toEqual([]);
+    await expect(h.call("molab_start_execution", { project: "P1", ...other })).rejects.toThrow(/no workflow is stored/);
     expect(posts(h)).toEqual([]);
   });
 
   it("cancels an attempt it started", async () => {
-    await h.call("molab_start_execution", at, { approval: "allowed-once" });
+    await h.call("molab_start_execution", at);
     await h.call("molab_cancel_execution", { ...at, execution: "e01" });
     expect(h.molab.executions.get(at.run)![0]!.status).toBe("cancelled");
   });

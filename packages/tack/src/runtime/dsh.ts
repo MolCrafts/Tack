@@ -288,7 +288,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       if (!APP_BUNDLES.includes(layer.packageName)) continue;
       for (const patch of layer.patches as { insert?: { id?: string }[] }[]) {
         for (const entry of patch.insert ?? []) {
-          if (typeof entry.id === "string" && !(inspectTools && ["tack-molplot", "tack-molvis"].includes(entry.id))) ids.add(entry.id);
+          if (typeof entry.id === "string" && !(inspectTools && entry.id === "tack-molplot")) ids.add(entry.id);
         }
       }
     }
@@ -299,7 +299,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       if (inspectTools && loaded.layers.some((layer) => [TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN].includes(layer.packageName))) {
         const registry = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;
         const names = new Set(registry?.schemas().map((tool) => tool.name));
-        const missing = ["molplot_chart", "molplot_serve", "molvis_stage", "molvis_sketch"].filter((tool) => !names.has(tool));
+        const missing = ["molplot_chart", "molplot_serve"].filter((tool) => !names.has(tool));
         if (missing.length > 0) throw new Error(`research capabilities did not activate: ${missing.join(", ")}`);
       }
       return await use(ctx as unknown as { get(service: string): unknown });

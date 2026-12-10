@@ -346,7 +346,7 @@ describe("residual experience", () => {
 
 describe("knowledge contract", () => {
   it("names no storage backend and keeps frontmatter generic", () => {
-    for (const kind of ["reproduce", "taskforge"] as const) {
+    for (const kind of ["reproduce"] as const) {
       const text = knowledgeContract(kind);
       expect(text).toContain("knowledges/<slug>.md");
       expect(text).toContain("asset.json");

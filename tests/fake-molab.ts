@@ -127,12 +127,14 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
     const fail = (status: number, detail: string) => send(status, { detail });
     const path = url.pathname;
     let m: RegExpMatchArray | null;
+    // Like molab, an experiment segment may be its id, its name or its slug.
+    const experimentId = (key: string): string => (experiments.has(key) ? key : ([...experiments.values()].find((e) => e.name === key || slug(e.name) === key)?.id ?? key));
 
     if (method === "GET" && path === "/api/workspace/context") return send(200, context());
 
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/workflow\/dry-run$/)) && method === "GET") {
-      if (!experiments.has(m[2]!)) return fail(404, "experiment not found");
-      const answer = dryRuns.get(m[2]!);
+      if (!experiments.has(experimentId(m[2]!))) return fail(404, "experiment not found");
+      const answer = dryRuns.get(experimentId(m[2]!));
       if (answer === undefined) return fail(404, "no workflow.ir.json is stored for this experiment");
       return send(answer.status ?? 200, answer.body);
     }
@@ -140,8 +142,8 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       return send(201, addExperiment(String(body?.name)));
     }
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/runs$/)) && method === "POST") {
-      if (!experiments.has(m[2]!)) return fail(404, "experiment not found");
-      return send(201, addRun(m[2]!, (body?.params as Record<string, unknown>) ?? {}, (body?.inputs as string[]) ?? []));
+      if (!experiments.has(experimentId(m[2]!))) return fail(404, "experiment not found");
+      return send(201, addRun(experimentId(m[2]!), (body?.params as Record<string, unknown>) ?? {}, (body?.inputs as string[]) ?? []));
     }
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/runs\/([^/]+)(\/.*)?$/))) {
       const run = runs.get(m[3]!);
