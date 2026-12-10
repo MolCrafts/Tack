@@ -121,6 +121,8 @@ class ClaudeSession implements WorkerSession {
         if (this.spec.signal.aborted) return resolve({ status: "interrupted", ...(lastText !== undefined && { answer: lastText }) });
         resolve(result ?? { status: "failed", error: `claude exited with ${code} without a result: ${stderr.trim().slice(-500)}`, ...(lastText !== undefined && { answer: lastText }) });
       });
+      // A CLI that exits before reading the prompt closes the pipe; "close" reports the outcome.
+      child.stdin.on("error", () => {});
       child.stdin.end(text);
     });
   }

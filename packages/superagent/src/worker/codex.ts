@@ -61,6 +61,8 @@ export class JsonRpcLines {
     lines.on("line", (line) => this.onLine(line));
     child.on("close", (code, signal) => this.failAll(new Error(`codex app-server exited (${signal ?? `code ${code}`})`)));
     child.on("error", (error) => this.failAll(error));
+    // A server that exits mid-write closes the pipe; "close" fails the pending requests.
+    child.stdin.on("error", () => {});
   }
 
   onNotification(handler: (method: string, params: Params) => void): void {

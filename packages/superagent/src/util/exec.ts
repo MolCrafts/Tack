@@ -31,6 +31,8 @@ export function exec(argv: readonly string[], options: { cwd: string; env?: Node
       clearTimeout(timer);
       resolve({ code, stdout, stderr, timedOut });
     });
+    // A command that exits without reading its input closes the pipe; its exit is the result.
+    child.stdin.on("error", () => {});
     child.stdin.end(options.input ?? "");
   });
 }
