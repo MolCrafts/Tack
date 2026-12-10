@@ -1,0 +1,74 @@
+/**
+ * `@tack/question`: one Tack plugin in three parts (docs/specs/question-plugins.md).
+ *
+ *   author — the flow's stage tools Stage01–03 and 06–08 with the live inquiry
+ *            (flow/), computations, images, decisions, instructions, the answerer role
+ *   solve  — the Stage04 execution service: blind and calibration rounds as jobs running official agent CLIs
+ *   grade  — Stage04 records and routing (q_blind), verifier jobs, verdicts, ATIF
+ *
+ * It is a cordis plugin using the Tack host's services: `tools`, `instructions`,
+ * `roles` and `harness` (headless launches, notices to live sessions). Compute
+ * goes only through molq; the platform behind it is configuration.
+ *
+ * @module @tack/question
+ */
+import type { HarnessService, RoleSpec, ToolDefinition } from "@tack/harness";
+import { loadConfig, type QuestionConfig } from "./shared/config.js";
+import { ANSWERER_ROLE, authorInstructions } from "./author/instructions.js";
+import { authorTools, gradeTools, solveTools } from "./author/tools.js";
+import { authoringTools, gradingTools } from "./flow/tools.js";
+import { startWatcher } from "./watch.js";
+
+export const name = "tack-question";
+export const inject = ["tools", "instructions", "roles", "harness"];
+
+export interface PluginConfig {
+  /** Which parts to load (default: all). */
+  parts?: { author?: boolean; solve?: boolean; grade?: boolean };
+  /** Run the job watcher in this host (default true). */
+  watch?: boolean;
+  /** Inline configuration instead of the config file. */
+  settings?: Record<string, unknown>;
+}
+
+interface QuestionContext {
+  tools: { register(tool: ToolDefinition): () => void };
+  instructions: { add(text: string): () => void };
+  roles: { add(role: RoleSpec): () => void };
+  harness: Pick<HarnessService, "headless" | "notify">;
+  on(event: "dispose", listener: () => void): unknown;
+}
+
+export function apply(ctx: QuestionContext, raw: PluginConfig = {}): void {
+  const config: QuestionConfig = loadConfig(raw.settings);
+  const parts = { author: true, solve: true, grade: true, ...raw.parts };
+  const tools: ToolDefinition[] = [];
+  if (parts.author) {
+    tools.push(...authoringTools(), ...authorTools(config));
+    ctx.instructions.add(authorInstructions());
+    ctx.roles.add(ANSWERER_ROLE);
+  }
+  if (parts.solve) tools.push(...solveTools(config, (harness, spec) => ctx.harness.headless(harness, spec)));
+  if (parts.grade) tools.push(...gradingTools(), ...gradeTools(config));
+  // The configuration file is re-read before every call, so a corrected setting
+  // (e.g. a solver CLI path) applies without restarting the host.
+  for (const tool of tools) {
+    ctx.tools.register({
+      ...tool,
+      execute: (args: never, context: Parameters<ToolDefinition["execute"]>[1]) => {
+        Object.assign(config, loadConfig(raw.settings));
+        return tool.execute(args, context);
+      },
+    });
+  }
+  if (raw.watch !== false && (parts.solve || parts.grade || parts.author)) {
+    const stop = startWatcher(config, (sessionId, text) => ctx.harness.notify(sessionId, text), (message) => console.error(`[tack-question] watcher: ${message}`));
+    ctx.on("dispose", stop);
+  }
+}
+
+export { loadConfig, parseConfig, type QuestionConfig } from "./shared/config.js";
+export { checkPackage, createTask, freezePackage, newVersion, packageDir, type CreateTaskRequest, type TaskFile } from "./shared/task.js";
+export { taskStatus } from "./author/tools.js";
+export { watchOnce } from "./watch.js";
+export { exportTaskAtif } from "./grade/index.js";

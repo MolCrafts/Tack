@@ -10,16 +10,17 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "npm run build -w @tack/plugins -w @tack/ui -w @tack/attach -w @molcrafts/paper-core -w @tack/research -w @tack/molplot -w @tack/codex -w @tack/workflows -w @tack/superagent -w tack",
+    "build": "npm run build -w @tack/plugins -w @tack/ui -w @tack/attach -w @molcrafts/paper-core -w @tack/research -w @tack/molplot -w @tack/codex -w @tack/workflows -w @tack/harness -w @tack/question -w @tack/superagent -w tack",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "rslint --type-check && npm run lint:c1",
+    "lint": "rslint --type-check && npm run lint:c1 && npm run lint:q1",
     "lint:c1": "node scripts/check-no-molab.ts",
     "test": "npm run build && rstest run",
     "test:unit": "rstest run tests/unit",
     "setup": "npm ci && npm run build && npm link -w tack && node packages/tack/lib/bin.js doctor",
     "test:agent": "npm run build && rstest run tests/integration/agent.test.ts tests/integration/delegate.test.ts",
     "test:install": "rstest run -c rstest.install.config.ts",
-    "test:live": "npm run build && node scripts/live-smoke.ts"
+    "test:live": "npm run build && node scripts/live-smoke.ts",
+    "lint:q1": "node scripts/check-question-neutral.ts"
   },
   "devDependencies": {
     "@rslib/core": "1.0.2",

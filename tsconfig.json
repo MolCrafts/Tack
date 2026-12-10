@@ -29,6 +29,8 @@
     "packages/attach/src",
     "packages/attach/scripts",
     "packages/workflows/src",
+    "packages/harness/src",
+    "packages/question/src",
     "packages/superagent/src"
   ]
 }
