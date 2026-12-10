@@ -200,6 +200,96 @@ Other arguments: `mode` (`capability`, `perf`, `both`), `law` (rules added to
 every prompt; the repository's own CLAUDE.md and AGENTS.md are always read
 first), `max_agents`, `require_perf`, `ledger`, `branch_prefix`.
 
+## Superagent (GitHub)
+
+`@tack/superagent` turns `tack web` into a long-running coding agent for
+GitHub repositories, after OpenAI Symphony and DeepSeek's superagent
+prototype. A person with write access comments `@tack <request>` on an issue
+or pull request, or labels an issue `tack`. Tack then:
+
+1. reacts 👀 and keeps a durable task;
+2. runs Codex (`codex app-server`) or Claude Code (`claude -p`) in the task's
+   own checkout;
+3. pushes the work branch (`tack/<n>-<slug>`), opens the pull request
+   (`Closes #n`), and replies with the worker's summary.
+
+A failed CI run on that push, or review feedback, starts the next attempt on
+the same worker session. A merge or close ends the task and removes the
+checkout. Tack never merges.
+
+**Switching it on.** The row is in the `web` profile and off until a
+deployment patch switches it on. Everything is configured in that patch, and
+secrets live in their own files, which the patch names. See
+`packages/superagent/examples/enable.patch.yml`.
+
+```yaml
+- id: tack-superagent
+  disabled: false
+  config:
+    repos: [your-org/your-repo]
+    auth: token                      # or app: github.appId + github.privateKeyFile
+    github:
+      tokenFile: ~/.config/tack/superagent/github-token
+    webhookPath: ""                  # poll only
+```
+
+```sh
+tack web --patch enable.patch.yml
+```
+
+Secret files are read on every use, so you can rotate them in place. A secret
+the patch does not name comes from Tack's credential store
+(`tack auth set SUPERAGENT_GITHUB_TOKEN`, `…_APP_ID`, `…_PRIVATE_KEY`,
+`…_WEBHOOK_SECRET`).
+
+**Where to run it.** Run one `tack web` per set of repositories, and give
+each repository to exactly one instance: two instances polling the same
+repository both act on the same mention. Run it on an always-on machine that
+can build the projects. Keep its state (`$TACK_HOME/superagent`) on local
+disk. Give it its own user or container with no personal logins, because a
+worker without a sandbox can read the whole machine.
+
+- **Intake.** Polling (`pollIntervalMs`) needs no public URL. A GitHub
+  webhook at `webhookPath` (HMAC with `github.webhookSecretFile`) gives lower
+  latency. Both produce the same trigger ids, so they dedupe each other.
+- **Credentials stay with the orchestrator.** Workers get no GitHub
+  credentials: they are removed from the worker's environment, and the
+  checkout's `origin` is a local mirror. Every comment Tack writes carries a
+  hidden marker, so it never triggers itself, even when it posts with a
+  person's token.
+- **Repository policy.** A repository's `WORKFLOW.md` sets the worker, model,
+  turn limit, hooks (`after_create`, `before_run`, `after_run`,
+  `before_remove`), Codex sandbox and the Liquid prompt. See
+  `packages/superagent/WORKFLOW.example.md`.
+- **CI logs.** The worker cannot read GitHub, so before an attempt the
+  orchestrator fetches the failing checks of the last push. An excerpt goes
+  into the prompt, and the full Actions job logs go under the checkout's
+  `.git/superagent-ci/`, so they are never committed. Slow CI is watched for
+  up to 6 hours after a push.
+- **Failures and recovery.** A failed attempt backs off (`10 s · 2^(n-1)`,
+  capped) and is blocked after `maxAttempts`, with a comment saying why.
+  GitHub outages and network errors are retried without counting against
+  `maxAttempts`. A silent worker is interrupted after `stallTimeoutMs`. A
+  restart re-queues interrupted work, with a note, on the same session.
+- **Panel.** When the row is on, `tack web` shows a **Superagent** entry in
+  the sidebar. It lists active and finished tasks with their stage (working,
+  waiting for CI, ready for review, waiting for a person, retrying, blocked).
+  For each task it shows the pull request, branch, last push, the worker's
+  live activity, the requests it received and every attempt. From the panel
+  you can pause or resume the whole agent, run a task again, cancel it, or
+  queue a new one, which is the same as commenting `@tack` on the issue.
+- **Steering from a conversation or a script.** The agent tools
+  `superagent_status`, `superagent_control` (pause, resume, retry, cancel) and
+  `superagent_enqueue`. The owner-only `GET/POST /api/superagent`.
+  `paused: true` in the patch starts the agent paused on every start;
+  otherwise a pause set from the panel survives restarts.
+- **Sandbox.** Where Codex's own sandbox cannot start (bubblewrap refused
+  inside a container), set `codexSandbox: danger-full-access`; the container
+  is then the only boundary.
+
+Live smoke test against a local bare "GitHub", with real workers:
+`SUPERAGENT_LIVE=1 npx rstest run tests/integration/superagent-live.test.ts`.
+
 ## Research (Molab)
 
 `tack web --profile research` works on research bound to one Molab scope.

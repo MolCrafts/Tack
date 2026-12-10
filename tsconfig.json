@@ -30,6 +30,7 @@
     "packages/taskforge/src",
     "packages/attach/src",
     "packages/attach/scripts",
-    "packages/workflows/src"
+    "packages/workflows/src",
+    "packages/superagent/src"
   ]
 }

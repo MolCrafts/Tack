@@ -1,0 +1,10 @@
+# The Superagent: a long-running GitHub coding agent (see README.md, "Superagent").
+# Off by default. It belongs in a long-lived profile (`tack web`) and needs
+# repositories and GitHub credentials; switch it on with a deployment patch:
+#   tack web --patch enable.patch.yml   (see examples/enable.patch.yml)
+- insert:
+    - id: tack-superagent
+      name: '@tack/superagent'
+      disabled: true
+      config:
+        repos: []
