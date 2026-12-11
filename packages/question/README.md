@@ -19,15 +19,21 @@ task (schema 1.3). Design: `docs/specs/question-plugins.md`.
 
 | Tool | Part | What |
 |---|---|---|
-| `q_task` | author | status, checkpoint, finish |
-| `q_inquiry` | author | live research record: ask → answer (verbatim, from the persistent answerer) → review → finish; append-only, chained |
-| `q_compute` | author | computations as molq jobs (shards, results dir); a notice when they end |
-| `q_image` | author | build / plan / resolve images through molq's image preparer |
-| `q_package` | author | Harbor package versions: new_version, check, freeze, reopen, list |
-| `q_decide` | author | a decision request with options and a recommendation |
-| `q_blind` | solve | oracle calibration and blind rounds (parallel), status, regrade |
-| `q_review` | grade | reviews with fixed questions: package, blind_process, whole_question, success, reconstruction |
-| `q_atif` | grade | every trajectory to ATIF with Harbor's converters and validator |
+| `q_intake` | author | Stage01: snapshot the request's materials, brief, skillbank; record the environment check |
+| `q_research` | author | live inquiry of the brief, author, experience and difficulty stages (append-only, chained) |
+| `q_brief` / `q_author` | author | Stage02 design brief; Stage03 initial package, published to `artifacts/<question_id>/v1/problems` |
+| `q_experience` / `q_reconstruct` | author | Stage06 why a round was solved; Stage07 the next revision vN+1 |
+| `q_publish` | author | Stage08 freeze (author-only) or publication, delivered to an output directory |
+| `q_compute` / `q_image` | author | computations as molq jobs (shards, results dir; a notice when they end); images through molq's preparer |
+| `q_decide` | author | a decision only the user or operator can make, with options and a recommendation |
+| `q_solve` | solve | Stage04 execution service: readiness receipt, blind and oracle rounds as jobs, status, regrade |
+| `q_blind` | grade | Stage04 records: receipt, round results, routing decisions, review resolution |
+| `q_atif` | grade | every trajectory to ATIF with Harbor's converters and validator (`atif/`) |
+
+A task is the flow's directory (`docs/specs/question-flow/`): `inputs/`,
+`skillbank/`, `artifacts/<question_id>/vN/{problems,trace,changelog}`; the
+service keeps rounds under `trace/validation/service/`. Beside them:
+`decisions.jsonl`, `records/` (controller sessions), `atif/`.
 
 Blind routing: a valid score strictly above the task threshold → `needs_analysis`;
 all required rounds at or below → `blind_resisted` (then the whole-question
@@ -66,12 +72,33 @@ tack-question atif <task dir>
 
 A manifest names the batch directory, the concurrency, the controller harness
 and model, the policy (`autoAccept`: answer each decision request with the
-agent's own recommendation), and the items (task directory, materials, outline,
-scope `author` | `author-and-validate`, blind rounds / time limit / threshold).
-The runner keeps `state.json` and `events.jsonl` in the batch directory and
-resumes every unfinished session after a restart.
+agent's own recommendation), and the items. An item is a Stage01 request (the
+`q_intake prepare` object, or a path to its JSON file), an optional goal and
+an optional delivery directory (default `<batch dir>/delivery/<id>`); its task
+directory is `<artifact_root>/<task_id>`, where a request without a `task_id`
+gets a UUID derived from the batch name and item id (stable across restarts):
 
-Checks: `node scripts/question-e2e.ts` (cluster, no model: package → freeze →
+```json
+{
+  "name": "lj", "dir": "/data/batches/lj", "concurrency": 2,
+  "controller": { "harness": "codex", "model": "gpt-5.5" },
+  "policy": { "autoAccept": true },
+  "items": [{ "id": "lj-13", "request": {
+    "schema_version": 1, "artifact_root": "/data/tasks",
+    "materials": ["/data/papers/lj13.pdf"],
+    "execution": { "mode": "author-and-validate", "question_type": "optimization" },
+    "validation": { "max_blind_rounds": 3 },
+    "skillbank": ["/data/skills/optimization"] } }]
+}
+```
+
+The runner runs Stage01 prepare itself, then starts one controller session
+per task. An item is done when Stage08 records `final_publication` or
+`final_freeze` in `inputs/input-manifest.json`. The runner keeps `state.json`
+and `events.jsonl` in the batch directory and resumes every unfinished
+session after a restart.
+
+Checks: `node scripts/question-e2e.ts` (cluster, no model: a published package →
 oracle calibration → verifier → verdict, plus one computation),
 `node scripts/harness-smoke.ts` (both harnesses, real models), and
 `tests/unit/question.test.ts`.

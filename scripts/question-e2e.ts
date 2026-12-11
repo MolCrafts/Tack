@@ -1,8 +1,9 @@
 /**
  * Infrastructure end-to-end check of `@tack/question` on the configured
- * cluster, without a model: a tiny Harbor task is created, checked, frozen,
- * calibrated with its reference solution (solver job → verifier job → verdict
- * → notice), and one q_compute job runs. Optionally (`--blind`) one blind round
+ * cluster, without a model: a tiny Harbor package is published into a flow
+ * task (as Stage03 leaves it), calibrated with its reference solution (solver
+ * job → verifier job → verdict → notice), and one q_compute job runs.
+ * Optionally (`--blind`) the Stage04 service is readied and one blind round
  * runs the configured solver CLI.
  *
  *   node scripts/question-e2e.ts [--blind] [--dir DIR]
@@ -14,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Host, type ToolDefinition } from "@tack/harness";
 import * as plugin from "@tack/question";
-import { checkPackage, createTask, freezePackage, loadConfig, newVersion, packageDir, watchOnce } from "@tack/question";
+import { loadConfig, roundPackage, stagePackageDigest, watchOnce } from "@tack/question";
 
 const args = process.argv.slice(2);
 const blind = args.includes("--blind");
@@ -32,13 +33,12 @@ const call = async (name: string, input: Record<string, unknown>) => {
 };
 
 const task = join(root, "task");
-if (!existsSync(join(task, "task.json"))) {
-  const material = join(root, "material.txt");
-  writeFileSync(material, "The sum of the integers 1..100 is 5050.\n");
-  createTask({ dir: task, id: "e2e", scope: "author-and-validate", materials: [material], blind: { rounds: 1, timeout_sec: 1200 } }, { threshold: 0.6 });
-}
-const version = newVersion(task);
-const pkg = packageDir(task, version);
+const pkg = join(task, "artifacts", "q1", "v1", "problems");
+for (const sub of ["environment", "tests", "solution"]) mkdirSync(join(pkg, sub), { recursive: true });
+mkdirSync(join(task, "inputs"), { recursive: true });
+mkdirSync(join(task, "skillbank"), { recursive: true });
+writeFileSync(join(task, "skillbank", "SKILL.md"), "# e2e\n");
+writeFileSync(join(task, "inputs", "question-config.json"), JSON.stringify({ schema_version: 1, task_id: "e2e", question_id: "q1", execution: { mode: "author-and-validate", question_type: "optimization", profile: "default" }, validation: { workflow: "research-loop-v2", analysis_threshold: 0.6, hint_enabled: false, max_blind_rounds: 1 }, researcher: {} }));
 writeFileSync(join(pkg, "instruction.md"), "Compute the sum of the integers from 1 to N, where N is given in inputs/n.txt. Write the number to /app/outputs/answer.txt.\n");
 mkdirSync(join(pkg, "environment", "inputs"), { recursive: true });
 writeFileSync(join(pkg, "environment", "inputs", "n.txt"), "100\n");
@@ -73,15 +73,16 @@ timeout_sec = 1200
 environment_mode = "separate"
 timeout_sec = 300
 `);
-const check = checkPackage(task, version);
-console.log("package check:", JSON.stringify(check));
-if (check.ok !== true) process.exit(1);
-freezePackage(task, version);
+writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ schema_version: 1, status: "ready", task_id: "e2e", question_id: "q1", current_package: { root: "artifacts/q1/v1/problems", sha256: stagePackageDigest(pkg) } }));
+const version = roundPackage(task).frozen.version;
 await call("q_solve", { task_dir: task, action: "run", mode: "oracle", version });
 mkdirSync(join(task, "work", "hello"), { recursive: true });
 writeFileSync(join(task, "work", "hello", "run.sh"), "python3 -c 'import platform;print(platform.python_version())' > out.txt; nproc >> out.txt\n");
 await call("q_compute", { task_dir: task, action: "submit", workdir: "work/hello", command: "bash run.sh", time_limit_seconds: 1800, cpus: 2, memory_gib: 4, results_dir: "work/hello-results" });
-if (blind) await call("q_solve", { task_dir: task, action: "run", mode: "blind", count: 1, version });
+if (blind) {
+  await call("q_solve", { task_dir: task, action: "ready" });
+  await call("q_solve", { task_dir: task, action: "run", mode: "blind", count: 1, version });
+}
 
 const notices: string[] = [];
 const deadline = Date.now() + 90 * 60_000;
@@ -100,7 +101,7 @@ for (;;) {
   }
   await new Promise((resolve) => setTimeout(resolve, 30_000));
 }
-const oracle = JSON.parse(readFileSync(join(task, "blind", `v${version}`, "oracle", "round-01", "round.json"), "utf8")) as { status: string; reward?: number };
+const oracle = JSON.parse(readFileSync(join(task, "artifacts", "q1", `v${version}`, "trace", "validation", "service", "oracle", "round-01", "round.json"), "utf8")) as { status: string; reward?: number };
 console.log(`oracle round: ${oracle.status} reward=${oracle.reward}`);
 console.log(`compute results: ${existsSync(join(task, "work", "hello-results", "out.txt")) ? readFileSync(join(task, "work", "hello-results", "out.txt"), "utf8").trim().replace(/\n/g, " | ") : "missing"}`);
 console.log(`task: ${task}`);

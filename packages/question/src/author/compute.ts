@@ -45,7 +45,7 @@ export function computeSpec(config: QuestionConfig, request: ComputeRequest, sha
   requireTask(task);
   const workdir = resolve(task, request.workdir);
   if (!inside(task, workdir)) throw new Error(`workdir ${workdir} is outside the task ${task}`);
-  if (inside(join(task, ".molq"), workdir) || inside(join(task, "package"), workdir) || inside(join(task, "artifacts"), workdir)) throw new Error("workdir cannot be a job directory or a package");
+  if (inside(join(task, ".molq"), workdir) || inside(join(task, "artifacts"), workdir)) throw new Error("workdir cannot be a job directory or a package");
   if (!existsSync(workdir) || !statSync(workdir).isDirectory()) throw new Error(`workdir ${workdir} is not a directory`);
   if (typeof request.command !== "string" || request.command.trim() === "") throw new Error('command is required, e.g. "bash run.sh"');
   const cpus = integer(request.cpus, 8, 1, 512, "cpus");

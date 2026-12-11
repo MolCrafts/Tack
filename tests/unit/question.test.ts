@@ -1,9 +1,9 @@
 /**
- * `@tack/question` without a cluster or a model: task and Harbor package rules,
- * job specs (what a solver can and cannot see; nothing of Tack in a job), the
- * reward / platform-failure / routing rules, reviews and the inquiry record,
- * and the whole solver → verifier → verdict → notice chain against a scripted
- * molq CLI.
+ * `@tack/question` without a cluster or a model: job specs (what a solver can
+ * and cannot see; nothing of Tack in a job), the reward / platform-failure /
+ * routing rules, the batch runner's Stage01 start, launch prompt and finish
+ * signal, and the whole solver → verifier → verdict → notice chain against a
+ * scripted molq CLI, all on flow tasks.
  */
 import { describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
@@ -13,13 +13,15 @@ import { join } from "node:path";
 import { ClaudeCodeHarness, CodexHarness, Host, type ToolDefinition } from "../../packages/harness/src/index.js";
 import * as plugin from "../../packages/question/src/index.js";
 import { parseConfig, type QuestionConfig } from "../../packages/question/src/shared/config.js";
-import { checkPackage, createTask, freezePackage, newVersion, packageDir, reopenPackage, verifyFrozen } from "../../packages/question/src/shared/task.js";
-import { solverSpec, verifierSpec, type Headless } from "../../packages/question/src/solve/index.js";
-import { batchVerdict, platformFailure, readReward, saveReview } from "../../packages/question/src/grade/index.js";
+import { roundPackage, roundsRoot, solverSpec, verifierSpec, type Headless } from "../../packages/question/src/solve/index.js";
+import { batchVerdict, platformFailure, readReward } from "../../packages/question/src/grade/index.js";
+import { stagePackageDigest } from "../../packages/question/src/flow/author.js";
+import { itemRequest, itemTask, itemTaskId, launchMessage, type BatchItem } from "../../packages/question/src/batch/runner.js";
+import { intakePrepare } from "../../packages/question/src/flow/intake.js";
 import { stage04Results } from "../../packages/question/src/solve/service.js";
 import { watchOnce } from "../../packages/question/src/watch.js";
-import { imageBuildNote } from "../../packages/question/src/author/tools.js";
-import { bundleFor, guidanceRoot, reviewQuestions } from "../../packages/question/src/shared/guidance.js";
+import { finalDelivery, imageBuildNote, openDecisions, taskStatus } from "../../packages/question/src/author/tools.js";
+import { guidanceRoot } from "../../packages/question/src/shared/guidance.js";
 import { accountKey, resolveAccount } from "../../packages/question/src/shared/accounts.js";
 
 const IMAGE = `registry.example/base/python@sha256:${"a".repeat(64)}`;
@@ -77,23 +79,30 @@ function config(dir: string, molq: string): QuestionConfig {
   });
 }
 
-/** A task with one complete, frozen package. */
+/**
+ * A flow task as Stage03 leaves it: Stage01's question config and ready
+ * manifest, a Skill snapshot, and the package published at
+ * artifacts/q1/v1/problems with its digest in the manifest.
+ */
 function taskWithPackage(dir: string, rounds = 3): string {
-  const material = join(dir, "paper.txt");
-  writeFileSync(material, "sum of 1..100 is 5050\n");
   const task = join(dir, "task");
-  createTask({ dir: task, id: "t", scope: "author-and-validate", materials: [material], blind: { rounds, timeout_sec: 600 } }, { threshold: 0.6 });
-  const version = newVersion(task);
-  const root = packageDir(task, version);
+  const root = join(task, "artifacts", "q1", "v1", "problems");
+  for (const sub of ["environment/inputs", "tests", "solution"]) mkdirSync(join(root, sub), { recursive: true });
+  mkdirSync(join(task, "inputs"), { recursive: true });
+  mkdirSync(join(task, "skillbank"), { recursive: true });
+  writeFileSync(join(task, "skillbank", "SKILL.md"), "# fixture skill\n");
   writeFileSync(join(root, "instruction.md"), "Sum 1..N.\n");
-  mkdirSync(join(root, "environment", "inputs"), { recursive: true });
   writeFileSync(join(root, "environment", "inputs", "n.txt"), "100\n");
   writeFileSync(join(root, "tests", "test.sh"), "echo 1 > /logs/verifier/reward.txt\n");
   writeFileSync(join(root, "tests", "reference.txt"), "the hidden reference value is 5050, with enough text to count as content\n");
   writeFileSync(join(root, "solution", "solve.sh"), "echo 5050 > /app/outputs/answer.txt\n");
   writeFileSync(join(root, "task.toml"), `schema_version = "1.3"\nartifacts = [{source = "/app/outputs", destination = "outputs"}]\n[task]\nname = "t/sum"\n[environment]\nworkdir = "/app"\ndocker_image = "${IMAGE}"\ncpus = 2\nmemory_mb = 2048\n[agent]\ntimeout_sec = 600\n[verifier]\nenvironment_mode = "separate"\ntimeout_sec = 120\n`);
+  writeFileSync(join(task, "inputs", "question-config.json"), JSON.stringify({ schema_version: 1, task_id: "t", question_id: "q1", execution: { mode: "author-and-validate", question_type: "optimization", profile: "default" }, validation: { workflow: "research-loop-v2", analysis_threshold: 0.6, hint_enabled: false, max_blind_rounds: rounds }, researcher: {} }));
+  writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ schema_version: 1, status: "ready", task_id: "t", question_id: "q1", current_package: { root: "artifacts/q1/v1/problems", sha256: stagePackageDigest(root) } }));
   return task;
 }
+
+const published = (task: string) => roundPackage(task).frozen;
 
 describe("image builds", () => {
   it("tells the author what a Dockerfile must set to reach the network, from the config", () => {
@@ -121,14 +130,14 @@ describe("model accounts", () => {
     try {
       const task = taskWithPackage(dir);
       const explicit = parseConfig({ ...base, solver: { ...base.solver, account: { id: "a", endpoints: { codex: "http://a.example/v1" }, tokenFile: join(dir, "a.token") } } });
-      const first = solverSpec(explicit, task, freezePackage(task, 1), "blind", headless, { harness: "codex", model: "model-x" });
+      const first = solverSpec(explicit, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
       expect(first.account).toBe("a");
       expect((first.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-a");
       expect(JSON.stringify(first.summary)).not.toContain("tok-a");
       expect(JSON.stringify(first.spec).toLowerCase()).not.toMatch(/tack/);
       // The operator switches the config to a wagent account: the next round uses it.
       const switched = parseConfig({ ...base, solver: { ...base.solver, account: { wagent: "codex-b" } } });
-      const second = solverSpec(switched, task, verifyFrozen(task, 1), "blind", headless, { harness: "codex", model: "model-x" });
+      const second = solverSpec(switched, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
       expect(second.account).toBe("wagent:codex-b");
       expect((second.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-b");
       expect(resolveAccount({ wagent: "codex-b" }, "codex")).toMatchObject({ baseUrl: "http://b.example/v1", gateway: true });
@@ -141,28 +150,6 @@ describe("model accounts", () => {
   });
 });
 
-describe("tasks and Harbor packages", () => {
-  it("checks structure, refuses grader content visible to the solver, freezes, detects change and reopens", () => {
-    const task = taskWithPackage(temp("q-task-"));
-    expect(checkPackage(task, 1)).toMatchObject({ ok: true, problems: [] });
-    const root = packageDir(task, 1);
-    writeFileSync(join(root, "environment", "leak.txt"), readFileSync(join(root, "tests", "reference.txt")));
-    expect(checkPackage(task, 1).problems.join(" ")).toMatch(/environment\/leak.txt is identical to tests\/reference.txt/);
-    writeFileSync(join(root, "environment", "leak.txt"), "public note only, distinct from the reference file in tests\n");
-    writeFileSync(join(root, "task.toml"), readFileSync(join(root, "task.toml"), "utf8").replace(`docker_image = "${IMAGE}"`, 'docker_image = "python:3.11"').replace('environment_mode = "separate"', 'environment_mode = "shared"'));
-    expect(checkPackage(task, 1).problems.join(" ")).toMatch(/digest reference.*environment_mode must be "separate"/s);
-    writeFileSync(join(root, "task.toml"), readFileSync(join(root, "task.toml"), "utf8").replace('docker_image = "python:3.11"', `docker_image = "${IMAGE}"`).replace('environment_mode = "shared"', 'environment_mode = "separate"'));
-    const frozen = freezePackage(task, 1);
-    expect(verifyFrozen(task, 1).digest).toBe(frozen.digest);
-    chmodSync(join(root, "instruction.md"), 0o644);
-    writeFileSync(join(root, "instruction.md"), "changed\n");
-    expect(() => verifyFrozen(task, 1)).toThrow(/changed after it was frozen/);
-    expect(reopenPackage(task, 1, "fix the statement")).toMatchObject({ reopened: 1, previous_digest: frozen.digest });
-    expect(() => verifyFrozen(task, 1)).toThrow(/not frozen/);
-    expect(freezePackage(task, 1).digest).not.toBe(frozen.digest);
-  });
-});
-
 describe("job specs", () => {
   it("mounts the configured official Codex code-mode companion beside its CLI", () => {
     const dir = temp("q-code-mode-host-");
@@ -171,7 +158,7 @@ describe("job specs", () => {
     const companion = join(dir, "codex-code-mode-host");
     writeFileSync(companion, "official-companion-fixture");
     cfg.solver.cliBinaries["codex-code-mode-host"] = companion;
-    const plan = solverSpec(cfg, task, freezePackage(task, 1), "blind", headless, { harness: "codex", model: "model-x" });
+    const plan = solverSpec(cfg, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
     const container = (plan.spec.execution as { container: { mounts: { source: string; target: string; read_only: boolean }[] } }).container;
     expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host", read_only: true });
     expect(container.mounts.some(mount => mount.source.includes("/tests") || mount.source.includes("/solution"))).toBe(false);
@@ -181,7 +168,7 @@ describe("job specs", () => {
     const dir = temp("q-log-staging-");
     const task = taskWithPackage(dir);
     const cfg = config(dir, "molq");
-    const plan = solverSpec(cfg, task, freezePackage(task, 1), "blind", headless, { harness: "codex", model: "model-x" });
+    const plan = solverSpec(cfg, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
     const script = (plan.spec.execution as { units: { command: { argv: string[] } }[] }).units[0]!.command.argv[2]!;
     const source = join(dir, "source", "agent");
     const outputs = join(dir, "outputs");
@@ -210,7 +197,7 @@ describe("job specs", () => {
   it("a blind solver sees the statement and environment only, runs the official CLI, and carries nothing of Tack", () => {
     const dir = temp("q-spec-");
     const task = taskWithPackage(dir);
-    const frozen = freezePackage(task, 1);
+    const frozen = published(task);
     const cfg = config(dir, "molq");
     const plan = solverSpec(cfg, task, frozen, "blind", headless, { harness: "codex", model: "model-x" });
     const container = (plan.spec.execution as { container: { image: string; mounts: { source: string; target: string }[]; env: Record<string, string> } }).container;
@@ -228,7 +215,7 @@ describe("job specs", () => {
     const oracle = solverSpec(cfg, task, frozen, "oracle", headless, { harness: "codex", model: "model-x" });
     expect(JSON.stringify(oracle.spec)).toContain("/q-task/solution");
     expect(JSON.stringify(oracle.spec)).not.toContain("sk-test-secret");
-    const verifier = verifierSpec(cfg, task, frozen, join(task, "blind", "v1", "blind", "round-01"));
+    const verifier = verifierSpec(cfg, task, frozen, join(roundsRoot(task, 1, "blind"), "round-01"));
     const vmounts = (verifier.spec.execution as { container: { mounts: { target: string }[]; env: Record<string, string> } }).container;
     expect(vmounts.mounts.map((mount) => mount.target)).toEqual(["/q-task/environment", "/tests", "/q-submission"]);
     expect(vmounts.env.MODEL_KEY).toBeUndefined();
@@ -254,7 +241,7 @@ describe("grading rules", () => {
 
     const task = taskWithPackage(temp("q-route-"), 2);
     const write = (round: number, value: Record<string, unknown>) => {
-      const roundDir = join(task, "blind", "v1", "blind", `round-0${round}`);
+      const roundDir = join(roundsRoot(task, 1, "blind"), `round-0${round}`);
       mkdirSync(roundDir, { recursive: true });
       writeFileSync(join(roundDir, "round.json"), JSON.stringify({ round, mode: "blind", version: 1, batch: "b1", ...value }));
     };
@@ -267,30 +254,6 @@ describe("grading rules", () => {
     expect(batchVerdict(task, 1, "blind", "b1")!.routing).toBe("needs_analysis");
     write(2, { status: "grading", reward: undefined });
     expect(batchVerdict(task, 1, "blind", "b1")).toBeUndefined();
-  });
-
-  it("asks the flow's own review questions and requires substantive answers to every one", () => {
-    const task = taskWithPackage(temp("q-review-"));
-    const questions = reviewQuestions("whole_question", task);
-    expect(questions).toEqual(JSON.parse(readFileSync(join(guidanceRoot(), "contracts", "review-questions.json"), "utf8")));
-    expect(reviewQuestions("success", task)).toEqual(JSON.parse(readFileSync(join(guidanceRoot(), "q_experience", "skill", "questions.json"), "utf8")));
-    expect(() => saveReview(task, { kind: "whole_question", subject: "v1", answers: [{ question: 1, answer: "fine" }] })).toThrow(/missing or too short: 1, 2, 3/);
-    const long = "The submissions show the solver ran the method and the grader recomputed it; see blind/v1/blind/round-01/artifacts.";
-    expect(saveReview(task, { kind: "whole_question", subject: "v1", answers: questions.map((_, index) => ({ question: index + 1, answer: long })), decision: "publish" })).toMatchObject({ kind: "whole_question", decision: "publish" });
-  });
-
-  it("binds a question type by copying its TaskFoundry skillbank into the task, verbatim", () => {
-    const dir = temp("q-bind-");
-    const material = join(dir, "paper.txt");
-    writeFileSync(material, "text\n");
-    const file = createTask({ dir: join(dir, "task"), id: "t", scope: "author", question_type: "optimization", materials: [material] }, { threshold: 0.6 });
-    expect(file.skill).toMatchObject({ question_type: "optimization", bundle_id: "optimization-teacher", revision: "v9", root: "skillbank" });
-    const source = bundleFor("optimization").dir;
-    for (const name of ["SKILL.md", "common.md", "scoring.md", "review.md", "questions/brief.json", "questions/reconstruction.json"]) {
-      expect(readFileSync(join(dir, "task", "skillbank", name), "utf8")).toBe(readFileSync(join(source, name), "utf8"));
-    }
-    expect(reviewQuestions("reconstruction", join(dir, "task"))).toEqual(JSON.parse(readFileSync(join(source, "questions", "reconstruction.json"), "utf8")));
-    expect(() => bundleFor("no-such-type")).toThrow(/no skillbank/);
   });
 });
 
@@ -327,7 +290,7 @@ describe("plugin on the Tack host", () => {
     expect(() => call("q_blind", { action: "prepare", task_dir: join(dir, "missing") })).toThrow(/"ready":false/);
     const decision = call("q_decide", { task_dir: task, question: "Which type?", options: [{ id: "a", label: "optimization", consequence: "x" }, { id: "b", label: "selection", consequence: "y" }], recommendation: "a", reason: "fits" });
     expect(decision).toMatchObject({ decision_id: "d1" });
-    expect(JSON.parse(readFileSync(join(task, "task.json"), "utf8")).state).toBe("waiting-decision");
+    expect(openDecisions(task).map((item) => item.id)).toEqual(["d1"]);
   });
 
   it("runs calibration and blind rounds through solver and verifier jobs to a verdict and one notice", async () => {
@@ -338,8 +301,8 @@ describe("plugin on the Tack host", () => {
     await host.plugin(plugin as never, { watch: false, settings: { ...cfg, solver: { ...cfg.solver } } });
     const tools = new Map(host.tools().map((tool: ToolDefinition) => [tool.name, tool]));
     const call = async (name: string, args: Record<string, unknown>) => (await tools.get(name)!.execute(args as never, { signal: new AbortController().signal, sessionId: "s1" })) as Record<string, unknown>;
-    freezePackage(task, 1);
-    await expect(call("q_solve", { task_dir: task, action: "ready" })).rejects.toThrow(/flow task/);
+    await expect(call("q_solve", { task_dir: task, action: "run", mode: "blind" })).rejects.toThrow(/ready the service/);
+    expect(await call("q_solve", { task_dir: task, action: "ready" })).toMatchObject({ ready: true });
     const started = await call("q_solve", { task_dir: task, action: "run", mode: "blind" });
     expect((started.rounds as unknown[]).length).toBe(2);
     await expect(call("q_solve", { task_dir: task, action: "run", mode: "blind" })).rejects.toThrow(/in progress/);
@@ -353,13 +316,48 @@ describe("plugin on the Tack host", () => {
     }
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("Routing: blind_resisted");
-    const round = JSON.parse(readFileSync(join(task, "blind", "v1", "blind", "round-01", "round.json"), "utf8"));
+    const roundDir = join(roundsRoot(task, 1, "blind"), "round-01");
+    const round = JSON.parse(readFileSync(join(roundDir, "round.json"), "utf8"));
     expect(round).toMatchObject({ status: "scored", reward: 0.4, termination: "finished", harness: "codex", model: "model-x" });
-    expect(existsSync(join(task, "blind", "v1", "blind", "round-01", "artifacts", "outputs", "answer.txt"))).toBe(true);
-    expect(existsSync(join(task, "blind", "v1", "blind", "round-01", "verification", "verifier", "reward.txt"))).toBe(true);
+    expect(existsSync(join(roundDir, "artifacts", "outputs", "answer.txt"))).toBe(true);
+    expect(existsSync(join(roundDir, "verification", "verifier", "reward.txt"))).toBe(true);
+    // The service wrote each scored round's Stage04 result for q_blind record.
+    expect(JSON.parse(readFileSync(join(roundDir, "stage04-result.json"), "utf8"))).toMatchObject({ round: 1, status: "completed", score: 0.4 });
+    expect(taskStatus(cfg, task)).toMatchObject({ question_id: "q1", stage01: "ready", current_package: { revision: "artifacts/q1/v1", max_blind_rounds: 2 }, delivery: null });
     // A second pass sends nothing new.
     await watchOnce(cfg, () => {
       throw new Error("no further notice expected");
     });
+  });
+});
+
+describe("batch runner", () => {
+  it("starts Stage01 from the item's request, prompts with the task's own configuration, and finishes on Stage08's record", () => {
+    const dir = temp("q-batch-");
+    writeFileSync(join(dir, "paper.txt"), "sum of 1..100 is 5050\n");
+    writeFileSync(join(dir, "SKILL.md"), "# skill\n");
+    const item: BatchItem = {
+      id: "lj-1",
+      goal: "A question about Lennard-Jones clusters.",
+      request: { schema_version: 1, artifact_root: join(dir, "tasks"), materials: [join(dir, "paper.txt")], execution: { mode: "author-and-validate", question_type: "optimization" }, validation: { max_blind_rounds: 2, analysis_threshold: 0.5 }, skillbank: [join(dir, "SKILL.md")] },
+    };
+    const task = itemTask("lj", item);
+    expect(task).toBe(join(dir, "tasks", itemTaskId("lj", "lj-1")));
+    expect(itemTaskId("lj", "lj-1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(itemTaskId("other", "lj-1")).not.toBe(itemTaskId("lj", "lj-1"));
+    const prepared = intakePrepare(itemRequest("lj", item));
+    expect(prepared.task_dir).toBe(task);
+    const text = launchMessage(item, task, join(dir, "out"), config(dir, "molq"));
+    expect(text).toContain(`任务目录：${task}`);
+    expect(text).toContain(`${task}/inputs/materials/001-paper.txt`);
+    expect(text).toContain("题目类型：optimization");
+    expect(text).toContain("执行范围：出题并验证");
+    expect(text).toContain(`交付目录：${join(dir, "out")}`);
+    expect(text).toContain("最大盲解轮数：2");
+    expect(text).toContain("A question about Lennard-Jones clusters.");
+    expect(finalDelivery(task)).toBeUndefined();
+    writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ status: "ready", final_freeze: { signal: "frozen", delivery_path: join(dir, "out") } }));
+    expect(finalDelivery(task)).toMatchObject({ signal: "frozen", record: { delivery_path: join(dir, "out") } });
+    expect(() => itemTask("lj", { id: "x", request: { schema_version: 1 } })).toThrow(/artifact_root/);
   });
 });

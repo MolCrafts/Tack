@@ -68,7 +68,9 @@ export function apply(ctx: QuestionContext, raw: PluginConfig = {}): void {
 }
 
 export { loadConfig, parseConfig, type QuestionConfig } from "./shared/config.js";
-export { checkPackage, createTask, freezePackage, newVersion, packageDir, type CreateTaskRequest, type TaskFile } from "./shared/task.js";
-export { taskStatus } from "./author/tools.js";
+export { finalDelivery, openDecisions, taskStatus } from "./author/tools.js";
+export { intakePrepare } from "./flow/intake.js";
+export { stagePackageDigest } from "./flow/author.js";
+export { roundPackage } from "./solve/index.js";
 export { watchOnce } from "./watch.js";
 export { exportTaskAtif } from "./grade/index.js";

@@ -2,8 +2,8 @@
  * The plugin's operational tools beside the flow's stage tools (flow/tools.ts):
  * computations and images (q_compute, q_image), decisions only the user or the
  * operator can make (q_decide), the blind-solving execution service (q_solve)
- * and ATIF export (q_atif). They work on flow tasks and on batch tasks
- * (task.json). Each returns plain JSON; the harness bridge shows it to the model.
+ * and ATIF export (q_atif), on a task Stage01 started. Each returns plain
+ * JSON; the harness bridge shows it to the model.
  */
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -11,7 +11,7 @@ import type { ToolCallContext, ToolDefinition } from "@tack/harness";
 import type { QuestionConfig } from "../shared/config.js";
 import { openJobs } from "../shared/jobs.js";
 import { prepareImage, resolveImage, planImage } from "../shared/molq.js";
-import { appendJsonl, frozen, inside, isFlowTask, packageDir, readJsonl, requireTask, taskFile, updateTask, versions, writeJson } from "../shared/task.js";
+import { appendJsonl, inside, readJson, readJsonl, requireTask, writeJson } from "../shared/task.js";
 import { computeStatus, submitCompute, taskJobs, type ComputeRequest } from "./compute.js";
 import { exportTaskAtif, regrade } from "../grade/index.js";
 import { roundDirs, roundPackage, roundResult, startRounds, type Headless } from "../solve/index.js";
@@ -40,30 +40,49 @@ function taskOf(args: Args): string {
 }
 
 function versionOf(args: Args, task: string): number {
-  if (typeof args.version === "number") return args.version;
-  if (isFlowTask(task)) return roundPackage(task).frozen.version;
-  const latest = versions(task).at(-1);
-  if (latest === undefined) throw new Error("the task has no package version yet; give version");
-  return latest;
+  return typeof args.version === "number" ? args.version : roundPackage(task).frozen.version;
 }
 
+/** Decision requests (q_decide) without an answer, oldest first. */
+export function openDecisions(task: string): Record<string, unknown>[] {
+  const events = readJsonl<Record<string, unknown>>(join(task, "decisions.jsonl"));
+  return events.filter((event) => event.type === "request" && !events.some((answer) => answer.type === "answer" && answer.id === event.id));
+}
+
+/** How far a task's final delivery got: Stage08 records `final_publication` or `final_freeze` in the input manifest. */
+export function finalDelivery(task: string): { signal: "published" | "frozen"; record: Record<string, unknown> } | undefined {
+  const manifest = readJson<Record<string, unknown>>(join(task, "inputs", "input-manifest.json"));
+  const record = (manifest?.final_publication ?? manifest?.final_freeze) as Record<string, unknown> | undefined;
+  if (record === undefined) return undefined;
+  return { signal: manifest?.final_publication !== undefined ? "published" : "frozen", record };
+}
+
+/** A task at a glance: identity, Stage01 readiness, the current package and its rounds, delivery, jobs and open decisions. */
 export function taskStatus(config: QuestionConfig, task: string): Record<string, unknown> {
-  const file = taskFile(task);
-  const packages = versions(task).map((version) => {
-    const value = frozen(task, version);
-    const rounds = (["oracle", "blind"] as const).flatMap((mode) => roundDirs(task, version, mode).map((dir) => {
+  requireTask(task);
+  const question = readJson<Record<string, unknown>>(join(task, "inputs", "question-config.json"));
+  const manifest = readJson<Record<string, unknown>>(join(task, "inputs", "input-manifest.json"));
+  let current: Record<string, unknown>;
+  try {
+    const pkg = roundPackage(task);
+    const rounds = (["oracle", "blind"] as const).flatMap((mode) => roundDirs(task, pkg.frozen.version, mode).map((dir) => {
       const result = roundResult(dir);
       return { mode, round: result?.round, status: result?.status ?? "unknown", reward: result?.reward ?? null, termination: result?.termination ?? null };
     }));
-    return { version, path: relative(task, packageDir(task, version)), frozen: value !== undefined, digest: value?.digest ?? null, rounds };
-  });
-  const decisions = readJsonl<Record<string, unknown>>(join(task, "decisions.jsonl"));
+    current = { revision: pkg.revision, digest: pkg.frozen.digest, max_blind_rounds: pkg.rounds, analysis_threshold: pkg.threshold, rounds };
+  } catch (error) {
+    current = { none: error instanceof Error ? error.message : String(error) };
+  }
+  const delivery = finalDelivery(task);
   return {
-    task: file,
-    packages,
+    task_id: question?.task_id ?? null,
+    question_id: question?.question_id ?? null,
+    mode: (question?.execution as Record<string, unknown> | undefined)?.mode ?? null,
+    stage01: manifest?.status === "ready" ? "ready" : "prepared",
+    current_package: current,
+    delivery: delivery === undefined ? null : { signal: delivery.signal, ...delivery.record },
     jobs_in_progress: openJobs(config, task).map((job) => ({ run_id: job.runId, kind: job.kind, name: job.name, state: job.facts?.state ?? "submitted" })),
-    open_decisions: decisions.filter((item) => item.type === "request" && !decisions.some((answer) => answer.type === "answer" && answer.id === item.id)),
-    inquiry_events: readJsonl(join(task, "design", "inquiry.jsonl")).length,
+    open_decisions: openDecisions(task),
   };
 }
 
@@ -138,7 +157,6 @@ export function authorTools(config: QuestionConfig): ToolDefinition[] {
         if (!options.some((option) => option.id === args.recommendation)) throw new Error("recommendation must be one of the option ids");
         const id = `d${readJsonl(join(task, "decisions.jsonl")).filter((item) => (item as { type?: string }).type === "request").length + 1}`;
         appendJsonl(join(task, "decisions.jsonl"), { type: "request", id, at: new Date().toISOString(), session: context.sessionId, kind: args.kind === "operator_action" ? "operator_action" : "choice", question: args.question, options: args.options, recommendation: args.recommendation, reason: args.reason });
-        if (!isFlowTask(task)) updateTask(task, { state: "waiting-decision" });
         return { decision_id: id, next: "End your turn now. The user's answer arrives as the next message." };
       },
     ),
@@ -166,7 +184,6 @@ export function solveTools(config: QuestionConfig, headless: Headless): ToolDefi
         const harness = typeof args.harness === "string" ? args.harness : config.solver.harness;
         const model = typeof args.model === "string" ? args.model : config.solver.model;
         if (args.action === "ready") {
-          if (!isFlowTask(task)) throw new Error("ready applies to a flow task (Stage04 receipts); a batch task runs rounds directly");
           return serviceReady(config, task, { harness, model });
         }
         const version = versionOf(args, task);
@@ -178,7 +195,7 @@ export function solveTools(config: QuestionConfig, headless: Headless): ToolDefi
           if (typeof args.round !== "number") throw new Error("round is required");
           return regrade(config, task, version, mode, args.round, context.sessionId);
         }
-        if (mode === "blind" && isFlowTask(task) && serviceSession(task, version, roundPackage(task, version).frozen.digest) === undefined) {
+        if (mode === "blind" && serviceSession(task, version, roundPackage(task, version).frozen.digest) === undefined) {
           throw new Error("ready the service for this package first (q_solve action=ready, then q_blind action=service-ready)");
         }
         return startRounds(config, { task, version, mode, ...(typeof args.count === "number" && { count: args.count }), ...(typeof args.harness === "string" && { harness: args.harness }), ...(typeof args.model === "string" && { model: args.model }), sessionId: context.sessionId }, headless);

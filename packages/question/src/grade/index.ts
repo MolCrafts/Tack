@@ -1,18 +1,17 @@
 /**
  * The grade part (spec §9): each round's verifier job in a fresh environment,
  * the reward it writes, the platform-failure / scientific-result distinction,
- * the batch verdict against the task's threshold, process and package reviews
- * with fixed questions, and ATIF export through Harbor's own converters.
+ * the batch verdict against the task's threshold, and ATIF export through
+ * Harbor's own converters.
  */
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { exportAtif } from "@tack/harness";
 import type { QuestionConfig } from "../shared/config.js";
 import { addNotice, batchJobsOf, copyRun, saveJob, submit, type JobRecord } from "../shared/jobs.js";
-import { appendJsonl, isFlowTask, readJson, writeJson } from "../shared/task.js";
-import { roundDirs, roundLimits, roundPackage, roundResult, roundsRoot, serviceDir, verifierSpec, writeRound, type RoundResult } from "../solve/index.js";
+import { appendJsonl, readJson, writeJson } from "../shared/task.js";
+import { roundDirs, roundPackage, roundResult, roundsRoot, serviceDir, verifierSpec, writeRound, type RoundResult } from "../solve/index.js";
 import { RESULT_FILE, writeStage04Results } from "../solve/service.js";
-import { reviewQuestions } from "../shared/guidance.js";
 
 /** The reward a verifier wrote: `reward.txt` (a number) or `reward.json` (`{"reward": x}` or one number). */
 export function readReward(verifierDir: string): { reward?: number; reason?: string } {
@@ -121,9 +120,9 @@ export interface BatchVerdict {
   required_rounds: number;
 }
 
-/** When every round of a batch has an outcome: the verdict, written to grading/ and sent to the session. */
+/** When every round of a batch has an outcome: the verdict, kept in the revision's service directory and sent to the session. */
 export function batchVerdict(task: string, version: number, mode: "blind" | "oracle", batch: string): BatchVerdict | undefined {
-  const pkg = roundLimits(task);
+  const pkg = roundPackage(task);
   const all = roundDirs(task, version, mode).map((dir) => roundResult(dir)).filter((item): item is RoundResult => item !== undefined);
   const rounds = all.filter((item) => item.batch === batch);
   if (rounds.length === 0 || rounds.some((item) => item.status === "running" || item.status === "grading")) return undefined;
@@ -152,10 +151,9 @@ const ROUTING_TEXT: Record<string, string> = {
   blind_resisted: "Every required round is at or below the threshold. Low scores alone prove nothing: read the submissions and decide whether they reflect real difficulty, an unsolvable task, missing public information or an evaluation defect, in the whole-question scientific review.",
 };
 
-/** Where a batch's verdict is kept: grading/ of a batch task, the service directory of a flow revision. */
+/** Where a batch's verdict is kept: the service directory of the revision. */
 function verdictPath(task: string, verdict: Pick<BatchVerdict, "version" | "mode" | "batch">): string {
-  const name = `v${verdict.version}-${verdict.mode}-${verdict.batch}.json`;
-  return isFlowTask(task) ? join(serviceDir(task, verdict.version), "verdicts", name) : join(task, "grading", name);
+  return join(serviceDir(task, verdict.version), "verdicts", `v${verdict.version}-${verdict.mode}-${verdict.batch}.json`);
 }
 
 export function verdictNotice(task: string, verdict: BatchVerdict, stage04: string[] = []): string {
@@ -185,7 +183,7 @@ export function finishBatch(config: QuestionConfig, job: JobRecord): void {
   if (existsSync(path)) return;
   writeJson(path, verdict);
   appendJsonl(join(path, "..", "verdicts.jsonl"), { at: new Date().toISOString(), ...verdict });
-  const stage04 = isFlowTask(job.task) && round.mode === "blind" ? writeStage04Results(job.task, round.version) : [];
+  const stage04 = round.mode === "blind" ? writeStage04Results(job.task, round.version) : [];
   const sessionId = batchJobsOf(config, job.task, round.batch).find((item) => item.sessionId !== undefined)?.sessionId;
   addNotice(config, sessionId, job.task, verdictNotice(job.task, verdict, stage04));
 }
@@ -208,36 +206,11 @@ export async function regrade(config: QuestionConfig, task: string, version: num
   return { regrading: true, round: roundNumber, verifier_run: job.runId, next: "End your turn; a message arrives when grading ends." };
 }
 
-// ── Reviews ─────────────────────────────────────────────────────────────────
-
-/** Fixed review questions; answers must cite concrete text, files or evidence. */
-/** Review kinds; their questions are TaskFoundry's own (see shared/guidance.ts). */
-export const REVIEW_TITLES: Record<string, string> = {
-  package: "整包审核（先读题面）",
-  success: "盲解超过阈值的原因分析（只分析，不改题包）",
-  reconstruction: "下一版本的科学重构",
-  blind_process: "逐轮盲解过程复核",
-  whole_question: "盲解后的整题科学审核",
-};
-
-export function saveReview(task: string, request: { kind: string; subject: string; answers: { question: number; answer: string; evidence?: string[] }[]; decision?: string }): Record<string, unknown> {
-  const title = REVIEW_TITLES[request.kind];
-  if (title === undefined) throw new Error(`kind must be one of ${Object.keys(REVIEW_TITLES).join(", ")}`);
-  const review = { title, questions: reviewQuestions(request.kind, task) };
-  const missing = review.questions.map((_, index) => index + 1).filter((number) => !request.answers.some((answer) => answer.question === number && answer.answer.trim().length >= 40));
-  if (missing.length > 0) throw new Error(`answer every question with substance (at least a few sentences, citing evidence); missing or too short: ${missing.join(", ")}`);
-  const stamp = new Date().toISOString();
-  const record = { kind: request.kind, title: review.title, subject: request.subject, decision: request.decision ?? null, at: stamp, answers: request.answers.map((answer) => ({ ...answer, text: review.questions[answer.question - 1] })) };
-  const path = join(task, "grading", "reviews", `${stamp.replace(/[:.]/g, "-")}-${request.kind}.json`);
-  writeJson(path, record);
-  return { saved: relative(task, path), kind: request.kind, decision: record.decision };
-}
-
 // ── ATIF ────────────────────────────────────────────────────────────────────
 
 /** Every trajectory of a task — controller sessions and blind rounds — to ATIF by Harbor's converters, validated. */
 export async function exportTaskAtif(config: QuestionConfig, task: string): Promise<Record<string, unknown>> {
-  const out = join(task, "grading", "atif");
+  const out = join(task, "atif");
   type Exported = { kind: string; valid: boolean; steps: number; out: string | null; errors: string[]; record?: string; version?: string; round?: string; [key: string]: unknown };
   const results: Exported[] = [];
   const records = join(task, "records");
@@ -249,18 +222,17 @@ export async function exportTaskAtif(config: QuestionConfig, task: string): Prom
       results.push({ kind: "session", record: name, harness: info.harness, ...result });
     }
   }
-  const blind = join(task, "blind");
-  if (existsSync(blind)) {
-    for (const version of readdirSync(blind).sort()) {
-      const modeDir = join(blind, version, "blind");
-      if (!existsSync(modeDir)) continue;
-      for (const round of readdirSync(modeDir).sort()) {
-        const dir = join(modeDir, round);
-        const result = roundResult(dir);
-        if (result?.harness === undefined || !existsSync(join(dir, "logs", "agent"))) continue;
-        const atif = await exportAtif(config.harborPython, result.harness, join(dir, "logs", "agent"), join(out, `${version}-${round}.atif.json`), result.model).catch((error: unknown) => ({ valid: false, errors: [String(error)], steps: 0, out: null }));
-        results.push({ kind: "blind", version, round, reward: result.reward ?? null, status: result.status, ...atif });
-      }
+  const artifacts = join(task, "artifacts");
+  const revisions = existsSync(artifacts) ? readdirSync(artifacts).sort().flatMap((id) => readdirSync(join(artifacts, id)).filter((name) => /^v\d+$/.test(name)).sort().map((version) => ({ version, dir: join(artifacts, id, version) }))) : [];
+  for (const { version, dir: revision } of revisions) {
+    const modeDir = join(revision, "trace", "validation", "service", "blind");
+    if (!existsSync(modeDir)) continue;
+    for (const round of readdirSync(modeDir).filter((name) => /^round-\d+$/.test(name)).sort()) {
+      const dir = join(modeDir, round);
+      const result = roundResult(dir);
+      if (result?.harness === undefined || !existsSync(join(dir, "logs", "agent"))) continue;
+      const atif = await exportAtif(config.harborPython, result.harness, join(dir, "logs", "agent"), join(out, `${version}-${round}.atif.json`), result.model).catch((error: unknown) => ({ valid: false, errors: [String(error)], steps: 0, out: null }));
+      results.push({ kind: "blind", version, round, reward: result.reward ?? null, status: result.status, ...atif });
     }
   }
   const metrics = results.map((item) => {
