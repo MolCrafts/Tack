@@ -88,8 +88,31 @@ the Tack versions it supports:
 }
 ```
 
-`examples/plugin-echo` is a complete one-tool plugin. Tack bundles its own
-package manager for plugin installs; nothing else needs to be on `PATH`.
+`tack plugin add|remove|enable|disable|list` manages them.
+
+A plugin can also add commands to the CLI. Each declared command becomes
+`tack <name>` while the plugin is installed in any profile (Tack's own
+packages declare theirs the same way: `tack question` comes from
+`@tack/question`):
+
+```json
+"tack": {
+  "commands": { "echo": { "description": "print the words given", "module": "./command.js" } }
+}
+```
+
+The module exports `run(argv, context)` and returns an exit code. Tack calls
+it in its own process with everything after the name, including `--help`;
+`context` holds `home` (the Tack home), `tackVersion`, `command`, and
+`out`/`err` writers. Tack finds commands by reading manifests only, so
+listing or parsing them boots nothing. A name must be lowercase words joined
+by hyphens. A command that takes a Tack command's name (`run`, `web`,
+`plugin`, ...), or that two plugins both declare, is not available;
+`tack plugin add` and `tack plugin list` report this.
+
+`examples/plugin-echo` is a complete plugin with one tool and one command.
+Tack bundles its own package manager for plugin installs; nothing else needs
+to be on `PATH`.
 
 ## MCP servers
 

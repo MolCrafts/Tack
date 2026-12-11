@@ -14,8 +14,14 @@
     },
     "./package.json": "./package.json"
   },
-  "bin": {
-    "tack-question": "./lib/cli.js"
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "question": {
+        "description": "run question batches and the flow's stage commands",
+        "module": "./lib/command.js"
+      }
+    }
   },
   "files": [
     "lib",
