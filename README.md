@@ -91,6 +91,32 @@ the Tack versions it supports:
 `examples/plugin-echo` is a complete one-tool plugin. Tack bundles its own
 package manager for plugin installs; nothing else needs to be on `PATH`.
 
+## MCP servers
+
+Every profile connects to the MCP servers in `$TACK_HOME/mcp.json`; their
+tools reach the agent as `mcp__<server>__<tool>`. `@tack/mcp` runs each one
+through DSH's own MCP client (`@deepseek-ai/dsh-mcp-client`), which handles
+the connection, reconnects and tool-list changes. A command runs over stdio; a
+URL is a streamable HTTP endpoint.
+
+```bash
+tack mcp add github --env-credential GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN \
+  -- npx -y @modelcontextprotocol/server-github
+printf %s "$TOKEN" | tack auth set GITHUB_TOKEN
+tack mcp add docs --url https://example.org/mcp --bearer-file ~/.keys/docs
+tack mcp list                 # servers and whether their keys are available
+tack mcp disable docs         # keep it, connect nothing; `enable` / `remove`
+```
+
+Keys are references, never values in the file: `--env-credential` /
+`--header-credential` / `--bearer-credential` read Tack's credential store
+(`tack auth set`), `--env-file` / `--header-file` / `--bearer-file` read a key
+file (absolute or `~/`). Plain `--env` / `--header` values are for non-secrets.
+Keys are read when a host boots, so restart a running `tack web` after a change.
+A server whose key is missing is skipped with a warning; a server that cannot
+connect does not hold up the others. `tack doctor --tools` lists the tools a
+profile gets, MCP tools included.
+
 ## Subagents (Claude Code and Codex)
 
 Claude Code is DeepSeek Harness's own plugin,

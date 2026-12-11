@@ -1,0 +1,7 @@
+# MCP servers: every server in $TACK_HOME/mcp.json (managed with `tack mcp`),
+# shared by all profiles. Each one runs through DSH's own MCP client, so its
+# tools appear as mcp__<server>__<tool>. Keys come from Tack's credential
+# store (`tack auth set`) or a key file, never from the environment.
+- insert:
+    - id: tack-mcp
+      name: '@tack/mcp'

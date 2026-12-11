@@ -1,0 +1,45 @@
+{
+  "name": "@tack/mcp",
+  "version": "0.1.0",
+  "description": "MCP servers for Tack: the servers in $TACK_HOME/mcp.json, with keys read from Tack's credential store or a key file, each run by DSH's own MCP client",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./servers": {
+      "types": "./src/servers.ts",
+      "default": "./lib/servers.js"
+    },
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "keywords": [
+    "tack-plugin",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  },
+  "tack": {
+    "compat": ">=0.2.0 <1.0.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-credentials": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-mcp-client": "0.2.1-rc.5"
+  }
+}
