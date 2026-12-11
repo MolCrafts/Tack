@@ -59,6 +59,8 @@ const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
 /** Saved workflows on DSH's workflow engine, run on those providers, with the Workflows panel. */
 const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
+/** MCP servers from $TACK_HOME/mcp.json, each through DSH's own MCP client; every profile. */
+const TACK_BUNDLE_MCP = "@tack/mcp";
 /** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
 const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
 /** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
@@ -70,22 +72,22 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
  * list is reconciled to the template, keeping user-added bundles after it.
  */
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
-  default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS],
+  default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_SUPERAGENT],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_SUPERAGENT],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
-  supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_SUPERVISE],
+  supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_SUPERVISE],
   /**
    * `tack web --profile research`: Molab-bound research. Web-based because approving compute
    * needs an answerer and waiting on it needs the schedule service, both web-host rows.
    */
-  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH],
+  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_RESEARCH],
   /** `tack run --profile research-run`: the molab tools on the headless stack, for reading and recording. */
-  "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH_RUN],
+  "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_RESEARCH_RUN],
 };
 
-/** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots. */
-const APP_BUNDLES: readonly string[] = [RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
+/** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots (MCP servers stay on only to list tools). */
+const APP_BUNDLES: readonly string[] = [TACK_BUNDLE_MCP, RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
 
 /** Credentials are shared by every profile; this profile's host plane serves the store. */
 const CREDENTIAL_PROFILE = "default";
@@ -288,7 +290,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       if (!APP_BUNDLES.includes(layer.packageName)) continue;
       for (const patch of layer.patches as { insert?: { id?: string }[] }[]) {
         for (const entry of patch.insert ?? []) {
-          if (typeof entry.id === "string" && !(inspectTools && entry.id === "tack-molplot")) ids.add(entry.id);
+          if (typeof entry.id === "string" && !(inspectTools && ["tack-molplot", "tack-mcp"].includes(entry.id))) ids.add(entry.id);
         }
       }
     }

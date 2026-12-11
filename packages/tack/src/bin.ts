@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { CommanderError } from "commander";
 import { helpText, parseTackArgs } from "./cli.js";
 import { formatVersion, runApp } from "./commands.js";
-import { runModelAction } from "./models.js";
+import { runModelAction, stdio } from "./models.js";
+import { runMcpAction } from "./mcp.js";
 import { runPluginAction } from "./plugin.js";
 import { AgentCommandError, attachRunOutput, runAgentAction } from "./agent.js";
 import { collectDoctorReport, doctorExitCode, formatDoctorReport } from "./doctor.js";
@@ -115,6 +116,14 @@ async function main(): Promise<void> {
     case "auth":
       try {
         process.exitCode = await runModelAction(runtime, invocation, Object.keys(PROFILE_TEMPLATES));
+      } catch (error) {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+      }
+      return;
+    case "mcp":
+      try {
+        process.exitCode = await runMcpAction(runtime, invocation, stdio);
       } catch (error) {
         process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
         process.exitCode = 1;

@@ -731,6 +731,11 @@
       "class": "engine",
       "decision": "use"
     },
+    "@deepseek-ai/dsh-mcp-client": {
+      "group": "mcp",
+      "class": "capability",
+      "decision": "use"
+    },
     "@deepseek-ai/dsh-mcp-resources": {
       "group": "mcp",
       "class": "capability",

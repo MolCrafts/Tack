@@ -21,6 +21,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/plugins/` | `@tack/plugins`: Tack's own runtime plugins (tool mask, job wait, approval fail-closed, subagent turn notice, …) |
 | `packages/attach/` | `@tack/attach`: owner-only `attach.*` Remote methods for `tack run --attach` / `tack agent` |
 | `packages/codex/` | `@tack/codex`: Codex as a DSH subagent provider over the official `codex app-server` protocol |
+| `packages/mcp/` | `@tack/mcp`: the MCP servers of `$TACK_HOME/mcp.json` (`tack mcp`), keys from the credential store or key files, each run by DSH's `dsh-mcp-client`; in every profile |
 | `packages/harness/` | `@tack/harness`: Tack's harness layer: a cordis host for plugins (`tools`/`instructions`/`roles` services) run on a switchable harness (Codex app-server, Claude Agent SDK) with plugin tools served over MCP; headless official-CLI descriptions for compute jobs; Harbor-layout records and ATIF via Harbor's converters |
 | `packages/workflows/` | `@tack/workflows`: saved workflows run by name on DSH's workflow engine, plus the Workflows panel |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`) |
@@ -60,8 +61,9 @@ are specified in `docs/specs/question-plugins.md`.
   `packages/tack/runtime-closure.json` (source group, class, decision: use,
   compose, disable or forbidden); an unclassified package fails verification
   (`tests/unit/closure.test.ts`).
-- **Only Tack's adapters import the runtime**: the runtime module of the CLI
-  and the research plugin's DSH adapter (`isolation.test.ts`). Research tools
+- **Only Tack's adapters import the runtime**: the runtime module of the CLI,
+  the research plugin's DSH adapter, `@tack/codex` and `@tack/mcp`
+  (`isolation.test.ts`). Research tools
   are runtime-neutral `ToolSpec`s behind a `dsh/` adapter.
 - **Delegation goes through DSH's own subagent tools.** Claude Code and the
   in-process subagent are DSH's plugins; `@tack/codex` is the only place that

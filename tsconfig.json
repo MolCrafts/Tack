@@ -25,6 +25,7 @@
     "packages/research/src",
     "packages/molplot/src",
     "packages/codex/src",
+    "packages/mcp/src",
     "packages/paper-core/src",
     "packages/attach/src",
     "packages/attach/scripts",

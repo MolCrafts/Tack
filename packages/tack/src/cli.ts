@@ -11,6 +11,7 @@
 import { Command, CommanderError, InvalidArgumentError } from "commander";
 import { type AgentInvocation, AgentCommandError, answerBody, parseModel, parseRoute, parseSeconds, parseWait } from "./agent.js";
 import type { ModelInvocation } from "./models.js";
+import { serverFromArgs, type AddOptions, type McpInvocation } from "./mcp.js";
 import type { PluginAction } from "./plugin.js";
 
 export type Invocation =
@@ -21,6 +22,7 @@ export type Invocation =
   | { mode: "run"; profile: string; patches: string[]; args: string[]; model?: string }
   | { mode: "web"; profile: string; patches: string[]; args: string[] }
   | ModelInvocation
+  | McpInvocation
   | AgentInvocation;
 
 export const DEFAULT_RUN_PROFILE = "default";
@@ -212,6 +214,46 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
     .description("show which keys are configured (values are never printed)")
     .argument("[ref...]")
     .action((refs: string[] | undefined) => resolve({ mode: "auth", action: "status", refs: refs ?? [] }));
+
+  const mcp = program
+    .command("mcp")
+    .description("MCP servers every profile connects to ($TACK_HOME/mcp.json); keys come from `tack auth set` or a key file")
+    .addHelpText("after", `
+Examples:
+  tack mcp add github --env-credential GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- npx -y @modelcontextprotocol/server-github
+  tack mcp add docs --url https://example.org/mcp --bearer-credential DOCS_TOKEN
+  printf %s "$TOKEN" | tack auth set GITHUB_TOKEN
+`);
+  mcp
+    .command("list", { isDefault: true })
+    .description("list MCP servers and whether their keys are available")
+    .action(() => resolve({ mode: "mcp", action: "list" }));
+  mcp
+    .command("add")
+    .description("add a server: a command after `--` (stdio) or --url (streamable HTTP)")
+    .argument("<name>", "the server name; its tools become mcp__<name>__<tool>")
+    .argument("[command...]", "the command and its arguments, after `--`")
+    .option("--url <endpoint>", "a streamable HTTP endpoint")
+    .option("--env <NAME=VALUE>", "environment variable for the command (repeatable)", collect)
+    .option("--env-credential <NAME=REF>", "environment variable read from a stored credential (repeatable)", collect)
+    .option("--env-file <NAME=PATH>", "environment variable read from a key file (repeatable)", collect)
+    .option("--header <NAME=VALUE>", "HTTP header (repeatable)", collect)
+    .option("--header-credential <NAME=REF>", "HTTP header read from a stored credential (repeatable)", collect)
+    .option("--header-file <NAME=PATH>", "HTTP header read from a key file (repeatable)", collect)
+    .option("--bearer-credential <REF>", "Authorization: Bearer <stored credential>")
+    .option("--bearer-file <PATH>", "Authorization: Bearer <key file contents>")
+    .option("--cwd <dir>", "working directory of the command (absolute or ~/)")
+    .option("--timeout <ms>", "per tool call timeout in milliseconds")
+    .action((name: string, command: string[], options: AddOptions) => {
+      try {
+        resolve({ mode: "mcp", action: "add", name, server: serverFromArgs(name, command, options) });
+      } catch (error) {
+        throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
+      }
+    });
+  for (const [action, description] of [["remove", "remove a server"], ["enable", "connect a disabled server again"], ["disable", "keep a server but do not connect it"]] as const) {
+    mcp.command(action).description(description).argument("<name>").action((name: string) => resolve({ mode: "mcp", action, name }));
+  }
 
   program
     .command("doctor")
