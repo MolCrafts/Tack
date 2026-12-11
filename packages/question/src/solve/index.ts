@@ -12,7 +12,7 @@ import { accountProvider, type Account, type HeadlessLaunch, type HeadlessSpec }
 import { resolveAccount } from "../shared/accounts.js";
 import { envFile, type QuestionConfig } from "../shared/config.js";
 import { submit, type RoundRef } from "../shared/jobs.js";
-import { isFlowTask, packageDir, parseToml, readJson, taskFile, verifyFrozen, writeJson, type Frozen } from "../shared/task.js";
+import { parseToml, readJson, writeJson, type Frozen } from "../shared/task.js";
 import { blindTask } from "../flow/blind.js";
 
 export type Headless = (harness: string, spec: HeadlessSpec) => HeadlessLaunch;
@@ -105,7 +105,7 @@ const ACCOUNT_KEY_ENV = "MODEL_API_KEY";
 /** The solver job of one round. */
 export function solverSpec(config: QuestionConfig, task: string, frozen: Frozen, mode: "blind" | "oracle", headless: Headless, solver: { harness: string; model: string; effort?: string }): SolverPlan {
   const facts = packageFacts(frozen);
-  const root = frozen.root ?? packageDir(task, frozen.version);
+  const root = frozen.root;
   const mounts: { source: string; target: string; read_only: boolean }[] = [
     { source: join(root, "environment"), target: `${TASK_MOUNT}/environment`, read_only: true },
     { source: join(root, "instruction.md"), target: `${TASK_MOUNT}/instruction.md`, read_only: true },
@@ -186,7 +186,7 @@ export function solverSpec(config: QuestionConfig, task: string, frozen: Frozen,
 /** The verifier job of one round: a fresh environment with the round's artifacts and `tests/`. */
 export function verifierSpec(config: QuestionConfig, task: string, frozen: Frozen, roundDir: string): SolverPlan {
   const facts = packageFacts(frozen);
-  const root = frozen.root ?? packageDir(task, frozen.version);
+  const root = frozen.root;
   const mounts = [
     { source: join(root, "environment"), target: `${TASK_MOUNT}/environment`, read_only: true },
     { source: join(root, "tests"), target: "/tests", read_only: true },
@@ -214,46 +214,31 @@ export function verifierSpec(config: QuestionConfig, task: string, frozen: Froze
 }
 
 /**
- * The package a round runs and the limits it is judged by. A batch task's
- * package is a frozen <task>/package/vN; a flow task's is the package Stage03
- * or Stage07 published (artifacts/<question_id>/vN/problems), unchanged since,
- * with the research-loop-v2 protocol of its configuration.
+ * The package a round runs and the limits it is judged by: the package
+ * Stage03 or Stage07 published (artifacts/<question_id>/vN/problems),
+ * unchanged since, with the research-loop-v2 protocol of the task's
+ * configuration.
  */
 export interface RoundPackage {
   frozen: Frozen;
   rounds: number;
   timeout: number;
   threshold: number;
-  /** The revision directory of a flow task (artifacts/<question_id>/vN), relative to the task. */
-  revision?: string;
+  /** The revision directory (artifacts/<question_id>/vN), relative to the task. */
+  revision: string;
 }
 
 export function roundPackage(task: string, version?: number): RoundPackage {
-  if (!isFlowTask(task)) {
-    if (version === undefined) throw new Error("version is required");
-    const file = taskFile(task);
-    return { frozen: verifyFrozen(task, version), rounds: file.blind.rounds, timeout: file.blind.timeout_sec, threshold: file.blind.threshold };
-  }
   const t = blindTask(task);
   const current = Number(/v(\d+)$/.exec(t.revision)?.[1]);
   if (version !== undefined && version !== current) throw new Error(`v${version} is not the current package; the current one is ${t.revision}`);
   return {
-    frozen: { version: current, digest: t.packageSha256, files: {}, frozen_at: "", task_toml: parseToml(join(t.packageRoot, "task.toml")), root: t.packageRoot },
+    frozen: { version: current, digest: t.packageSha256, task_toml: parseToml(join(t.packageRoot, "task.toml")), root: t.packageRoot },
     rounds: t.protocol.max_blind_rounds,
     timeout: t.timeout,
     threshold: t.protocol.analysis_threshold,
     revision: t.revision,
   };
-}
-
-/** The round count and threshold a batch is judged by (no package check). */
-export function roundLimits(task: string): { rounds: number; threshold: number } {
-  if (!isFlowTask(task)) {
-    const file = taskFile(task);
-    return { rounds: file.blind.rounds, threshold: file.blind.threshold };
-  }
-  const pkg = roundPackage(task);
-  return { rounds: pkg.rounds, threshold: pkg.threshold };
 }
 
 /** A flow task's revision directory artifacts/<question_id>/vN (found without re-hashing the package). */
@@ -270,7 +255,7 @@ export function serviceDir(task: string, version: number): string {
 }
 
 export function roundsRoot(task: string, version: number, mode: "blind" | "oracle"): string {
-  return isFlowTask(task) ? join(serviceDir(task, version), mode) : join(task, "blind", `v${version}`, mode);
+  return join(serviceDir(task, version), mode);
 }
 
 /** Round directories of a version and mode, in order. */

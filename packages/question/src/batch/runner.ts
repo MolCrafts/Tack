@@ -1,36 +1,39 @@
 /**
- * The batch runner (spec §10): one Tack host process authoring questions for
- * many materials at once. Each item is one controller session on the
- * configured harness, in its own task directory. State lives in
- * `<batch dir>/state.json`; a restarted runner resumes every unfinished
- * session by its harness's own resume.
+ * The batch runner (spec §10): one Tack host process producing questions for
+ * many requests at once. Each item is one flow task (Stage01 request → task
+ * directory) driven by one controller session on the configured harness.
+ * State lives in `<batch dir>/state.json`; a restarted runner resumes every
+ * unfinished session by its harness's own resume.
  *
- * After every turn the runner decides from facts on disk, never from the
- * model's wording: finished (task.json done/blocked) · waiting-decision (an
- * open q_decide request: answered with the recommendation when the policy is
- * accept-recommendation) · waiting-jobs (jobs in progress: their notice wakes
+ * The runner prepares Stage01 itself (the request is the item's), then hands
+ * the task to the controller. After every turn it decides from facts on disk,
+ * never from the model's wording: finished (Stage08 recorded final_publication
+ * or final_freeze in inputs/input-manifest.json) · an open q_decide request
+ * (answered with the recommendation when the policy is accept-recommendation,
+ * otherwise needs-user until `batch reply`) · waiting-jobs (jobs in progress: their notice wakes
  * the session) · idle (nudged a bounded number of times, then stalled).
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Host, isQuotaError, type Session, type Turn } from "@tack/harness";
 import { accountKey, resolveAccount } from "../shared/accounts.js";
 import * as plugin from "../index.js";
+import { finalDelivery, openDecisions } from "../author/tools.js";
 import { loadConfig, type QuestionConfig } from "../shared/config.js";
 import { openJobs } from "../shared/jobs.js";
-import { appendJsonl, createTask, readJson, readJsonl, taskFile, updateTask, writeJson, type Scope } from "../shared/task.js";
+import { appendJsonl, readJson, writeJson } from "../shared/task.js";
+import { intakePrepare } from "../flow/intake.js";
 
 export interface BatchItem {
+  /** The item's name in this batch. */
   id: string;
-  task_dir: string;
-  materials: string[];
-  outline?: string;
-  scope: Scope;
+  /** The Stage01 request (q_intake prepare): an object, or the path of a JSON file holding it. */
+  request: Record<string, unknown> | string;
+  /** Where Stage08 delivers the question (default `<batch dir>/delivery/<id>`). */
+  delivery_dir?: string;
+  /** The research goal, in the controller's words (optional). */
   goal?: string;
-  question_type?: string;
-  question_id?: string;
-  requirements?: Record<string, unknown>;
-  blind?: { rounds?: number; timeout_sec?: number; threshold?: number };
 }
 
 export interface BatchManifest {
@@ -43,12 +46,16 @@ export interface BatchManifest {
   items: BatchItem[];
 }
 
-export type ItemStatus = "pending" | "running" | "waiting-decision" | "waiting-jobs" | "needs-user" | "idle" | "stalled" | "failed" | "done" | "blocked";
+export type ItemStatus = "pending" | "running" | "waiting-jobs" | "needs-user" | "idle" | "stalled" | "failed" | "done";
 
 export interface ItemState {
   id: string;
-  task: string;
+  /** The task directory, once Stage01 prepare made it. */
+  task?: string;
+  delivery: string;
   status: ItemStatus;
+  /** `published` or `frozen` once Stage08 delivered. */
+  signal?: string;
   sessionId?: string;
   record?: string;
   /** The model account the controller session runs on ("login": the CLI's own) and the config entry it came from. */
@@ -70,60 +77,81 @@ export interface BatchState {
   items: Record<string, ItemState>;
 }
 
+const SETTLED: ItemStatus[] = ["done", "failed", "stalled", "needs-user"];
+
 const NUDGE =
-  "[operator] 请按流程继续推进当前任务。若在等待计算或盲解，确认它们已提交后结束本轮；若需要用户决定，请用 q_decide 提出（附推荐项）；若已达到执行范围的完成标准，请用 q_task finish 交付并给出最终报告。";
+  "[operator] 请按流程继续推进当前任务。若在等待计算或盲解，确认它们已提交后结束本轮；若需要用户决定，请用 q_decide 提出（附推荐项）；若已达到执行范围的完成标准，请用 q_publish 冻结或发布到交付目录，并给出最终报告。";
 
 export const RESUME_TEXT =
-  "[operator] 主机进程曾重启，上一轮可能被中断。请先用 q_task status 恢复上下文（检查点、题包版本、作业、未决决定），核对最后一步是否完成，然后按流程继续。";
+  "[operator] 主机进程曾重启，上一轮可能被中断。请先用 `tack-question task status`（或 q_research status、q_solve status）恢复上下文：当前阶段、题包版本、盲解轮次、作业与未决决定；核对最后一步是否完成，然后按流程继续。";
+
+/** A name-based UUID (RFC 4122 version 5 layout over SHA-1): the same batch and item always name the same task. */
+export function itemTaskId(batch: string, item: string): string {
+  const hash = createHash("sha1").update(`tack-question-batch\0${batch}\0${item}`).digest();
+  hash[6] = (hash[6]! & 0x0f) | 0x50;
+  hash[8] = (hash[8]! & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** The item's Stage01 request; without a task_id, the task id is the batch's name-based one for the item. */
+export function itemRequest(batch: string, item: BatchItem): Record<string, unknown> {
+  const request = typeof item.request === "string" ? (JSON.parse(readFileSync(resolve(item.request), "utf8")) as Record<string, unknown>) : { ...item.request };
+  request.task_id ??= itemTaskId(batch, item.id);
+  return request;
+}
+
+/** The task directory an item's request names (`<artifact_root>/<task_id>`). */
+export function itemTask(batch: string, item: BatchItem): string {
+  const request = itemRequest(batch, item);
+  if (typeof request.artifact_root !== "string" || request.artifact_root.trim() === "") throw new Error(`item ${item.id}: request.artifact_root is required`);
+  return join(resolve(request.artifact_root), String(request.task_id));
+}
 
 /**
- * The launch prompt: TaskFoundry's README quick-start prompt, verbatim, with
- * this task's values filled in (and the task directory, since the code
- * repository is replaced by the plugin's tools and its copied guidance).
+ * The launch prompt: TaskFoundry's quick-start prompt with this task's values
+ * filled in. Stage01 prepare has run; the controller continues from the
+ * environment check (q_intake finalize).
  */
-export function launchMessage(item: BatchItem, task: string, config: QuestionConfig): string {
-  const file = taskFile(task);
-  const materials = file.materials.map((material) => `${material.stored}`).join("、");
-  const type = file.skill !== undefined ? `${file.skill.question_type}（已绑定 ${file.skill.bundle_id}/${file.skill.revision}，副本在任务目录 skillbank/）` : (item.question_type ?? "请根据材料推荐");
+export function launchMessage(item: BatchItem, task: string, delivery: string, config: QuestionConfig): string {
+  const question = readJson<Record<string, unknown>>(join(task, "inputs", "question-config.json")) ?? {};
+  const execution = (question.execution ?? {}) as Record<string, unknown>;
+  const validation = (question.validation ?? {}) as Record<string, unknown>;
+  const researcher = (question.researcher ?? {}) as Record<string, unknown>;
+  const materials = ((question.materials ?? []) as { stored?: string }[]).map((material) => material.stored).filter((path): path is string => typeof path === "string");
+  const requirements = (question.requirements ?? {}) as Record<string, unknown>;
+  const scope = execution.mode === "author-only" ? "只出题" : execution.mode === "validate-only" ? "复评现有题包" : "出题并验证";
   return `请基于以下配置启动完整的科学题目生产流程。
 
 【任务目标】
 ${item.goal ?? "请从参考材料中提炼研究背景和目标判断，生成一道可独立作答、可验证、具有明确科学难度目标的题目。"}
 
 【本次配置】
-- 参考材料：${task}/materials/ 下的 ${materials}
-- 题目类型：${type}
-- 题目大纲：${file.outline !== undefined ? `${task}/${file.outline}` : "（未提供）"}
-- 产物位置：${task}（题包在 package/vN）
-- 执行范围：${item.scope === "author" ? "只出题" : "出题并验证"}
-- 代码仓库：本插件的工具（q_*）与随插件提供的 TaskFoundry 指导原文（见系统说明）${Object.keys(item.requirements ?? {}).length > 0 ? `\n- 其他要求：${JSON.stringify(item.requirements)}` : ""}
+- 任务目录：${task}（Stage01 prepare 已完成，配置见 inputs/question-config.json）
+- 任务编号：${String(question.task_id ?? item.id)}；题目编号：${String(question.question_id ?? "")}
+- 参考材料：${materials.length > 0 ? materials.map((path) => `${task}/${path}`).join("、") : "见 inputs/materials/"}
+- 题目类型：${String(execution.question_type ?? "")}（Skill 快照在 ${task}/skillbank/）
+- 执行范围：${scope}
+- 交付目录：${delivery}（Stage08 q_publish 的 output_dir）${Object.keys(requirements).length > 0 ? `\n- 其他要求：${JSON.stringify(requirements)}` : ""}
 
 【验证配置】
-如果执行范围为“出题并验证”，请使用以下配置；如果只出题，则忽略本节。
-- Researcher harness：${config.solver.harness}
-- 模型来源：${config.solver.account !== undefined ? "配置的模型账号" : config.solver.provider.baseUrl}
-- 模型标识：${config.solver.model}${config.solver.effort ? `（推理强度 ${config.solver.effort}）` : ""}
-- 单轮解题时限：${file.blind.timeout_sec} 秒
-- 分析阈值：${file.blind.threshold}（有效得分严格高于它进入原因分析）
-- 最大盲解轮数：${file.blind.rounds}
+如果执行范围为“只出题”，请忽略本节。
+- 盲解执行服务：q_solve（Researcher harness ${String(researcher.harness ?? config.solver.harness)}，模型 ${String(researcher.model ?? config.solver.model)}${config.solver.effort ? `，推理强度 ${config.solver.effort}` : ""}）
+- 分析阈值：${String(validation.analysis_threshold ?? 0.6)}（有效得分严格高于它进入原因分析）
+- 最大盲解轮数：${String(validation.max_blind_rounds ?? 3)}
 
 【启动规则】
-1. 先检查材料、题型、大纲、产物位置、验证配置和时间边界；题型未定时先根据材料推荐，并向我解释预期题目、确认方向；不要直接写题。
-2. 如果信息缺失或互相矛盾，先列出问题并等待我补充。
-3. 检查通过后，先输出设计简报，再生成初版题包。
+1. 先检查材料、题型、执行范围、交付目录、验证配置和运行环境，用 q_intake finalize 记录环境检查；不要直接写题。
+2. 如果信息缺失或互相矛盾，先用 q_decide 列出问题和推荐项，等待答复。
+3. 检查通过后按流程推进：q_brief → q_author → q_blind（盲解经 q_solve）→ 必要时 q_experience / q_reconstruct → q_publish。
 4. 验证时区分科学解题失败与平台、网络、模型或运行环境故障。
 5. 如果题目过于简单或不可解，先解释证据和原因，再提出修改方案；任何修改都必须重新验证。
-6. 只有题包、验证证据、必要的提示或修订记录都满足要求后，才报告完成。
+6. 只有题包、验证证据、必要的修订记录都满足要求，并由 q_publish 交付到交付目录后，才报告完成。
 
 现在请先返回：
 - 启动检查结果
 - 仍需我补充的信息
 - 你准备进入的下一阶段`;
-}
-
-function openDecisions(task: string): Record<string, unknown>[] {
-  const events = readJsonl<Record<string, unknown>>(join(task, "decisions.jsonl"));
-  return events.filter((event) => event.type === "request" && !events.some((answer) => answer.type === "answer" && answer.id === event.id));
 }
 
 export class BatchRunner {
@@ -140,7 +168,7 @@ export class BatchRunner {
     this.statePath = join(manifest.dir, "state.json");
     this.state = readJson<BatchState>(this.statePath) ?? { name: manifest.name, updatedAt: new Date().toISOString(), items: {} };
     for (const item of manifest.items) {
-      this.state.items[item.id] ??= { id: item.id, task: resolve(item.task_dir), status: "pending", turns: 0, nudges: 0, retries: 0, inTurn: false };
+      this.state.items[item.id] ??= { id: item.id, delivery: resolve(item.delivery_dir ?? join(manifest.dir, "delivery", item.id)), status: "pending", turns: 0, nudges: 0, retries: 0, inTurn: false };
     }
     this.save();
   }
@@ -168,7 +196,7 @@ export class BatchRunner {
     for (const item of this.manifest.items) {
       if (this.stopped || this.active() >= limit) return;
       const state = this.state.items[item.id]!;
-      if (this.sessions.has(item.id) || ["done", "blocked", "failed", "stalled", "needs-user"].includes(state.status)) continue;
+      if (this.sessions.has(item.id) || SETTLED.includes(state.status)) continue;
       try {
         await this.open(item, state);
       } catch (error) {
@@ -181,10 +209,14 @@ export class BatchRunner {
   }
 
   private async open(item: BatchItem, state: ItemState): Promise<void> {
-    const task = state.task;
-    if (!existsSync(join(task, "task.json"))) {
-      createTask({ dir: task, id: item.id, ...(item.question_id !== undefined && { question_id: item.question_id }), scope: item.scope, ...(item.goal !== undefined && { goal: item.goal }), ...(item.question_type !== undefined && { question_type: item.question_type }), materials: item.materials, ...(item.outline !== undefined && { outline: item.outline }), ...(item.requirements !== undefined && { requirements: item.requirements }), ...(item.blind !== undefined && { blind: item.blind }) }, { threshold: this.config.blindThreshold });
+    // Stage01 prepare, once: a restarted runner finds the task's question config and leaves its snapshots alone.
+    const task = state.task ?? itemTask(this.manifest.name, item);
+    if (!existsSync(join(task, "inputs", "question-config.json"))) {
+      const prepared = intakePrepare(itemRequest(this.manifest.name, item));
+      this.log(item.id, { type: "intake-prepared", task: prepared.task_dir, question_id: prepared.question_id });
     }
+    state.task = task;
+    this.save();
     const controller = this.manifest.controller;
     const resume = state.sessionId;
     state.record ??= join(task, "records", `${controller.harness}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
@@ -206,8 +238,8 @@ export class BatchRunner {
     state.sessionId = session.id;
     state.startedAt ??= new Date().toISOString();
     this.log(item.id, { type: resume === undefined ? "started" : "resumed", session: session.id, account: state.account ?? "login" });
-    if (resume === undefined) this.turn(item, state, launchMessage(item, task, this.config));
-    else if (state.inTurn || ["running", "idle", "waiting-decision"].includes(state.status)) this.turn(item, state, RESUME_TEXT);
+    if (resume === undefined) this.turn(item, state, launchMessage(item, task, state.delivery, this.config));
+    else if (state.inTurn || ["running", "idle"].includes(state.status)) this.turn(item, state, RESUME_TEXT);
     else {
       state.status = "waiting-jobs";
       this.save();
@@ -266,17 +298,19 @@ export class BatchRunner {
       return;
     }
     if (session.status() === "running") return; // a queued message (e.g. a notice) is already being handled
-    const task = taskFile(state.task);
-    if (task.state === "done" || task.state === "blocked") {
-      state.status = task.state;
+    const task = state.task!;
+    const delivery = finalDelivery(task);
+    if (delivery !== undefined) {
+      state.status = "done";
+      state.signal = delivery.signal;
       state.finishedAt = new Date().toISOString();
       this.save();
-      this.log(item.id, { type: "finished", state: task.state });
+      this.log(item.id, { type: "finished", signal: delivery.signal });
       await this.close(item.id);
       await this.fill();
       return;
     }
-    const decisions = openDecisions(state.task);
+    const decisions = openDecisions(task);
     if (decisions.length > 0) {
       const decision = decisions[0]!;
       if (decision.kind === "operator_action") {
@@ -289,18 +323,18 @@ export class BatchRunner {
       }
       if (policy.autoAccept) {
         const option = (decision.options as { id: string; label: string }[]).find((candidate) => candidate.id === decision.recommendation);
-        appendJsonl(join(state.task, "decisions.jsonl"), { type: "answer", id: decision.id, at: new Date().toISOString(), choice: decision.recommendation, by: "operator (accept-recommendation policy)" });
-        updateTask(state.task, { state: "authoring" });
+        appendJsonl(join(task, "decisions.jsonl"), { type: "answer", id: decision.id, at: new Date().toISOString(), choice: decision.recommendation, by: "operator (accept-recommendation policy)" });
         state.status = "running";
         this.save();
         this.turn(item, state, `[operator] 决定 ${String(decision.id)}：采用你推荐的方案 ${String(decision.recommendation)}（${option?.label ?? ""}）。若该方案需要操作员或运行环境先完成某项操作，收到完成通知之前不要重复会因此失败的步骤；其余按此继续。`);
         return;
       }
       state.status = "needs-user";
+      state.note = `waiting for the user's decision ${String(decision.id)}: ${String(decision.question).slice(0, 200)}`;
       this.save();
       return;
     }
-    if (openJobs(this.config, state.task).length > 0) {
+    if (openJobs(this.config, task).length > 0) {
       state.status = "waiting-jobs";
       state.nudges = 0;
       this.save();
@@ -336,7 +370,7 @@ export class BatchRunner {
     for (const item of this.manifest.items) {
       const state = this.state.items[item.id];
       if (state === undefined || state.accountKey === undefined || state.accountKey === key) continue;
-      if (["done", "blocked", "pending"].includes(state.status)) continue;
+      if (["done", "pending"].includes(state.status)) continue;
       const session = this.sessions.get(item.id);
       if (session !== undefined && session.status() === "running") continue; // at the turn's end
       const stopped = state.status === "needs-user" && (state.note ?? "").includes("out of quota");
@@ -385,9 +419,8 @@ export class BatchRunner {
         }
         if (!this.sessions.has(item.id)) continue;
       }
-      if (message.decision !== undefined) {
+      if (message.decision !== undefined && state.task !== undefined) {
         appendJsonl(join(state.task, "decisions.jsonl"), { type: "answer", id: message.decision, at: new Date().toISOString(), choice: message.text, by: "user" });
-        updateTask(state.task, { state: "authoring" });
       }
       rmSync(path);
       state.nudges = 0;
@@ -402,7 +435,7 @@ export class BatchRunner {
   }
 
   done(): boolean {
-    return Object.values(this.state.items).every((item) => ["done", "blocked", "failed", "stalled", "needs-user"].includes(item.status) && !this.sessions.has(item.id));
+    return Object.values(this.state.items).every((item) => SETTLED.includes(item.status) && !this.sessions.has(item.id));
   }
 
   async run(pollSeconds = 15): Promise<void> {

@@ -5,7 +5,7 @@
  *   tack-question batch run <manifest.json>            run (foreground) until every item settles
  *   tack-question batch status <batch dir>             one line per item
  *   tack-question batch reply <batch dir> <item> <text> [--decision <id>]
- *   tack-question task status <task dir>               a batch task's status (task.json, packages, rounds, jobs)
+ *   tack-question task status <task dir>               a task's status (Stage01, current package and rounds, delivery, jobs, decisions)
  *   tack-question atif <task dir>                      export and validate every trajectory of a task
  *   tack-question watch-once                           one job-watcher pass (no sessions are notified)
  *   tack-question flow intake prepare --input <request.json>
