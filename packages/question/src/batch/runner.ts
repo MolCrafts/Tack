@@ -83,7 +83,7 @@ const NUDGE =
   "[operator] 请按流程继续推进当前任务。若在等待计算或盲解，确认它们已提交后结束本轮；若需要用户决定，请用 q_decide 提出（附推荐项）；若已达到执行范围的完成标准，请用 q_publish 冻结或发布到交付目录，并给出最终报告。";
 
 export const RESUME_TEXT =
-  "[operator] 主机进程曾重启，上一轮可能被中断。请先用 `tack-question task status`（或 q_research status、q_solve status）恢复上下文：当前阶段、题包版本、盲解轮次、作业与未决决定；核对最后一步是否完成，然后按流程继续。";
+  "[operator] 主机进程曾重启，上一轮可能被中断。请先用 `tack question task status`（或 q_research status、q_solve status）恢复上下文：当前阶段、题包版本、盲解轮次、作业与未决决定；核对最后一步是否完成，然后按流程继续。";
 
 /** A name-based UUID (RFC 4122 version 5 layout over SHA-1): the same batch and item always name the same task. */
 export function itemTaskId(batch: string, item: string): string {
@@ -397,7 +397,7 @@ export class BatchRunner {
     }
   }
 
-  /** User replies dropped into `<dir>/inbox/` (by `tack-question batch reply`). */
+  /** User replies dropped into `<dir>/inbox/` (by `tack question batch reply`). */
   async inbox(): Promise<void> {
     const dir = join(this.manifest.dir, "inbox");
     if (!existsSync(dir)) return;

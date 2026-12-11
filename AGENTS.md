@@ -17,7 +17,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 
 | Path | What |
 |---|---|
-| `packages/tack/` | the `tack` CLI (`src/bin.ts`, `cli.ts`, `profiles.ts`, `doctor.ts`, `runtime/`) and `runtime-closure.json` |
+| `packages/tack/` | the `tack` CLI (`src/bin.ts`, `cli.ts`, `plugin-commands.ts`, `profiles.ts`, `doctor.ts`, `runtime/`) and `runtime-closure.json` |
 | `packages/plugins/` | `@tack/plugins`: Tack's own runtime plugins (tool mask, job wait, approval fail-closed, subagent turn notice, …) |
 | `packages/attach/` | `@tack/attach`: owner-only `attach.*` Remote methods for `tack run --attach` / `tack agent` |
 | `packages/codex/` | `@tack/codex`: Codex as a DSH subagent provider over the official `codex app-server` protocol |
@@ -38,7 +38,10 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 
 A Tack plugin is an npm package with `keywords: ["tack-plugin"]`, an optional
 `tack.compat` semver range, and `dsh.bundle.patch` pointing at its
-`cordis.patch.yml`.
+`cordis.patch.yml`. It may declare CLI commands in `tack.commands`
+(`{name: {description, module}}`); each becomes `tack <name>`, run in-process
+through the module's `run(argv, context)` (`packages/tack/src/plugin-commands.ts`).
+A package's CLI belongs there, not in a separate bin or in Tack's own `cli.ts`.
 
 **Compute.** Tack does not schedule compute itself. `molab_start_execution`
 dry-runs the experiment's workflow and then asks molab to start an attempt,

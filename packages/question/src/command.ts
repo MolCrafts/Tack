@@ -1,15 +1,8 @@
-#!/usr/bin/env node
 /**
- * `tack-question`: run and inspect question batches.
- *
- *   tack-question batch run <manifest.json>            run (foreground) until every item settles
- *   tack-question batch status <batch dir>             one line per item
- *   tack-question batch reply <batch dir> <item> <text> [--decision <id>]
- *   tack-question task status <task dir>               a task's status (Stage01, current package and rounds, delivery, jobs, decisions)
- *   tack-question atif <task dir>                      export and validate every trajectory of a task
- *   tack-question watch-once                           one job-watcher pass (no sessions are notified)
- *   tack-question flow intake prepare --input <request.json>
- *   tack-question flow intake finalize --task-dir <task> --environment-config <env.json>
+ * `tack question`: run and inspect question batches, and call the flow's stage
+ * commands. Declared in package.json (`tack.commands.question`); Tack runs
+ * `run(argv, context)` in its own process with everything after the name.
+ * The commands are listed in USAGE.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -30,12 +23,46 @@ import { freezePrepare, publishFinalize, publishFreeze, publishPrepare } from ".
 import { reopenInquiry, researchAction, researchEvent, researchHelp, researchStatus } from "./flow/research.js";
 import { printed, printedInOrder } from "./flow/json.js";
 
-function usage(): never {
-  console.error(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((line) => line.startsWith(" *   ")).map((line) => line.slice(4)).join("\n"));
-  process.exit(2);
+/** What Tack passes a plugin command (see Tack's plugin-commands.ts). */
+export interface CommandContext {
+  home: string;
+  out(text: string): void;
+  err(text: string): void;
 }
 
-async function main(argv: string[]): Promise<void> {
+const USAGE = [
+  "  tack question batch run <manifest.json>            run (foreground) until every item settles",
+  "  tack question batch status <batch dir>             one line per item",
+  "  tack question batch reply <batch dir> <item> <text> [--decision <id>]",
+  "  tack question task status <task dir>               a task's status (Stage01, current package and rounds, delivery, jobs, decisions)",
+  "  tack question atif <task dir>                      export and validate every trajectory of a task",
+  "  tack question watch-once                           one job-watcher pass (no sessions are notified)",
+  "  tack question flow <stage> <action> --task-dir <task> ...   a flow stage command (intake, brief, author, blind, experience, reconstruct, publish)",
+  "  tack question flow research <task> <action> [JSON file]     the live inquiry",
+].join("\n");
+
+const consoleContext: CommandContext = { home: "", out: (text) => void process.stdout.write(text), err: (text) => void process.stderr.write(text) };
+
+/** `tack question ...`; returns the exit code. */
+export async function run(argv: string[], context: CommandContext = consoleContext): Promise<number> {
+  try {
+    return await dispatch(argv, context);
+  } catch (error) {
+    context.err(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+async function dispatch(argv: string[], context: CommandContext): Promise<number> {
+  const print = (text: string): void => context.out(`${text}\n`);
+  const usage = (): number => {
+    context.err(`usage:\n${USAGE}\n`);
+    return 2;
+  };
+  if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") {
+    print(`usage:\n${USAGE}`);
+    return 0;
+  }
   const [command, sub, ...rest] = argv;
   if (command === "batch" && sub === "run" && rest[0] !== undefined) {
     const manifest = JSON.parse(readFileSync(resolve(rest[0]), "utf8")) as BatchManifest;
@@ -47,16 +74,16 @@ async function main(argv: string[]): Promise<void> {
     process.on("SIGTERM", stop);
     process.on("SIGINT", stop);
     await runner.run();
-    console.log(JSON.stringify(readState(manifest.dir), null, 2));
-    process.exit(0);
+    print(JSON.stringify(readState(manifest.dir), null, 2));
+    return 0;
   }
   if (command === "batch" && sub === "status" && rest[0] !== undefined) {
     const state = readState(resolve(rest[0]));
     if (state === undefined) throw new Error(`no batch state in ${rest[0]}`);
     for (const item of Object.values(state.items)) {
-      console.log(`${item.id}\t${item.status}\tturns=${item.turns}\tsession=${item.sessionId ?? "-"}\t${item.lastTurn?.at ?? ""}${item.note ? `\t${item.note}` : ""}`);
+      print(`${item.id}\t${item.status}\tturns=${item.turns}\tsession=${item.sessionId ?? "-"}\t${item.lastTurn?.at ?? ""}${item.note ? `\t${item.note}` : ""}`);
     }
-    return;
+    return 0;
   }
   if (command === "batch" && sub === "reply" && rest.length >= 3) {
     const [dir, item, ...words] = rest;
@@ -66,16 +93,16 @@ async function main(argv: string[]): Promise<void> {
     const inbox = join(resolve(dir!), "inbox");
     mkdirSync(inbox, { recursive: true });
     writeFileSync(join(inbox, `${Date.now()}-${randomUUID().slice(0, 8)}.json`), JSON.stringify({ item, text, ...(decision !== undefined && { decision }) }));
-    console.log(`queued for ${item}`);
-    return;
+    print(`queued for ${item}`);
+    return 0;
   }
   if (command === "task" && sub === "status" && rest[0] !== undefined) {
-    console.log(JSON.stringify(taskStatus(loadConfig(), resolve(rest[0])), null, 2));
-    return;
+    print(JSON.stringify(taskStatus(loadConfig(), resolve(rest[0])), null, 2));
+    return 0;
   }
   if (command === "atif" && sub !== undefined) {
-    console.log(JSON.stringify(await exportTaskAtif(loadConfig(), resolve(sub)), null, 2));
-    return;
+    print(JSON.stringify(await exportTaskAtif(loadConfig(), resolve(sub)), null, 2));
+    return 0;
   }
   if (command === "flow" && sub === "research" && rest[0] !== undefined && rest[1] !== undefined) {
     // Live inquiry: research <task> <action> [JSON file | read-only arguments]; output in record order.
@@ -97,12 +124,12 @@ async function main(argv: string[]): Promise<void> {
         }
         result = action === "reopen" ? reopenInquiry(task!, payload) : researchAction(task!, action!, payload);
       }
-      console.log(printedInOrder(result));
-      process.exit(0);
+      print(printedInOrder(result));
+      return 0;
     } catch (error) {
       if (!(error instanceof FlowError)) throw error;
-      console.log(printedInOrder({ error: error.message }));
-      process.exit(2);
+      print(printedInOrder({ error: error.message }));
+      return 2;
     }
   }
   if (command === "flow" && sub !== undefined) {
@@ -137,23 +164,18 @@ async function main(argv: string[]): Promise<void> {
       else if (sub === "publish" && action === "freeze-prepare") result = freezePrepare(option("--task-dir"), option("--output-dir"));
       else if (sub === "publish" && action === "finalize") result = publishFinalize(option("--task-dir"), option("--package-dir"), option("--output-dir"));
       else if (sub === "publish" && action === "freeze") result = publishFreeze(option("--task-dir"), option("--package-dir"), option("--output-dir"));
-      else usage();
-      console.log(printed(result));
-      process.exit(0);
+      else return usage();
+      print(printed(result));
+      return 0;
     } catch (error) {
       if (!(error instanceof FlowError)) throw error;
-      console.log(printedInOrder({ ready: false, error: error.message }));
-      process.exit(2);
+      print(printedInOrder({ ready: false, error: error.message }));
+      return 2;
     }
   }
   if (command === "watch-once") {
-    console.log(JSON.stringify(await watchOnce(loadConfig(), () => false), null, 2));
-    return;
+    print(JSON.stringify(await watchOnce(loadConfig(), () => false), null, 2));
+    return 0;
   }
-  usage();
+  return usage();
 }
-
-main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});

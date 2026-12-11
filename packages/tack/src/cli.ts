@@ -23,7 +23,15 @@ export type Invocation =
   | { mode: "web"; profile: string; patches: string[]; args: string[] }
   | ModelInvocation
   | McpInvocation
-  | AgentInvocation;
+  | AgentInvocation
+  | { mode: "command"; name: string; args: string[] };
+
+/** A plugin command as the parser sees it (see plugin-commands.ts). */
+export interface CommandEntry {
+  name: string;
+  description: string;
+  packageName: string;
+}
 
 export const DEFAULT_RUN_PROFILE = "default";
 export const DEFAULT_WEB_PROFILE = "web";
@@ -54,7 +62,8 @@ Examples:
   tack doctor                         report runtime, home, and profile state
   tack doctor --dump-config           print the composed default profile
   tack doctor --tools                 list the tools registered in the default profile
-  tack plugin add <package>           install a plugin into the default profile
+  tack plugin add <package>           install a plugin into the default profile;
+                                      commands it declares become \`tack <command>\`
   tack plugin list --profile supervise
                                       list the supervisor profile's plugins
   tack run --attach --plan "add tests"
@@ -67,8 +76,8 @@ Examples:
   tack run --model openai/gpt-5 "task"   use another model for one run
 `;
 
-/** Build the commander program. `resolved` receives the parsed invocation. */
-export function buildProgram(resolve: (invocation: Invocation) => void): Command {
+/** Build the commander program. `resolved` receives the parsed invocation; `commands` are the plugins' own. */
+export function buildProgram(resolve: (invocation: Invocation) => void, commands: readonly CommandEntry[] = []): Command {
   const program = new Command()
     .name("tack")
     .description("Tack: a general-purpose agent harness.")
@@ -297,7 +306,25 @@ Examples:
       resolve({ mode: "plugin", action: "list", profile: options.profile ?? DEFAULT_RUN_PROFILE, names: [] });
     });
 
+  // Plugin commands: everything after the name is the plugin's, help included.
+  for (const entry of commands) {
+    program
+      .command(entry.name)
+      .description(`${entry.description || "plugin command"} [${entry.packageName}]`)
+      .helpOption(false)
+      .allowUnknownOption()
+      .allowExcessArguments()
+      .passThroughOptions()
+      .argument("[args...]", `arguments for ${entry.packageName} (see: tack ${entry.name} --help)`)
+      .action((args: string[]) => resolve({ mode: "command", name: entry.name, args }));
+  }
+
   return program;
+}
+
+/** Tack's own command names; a plugin cannot take one. */
+export function coreCommandNames(): string[] {
+  return [...buildProgram(() => {}).commands.map((command) => command.name()), "help"];
 }
 
 interface RunOptions {
@@ -399,9 +426,9 @@ function registerAgentCommands(program: Command, resolve: (invocation: Invocatio
     .action((sessionId: string) => resolve({ ...base(), action: "stop", sessionId }));
 }
 
-/** Tack's own help text. */
-export function helpText(): string {
-  return buildProgram(() => {}).helpInformation();
+/** Tack's own help text, listing the plugin commands too. */
+export function helpText(commands: readonly CommandEntry[] = []): string {
+  return buildProgram(() => {}, commands).helpInformation();
 }
 
 /**
@@ -411,11 +438,11 @@ export function helpText(): string {
  * @throws {CommanderError} for usage errors, and for `-h`/`--help` at the top level
  * (exit code 0, `code: "commander.helpDisplayed"`) after the help was written.
  */
-export function parseTackArgs(argv: readonly string[]): Invocation {
+export function parseTackArgs(argv: readonly string[], commands: readonly CommandEntry[] = []): Invocation {
   let resolved: Invocation | undefined;
   const program = buildProgram((invocation) => {
     resolved = invocation;
-  });
+  }, commands);
   program.parse([...argv], { from: "user" });
   if (resolved === undefined) throw new CommanderError(1, "tack.unresolved", "tack: no invocation resolved");
   return resolved;

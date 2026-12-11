@@ -63,11 +63,11 @@ item stops (`needs-user`) until the account is switched.
 ## Running
 
 ```bash
-tack-question batch run manifest.json        # one host, many materials, concurrently
-tack-question batch status <batch dir>
-tack-question batch reply <batch dir> <item> "text" [--decision d1]
-tack-question task status <task dir>
-tack-question atif <task dir>
+tack question batch run manifest.json        # one host, many materials, concurrently
+tack question batch status <batch dir>
+tack question batch reply <batch dir> <item> "text" [--decision d1]
+tack question task status <task dir>
+tack question atif <task dir>
 ```
 
 A manifest names the batch directory, the concurrency, the controller harness
