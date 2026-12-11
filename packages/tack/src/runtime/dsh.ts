@@ -59,6 +59,8 @@ const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
 /** Saved workflows on DSH's workflow engine, run on those providers, with the Workflows panel. */
 const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
+/** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
+const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
 /** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
 const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
 
@@ -70,7 +72,7 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_SUPERAGENT],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
   supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_SUPERVISE],
   /**
@@ -286,7 +288,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       if (!APP_BUNDLES.includes(layer.packageName)) continue;
       for (const patch of layer.patches as { insert?: { id?: string }[] }[]) {
         for (const entry of patch.insert ?? []) {
-          if (typeof entry.id === "string" && !(inspectTools && ["tack-molplot", "tack-molvis"].includes(entry.id))) ids.add(entry.id);
+          if (typeof entry.id === "string" && !(inspectTools && entry.id === "tack-molplot")) ids.add(entry.id);
         }
       }
     }
@@ -297,7 +299,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       if (inspectTools && loaded.layers.some((layer) => [TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN].includes(layer.packageName))) {
         const registry = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;
         const names = new Set(registry?.schemas().map((tool) => tool.name));
-        const missing = ["molplot_chart", "molplot_serve", "molvis_stage", "molvis_sketch"].filter((tool) => !names.has(tool));
+        const missing = ["molplot_chart", "molplot_serve"].filter((tool) => !names.has(tool));
         if (missing.length > 0) throw new Error(`research capabilities did not activate: ${missing.join(", ")}`);
       }
       return await use(ctx as unknown as { get(service: string): unknown });

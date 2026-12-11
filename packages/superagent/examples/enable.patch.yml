@@ -1,0 +1,28 @@
+# Switch the Superagent on for `tack web`:
+#   tack web --patch enable.patch.yml
+# Everything is in this file; secrets stay in their own files (mode 600) and
+# are read on every use, so they can be rotated in place. Secrets not named
+# here come from Tack's credential store (`tack auth set SUPERAGENT_GITHUB_…`).
+- id: tack-superagent
+  disabled: false
+  config:
+    repos: [your-org/your-repo]
+    trigger: "@tack"
+    # A GitHub App (posts as <app>[bot], permissions per repository):
+    auth: app
+    botLogin: your-app[bot]
+    github:
+      appId: 123456
+      privateKeyFile: ~/.config/tack/superagent/app.pem
+      # webhookSecretFile: ~/.config/tack/superagent/webhook-secret
+    # …or a personal token for a trial (posts as you):
+    # auth: token
+    # github:
+    #   tokenFile: ~/.config/tack/superagent/github-token   # gh auth token > that file
+    defaultDriver: codex
+    # Where Codex's own sandbox cannot start (bubblewrap refused in a container);
+    # the host or container is then the only boundary around the worker.
+    codexSandbox: danger-full-access
+    maxWorkers: 2
+    pollIntervalMs: 30000
+    webhookPath: ""            # poll only; "/superagent/github" with webhookSecretFile for webhooks

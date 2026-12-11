@@ -1,0 +1,29 @@
+{
+  "name": "@tack/harness",
+  "version": "0.1.0",
+  "description": "Tack's harness layer: run a plugin-equipped agent session on Codex or Claude Code, and describe headless official-CLI runs for compute jobs",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "scripts"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.323",
+    "@deepseek-ai/cordis": "4.0.5",
+    "@modelcontextprotocol/sdk": "1.32.0"
+  }
+}

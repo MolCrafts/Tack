@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "molab-question"
+version = "0.1.0"
+description = "Knowledge classes of Tack's question plugin for molab"
+requires-python = ">=3.12"
+dependencies = ["molcrafts-molab"]
+
+[project.entry-points."molab.knowledge_classes"]
+QuestionBrief = "molab_question.knowledge:QuestionBrief"
+QuestionReview = "molab_question.knowledge:QuestionReview"
+BlindVerdict = "molab_question.knowledge:BlindVerdict"
+ExperienceCard = "molab_question.knowledge:ExperienceCard"
+ReconstructionDesign = "molab_question.knowledge:ReconstructionDesign"
+
+[tool.setuptools.packages.find]
+where = ["src"]

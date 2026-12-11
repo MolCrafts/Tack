@@ -1,7 +1,7 @@
 /**
  * Constraint C1 (docs/specs/paper-plugins.md §1.3): the paper plugins never
  * mention the host's storage backend. Equivalent to
- * `rg -i molab packages/{paper-core,taskforge}`, minus node_modules;
+ * `rg -i molab packages/paper-core`, minus node_modules;
  * any hit fails the check. Host mappings live only in the spec and in Tack's
  * bundle configuration.
  */
@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
-const PACKAGES = ["paper-core", "taskforge"];
+const PACKAGES = ["paper-core"];
 const FORBIDDEN = /molab/i;
 
 function walk(dir: string, out: string[]): void {

@@ -38,7 +38,6 @@ describe("research profile", () => {
   it("mounts tack-research and makes Research the default preset", () => {
     expect(row("tack-research").name).toBe("@tack/research");
     expect(row("tack-molplot").name).toBe("@tack/molplot");
-    expect(row("tack-molvis").name).toBe("@tack/molvis");
     expect(row("preset-research").lines.join("\n")).toContain("id: research");
     expect(row("agent-preset-registry").lines.join("\n")).toContain("default: research");
   });

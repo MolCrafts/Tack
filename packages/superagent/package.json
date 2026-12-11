@@ -1,0 +1,59 @@
+{
+  "name": "@tack/superagent",
+  "version": "0.1.0",
+  "description": "A long-running GitHub coding agent on DSH: @tack mentions, labels, CI results and reviews become durable tasks run by Codex or Claude Code in per-task checkouts; the orchestrator pushes, opens the pull request and replies; a Superagent panel in Tack's browser UI",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "WORKFLOW.example.md",
+    "examples"
+  ],
+  "keywords": [
+    "tack-plugin",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  },
+  "tack": {
+    "compat": ">=0.2.0 <1.0.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "credentials": [
+        "SUPERAGENT_GITHUB_APP_ID",
+        "SUPERAGENT_GITHUB_PRIVATE_KEY",
+        "SUPERAGENT_GITHUB_WEBHOOK_SECRET",
+        "SUPERAGENT_GITHUB_TOKEN"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  },
+  "dependencies": {
+    "liquidjs": "10.31.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.5"
+  }
+}

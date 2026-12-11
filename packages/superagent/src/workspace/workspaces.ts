@@ -1,0 +1,151 @@
+/**
+ * Per-task workspaces. One bare mirror per repository is fetched with a
+ * short-lived credential passed on the command line (never stored in git
+ * config); each task gets a full local clone of the mirror under
+ * `<stateDir>/work/<owner>__<name>/<number>`, whose `origin` is the mirror.
+ *
+ * A full clone rather than `git worktree`: a worktree's git directory lives
+ * outside the checkout, and Codex's workspace-write sandbox would refuse the
+ * worker's commits there.
+ */
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import type { Hooks } from "../workflow.js";
+import { exec, run, workerEnv } from "../util/exec.js";
+
+export interface WorkspaceSource {
+  gitUrl(repo: string): Promise<string>;
+  readonly identity: { name: string; email: string };
+}
+
+export function slug(text: string, max = 40): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "") || "task";
+}
+
+export class Workspaces {
+  readonly root: string;
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  constructor(
+    stateDir: string,
+    private readonly source: WorkspaceSource,
+  ) {
+    this.root = resolve(stateDir);
+  }
+
+  mirror(repo: string): string {
+    return join(this.root, "mirrors", `${repo.replace("/", "__")}.git`);
+  }
+
+  path(repo: string, number: number): string {
+    const parts = repo.split("/");
+    if (parts.length !== 2 || parts.some((p) => !/^[\w.-]+$/.test(p) || p === "." || p === "..") || !Number.isInteger(number) || number < 0) {
+      throw new Error(`not a repository and number: ${JSON.stringify(repo)} #${number}`);
+    }
+    const work = resolve(this.root, "work");
+    const dir = resolve(work, parts.join("__"), String(number));
+    if (!dir.startsWith(work + sep)) throw new Error(`workspace path escapes the state directory: ${dir}`);
+    return dir;
+  }
+
+  /** Serialize git operations per repository mirror. */
+  private serial<T>(repo: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(repo) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(work);
+    this.locks.set(repo, next);
+    return next;
+  }
+
+  /** Bring the mirror's branches up to date with the remote. */
+  syncMirror(repo: string): Promise<void> {
+    return this.serial(repo, async () => {
+      const mirror = this.mirror(repo);
+      if (!existsSync(mirror)) {
+        mkdirSync(mirror, { recursive: true });
+        await run(["git", "init", "--bare", "-q", mirror], { cwd: this.root });
+      }
+      const url = await this.source.gitUrl(repo);
+      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*"], { cwd: this.root, timeoutMs: 10 * 60_000, redact: [url] });
+    });
+  }
+
+  async hasBranch(repo: string, branch: string): Promise<boolean> {
+    const result = await exec(["git", "-C", this.mirror(repo), "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: this.root });
+    return result.code === 0;
+  }
+
+  /**
+   * Make sure the task's checkout exists, is on `branch`, and has the mirror's
+   * latest refs. A new checkout starts from the remote branch when it exists,
+   * else from `base`. An existing one keeps its local commits and fast-forwards
+   * to the remote branch when it can. The caller runs `after_create` once it
+   * has read WORKFLOW.md from the new checkout.
+   */
+  async ensure(spec: { repo: string; number: number; branch: string; base: string; env: Record<string, string> }): Promise<{ path: string; created: boolean }> {
+    await this.syncMirror(spec.repo);
+    const path = this.path(spec.repo, spec.number);
+    const mirror = this.mirror(spec.repo);
+    const remoteBranch = (await this.hasBranch(spec.repo, spec.branch)) ? `origin/${spec.branch}` : `origin/${spec.base}`;
+    if (existsSync(join(path, ".git"))) {
+      await run(["git", "fetch", "--quiet", "origin"], { cwd: path });
+      const current = (await run(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd: path })).trim();
+      if (current !== spec.branch) await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
+      else if (remoteBranch === `origin/${spec.branch}`) await exec(["git", "merge", "--ff-only", "-q", remoteBranch], { cwd: path });
+      return { path, created: false };
+    }
+    rmSync(path, { recursive: true, force: true });
+    mkdirSync(path, { recursive: true });
+    try {
+      await run(["git", "clone", "-q", "--no-checkout", mirror, path], { cwd: this.root, timeoutMs: 10 * 60_000 });
+      await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
+      await run(["git", "config", "user.name", this.source.identity.name], { cwd: path });
+      await run(["git", "config", "user.email", this.source.identity.email], { cwd: path });
+    } catch (error) {
+      rmSync(path, { recursive: true, force: true });
+      throw error;
+    }
+    return { path, created: true };
+  }
+
+  /** Commit anything the worker left uncommitted; returns HEAD. */
+  async settle(path: string, message: string): Promise<string> {
+    const status = await run(["git", "status", "--porcelain"], { cwd: path });
+    if (status.trim() !== "") {
+      await run(["git", "add", "-A"], { cwd: path });
+      await run(["git", "commit", "-q", "-m", message], { cwd: path });
+    }
+    return (await run(["git", "rev-parse", "HEAD"], { cwd: path })).trim();
+  }
+
+  /** Commits on HEAD that `ref` lacks. */
+  async ahead(path: string, ref: string): Promise<number> {
+    const result = await exec(["git", "rev-list", "--count", `${ref}..HEAD`], { cwd: path });
+    return result.code === 0 ? Number(result.stdout.trim()) : 0;
+  }
+
+  /** Push HEAD to the remote branch (fast-forward only), then refresh the mirror. */
+  async push(spec: { repo: string; path: string; branch: string }): Promise<string> {
+    const sha = (await run(["git", "rev-parse", "HEAD"], { cwd: spec.path })).trim();
+    await this.serial(spec.repo, async () => {
+      const url = await this.source.gitUrl(spec.repo);
+      await run(["git", "push", "--quiet", url, `HEAD:refs/heads/${spec.branch}`], { cwd: spec.path, timeoutMs: 10 * 60_000, redact: [url] });
+    });
+    await this.syncMirror(spec.repo);
+    return sha;
+  }
+
+  async remove(spec: { repo: string; number: number; hooks: Hooks | undefined; env: Record<string, string> }): Promise<void> {
+    const path = this.path(spec.repo, spec.number);
+    if (!existsSync(path)) return;
+    if (spec.hooks?.before_remove) await runHook("before_remove", spec.hooks.before_remove, path, spec.hooks.timeout_ms, spec.env, false).catch(() => undefined);
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** Symphony hook semantics: `bash -lc` in the workspace, bounded; `fatal` decides whether failure throws. */
+export async function runHook(name: string, script: string, cwd: string, timeoutMs: number, env: Record<string, string>, fatal: boolean): Promise<void> {
+  const result = await exec(["bash", "-lc", script], { cwd, timeoutMs, env: workerEnv(env) });
+  if (result.code === 0) return;
+  const message = `hook ${name} failed (exit ${result.code}${result.timedOut ? ", timed out" : ""}): ${(result.stderr || result.stdout).trim().slice(-2000)}`;
+  if (fatal) throw new Error(message);
+}

@@ -1,4 +1,0 @@
-# Mount taskforge in the profile it is installed into.
-- insert:
-    - id: taskforge
-      name: '@molcrafts/dsh-taskforge'

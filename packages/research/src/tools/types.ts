@@ -6,17 +6,9 @@
 import type { ResearchConfig } from "../config.js";
 import type { MolabClient } from "../molab/client.js";
 
-/** A one-shot human decision, in DSH's approval vocabulary; only `allowed-once` grants. */
-export type ApprovalOutcome = "allowed-once" | "rejected" | "cancelled" | "unavailable";
-
 /** What a tool sees of its call. */
 export interface ToolExec {
   signal: AbortSignal;
-  /**
-   * Ask the person to approve this call, showing `reason`. Absent when the
-   * runtime offers no approval channel: a caller treats that as `unavailable`.
-   */
-  approve?: (reason: string) => Promise<ApprovalOutcome>;
 }
 
 /** A tool's value: model-facing text, plus the structured record kept as presentation meta. */

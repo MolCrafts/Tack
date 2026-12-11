@@ -6,7 +6,7 @@
  */
 import { uuidv7 } from "./util.js";
 
-export type ContractKind = "reproduce" | "taskforge";
+export type ContractKind = "reproduce";
 
 /** The only frontmatter keys a knowledge document may use (C5). */
 export const FRONTMATTER_KEYS = ["class", "name", "created_by", "created_at", "tags"] as const;
@@ -23,16 +23,6 @@ const ROWS: Record<ContractKind, [string, string, string][]> = {
     ["Reproduction verdict", "`Finding`", "`@evidence` the Reports and the registered bundle"],
     ["Source issues in the paper, residual experience entries, environment problems", "`Observation`", "`@source` the paper block or the run record"],
     ["Reproduction bundle, gate evidence, logs, Compute Profiles and locks", "registered files", "—"],
-  ],
-  taskforge: [
-    ["Source materials (papers, datasets)", "`Literature`", "— (state paths and sha256 in the body)"],
-    ["Blocks and the claim inventory, when used", "registered files `paper/` and `claims.json`, plus a `Note` describing them", "`@source` the paper"],
-    ["Design brief (QuestionDesignBrief.md / .json)", "`Plan`", "`@source` the materials; `@evidence` the inquiry journal"],
-    ["Whole-package reviews, blind-result reviews, whole-question scientific review", "`Report`", "`@evaluates` the question package; `@evidence` the trace files"],
-    ["Experience card (why a blind attempt scored above the threshold)", "`Finding`", "`@evidence` the blind result, submission and trace"],
-    ["Freeze or publication decision", "`Finding`", "`@evidence` the Reports and the registered package"],
-    ["Source issues in the materials, platform failures", "`Observation`", "`@source` the material location or the run record"],
-    ["Task directory snapshots, question packages (each vN), inquiry journals, blind evidence, sealed submissions, Compute Profiles and locks", "registered files", "—"],
   ],
 };
 

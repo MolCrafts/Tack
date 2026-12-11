@@ -4,7 +4,12 @@
  * are DSH's plugins. Codex is Tack's one subagent provider, `@tack/codex`,
  * over the official app-server protocol of a current Codex release: it is the
  * only place that implements DSH's subagent contract or touches `@openai/*`.
- * Tack drives no subagent itself and wraps no SDK.
+ * Outside the harness layer, Tack drives no agent and wraps no SDK.
+ *
+ * The harness layer (`@tack/harness`, docs/specs/question-plugins.md §3) is
+ * the one place that runs agents for Tack's own plugins: Codex over its
+ * app-server protocol (spawning the CLI, no `@openai/*` import) and Claude
+ * Code through the Claude Agent SDK. Plugins never import a harness SDK.
  */
 import { describe, expect, it } from "@rstest/core";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -37,8 +42,10 @@ describe("delegation architecture", () => {
     expect(all.filter((file) => /declare\s+module\s+["']@deepseek-ai\/dsh-subagent/.test(text(file))).map((file) => relative(REPO_ROOT, file))).toEqual([]);
   });
 
-  it("wraps no SDK: Codex is spoken to over its app-server protocol, Claude Code through DSH's plugin", () => {
-    expect(all.filter((file) => imports(file, /^@anthropic-ai\/|^@openai\/codex-sdk/)).map((file) => relative(REPO_ROOT, file))).toEqual([]);
+  it("wraps no SDK outside the harness layer: Codex is spoken to over its app-server protocol, Claude Code through DSH's plugin", () => {
+    const HARNESS = join(PACKAGES, "harness", "src");
+    expect(all.filter((file) => !file.startsWith(HARNESS) && imports(file, /^@anthropic-ai\//)).map((file) => relative(REPO_ROOT, file))).toEqual([]);
+    expect(all.filter((file) => imports(file, /^@openai\/codex-sdk/)).map((file) => relative(REPO_ROOT, file))).toEqual([]);
     expect(outsideCodex.filter((file) => imports(file, /^@openai\//)).map((file) => relative(REPO_ROOT, file))).toEqual([]);
     const tack = JSON.parse(text(join(PACKAGES, "tack", "package.json"))) as { dependencies: Record<string, string> };
     expect(Object.keys(tack.dependencies).filter((name) => name.startsWith("@anthropic-ai/") || name.startsWith("@openai/") || name.startsWith("@tack/agent-") || name === "@tack/delegate")).toEqual([]);

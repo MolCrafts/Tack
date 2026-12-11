@@ -49,10 +49,9 @@
                 from the paper, its cited sources and released code, the
                 tools' code, docs and tests, or a measurement; record each
                 choice as a Decision (fields.status: made) with its evidence
-                and the alternatives, then go on. A person is asked once per
-                attempt, by molab_start_execution, and is shown the Spec, the
-                Decisions and the Observations to review; when they decline,
-                their reason is a correction: apply it before asking again.
+                and the alternatives, then go on. Starting compute needs no
+                approval: molab_start_execution dry-runs the workflow and
+                starts the attempt.
 
 
                 Roles. Start Intake with the subagent tool and the reviewers
@@ -106,7 +105,7 @@
                 validation run, the smallest case with a known exact answer
                 plus the timing of one step, then the production runs. Check
                 the workflow with molab_dry_run, then molab_start_execution,
-                which asks for approval. Schedule checks with schedule_create instead of
+                which starts it. Schedule checks with schedule_create instead of
                 polling. Every number comes from an attempt molab ran: never
                 record a result with `molab runs adopt` (molab did not see
                 that job run, and nothing can be measured from it), and never
@@ -157,6 +156,9 @@
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
+          # job_* controls for run_in_background; the job registry stays on the host plane.
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search
@@ -321,6 +323,9 @@
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
+          # job_* controls for run_in_background; the job registry stays on the host plane.
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search
@@ -420,6 +425,9 @@
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
+          # job_* controls for run_in_background; the job registry stays on the host plane.
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search
@@ -547,6 +555,9 @@
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
+          # job_* controls for run_in_background; the job registry stays on the host plane.
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
           - id: tool-fs-search

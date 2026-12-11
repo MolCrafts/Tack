@@ -37,7 +37,7 @@
  *   residualSubjectHash(content), renderResiduals(entries)
  *
  * Knowledge contract (§3.6)
- *   knowledgeContract("reproduce" | "taskforge") → markdown (no backend names)
+ *   knowledgeContract("reproduce") → markdown (no backend names)
  *   checkFrontmatter(md) (C5), assetRecord(…), FRONTMATTER_KEYS, KNOWLEDGE_CLASSES
  *
  * Hashing (§6.3, shared by both plugins)
