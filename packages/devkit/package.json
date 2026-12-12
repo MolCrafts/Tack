@@ -1,0 +1,23 @@
+{
+  "name": "@tack/devkit",
+  "version": "0.1.0",
+  "description": "Code Tack's development plugins (@tack/autodev, @tack/superagent) share: their terminal commands drive tack web, and every run belongs to a session it opens there",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  }
+}

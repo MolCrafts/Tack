@@ -67,6 +67,6 @@ export function providers(get: (name: string) => unknown): string[] {
 
 export interface Workflows {
   board: RunBoard;
-  run(request: { name: string; args?: Record<string, unknown>; provider?: string; parent: Agent; toolCall?: { callId: unknown; rootCallId?: unknown }; background?: boolean; signal?: AbortSignal }): { runId: string; jobId?: string; provider: string; result: Promise<WorkflowResult>; workflow: SavedWorkflow };
+  run(request: { args?: Record<string, unknown>; provider?: string; parent: Agent; toolCall?: { callId: unknown; rootCallId?: unknown }; background?: boolean; signal?: AbortSignal }): { runId: string; jobId?: string; provider: string; result: Promise<WorkflowResult>; workflow: SavedWorkflow };
 }
 

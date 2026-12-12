@@ -24,7 +24,7 @@ export const READ_ONLY_NOTE = "READ-ONLY: inspect only. Do not edit, create or d
  */
 export const PRELUDE = `const agent = ((base) => (prompt, opts) => { if (opts === undefined || opts === null || typeof opts !== "object") return base(prompt, opts); const { isolation, isolation_worktree, effort, agentType, subagent_type, capability_mode, output_schema, ...rest } = opts; let text = String(prompt); if (capability_mode === "read-only") text = ${JSON.stringify(READ_ONLY_NOTE)} + text; if (isolation === "worktree" || isolation_worktree === true) text += ${JSON.stringify(WORKTREE_NOTE)}; if (output_schema !== undefined && rest.schema === undefined) rest.schema = output_schema; return base(text, rest); })(globalThis.agent);\n`;
 
-/** The body DSH runs for a saved workflow. */
+/** The body DSH runs for the loop. */
 export function compatScript(body: string): string {
   return PRELUDE + body;
 }

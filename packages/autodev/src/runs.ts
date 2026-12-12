@@ -3,7 +3,7 @@ import type { RunRecord, RunRecorder } from "./record.js";
 /**
  * Every workflow run the engine starts in this process, seen through the
  * engine's observe-only `workflow/*` events: runs started here and runs the
- * model writes with DSH's own `workflow` tool alike. The Workflows panel
+ * model writes with DSH's own `workflow` tool alike. The Autodev panel
  * reads this; nothing here can cancel a run it did not start (the engine
  * hands observers identities, never live runs). Runs started here are also
  * written to the session's workspace by the recorder (./record.ts).
@@ -166,7 +166,7 @@ export class RunBoard {
   }
 
   /** Cancel a run started here. */
-  cancel(runId: string, reason = "cancelled from the Workflows panel"): boolean {
+  cancel(runId: string, reason = "cancelled by its owner (Autodev panel or tack autodev cancel)"): boolean {
     const cancel = this.cancels.get(runId);
     if (cancel === undefined) return false;
     cancel(reason);

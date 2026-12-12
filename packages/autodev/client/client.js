@@ -1,11 +1,11 @@
-/* Workflows panel. DSH supplies React through its browser module table: no second React root, no bundler. */
+/* Autodev panel. DSH supplies React through its browser module table: no second React root, no bundler. */
 window.__ModuleLoader__.load({
-  id: "@tack/workflows",
+  id: "@tack/autodev",
   factory: (require) => {
     const React = require("react");
     const { createElement: h, useEffect, useState, useMemo } = React;
-    const ENDPOINT = "api/tack/workflows";
-    const PANEL_SLOT = "tack.workflows.panel";
+    const ENDPOINT = "api/tack/autodev";
+    const PANEL_SLOT = "tack.autodev.panel";
     const POLL_MS = 3000;
 
     const CSS = `
@@ -75,7 +75,7 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
       const url = init ? ENDPOINT : `${ENDPOINT}?${new URLSearchParams(params)}`;
       const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...(init ?? {}) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw Object.assign(new Error(result.error ?? `Workflows service returned ${response.status}`), { status: response.status });
+      if (!response.ok) throw Object.assign(new Error(result.error ?? `Autodev service returned ${response.status}`), { status: response.status });
       return result;
     }
     const post = (body) => call(null, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -113,7 +113,6 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
       return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
     };
     const statusLabel = { running: "Running", completed: "Completed", cancelled: "Cancelled", error: "Failed", failed: "Failed" };
-    const originLabel = { tack: ".tack", claude: ".claude", grok: ".grok", bundled: "Tack" };
 
     function Dot({ status }) { return h("span", { className: `twf-dot is-${status}`, "aria-hidden": true }); }
 
@@ -127,7 +126,7 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
       }));
     }
 
-    function WorkflowCard({ workflow, providers, provider, sessionId, onStarted }) {
+    function StartCard({ workflow, providers, provider, sessionId, onStarted }) {
       const [open, setOpen] = useState(false);
       const [args, setArgs] = useState("{\n}");
       const [chosen, setChosen] = useState(provider);
@@ -138,7 +137,7 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
         try { parsed = args.trim() === "" ? undefined : JSON.parse(args); } catch (cause) { setError(`args is not JSON: ${cause.message}`); return; }
         setBusy(true); setError("");
         try {
-          const result = await post({ action: "run", session: sessionId, name: workflow.name, args: parsed, provider: chosen });
+          const result = await post({ action: "run", session: sessionId, args: parsed, provider: chosen });
           setOpen(false); onStarted(result.runId);
         } catch (cause) { setError(cause.message); } finally { setBusy(false); }
       };
@@ -146,15 +145,14 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
       return h("div", { className: "twf-card" },
         h("div", { className: "twf-row" },
           h("span", { className: "twf-name" }, workflow.name),
-          h("span", { className: "twf-tag", title: workflow.path }, originLabel[workflow.origin] ?? workflow.origin),
           h("span", { className: "twf-grow" }),
-          runnable && h("button", { className: "twf-btn", "aria-expanded": open, onClick: () => setOpen(!open) }, open ? "Close" : "Run…")),
+          runnable && h("button", { className: "twf-btn", "aria-expanded": open, onClick: () => setOpen(!open) }, open ? "Close" : "Start…")),
         workflow.description && h("p", { className: "twf-desc" }, workflow.description),
         workflow.phases && h(Phases, { phases: workflow.phases, seen: [] }),
         workflow.problem && h("p", { className: "twf-problem" }, workflow.problem),
         open && h("div", { className: "twf-form" },
           workflow.whenToUse && h("p", { className: "twf-meta" }, workflow.whenToUse),
-          h("label", null, "args (JSON object)", h("textarea", { value: args, spellCheck: false, onChange: (e) => setArgs(e.target.value) })),
+          h("label", null, "args (JSON object: target, goal, oracle, compute, ...)", h("textarea", { value: args, spellCheck: false, onChange: (e) => setArgs(e.target.value) })),
           h("label", null, "Worker provider",
             h("select", { value: chosen, onChange: (e) => setChosen(e.target.value) },
               (providers.includes(provider) ? providers : [provider, ...providers]).map((name) => h("option", { key: name, value: name }, name)))),
@@ -174,7 +172,7 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
           h("span", { className: "twf-meta" }, run.status === "running" ? duration(run.startedAt) : ago(run.endedAt))),
         h("div", { className: "twf-meta" },
           `${statusLabel[run.status] ?? run.status}${run.phase ? ` · ${run.phase}` : ""} · agents ${done}/${run.agents.length}`,
-          run.saved ? ` · ${run.saved.provider}` : " · model-written"));
+          run.saved ? ` · ${run.saved.provider}` : ""));
     }
 
     function RunDetail({ runId, onCancelled }) {
@@ -214,9 +212,9 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
         run.value !== undefined && h("div", { className: "twf-section" }, h("h3", { className: "twf-eyebrow" }, "Return value"), h("pre", { className: "twf-pre" }, JSON.stringify(run.value, null, 2))));
     }
 
-    function WorkflowsPanel({ useSessions, showConversation }) {
+    function AutodevPanel({ useSessions, showConversation }) {
       const sessionId = useSessions((list) => Object.values(list.byId).find((s) => (s.retainedBy?.mainView ?? 0) > 0)?.id);
-      const [state, refresh] = usePoll((signal) => call(sessionId ? { session: sessionId } : {}, { signal }), [sessionId]);
+      const [state, refresh] = usePoll((signal) => call({}, { signal }), []);
       const [selected, setSelected] = useState(null);
       const data = state.value;
       const runs = data?.runs ?? [];
@@ -225,26 +223,24 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
         h("style", null, CSS),
         h("header", { className: "twf-head" },
           h("button", { className: "twf-btn", onClick: showConversation, "aria-label": "Back to conversation", title: "Back to conversation" }, "←"),
-          h("h1", null, "Workflows"),
-          data?.cwd && h("span", { className: "twf-path", title: data.cwd }, data.cwd),
+          h("h1", null, "Autodev"),
           h("span", { className: "twf-grow" }),
           state.error && h("span", { className: "twf-error", role: "status" }, state.error),
           data && h("span", { className: "twf-meta" }, `default worker: ${data.provider}`)),
         h("div", { className: "twf-body" },
-          h("section", { className: "twf-col", "aria-label": "Saved workflows" },
-            h("h2", { className: "twf-eyebrow" }, "Saved workflows"),
-            !sessionId && h("p", { className: "twf-meta" }, "Open a conversation to list the workflows of its working directory."),
-            (data?.workflows ?? []).map((w) => h(WorkflowCard, { key: `${w.origin}:${w.name}`, workflow: w, providers: data.providers ?? [], provider: data.provider, sessionId, onStarted: (id) => { setSelected(id); refresh(); } })),
-            data && sessionId && data.workflows.length === 0 && h("p", { className: "twf-empty" }, "No workflow files in .tack/workflows or .claude/workflows.")),
+          h("section", { className: "twf-col", "aria-label": "Start" },
+            h("h2", { className: "twf-eyebrow" }, "Start a run"),
+            data?.autodev && h(StartCard, { workflow: data.autodev, providers: data.providers ?? [], provider: data.provider, sessionId, onStarted: (id) => { setSelected(id); refresh(); } }),
+            h("p", { className: "twf-meta" }, "From a terminal: tack autodev run --args-file args.json --follow (opens its own session).")),
           h("section", { className: "twf-col twf-runs", "aria-label": "Runs" },
             h("h2", { className: "twf-eyebrow" }, `Runs · ${runs.length}`),
-            runs.length === 0 && h("p", { className: "twf-empty" }, "No workflow has run since Tack started. Start one here, or ask in the conversation."),
+            runs.length === 0 && h("p", { className: "twf-empty" }, "No autodev run since Tack started. Start one here, from a terminal, or ask in the conversation."),
             runs.length > 0 && h("div", { style: { display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", gap: 16, alignItems: "start" } },
               h("div", null, runs.map((run) => h(RunRow, { key: run.id, run, active: run.id === current, onSelect: setSelected }))),
               current && h("div", { className: "twf-card" }, h(RunDetail, { runId: current, onCancelled: refresh }))))));
     }
 
-    function WorkflowsIcon() {
+    function AutodevIcon() {
       return h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
         h("rect", { x: 3, y: 4, width: 6, height: 5, rx: 1.2 }),
         h("rect", { x: 15, y: 4, width: 6, height: 5, rx: 1.2 }),
@@ -252,14 +248,14 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
         h("path", { d: "M6 9v2.5a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5V9M12 13v2" }));
     }
 
-    function WorkflowsMain({ renderSlot }) { return renderSlot(PANEL_SLOT, {}); }
+    function AutodevMain({ renderSlot }) { return renderSlot(PANEL_SLOT, {}); }
 
     return {
       inject: ["slots", "layout"],
       apply(ctx) {
-        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: "tack-workflows", children: { [PANEL_SLOT]: { kind: "single", scope: "session-maybe" } } }, WorkflowsMain));
-        ctx.slots.inject(PANEL_SLOT, () => ctx.slots.register({ name: PANEL_SLOT, inject: () => ({ showConversation: () => ctx.layout.selectPanel(null) }) }, WorkflowsPanel));
-        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: "tack-workflows", label: "Workflows", order: 12 }, WorkflowsIcon));
+        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: "tack-autodev", children: { [PANEL_SLOT]: { kind: "single", scope: "session-maybe" } } }, AutodevMain));
+        ctx.slots.inject(PANEL_SLOT, () => ctx.slots.register({ name: PANEL_SLOT, inject: () => ({ showConversation: () => ctx.layout.selectPanel(null) }) }, AutodevPanel));
+        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: "tack-autodev", label: "Autodev", order: 12 }, AutodevIcon));
       },
     };
   },

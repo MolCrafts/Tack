@@ -10,7 +10,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "npm run build -w @tack/plugins -w @tack/ui -w @tack/attach -w @molcrafts/paper-core -w @tack/research -w @tack/molplot -w @tack/codex -w @tack/mcp -w @tack/workflows -w @tack/lab -w @tack/harness -w @tack/main -w @tack/taskforge -w @tack/superagent -w tack",
+    "build": "npm run build -w @tack/plugins -w @tack/ui -w @tack/attach -w @molcrafts/paper-core -w @tack/research -w @tack/molplot -w @tack/codex -w @tack/mcp -w @tack/lab -w @tack/devkit -w @tack/autodev -w @tack/harness -w @tack/main -w @tack/taskforge -w @tack/superagent -w tack",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "rslint --type-check && npm run lint:c1 && npm run lint:taskforge",
     "lint:c1": "node scripts/check-no-molab.ts",

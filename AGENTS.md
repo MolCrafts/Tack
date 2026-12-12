@@ -24,7 +24,8 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/codex/` | `@tack/codex`: Codex as a DSH subagent provider over the official `codex app-server` protocol |
 | `packages/mcp/` | `@tack/mcp`: the MCP servers of `$TACK_HOME/mcp.json` (`tack mcp`), keys from the credential store or key files, each run by DSH's `dsh-mcp-client`; in every profile |
 | `packages/harness/` | `@tack/harness`: Tack's harness layer: a cordis host for plugins (`tools`/`instructions`/`roles` services) run on a switchable harness (Codex app-server, Claude Agent SDK) with plugin tools served over MCP; headless official-CLI descriptions for compute jobs; Harbor-layout records and ATIF via Harbor's converters |
-| `packages/workflows/` | `@tack/workflows`: saved workflows run by name on DSH's workflow engine, plus the Workflows panel |
+| `packages/autodev/` | `@tack/autodev`: the autodev loop on DSH's workflow engine; `autodev_run`, `tack autodev`, the Autodev panel |
+| `packages/devkit/` | `@tack/devkit`: library shared by autodev and superagent: terminal commands reach `tack web` (starting it when needed), and every run opens or joins a session there |
 | `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`) |
 | `packages/molplot/` | viewer capability (`molplot_*`) |

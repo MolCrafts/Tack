@@ -1,7 +1,8 @@
 /**
  * @tack/superagent: the DSH plugin entry. Written against DSH seams only
- * (structural types for the host; the one `@tack/*` import is `@tack/lab`, a
- * plain library for molab's workspace format), so the same package can later
+ * (structural types for the host; the `@tack/*` imports are plain libraries:
+ * `@tack/lab` for molab's workspace format, and `@tack/devkit`, shared with
+ * @tack/autodev, for the `tack superagent` command), so the same package can later
  * be mounted by another DSH host such as WiSE Runtime.
  *
  * Work and records follow DSH's workspaces (./lab.ts): a repository's

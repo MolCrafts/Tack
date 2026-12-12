@@ -1,13 +1,8 @@
 /**
- * Saved workflows: files a person keeps next to the code, in the Claude Code
- * dynamic-workflow format (`export const meta = {...}` followed by a plain
- * JavaScript body), found by name.
- *
- * Search order, first name wins: `<cwd>/.tack/workflows`, `<cwd>/.claude/workflows`,
- * then the workflows this package ships. A Grok `.grok/workflows/*.rhai` loop
- * is listed but not runnable: DSH's engine runs JavaScript, so a Rhai loop is
- * translated once into a `.tack/workflows/*.js` file (see `workflows/autodev.js`
- * for the oracle and performance loops translated that way).
+ * The autodev loop: a Claude Code dynamic-workflow file (`export const meta =
+ * {...}` followed by a plain JavaScript body) that this package ships in
+ * `workflows/autodev.js` and runs on DSH's workflow engine. The loader keeps
+ * the format's rules (a pure meta literal evaluated alone, a non-empty body).
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -28,7 +23,10 @@ export interface WorkflowMeta {
   phases?: WorkflowPhase[];
 }
 
-export type WorkflowOrigin = "tack" | "claude" | "grok" | "bundled";
+export type WorkflowOrigin = "bundled";
+
+/** The loop this package runs. */
+export const AUTODEV = "autodev";
 
 /** One saved workflow as listed. `meta` and `body` are absent when the file cannot run. */
 export interface SavedWorkflow {
@@ -44,12 +42,7 @@ export interface SavedWorkflow {
 /** This package's own workflows (`workflows/`, next to `lib/` and `src/`). */
 export const BUNDLED_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "workflows");
 
-const SOURCES: readonly { origin: WorkflowOrigin; dir: (cwd: string) => string; ext: string }[] = [
-  { origin: "tack", dir: (cwd) => join(cwd, ".tack", "workflows"), ext: ".js" },
-  { origin: "claude", dir: (cwd) => join(cwd, ".claude", "workflows"), ext: ".js" },
-  { origin: "bundled", dir: () => BUNDLED_DIR, ext: ".js" },
-  { origin: "grok", dir: (cwd) => join(cwd, ".grok", "workflows"), ext: ".rhai" },
-];
+const SOURCES: readonly { origin: WorkflowOrigin; dir: (cwd: string) => string; ext: string }[] = [{ origin: "bundled", dir: () => BUNDLED_DIR, ext: ".js" }];
 
 const META_HEAD = /^\s*(?:(?:\/\/[^\n]*\n)|(?:\/\*[\s\S]*?\*\/)|\s)*export\s+const\s+meta\s*=\s*/;
 
@@ -114,9 +107,6 @@ export function parseWorkflowSource(source: string): { meta: WorkflowMeta; body:
 
 function load(origin: WorkflowOrigin, path: string): SavedWorkflow {
   const fallback = basename(path, extname(path));
-  if (origin === "grok") {
-    return { name: fallback, origin, path, problem: "A Grok Rhai loop; translate it once into .tack/workflows/<name>.js (DSH's engine runs JavaScript)." };
-  }
   try {
     const { meta, body } = parseWorkflowSource(readFileSync(path, "utf8"));
     return { name: meta.name, origin, path, meta, body };
@@ -145,7 +135,7 @@ function files(dir: string, ext: string): string[] {
     });
 }
 
-/** Every saved workflow visible from `cwd`, first name wins; shadowed duplicates are dropped. */
+/** Every loop this package ships, first name wins. */
 export function listWorkflows(cwd: string): SavedWorkflow[] {
   const seen = new Set<string>();
   const out: SavedWorkflow[] = [];
@@ -166,8 +156,13 @@ export function findWorkflow(cwd: string, name: string): SavedWorkflow & { meta:
   const found = all.find((workflow) => workflow.name === name);
   if (found === undefined) {
     const names = all.filter((workflow) => workflow.problem === undefined).map((workflow) => workflow.name);
-    throw new Error(`no saved workflow "${name}" from ${cwd}; available: ${names.length === 0 ? "none" : names.join(", ")}`);
+    throw new Error(`no loop "${name}" from ${cwd}; available: ${names.length === 0 ? "none" : names.join(", ")}`);
   }
   if (found.problem !== undefined || found.meta === undefined || found.body === undefined) throw new Error(`workflow "${name}" (${found.path}) cannot run: ${found.problem ?? "unreadable"}`);
   return found as SavedWorkflow & { meta: WorkflowMeta; body: string };
+}
+
+/** The autodev loop, ready to run. */
+export function findAutodev(cwd: string): SavedWorkflow & { meta: WorkflowMeta; body: string } {
+  return findWorkflow(cwd, AUTODEV);
 }

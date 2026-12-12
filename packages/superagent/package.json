@@ -29,7 +29,13 @@
     "build": "rslib build"
   },
   "tack": {
-    "compat": ">=0.2.0 <1.0.0"
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "superagent": {
+        "description": "the superagent's state and tasks; enqueue, pause, resume, retry, cancel",
+        "module": "./lib/command.js"
+      }
+    }
   },
   "dsh": {
     "bundle": {
@@ -52,6 +58,7 @@
     }
   },
   "dependencies": {
+    "@tack/devkit": "0.1.0",
     "@tack/lab": "0.1.0",
     "liquidjs": "10.31.0",
     "yaml": "2.9.1",

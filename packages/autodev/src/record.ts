@@ -1,9 +1,9 @@
 /**
- * Workflow runs started here, written in molab's workspace format
+ * Autodev runs started here, written in molab's workspace format
  * (`@tack/lab`) so molab's workbench shows them, and they outlive the process
- * (the Workflows panel's board is in memory):
+ * (the Autodev panel's board is in memory):
  *
- *     <workspace>/projects/workflows/experiments/<workflow>/runs/<run>/executions/eNN/
+ *     <workspace>/projects/autodev/experiments/<workflow>/runs/<run>/executions/eNN/
  *       execution.json      status; executor.dsh_session_id, workflow run id, provider, job
  *       workflow.json       one task per phase and per agent() call
  *       run.log             the run's log lines
@@ -28,7 +28,7 @@ export interface RunRecord {
 /** Opens a record for a run started here; undefined when it has no workspace. */
 export type RunRecorder = (run: RunView) => RunRecord | undefined;
 
-const AUTHOR = { id: "tack-workflows", type: "software" as const, name: "Tack workflows" };
+const AUTHOR = { id: "tack-autodev", type: "software" as const, name: "Tack autodev" };
 const AGENT_STATUS: Record<RunAgent["outcome"], TaskStatus> = { running: "running", completed: "completed", failed: "failed", cancelled: "skipped" };
 const SEAL: Record<Exclude<RunView["status"], "running">, TerminalStatus> = { completed: "succeeded", cancelled: "cancelled", error: "failed" };
 
@@ -40,14 +40,14 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
     const root = resolveWorkspaceRoot(saved.cwd, workspaces());
     if (root === undefined) return undefined;
     const target = openWorkspace(root)
-      .project("workflows", { description: "Saved workflows run on DSH's workflow engine" })
+      .project("autodev", { description: "Autodev runs on DSH's workflow engine" })
       .experiment(run.name, { description: run.description })
       .run({});
     const execution: Execution = target.start({
       createdBy: AUTHOR,
       workflowName: run.name,
       executor: {
-        plugin: "@tack/workflows",
+        plugin: "@tack/autodev",
         dsh_session_id: saved.sessionId,
         workflow_run: run.id,
         workflow_path: saved.path,

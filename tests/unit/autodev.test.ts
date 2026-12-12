@@ -6,7 +6,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { findWorkflow, PRELUDE } from "../../packages/workflows/src/index.ts";
+import { findWorkflow, PRELUDE } from "../../packages/autodev/src/index.ts";
 
 type Reply = (prompt: string, label: string) => unknown;
 

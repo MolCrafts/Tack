@@ -1,5 +1,5 @@
 /**
- * `tack workflow` against a stand-in `tack web`: every run is posted to the
+ * `tack autodev` against a stand-in `tack web`: every run is posted to the
  * Workflows API (which opens its session), the login is reused or obtained
  * by starting `tack web`, and --follow prints progress until the run ends.
  */
@@ -7,8 +7,8 @@ import { describe, expect, it } from "@rstest/core";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { progressLines, run } from "../../packages/workflows/src/command.ts";
-import type { RunView } from "../../packages/workflows/src/runs.ts";
+import { progressLines, run } from "../../packages/autodev/src/command.ts";
+import type { RunView } from "../../packages/autodev/src/runs.ts";
 
 function web(runs: RunView[] = []) {
   const posts: Record<string, unknown>[] = [];
@@ -35,20 +35,20 @@ function context() {
 
 const base: RunView = { id: "run-1", name: "autodev", description: "", phases: [], status: "running", agents: [], lines: [], startedAt: "2026-12-12T20:00:00.000Z" };
 
-describe("tack workflow", () => {
+describe("tack autodev", () => {
   it("starts tack web when no login answers, then posts the run with its workspace, title and args", async () => {
     const { fetch, posts } = web();
     const t = context();
     const started: string[] = [];
     writeFileSync(join(t.home, "args.json"), JSON.stringify({ target: "x" }));
-    const code = await run(["run", "autodev", "--args-file", "args.json", "--title", "QE"], t.ctx, {
+    const code = await run(["run", "--args-file", "args.json", "--title", "QE"], t.ctx, {
       fetch, env: {}, cwd: t.home, sleep: async () => {},
       startWeb: async (_home, cwd) => { started.push(cwd); return "http://127.0.0.1:3080/?token=abc"; },
     });
     expect(code).toBe(0);
     expect(started).toEqual([t.home]);
-    expect(posts).toEqual([{ action: "run", name: "autodev", workspace: t.home, title: "QE", args: { target: "x" } }]);
-    expect(t.out.join("")).toContain("run run-1 in session session-9");
+    expect(posts).toEqual([{ action: "run", workspace: t.home, title: "QE", args: { target: "x" } }]);
+    expect(t.out.join("")).toContain("started autodev: run run-1 in session session-9");
     expect(JSON.parse(readFileSync(join(t.home, "agent-auth.json"), "utf8"))).toEqual({ default: "http://127.0.0.1:3080", origins: { "http://127.0.0.1:3080": { cookie: "owner=yes" } } });
   });
 
@@ -57,12 +57,12 @@ describe("tack workflow", () => {
     const t = context();
     writeFileSync(join(t.home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));
     const deps = { fetch, env: {}, cwd: t.home, sleep: async () => {}, startWeb: async () => { throw new Error("must not start"); } };
-    expect(await run(["run", "autodev", "--session", "session-2", "--args", "{\"a\":1}"], t.ctx, deps)).toBe(0);
-    expect(posts).toEqual([{ action: "run", name: "autodev", session: "session-2", args: { a: 1 } }]);
+    expect(await run(["run", "--session", "session-2", "--args", "{\"a\":1}"], t.ctx, deps)).toBe(0);
+    expect(posts).toEqual([{ action: "run", session: "session-2", args: { a: 1 } }]);
     const fresh = context();
-    expect(await run(["run", "autodev", "--no-start"], fresh.ctx, deps)).toBe(1);
+    expect(await run(["run", "--no-start"], fresh.ctx, deps)).toBe(1);
     expect(fresh.err.join("")).toContain("no `tack web` answers");
-    expect(await run(["run", "autodev", "--args", "[1]"], t.ctx, deps)).toBe(1);
+    expect(await run(["run", "--args", "[1]"], t.ctx, deps)).toBe(1);
   });
 
   it("follows a run until it ends and exits by its status", async () => {
