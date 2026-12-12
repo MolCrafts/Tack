@@ -24,6 +24,7 @@ import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-sub
 import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.js";
 import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
 import { appServerArgv, CODEX_VERSION } from "./binary.js";
+import { dropOptionalNulls, strictSchema } from "./strict-schema.js";
 import { CodexAppServer, describeTurnError, errorMessage, type Activity, type PermissionMode, type ThreadOptions, type TurnOutcome } from "./wire.js";
 
 const require = createRequire(import.meta.url);
@@ -63,7 +64,8 @@ export function taskTexts(prompt: readonly ContentBlock[]): string[] {
 }
 
 /** Turn a finished turn into the subagent result (never throws for a failed turn). */
-export function settleTurn(outcome: TurnOutcome, model: string | undefined, declined: readonly string[], wantsStructured: boolean): SubagentResult {
+/** `schema`: the caller's output schema, whose optional properties lose the nulls strict form gave them. */
+export function settleTurn(outcome: TurnOutcome, model: string | undefined, declined: readonly string[], wantsStructured: boolean, schema?: unknown): SubagentResult {
   const output: ContentBlock[] = outcome.answer === undefined ? [] : [{ type: "text", text: outcome.answer }];
   const declinedNote = declined.length === 0 ? "" : `\nDeclined without a human: ${declined.join("; ")}`;
   if (outcome.status !== "completed") {
@@ -78,7 +80,7 @@ export function settleTurn(outcome: TurnOutcome, model: string | undefined, decl
   try {
     const structured: unknown = JSON.parse(outcome.answer);
     if (structured === null || typeof structured !== "object" || Array.isArray(structured)) throw new Error("not a JSON object");
-    return { output, structured, stopReason: "completed" };
+    return { output, structured: schema === undefined ? structured : (dropOptionalNulls(structured, schema) as typeof structured), stopReason: "completed" };
   } catch (error) {
     return { output, stopReason: "error", diagnostic: `Codex's answer is not the requested JSON object: ${errorMessage(error)}` };
   }
@@ -156,14 +158,14 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
             texts,
             {
               ...(spec.effort !== undefined && { effort: spec.effort }),
-              ...(wantsStructured && { outputSchema: request.outputSchema as unknown as JsonValue }),
+              ...(wantsStructured && { outputSchema: strictSchema(request.outputSchema) as unknown as JsonValue }),
             },
             cancel.signal,
           ),
           exited,
         ]);
         usage = outcome.usage;
-        const settled = settleTurn(outcome, server.model, server.declinedRequests(), wantsStructured);
+        const settled = settleTurn(outcome, server.model, server.declinedRequests(), wantsStructured, request.outputSchema);
         diagnostic = settled.diagnostic;
         return settled;
       } catch (error) {
