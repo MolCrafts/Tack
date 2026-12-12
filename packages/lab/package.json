@@ -1,0 +1,26 @@
+{
+  "name": "@tack/lab",
+  "version": "0.1.0",
+  "description": "Write plugin runs, documents and files in molab's on-disk workspace format (workspace, workflow, knowledge) without depending on molab",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}
