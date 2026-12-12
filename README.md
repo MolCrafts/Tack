@@ -58,7 +58,7 @@ tack plugin add <package|tarball|path>   # install into the default profile
 tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
 
-tack run "run the auto-iterate workflow on Atomiverse against PySCF"   # see Workflows
+tack run "run the autodev workflow on Atomiverse against PySCF"   # see Workflows
 ```
 
 Tack flags (`--profile`, `--patch`, `--model` for `run`) come first; the first
@@ -228,7 +228,7 @@ workflows you keep and run by name:
 | --- | --- |
 | `<cwd>/.tack/workflows/*.js` | Claude Code format: `export const meta = {...}`, then the body |
 | `<cwd>/.claude/workflows/*.js` | the same files Claude Code runs |
-| shipped with Tack | `auto-iterate` (below) |
+| shipped with Tack | `autodev` (below) |
 | `<cwd>/.grok/workflows/*.rhai` | listed, not run: translate a Grok loop once into a `.js` file of the same name |
 
 The first file with a given `meta.name` wins, in that order. Files starting
@@ -262,38 +262,102 @@ shows it: `projects/workflows/experiments/<workflow>/runs/…/executions/eNN/`
 with its status, one journal task per phase and per `agent()` call, the log
 lines in `run.log` and the return value in `out/result.json`.
 
-**`auto-iterate`** closes a code base's gaps against a reference
-implementation without supervision, wave by wave: Census (gaps against the
-oracle, ranked, capability or performance), Research (the oracle's algorithm,
-read from its source and cited), Implement (own worktree, scoped build),
-Verify (changed tests and one regression case, accuracy against an offline
-oracle pin, wall time against the oracle), Simplify (shrink the diff, rerun
-the same commands), Merge (`--no-ff`, never push), Cleanup (worktrees, merged
-branches, build directories — every wave) and Ledger (done, blocked and
-pending in a Markdown ledger the next run reads). Capability work must stay
-within `max_ratio` × the oracle's time (default 10); performance work must beat
-the target branch by `min_speedup` (default 1.05×). It stops when no gaps
-remain, the census stalls, `max_fail_waves` waves in a row land nothing, or
-the agent budget runs out.
+**`autodev`** develops a code base against a reference implementation
+without supervision, wave by wave:
+
+1. **Bootstrap**: the target branch, the ledger, and the backends. For each of
+   `backends` (default cpu, cuda, hip, metal, sycl) it checks the toolchain and
+   where a device is: on this host (`local`), on the molq cluster (`remote`;
+   a smoke job must see the device), or nowhere (`build-only`).
+2. **Census**: capability gaps (the oracle can, this code cannot), backend
+   gaps (works on CPU, missing on a usable backend) and performance gaps,
+   ranked; it takes up to `staff` independent items.
+3. **Research** (read-only): the oracle's algorithm from its source, with
+   citations, its cost, what makes it fast, and a kernel design per backend.
+4. **Implement**: the CPU path in the item's own worktree, with unit tests and
+   an offline oracle pin.
+5. **Port**: each further backend behind the same interface, with a test
+   against the CPU path.
+6. **Verify**: CPU against the pin, every other backend against CPU and the
+   pin, and timings per backend and for the oracle.
+7. **Optimize**: profile, make one change per round, and keep it only if
+   accuracy holds and it gains `min_round_gain` (default 1.03×). Otherwise it
+   is reverted.
+8. **Simplify**: shrink the diff and rerun the same commands.
+9. **Deliver**: merge `--no-ff` into the target branch, or, with
+   `"deliver": "pr"`, push the branch and open a PR.
+10. **Cleanup**, every wave: worktrees, merged branches, build directories,
+    profiler output, and molq run directories and jobs.
+11. **Ledger**: done, blocked and pending, with the numbers. The next run reads
+    it.
+
+**GPU runs on Lavas.** A backend with no device here (this host has nvcc but
+no GPU) is built, tested and timed as molq jobs on the cluster Tack's taskforge
+plugin uses (`cluster` in `$TACK_HOME/taskforge.json`, or `compute.cluster`).
+Workers write a run script and a molq spec that mounts the worktree read-only
+and asks for `accelerators: [{kind: "gpu"}]`. They submit with a request key,
+so a resubmission after a crash finds the same job, and they collect
+`results.json` from the run directory. The workflow and the job hold no
+credential; molq reads its own configuration. CPU numbers compared with a
+remote GPU come from the same job.
+
+**Gates.** Capability work must stay within `max_ratio` × the oracle's CPU time
+(default 10). Performance work must beat the target branch by `min_speedup`
+(default 1.05×). A GPU path that ran must not be slower than the CPU path
+(`gpu_min_speedup`, default 1.0). Every backend that ran must pass its tests
+and stay within tolerance. A backend that could not run anywhere is reported
+`build-only` and stays pending in the ledger.
+
+**Stopping.** The run stops when no gaps remain, the census stalls,
+`max_fail_waves` waves in a row land nothing, or the agent budget runs out.
 
 ```json
 {
   "target": "Atomiverse",
-  "goal": "Gaussian HF and post-HF parity with PySCF, at PySCF's speed",
+  "goal": "Gaussian HF and post-HF parity with PySCF, at PySCF's speed, on CPU and CUDA",
   "oracle": "PySCF at /path/to/pyscf, pins from tools/pyscf_oracle",
   "gap_sources": "docs/roadmap/hartree-fock.md, docs/roadmap/post-hf.md",
+  "backends": ["cpu", "cuda"],
   "build": "cmake --build build --target <touched targets>",
+  "backend_commands": { "cuda": "cmake -B build-cuda -DATOMIVERSE_CUDA=ON && cmake --build build-cuda --target <touched>" },
   "test": "ctest -R '^(<changed tests>|<domain>/<case>)$'",
   "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
+  "compute": { "image": "harbor.will/<project>/atomiverse-cuda@sha256:<digest>", "gpus": 1 },
   "target_branch": "dev",
   "staff": 2,
   "max_waves": 3
 }
 ```
 
-Other arguments: `mode` (`capability`, `perf`, `both`), `law` (rules added to
-every prompt; the repository's own CLAUDE.md and AGENTS.md are always read
-first), `max_agents`, `require_perf`, `ledger`, `branch_prefix`.
+Other arguments:
+
+- `mode`: `capability`, `perf` or `both`.
+- `law`: rules added to every prompt. The repository's own CLAUDE.md and
+  AGENTS.md are always read first.
+- `optimize_rounds`: default 2.
+- `allow_build_only`: default true.
+- `compute`: `cluster`, `molq`, `image`, `gpus`, `gpu_model`, `cpus`,
+  `memory_gib`, `time_limit_seconds`, `run_root`; `{"enabled": false}` keeps
+  everything on this host.
+- `intermediates`: extra cleanup patterns.
+- `deliver`, `handoff_label`, `max_agents`, `require_perf`, `ledger`,
+  `branch_prefix`.
+
+**autodev and the superagent** share the shape of the work (a worktree per
+task, Codex or Claude Code workers, an exact failure report) but not its
+source or its end:
+
+| | autodev | superagent |
+|---|---|---|
+| Work comes from | a census against a reference | GitHub (@mention or label) |
+| Gate | accuracy against the oracle and timings, per backend | CI and review |
+| Delivers | a local merge, or a PR | a PR it keeps green |
+
+They stay two plugins and connect through a PR:
+`"deliver": "pr", "handoff_label": "tack"` opens a PR per landed item with the
+superagent's label. The superagent then treats the labeled PR as a handoff: it
+checks out the PR's own branch, makes CI pass, answers review and resolves
+conflicts, without widening the scope.
 
 ## Superagent (GitHub)
 

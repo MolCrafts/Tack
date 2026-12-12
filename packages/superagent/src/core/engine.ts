@@ -571,7 +571,7 @@ export class Engine {
       const requestsOf = (ids: readonly string[]): { kind: string; actor: string; body: string }[] =>
         ids.flatMap((id) => {
           const note = fresh.notes.find((n) => n.triggerId === id) ?? this.store.tasks.get(task.key)?.notes.find((n) => n.triggerId === id);
-          return note === undefined ? [] : [{ kind: note.kind, actor: note.actor, body: note.body ?? describeKind(note.kind) }];
+          return note === undefined ? [] : [{ kind: note.kind, actor: note.actor, body: note.body ?? describeKind(note.kind, issue.isPr) }];
         });
       const ci = await this.ciContext(fresh, path);
       checkAbort();
@@ -885,10 +885,13 @@ export class Engine {
   }
 }
 
-function describeKind(kind: TriggerKind): string {
+function describeKind(kind: TriggerKind, isPr = false): string {
   switch (kind) {
     case "labeled":
-      return "The issue was labeled for you: resolve it.";
+      // A labeled pull request is a handoff (e.g. from the autodev workflow): its work is done, keep it mergeable.
+      return isPr
+        ? "This pull request was handed to you. Keep it mergeable: make its CI pass, answer review feedback, and resolve conflicts with the base branch. Do not widen its scope."
+        : "The issue was labeled for you: resolve it.";
     case "checks_failed":
       return "CI failed on your last push. Find the failing checks (run the test suite locally), fix them, and commit.";
     case "review":
