@@ -1,0 +1,533 @@
+export const meta = {
+  name: "autodev",
+  description: "Autonomous development against a reference: find capability, backend and speed gaps, understand and optimize the algorithm, implement it on CPU, CUDA and other backends, gate on accuracy and speed, merge or hand off as a PR, clean up",
+  whenToUse: "Unattended development of a code base that has a reference implementation (Atomiverse vs PySCF, CP2K, LAMMPS, MetalWalls...). Pass target, goal and oracle; backends default to cpu plus whatever GPU toolchain the machine has.",
+  phases: [
+    { title: "Bootstrap", detail: "branch, ledger, backends this machine can build and run" },
+    { title: "Census", detail: "capability, backend and speed gaps vs the oracle, ranked" },
+    { title: "Research", detail: "the oracle's algorithm, its cost, how to make it fast per backend" },
+    { title: "Implement", detail: "own worktree: the CPU path first, scoped build" },
+    { title: "Port", detail: "each further backend in the same worktree" },
+    { title: "Verify", detail: "tests, accuracy vs the oracle, every backend vs CPU, timings" },
+    { title: "Optimize", detail: "profile, one change per round, kept only if faster and still exact" },
+    { title: "Simplify", detail: "shrink the diff, same commands" },
+    { title: "Deliver", detail: "merge into the target branch, or a PR handed to the superagent" },
+    { title: "Cleanup", detail: "worktrees, merged branches, builds, profiles and other intermediates" },
+    { title: "Ledger", detail: "done / blocked / pending, with numbers" },
+  ],
+}
+
+// The control flow is deterministic and lives here; every judgement (what the
+// gap is, what the oracle does, whether a number is within tolerance of the
+// pin) is an agent's, returned through a schema and then gated by this script.
+
+const a = args ?? {}
+const target = a.target ?? "this repository"
+const goal = a.goal ?? "close the largest capability, backend or performance gap against the oracle"
+const oracle = a.oracle ?? "the reference implementation named in the project's docs"
+const mode = ["capability", "perf", "both"].includes(a.mode) ? a.mode : "both"
+const targetBranch = a.target_branch ?? ""
+const staff = Math.min(Math.max(a.staff ?? 2, 1), 8)
+const maxWaves = Math.min(Math.max(a.max_waves ?? 3, 1), 30)
+const maxAgents = Math.max(a.max_agents ?? 200, 16)
+const maxRatio = a.max_ratio ?? 10
+const requirePerf = a.require_perf ?? true
+const minSpeedup = a.min_speedup ?? 1.05
+const gpuMinSpeedup = a.gpu_min_speedup ?? 1.0
+const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? 2, 0), 6)
+const minRoundGain = a.min_round_gain ?? 1.03
+const stallWaves = a.stall_waves ?? 2
+const maxFailWaves = a.max_fail_waves ?? 3
+const requestedBackends = Array.isArray(a.backends) && a.backends.length > 0 ? a.backends.map(String) : ["cpu", "cuda", "hip", "metal", "sycl"]
+const allowBuildOnly = a.allow_build_only ?? true
+const deliver = a.deliver === "pr" ? "pr" : "merge"
+const handoffLabel = a.handoff_label ?? ""
+const ledger = a.ledger ?? `.tack/autodev/${String(target).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`
+const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : []
+const branchPrefix = a.branch_prefix ?? "autodev/"
+// Compute: a backend with no device on this host runs on the molq cluster
+// Tack's taskforge plugin uses (Lavas GPU sandboxes). The workflow holds no
+// credential; workers call the molq CLI, which reads its own configuration.
+const c = a.compute ?? {}
+const remoteOn = c.enabled !== false
+const compute = {
+  cluster: c.cluster ?? "",
+  molq: c.molq ?? "molq",
+  image: c.image ?? "",
+  gpus: c.gpus ?? 1,
+  gpuModel: c.gpu_model ?? "",
+  cpus: c.cpus ?? 16,
+  memoryGib: c.memory_gib ?? 64,
+  timeLimit: c.time_limit_seconds ?? 7200,
+}
+const runRoot = c.run_root ?? "<repo>/../.tack-autodev-runs"
+const intermediates = Array.isArray(a.intermediates) && a.intermediates.length > 0
+  ? a.intermediates
+  : ["perf.data*", "*.nsys-rep", "*.ncu-rep", "*.qdrep", "*.sqlite (profiler exports)", "gmon.out", "callgrind.out.*", "massif.out.*", "core", "core.*", "__pycache__/", "*.prof", "benchmark/profiling output the run wrote"]
+
+let agentsUsed = 0
+const budgetLeft = () => maxAgents - agentsUsed
+const run = async (prompt, opts) => {
+  agentsUsed += 1
+  return agent(prompt, opts)
+}
+
+let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `
+law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. "
+if (a.law) law += `PROJECT LAW: ${a.law} `
+if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `
+if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `
+if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `
+if (a.backend_commands) law += `PER-BACKEND BUILD/TEST: ${JSON.stringify(a.backend_commands)}. `
+if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. A green that ran one of these is rejected. `
+law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
+law += "Transplant the oracle's algorithm from its source and cite the files and functions; do not re-derive it. "
+law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
+law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
+law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. "
+if (remoteOn) {
+  law += `REMOTE COMPUTE: a backend marked remote has no device on this host; run its build, tests, accuracy check and timings as molq jobs on cluster ${compute.cluster || "<the cluster from bootstrap>"} (Lavas). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (outside the repo, below a root molq stages from), write run.sh there (cd /src-copy after cp -a /src/. /src-copy, build, test, benchmark, print results as JSON lines to stdout and write them to results.json in the run directory), and spec.json = {"execution":{"container":{"image":"${compute.image || "<image digest from bootstrap>"}","mounts":[{"source":"<worktree>","target":"/src","read_only":true}],"env":{}},"units":[{"id":"main","command":{"kind":"argv","argv":["bash","run.sh"]}}]},"resources":{"nodes":1,"tasks":1,"cpus_per_task":${compute.cpus},"memory_bytes":"${compute.memoryGib * 1024 ** 3}","time_limit_seconds":${compute.timeLimit},"accelerators":[{"kind":"gpu","quantity":${compute.gpus},"scope":"per_node"${compute.gpuModel ? `,"model":"${compute.gpuModel}"` : ""}}]},"scheduling":{"name":"autodev-<slug>-<backend>"}}. ` +
+    `Submit: ${compute.molq} job submit <cluster> --project-root <run directory> --spec @spec.json --request-key autodev-<slug>-<backend>-<step> --json > ref.json; wait: ${compute.molq} job wait --ref @ref.json --timeout <seconds>; then read stdout, stderr and results.json from the run directory (${compute.molq} job logs --ref @ref.json for the streams). The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh or spec.json. On your own failure or abort: ${compute.molq} job cancel --ref @ref.json. Quote the run directory and job state in your summary. `
+}
+law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. "
+
+// ── Schemas ──────────────────────────────────────────────────────────────────
+const backendSchema = {
+  type: "object",
+  required: ["name", "toolchain", "device"],
+  properties: {
+    name: { type: "string" },
+    toolchain: { type: "boolean", description: "its compiler/SDK is installed and the project can be configured for it" },
+    device: { type: "boolean", description: "a device of this kind is present on this host" },
+    remote: { type: "boolean", description: "no local device, but the molq cluster offers one (tests and timings run there)" },
+    build: { type: "string", description: "scoped configure+build command for this backend" },
+    test: { type: "string", description: "how this backend's tests are selected" },
+    notes: { type: "string" },
+  },
+}
+const bootSchema = {
+  type: "object",
+  required: ["status", "summary", "branch", "backends"],
+  properties: {
+    status: { type: "string" }, summary: { type: "string" }, branch: { type: "string" }, backends: { type: "array", items: backendSchema },
+    cluster: { type: "string", description: "molq cluster for remote backends ('' if none works)" },
+    image: { type: "string", description: "digest-pinned image (repo@sha256:...) with the GPU toolchain, for remote jobs" },
+  },
+}
+const itemSchema = {
+  type: "object",
+  required: ["slug", "kind", "title", "acceptance"],
+  properties: {
+    slug: { type: "string", description: "kebab-case id, stable across waves" },
+    kind: { type: "string", enum: ["capability", "backend", "perf"] },
+    title: { type: "string" },
+    rationale: { type: "string" },
+    oracle_ref: { type: "string", description: "oracle files/functions that define the behaviour" },
+    files: { type: "string", description: "files in this repo likely to change" },
+    backends: { type: "array", items: { type: "string" }, description: "backends this item must deliver (backend items: the missing ones)" },
+    acceptance: { type: "string", description: "observable + tolerance, and the benchmark + target speedup" },
+    benchmark: { type: "string", description: "the system and command timed against the oracle" },
+  },
+}
+const censusSchema = {
+  type: "object",
+  required: ["gaps_remaining", "items", "summary"],
+  properties: { gaps_remaining: { type: "integer" }, items: { type: "array", items: itemSchema }, summary: { type: "string" } },
+}
+const researchSchema = {
+  type: "object",
+  required: ["status", "algorithm", "oracle_files", "plan"],
+  properties: {
+    status: { type: "string", enum: ["ok", "blocked"] },
+    algorithm: { type: "string", description: "what the oracle computes and how, step by step" },
+    complexity: { type: "string", description: "cost in time and memory, and where it goes" },
+    oracle_files: { type: "string" },
+    plan: { type: "string", description: "steps a worker follows in this repo, CPU path first" },
+    optimizations: { type: "string", description: "what makes it fast: algorithmic shortcuts, data layout, batching, the library calls the oracle uses" },
+    backend_design: { type: "string", description: "per backend: kernel decomposition, memory layout, transfers, libraries (cuBLAS, cuSOLVER, ...)" },
+    pin_command: { type: "string", description: "how to produce the oracle pin offline" },
+    risks: { type: "string" },
+  },
+}
+const stageSchema = {
+  type: "object",
+  required: ["status", "summary"],
+  properties: {
+    status: { type: "string", enum: ["green", "red", "blocked"] },
+    summary: { type: "string" },
+    worktree_path: { type: "string" },
+    branch: { type: "string" },
+    head_sha: { type: "string" },
+    build_command: { type: "string" },
+    test_commands: { type: "string" },
+  },
+}
+const backendResultSchema = {
+  type: "object",
+  required: ["backend", "built", "ran"],
+  properties: {
+    backend: { type: "string" },
+    built: { type: "boolean" },
+    ran: { type: "boolean", description: "tests and timings ran on a device" },
+    tests_ok: { type: "boolean" },
+    accuracy_ok: { type: "boolean", description: "CPU: vs the oracle pin; others: vs CPU and the pin" },
+    max_error: { type: "string" },
+    t_s: { type: "number", description: "wall time on the benchmark" },
+    t_before_s: { type: "number", description: "same backend on the target branch, built the same way (perf items)" },
+    notes: { type: "string" },
+  },
+}
+const verifySchema = {
+  type: "object",
+  required: ["status", "summary", "test_commands", "backends"],
+  properties: {
+    status: { type: "string", enum: ["green", "red", "blocked"] },
+    summary: { type: "string" },
+    test_commands: { type: "string" },
+    tolerance: { type: "string" },
+    t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input" },
+    backends: { type: "array", items: backendResultSchema },
+    perf_exempt: { type: "boolean" },
+    perf_exempt_reason: { type: "string" },
+  },
+}
+const optimizeSchema = {
+  type: "object",
+  required: ["status", "summary", "committed"],
+  properties: {
+    status: { type: "string", enum: ["green", "red", "blocked"] },
+    summary: { type: "string" },
+    hotspot: { type: "string", description: "what the profile showed" },
+    change: { type: "string" },
+    committed: { type: "boolean" },
+    commit: { type: "string" },
+    backend: { type: "string" },
+    t_before_s: { type: "number" },
+    t_after_s: { type: "number" },
+    accuracy_ok: { type: "boolean" },
+    test_commands: { type: "string" },
+  },
+}
+const deliverSchema = {
+  type: "object",
+  required: ["status", "summary", "merged", "failed"],
+  properties: {
+    status: { type: "string" },
+    summary: { type: "string" },
+    merged: { type: "array", items: { type: "string" }, description: "slugs merged (merge) or opened as PRs (pr)" },
+    failed: { type: "array", items: { type: "string" } },
+    head: { type: "string" },
+    prs: { type: "array", items: { type: "string" }, description: "PR urls, when delivering as PRs" },
+  },
+}
+const simpleSchema = {
+  type: "object",
+  required: ["status", "summary"],
+  properties: { status: { type: "string" }, summary: { type: "string" }, branch: { type: "string" } },
+}
+
+// ── Gates (pure; exported shape mirrored in tests) ───────────────────────────
+const usedForbidden = (commands) => forbidden.find((needle) => String(commands ?? "").includes(needle))
+const green = (r) => r !== null && r !== undefined && r.status === "green"
+const byName = (list, name) => (list ?? []).find((b) => b.backend === name)
+
+/** Every required backend built, accuracy held wherever it ran, and build-only backends allowed. */
+function accuracyVerdict(required, v) {
+  const missing = []
+  const notes = []
+  for (const name of required) {
+    const r = byName(v.backends, name)
+    if (r === undefined || r.built !== true) {
+      missing.push(`${name} did not build`)
+      continue
+    }
+    if (r.ran !== true) {
+      if (name === "cpu" || !allowBuildOnly) missing.push(`${name} did not run`)
+      else notes.push(`${name} build-only`)
+      continue
+    }
+    if (r.tests_ok !== true) missing.push(`${name} tests failed`)
+    else if (r.accuracy_ok !== true) missing.push(`${name} off by ${r.max_error ?? "?"}`)
+  }
+  return { ok: missing.length === 0, note: [...missing, ...notes].join("; ") }
+}
+
+/** The speed gate: capability work within max_ratio of the oracle on CPU; perf work beats the target branch; a GPU that ran must not lose to CPU. */
+function speedVerdict(item, required, v) {
+  if (v.perf_exempt === true) return { ok: true, note: `perf exempt: ${v.perf_exempt_reason ?? "no reason given"}` }
+  const notes = []
+  const cpu = byName(v.backends, "cpu")
+  const ratio = cpu?.t_s && v.t_oracle_s ? cpu.t_s / v.t_oracle_s : undefined
+  if (ratio !== undefined) notes.push(`cpu ${ratio.toFixed(2)}x oracle`)
+  for (const name of required.filter((n) => n !== "cpu")) {
+    const r = byName(v.backends, name)
+    if (r?.ran !== true || !r.t_s || !cpu?.t_s) continue
+    const gain = cpu.t_s / r.t_s
+    notes.push(`${name} ${gain.toFixed(2)}x cpu`)
+    if (gain < gpuMinSpeedup) return { ok: false, note: `${notes.join(", ")}: ${name} slower than cpu (needs ${gpuMinSpeedup}x)` }
+  }
+  if (item.kind === "perf") {
+    const gains = required.map((name) => byName(v.backends, name)).filter((r) => r?.ran && r.t_s && r.t_before_s).map((r) => r.t_before_s / r.t_s)
+    if (gains.length === 0) return { ok: false, note: "no before/after timing" }
+    const best = Math.max(...gains)
+    notes.push(`speedup ${best.toFixed(2)}x`)
+    return { ok: best >= minSpeedup, note: notes.join(", ") }
+  }
+  if (!requirePerf || item.kind === "backend") return { ok: true, note: notes.join(", ") || "untimed (not gated)" }
+  if (ratio === undefined) return { ok: false, note: "no CPU timing against the oracle" }
+  return { ok: ratio <= maxRatio, note: `${notes.join(", ")} (limit ${maxRatio}x)` }
+}
+
+/** One optimize round counts when it committed, stayed exact and won at least min_round_gain. */
+function roundKept(o) {
+  if (!green(o) || o.committed !== true) return { keep: false, revert: o?.committed === true, note: o?.summary ?? "failed" }
+  if (o.accuracy_ok !== true) return { keep: false, revert: true, note: "accuracy lost" }
+  if (!o.t_before_s || !o.t_after_s) return { keep: false, revert: true, note: "untimed" }
+  const gain = o.t_before_s / o.t_after_s
+  return gain >= minRoundGain ? { keep: true, revert: false, note: `${gain.toFixed(2)}x on ${o.backend ?? "?"}` } : { keep: false, revert: true, note: `only ${gain.toFixed(2)}x` }
+}
+
+// ── Bootstrap ────────────────────────────────────────────────────────────────
+phase("Bootstrap")
+const boot = await run(
+  law + `BOOTSTRAP. Report the repository root and the branch work merges into${targetBranch ? ` (requested: ${targetBranch}; it must exist)` : " (the current branch unless the rules name one)"}. ` +
+    `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked; commit it alone as "chore(autodev): ledger" if new). ` +
+    `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. ` +
+(remoteOn
+      ? `Remote compute: if a backend has a toolchain but no device, find the molq cluster: ${compute.cluster ? `use ${compute.cluster}` : "read cluster and molq from $TACK_HOME/taskforge.json (default ~/.tack/taskforge.json; ignore every secret in it), else the Lavas cluster in `" + compute.molq + " cluster list`"}; confirm it answers (\`${compute.molq} cluster list\`). ` +
+        `Image: ${compute.image ? `use ${compute.image}` : "pick a digest-pinned image with the backend's toolchain (the taskforge defaultImage if it has one, else build one with molq-image on that cluster and report its digest)"}. ` +
+        "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi) and wait for it: only a job that saw the device makes the backend remote=true. Report cluster and image. "
+      : "") +
+    "List leftover worktrees and branches under " + branchPrefix + " from earlier runs (do not remove them). Return status, summary, branch, backends.",
+  { label: "bootstrap", schema: bootSchema },
+)
+if (boot === null || boot.status === "blocked") return { status: "blocked", summary: boot?.summary ?? "bootstrap failed" }
+const branch = boot.branch || targetBranch || "the current branch"
+const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && b.toolchain === true && (b.device === true || (remoteOn && b.remote === true) || (allowBuildOnly && b.name !== "cpu")))
+if (remoteOn && !compute.cluster && boot.cluster) compute.cluster = boot.cluster
+if (remoteOn && !compute.image && boot.image) compute.image = boot.image
+const where = (b) => (b.device === true ? "local" : remoteOn && b.remote === true ? "remote" : "build-only")
+if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: true })
+const usableNames = usable.map((b) => b.name)
+const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.name)
+const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
+const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (molq cluster ${compute.cluster}, image ${compute.image}): ${remote.join(", ")} — their tests and timings run as molq jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""
+log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, staff ${staff}, waves ≤ ${maxWaves}`)
+
+const landed = []
+const blocked = []
+let wave = 0
+let lastGaps = -1
+let noWork = 0
+let failStreak = 0
+let stop = "max_waves"
+
+while (wave < maxWaves) {
+  if (budgetLeft() < 4 + staff * (6 + optimizeRounds + usableNames.length)) {
+    stop = "budget"
+    break
+  }
+  wave += 1
+  const w = `w${wave}`
+
+  // ── Census ─────────────────────────────────────────────────────────────────
+  phase("Census")
+  const skip = [...landed, ...blocked.map((b) => b.slug)]
+  const census = await run(
+    law + `GAP CENSUS wave ${wave} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
+      (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
+      `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
+      `Pick at most ${staff} independent items (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and commit only that file. ` +
+      "gaps_remaining counts every open gap you found, including those you did not pick.",
+    { label: `census-${w}`, schema: censusSchema },
+  )
+  if (census === null) {
+    failStreak += 1
+    if (failStreak >= maxFailWaves) {
+      stop = "census_failed"
+      break
+    }
+    continue
+  }
+  lastGaps = census.gaps_remaining
+  const items = census.items.filter((item) => !skip.includes(item.slug)).slice(0, staff)
+  log(`census ${w}: ${census.summary} (gaps ${lastGaps}, taking ${items.map((i) => i.slug).join(", ") || "none"})`)
+  if (items.length === 0) {
+    noWork += 1
+    if (lastGaps === 0) {
+      stop = "no_gaps"
+      break
+    }
+    if (noWork >= stallWaves) {
+      stop = "census_stalled"
+      break
+    }
+    continue
+  }
+  noWork = 0
+
+  // ── Research → Implement → Port → Verify → Optimize → Simplify, per item ──
+  const results = await pipeline(
+    items,
+    async (_prev, item) => {
+      const required = ["cpu", ...(item.backends ?? usableNames).filter((n) => n !== "cpu" && usableNames.includes(n))]
+      const found = await run(
+        law + `RESEARCH ${item.slug} (${item.kind}): ${item.title}. Acceptance: ${item.acceptance}. Backends to deliver: ${required.join(", ")}. ` +
+          `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
+          "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
+          "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. Edit nothing. status=blocked if the oracle has no corresponding algorithm.",
+        { label: `research-${item.slug}`, phase: "Research", schema: researchSchema, capability_mode: "read-only" },
+      )
+      return { item, required, research: found }
+    },
+    async (s) => {
+      if (s.research === null || s.research.status !== "ok") return { ...s, impl: null }
+      const impl = await run(
+        law + `IMPLEMENT ${s.item.slug} (${s.item.kind}) — the CPU path — on a new branch ${branchPrefix}${s.item.slug} from ${branch}. ` +
+          `Algorithm: ${s.research.algorithm}. Oracle sources: ${s.research.oracle_files}. Plan: ${s.research.plan}. Make it fast from the start: ${s.research.optimizations ?? "follow the oracle's layout"}. ` +
+          `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${s.item.kind === "perf" ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research.pin_command ?? "offline"}) and its regression case, `}` +
+          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded; put the exact build command in build_command. Return worktree_path, branch and head_sha.",
+        { label: `impl-${s.item.slug}`, phase: "Implement", schema: stageSchema, isolation: "worktree" },
+      )
+      return { ...s, impl }
+    },
+    async (s) => {
+      if (!green(s.impl) || !s.impl.worktree_path) return { ...s, ports: [] }
+      const ports = []
+      for (const name of s.required.filter((n) => n !== "cpu")) {
+        const spec = usable.find((b) => b.name === name)
+        const p = await run(
+          law + `PORT ${s.item.slug} to ${name} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. ` +
+            `Design: ${s.research.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
+            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. ` +
+            (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a molq job (REMOTE COMPUTE).${remoteNote} ` : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
+            "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + ".",
+          { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: stageSchema },
+        )
+        ports.push({ backend: name, result: p })
+        if (!green(p)) break
+      }
+      return { ...s, ports }
+    },
+    async (s) => {
+      if (!green(s.impl) || s.ports.some((p) => !green(p.result))) return { ...s, verify: null }
+      const v = await run(
+        law + `VERIFY ${s.item.slug} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. Backends: ${s.required.join(", ")} (devices: ${runnable.join(", ") || "cpu only"}). ` +
+          "1) Run only the unit tests this branch added or changed, and the one regression case it owns, on every backend that has a device. " +
+          `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
+          `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. perf_exempt only when timing cannot mean anything (say why). ` +
+          remoteNote + " A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status=green only if every test that ran passed and accuracy held. Put every command in test_commands. Wipe build directories you made only after timing.",
+        { label: `verify-${s.item.slug}`, phase: "Verify", schema: verifySchema },
+      )
+      return { ...s, verify: v }
+    },
+    async (s) => {
+      if (!green(s.verify)) return { ...s, rounds: [] }
+      const acc = accuracyVerdict(s.required, s.verify)
+      if (!acc.ok) return { ...s, rounds: [], rejected: `accuracy: ${acc.note}` }
+      const bad = usedForbidden(s.verify.test_commands)
+      if (bad !== undefined) return { ...s, rounds: [], rejected: `verify ran a forbidden command: ${bad}` }
+      const rounds = []
+      let misses = 0
+      for (let round = 1; round <= optimizeRounds && budgetLeft() > staff * 3; round += 1) {
+        const o = await run(
+          law + `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ` +
+            `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (ideas: ${s.research.optimizations ?? "the oracle's own tricks"}). ` +
+            `${remoteNote} Re-run exactly these commands: ${s.verify.test_commands}. Time the benchmark before and after on that backend (best of 3, warm). ` +
+            `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, backend, accuracy_ok. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
+          { label: `optimize-${s.item.slug}-${round}`, phase: "Optimize", schema: optimizeSchema },
+        )
+        const kept = roundKept(o)
+        if (kept.revert && o?.commit) {
+          await run(law + `REVERT in worktree ${s.impl.worktree_path}: git revert --no-edit ${o.commit} (the optimize round did not qualify: ${kept.note}), then rerun ${s.verify.test_commands}. Return status and summary.`, { label: `revert-${s.item.slug}-${round}`, phase: "Optimize", schema: simpleSchema })
+        }
+        rounds.push({ round, kept: kept.keep, note: kept.note })
+        misses = kept.keep ? 0 : misses + 1
+        if (misses >= 2) break
+      }
+      return { ...s, rounds }
+    },
+    async (s) => {
+      if (!green(s.verify) || s.rejected) return { ...s, simplify: null }
+      const simp = await run(
+        law + `SIMPLIFY ${s.item.slug} in worktree ${s.impl.worktree_path}: only the diff of ${s.impl.branch} against ${branch}. ` +
+          "Remove duplication across backends (shared host code, one interface), pass-through wrappers, dead parameters, debug output and leftover profiling hooks; keep behaviour. Re-run exactly these commands and nothing else, then time the benchmark once more on every backend that runs: " + s.verify.test_commands + "." + remoteNote + " Commit. status=green only if they pass. Report the final timings in summary.",
+        { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: stageSchema },
+      )
+      const speed = speedVerdict(s.item, s.required, s.verify)
+      return { ...s, simplify: simp, speed }
+    },
+  )
+
+  const greens = []
+  for (const r of results) {
+    if (r === null) continue
+    const failedPort = (r.ports ?? []).find((p) => !green(p.result))
+    const why =
+      r.research === null ? "research failed" :
+      r.research.status !== "ok" ? `research blocked: ${r.research.plan}` :
+      !green(r.impl) ? `implement: ${r.impl?.summary ?? "failed"}` :
+      failedPort ? `port ${failedPort.backend}: ${failedPort.result?.summary ?? "failed"}` :
+      !green(r.verify) ? `verify: ${r.verify?.summary ?? "failed"}` :
+      r.rejected ?? (!green(r.simplify) || usedForbidden(r.simplify.test_commands) ? `simplify: ${r.simplify?.summary ?? "failed"}` : !r.speed.ok ? `speed gate: ${r.speed.note}` : undefined)
+    const acc = r.verify ? accuracyVerdict(r.required, r.verify) : { note: "" }
+    if (why === undefined) greens.push({ slug: r.item.slug, kind: r.item.kind, branch: r.impl.branch, worktree: r.impl.worktree_path, backends: r.required, speed: r.speed.note, accuracy: acc.note || "exact", optimize: r.rounds.map((o) => o.note) })
+    else blocked.push({ slug: r.item.slug, wave, why, branch: r.impl?.branch })
+    log(`${r.item.slug}: ${why === undefined ? `green (${r.speed.note}${acc.note ? `; ${acc.note}` : ""})` : why}`)
+  }
+
+  // ── Deliver ────────────────────────────────────────────────────────────────
+  let merged = []
+  if (greens.length > 0) {
+    phase("Deliver")
+    const prompt = deliver === "merge"
+      ? `MERGE wave ${wave} into ${branch}, one branch at a time with git merge --no-ff, in this order: ${JSON.stringify(greens)}. After each merge rebuild only the touched targets (every backend that builds here) and rerun that branch's own tests; on a conflict or a red, abort that merge (git merge --abort or reset to the commit before it, never past it) and list it in failed. No push. Leave worktree removal to Cleanup.`
+      : `OPEN PULL REQUESTS for wave ${wave}: for each of ${JSON.stringify(greens)}, rebase nothing; push its branch to origin (this step may push those branches, never ${branch}) and open a PR into ${branch} with gh: title from the slug, body with the accuracy, speed and optimize notes given here and the backends that are build-only.${handoffLabel ? ` Add the label ${handoffLabel} to each PR so the superagent takes over CI fixes and review replies.` : ""} List opened slugs in merged and their URLs in prs; a branch that would not push or open goes in failed.`
+    const m = await run(law + prompt, { label: `deliver-${w}`, schema: deliverSchema })
+    merged = m?.merged ?? []
+    for (const slug of m?.failed ?? []) blocked.push({ slug, wave, why: deliver === "merge" ? "merge failed" : "PR failed" })
+    landed.push(...merged)
+    if (m?.prs?.length) log(`PRs: ${m.prs.join(" ")}`)
+  }
+  failStreak = merged.length === 0 ? failStreak + 1 : 0
+
+  // ── Cleanup (always) ─────────────────────────────────────────────────────
+  phase("Cleanup")
+  const slugs = items.map((i) => i.slug)
+  await run(
+    law + `CLEANUP wave ${wave}. Items: ${JSON.stringify(slugs)}; ${deliver === "merge" ? "merged" : "opened as PRs (keep their branches)"}: ${JSON.stringify(merged)}. ` +
+      `1) For each worktree of these items (git worktree list): wipe its build directories (every backend's), then git worktree remove it. ` +
+      (deliver === "merge" ? `2) git branch -d ${branchPrefix}<slug> only for merged ones (never -D); keep unmerged branches for a later wave. ` : "2) Keep every branch (PRs and blocked items need them). ") +
+      `3) In the main checkout, remove untracked intermediates this wave produced: build directories, and files matching ${JSON.stringify(intermediates)} — list them with git status --ignored --porcelain first and delete only untracked or ignored paths, never a tracked file. 4) git worktree prune. ${remote.length > 0 ? `5) For every molq job of these items still live (ref.json under ${runRoot}/<slug>-*), ${compute.molq} job cancel --ref @ref.json; keep each results.json and the summary of stdout/stderr in the ledger notes, then delete those run directories. ` : ""}No feature work. Return status and summary with the space freed.`,
+    { label: `cleanup-${w}`, schema: simpleSchema },
+  )
+
+  // ── Ledger ─────────────────────────────────────────────────────────────────
+  phase("Ledger")
+  await run(
+    law + `LEDGER wave ${wave}. Update ${ledger}: move ${JSON.stringify(merged)} to ## done with the date and their notes ${JSON.stringify(greens.filter((g) => merged.includes(g.slug)).map((g) => ({ slug: g.slug, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
+      `record ${JSON.stringify(blocked.filter((b) => b.wave === wave))} under ## blocked with the reason and the kept branch; a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the molq cluster and the run's job state; leave the rest of ## pending as the census wrote it minus what moved. ` +
+      `If the project keeps a roadmap row for a merged item, flip it there too. Commit only those files as "chore(autodev): wave ${wave}". Return status and summary.`,
+    { label: `ledger-${w}`, schema: simpleSchema },
+  )
+
+  if (failStreak >= maxFailWaves) {
+    stop = "fail_streak"
+    break
+  }
+}
+
+return {
+  status: stop,
+  target,
+  branch,
+  deliver,
+  backends: usable.map((b) => ({ name: b.name, where: where(b) })),
+  compute: remote.length > 0 ? { cluster: compute.cluster, image: compute.image } : null,
+  waves: wave,
+  landed,
+  blocked,
+  gaps_remaining: lastGaps,
+  agents_used: agentsUsed,
+  ledger,
+}

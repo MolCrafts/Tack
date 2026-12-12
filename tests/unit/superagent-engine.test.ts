@@ -329,6 +329,21 @@ describe("engine: failures, stalls and restarts", () => {
 });
 
 describe("engine: WORKFLOW.md", () => {
+  it("takes over a labeled pull request (an autodev handoff) on its own branch", async () => {
+    const { tracker, engine, driver, remote, settle } = setup(writesHello);
+    const seed = mkdtempSync(join(tmpdir(), "superagent-handoff-"));
+    git(seed, "clone", "-q", remote, ".");
+    git(seed, "checkout", "-q", "-b", "autodev/df-mp2");
+    commitFile(seed, "dfmp2.txt", "kernel\n");
+    git(seed, "push", "-q", "origin", "autodev/df-mp2");
+    tracker.addIssue(REPO, 7, { isPr: true, title: "autodev: DF-MP2", headRef: "autodev/df-mp2", baseRef: "main", headPushable: true, labels: ["tack"] });
+    expect(await engine.intake([{ id: "labeled:7", source: "webhook", kind: "labeled", repo: REPO, number: 7, isPr: true, actor: "alice", receivedAt: 0 }])).toEqual(["stored"]);
+    await settle();
+    expect(driver.prompts[0]).toContain("This pull request was handed to you");
+    expect(git(remote, "show", "autodev/df-mp2:hello.txt")).toBe("hello");
+    expect(tracker.calls.filter((c) => c.kind === "pr")).toHaveLength(0);
+  });
+
   it("uses the repository's prompt, hooks and driver", async () => {
     const workflow = `---
 agent:

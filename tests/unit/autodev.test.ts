@@ -1,0 +1,148 @@
+/**
+ * The autodev workflow's control flow, run as the engine runs it (prelude +
+ * body in an async function) with every agent stubbed: which steps run, which
+ * gates pass, and what the run returns.
+ */
+import { describe, expect, it } from "@rstest/core";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { findWorkflow, PRELUDE } from "../../packages/workflows/src/index.ts";
+
+type Reply = (prompt: string, label: string) => unknown;
+
+async function runAutodev(args: Record<string, unknown>, reply: Reply) {
+  const workflow = findWorkflow(mkdtempSync(`${tmpdir()}/autodev-`), "autodev");
+  const calls: { label: string; prompt: string; opts: Record<string, unknown> }[] = [];
+  const logs: string[] = [];
+  const agent = async (prompt: string, opts: Record<string, unknown>) => {
+    calls.push({ label: String(opts.label), prompt, opts });
+    return reply(prompt, String(opts.label));
+  };
+  const pipeline = async (items: unknown[], ...stages: ((prev: unknown, item: unknown, index: number) => Promise<unknown>)[]) =>
+    Promise.all(
+      items.map(async (item, index) => {
+        let prev: unknown = item;
+        try {
+          for (const stage of stages) prev = await stage(prev, item, index);
+          return prev;
+        } catch {
+          return null;
+        }
+      }),
+    );
+  const body = new Function("args", "hook", "phase", "log", "pipeline", `return (async () => { const globalThis = { agent: hook }; ${PRELUDE}${workflow.body}\n})()`);
+  const value = await body(args, agent, () => undefined, (line: string) => logs.push(line), pipeline);
+  return { value, calls, logs, labels: calls.map((c) => c.label) };
+}
+
+const ITEM = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
+
+function happy(overrides: Record<string, (prompt: string) => unknown> = {}, census = [ITEM]): Reply {
+  let waves = 0;
+  return (prompt, label) => {
+    const key = Object.keys(overrides).find((prefix) => label.startsWith(prefix));
+    if (key) return overrides[key]!(prompt);
+    if (label === "bootstrap")
+      return {
+        status: "ok", summary: "", branch: "dev", cluster: "lavas-gpu", image: "harbor.will/x/cuda@sha256:" + "a".repeat(64),
+        backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }],
+      };
+    if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
+    if (label.startsWith("research")) return { status: "ok", algorithm: "DF", oracle_files: "pyscf/mp/dfmp2.py", plan: "p" };
+    if (label.startsWith("impl")) return { status: "green", summary: "", worktree_path: "/w/df", branch: "autodev/df-mp2" };
+    if (label.startsWith("port") || label.startsWith("simplify") || label.startsWith("revert")) return { status: "green", summary: "" };
+    if (label.startsWith("verify"))
+      return {
+        status: "green", summary: "", test_commands: "ctest -R dfmp2", t_oracle_s: 2,
+        backends: [
+          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
+          { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 1 },
+        ],
+      };
+    if (label.startsWith("optimize")) return { status: "green", summary: "", committed: true, commit: "abc", accuracy_ok: true, t_before_s: 4, t_after_s: 3, backend: "cpu" };
+    if (label.startsWith("deliver")) return { status: "ok", summary: "", merged: ["df-mp2"], failed: [] };
+    return { status: "ok", summary: "" };
+  };
+}
+
+describe("autodev workflow", () => {
+  it("takes a gap through every stage, ports to a remote GPU backend over molq, merges and stops when no gaps remain", async () => {
+    const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
+    expect(run.labels).toEqual([
+      "bootstrap", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
+      "deliver-w1", "cleanup-w1", "ledger-w1", "census-w2",
+    ]);
+    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas-gpu" } });
+    const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
+    expect(port.prompt).toContain("molq job submit");
+    expect(port.prompt).toContain('"accelerators":[{"kind":"gpu"');
+    expect(port.prompt).toContain("REMOTE BACKENDS (molq cluster lavas-gpu");
+    expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("READ-ONLY");
+    expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("ISOLATION");
+    expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("job cancel");
+  });
+
+  it("reverts an optimize round that is not fast enough, and blocks an item whose GPU path is off", async () => {
+    const slow = await runAutodev(
+      { optimize_rounds: 1 },
+      happy({ optimize: () => ({ status: "green", summary: "", committed: true, commit: "c1", accuracy_ok: true, t_before_s: 4, t_after_s: 3.99, backend: "cpu" }) }),
+    );
+    expect(slow.labels).toContain("revert-df-mp2-1");
+    expect(slow.value).toMatchObject({ landed: ["df-mp2"] });
+
+    const wrong = await runAutodev(
+      { optimize_rounds: 1, max_waves: 1 },
+      happy({
+        verify: () => ({
+          status: "green", summary: "", test_commands: "t", t_oracle_s: 2,
+          backends: [
+            { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
+            { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: false, max_error: "3e-5", t_s: 1 },
+          ],
+        }),
+      }),
+    );
+    expect(wrong.labels).not.toContain("deliver-w1");
+    expect(wrong.labels).not.toContain("optimize-df-mp2-1");
+    expect((wrong.value as { blocked: { why: string }[] }).blocked[0]!.why).toBe("accuracy: cuda off by 3e-5");
+  });
+
+  it("applies the speed gates: capability within max_ratio of the oracle, GPU not slower than CPU", async () => {
+    const verify = (cpu: number, cuda: number) => () => ({
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+      backends: [
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu },
+        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cuda },
+      ],
+    });
+    const tooSlow = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(20, 5) }));
+    expect((tooSlow.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 20\.00x oracle/);
+    const gpuLoses = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
+    expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda slower than cpu/);
+  });
+
+  it("keeps a backend with no device anywhere as build-only, and delivers as a PR labeled for the superagent", async () => {
+    const run = await runAutodev(
+      { compute: { enabled: false }, deliver: "pr", handoff_label: "tack", optimize_rounds: 0, max_waves: 1 },
+      happy({
+        bootstrap: () => ({ status: "ok", summary: "", branch: "dev", backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }] }),
+        verify: () => ({
+          status: "green", summary: "", test_commands: "t", t_oracle_s: 2,
+          backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 }, { backend: "cuda", built: true, ran: false }],
+        }),
+      }),
+    );
+    expect(run.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "build-only" }], compute: null, landed: ["df-mp2"] });
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).not.toContain("molq job submit");
+    const deliver = run.calls.find((c) => c.label === "deliver-w1")!.prompt;
+    expect(deliver).toContain("OPEN PULL REQUESTS");
+    expect(deliver).toContain("label tack");
+  });
+
+  it("stops on a stalled census and on a blocked bootstrap", async () => {
+    const stalled = await runAutodev({ stall_waves: 2 }, happy({ census: () => ({ gaps_remaining: 3, items: [], summary: "" }) }));
+    expect(stalled.value).toMatchObject({ status: "census_stalled", waves: 2 });
+    const blocked = await runAutodev({}, happy({ bootstrap: () => ({ status: "blocked", summary: "no repo", branch: "", backends: [] }) }));
+    expect(blocked.value).toEqual({ status: "blocked", summary: "no repo" });
+  });
+});

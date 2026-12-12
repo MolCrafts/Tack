@@ -87,7 +87,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const list = defineTool({
     name: "workflow_list",
     description:
-      "List the saved workflows this session can run by name with workflow_run: Claude-format files in .tack/workflows and .claude/workflows of the working directory, and the loops Tack ships (auto-iterate: find a gap, find an algorithm, implement, test against the oracle and its speed, merge, clean up). Grok .rhai loops are listed but must be translated to JavaScript first.",
+      "List the saved workflows this session can run by name with workflow_run: Claude-format files in .tack/workflows and .claude/workflows of the working directory, and the loops Tack ships (autodev: find capability, backend and speed gaps against a reference, understand and optimize its algorithm, implement it on CPU, CUDA and other backends with GPU runs on the molq cluster, compare every backend with the oracle and CPU, optimize, merge or open a PR for the superagent, clean up). Grok .rhai loops are listed but must be translated to JavaScript first.",
     parameters: {},
     output: { schema: { type: "json" }, render: (_args: unknown, value: unknown) => [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] },
     execute: async (_args: never, exec: ToolExec) => {

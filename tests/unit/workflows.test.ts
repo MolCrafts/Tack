@@ -78,17 +78,17 @@ describe("workflow files", () => {
     const byName = Object.fromEntries(listed.map((w) => [w.name, w]));
     expect(byName.same!.origin).toBe("tack");
     expect(byName["claude-only"]!.origin).toBe("claude");
-    expect(byName["auto-iterate"]!.origin).toBe("bundled");
+    expect(byName["autodev"]!.origin).toBe("bundled");
     expect(byName.hidden).toBeUndefined();
     expect(byName.broken!.problem).toMatch(/export const meta/);
     expect(byName.hf!.problem).toMatch(/translate/);
     expect(() => findWorkflow(root, "hf")).toThrow(/cannot run/);
-    expect(() => findWorkflow(root, "missing")).toThrow(/available: .*auto-iterate/);
+    expect(() => findWorkflow(root, "missing")).toThrow(/available: .*autodev/);
   });
 
-  it("ships auto-iterate as a runnable Claude-format workflow", () => {
-    const loop = findWorkflow(project({}), "auto-iterate");
-    expect(loop.meta.phases!.map((phase) => phase.title)).toEqual(["Bootstrap", "Census", "Research", "Implement", "Verify", "Simplify", "Merge", "Cleanup", "Ledger"]);
+  it("ships autodev as a runnable Claude-format workflow", () => {
+    const loop = findWorkflow(project({}), "autodev");
+    expect(loop.meta.phases!.map((phase) => phase.title)).toEqual(["Bootstrap", "Census", "Research", "Implement", "Port", "Verify", "Optimize", "Simplify", "Deliver", "Cleanup", "Ledger"]);
     // It compiles as the engine wraps it.
     expect(() => new Function(`return (async () => {\n${PRELUDE}${loop.body}\n})`)).not.toThrow();
   });
@@ -207,7 +207,7 @@ describe("launching a saved workflow", () => {
 
   it("cancels from the board and settles the job killed", async () => {
     const t = setup();
-    const workflow = findWorkflow(project({}), "auto-iterate");
+    const workflow = findWorkflow(project({}), "autodev");
     const launched = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: "/w" });
     await Promise.resolve();
     expect(t.board.canCancel(launched.runId)).toBe(true);
@@ -220,7 +220,7 @@ describe("launching a saved workflow", () => {
 
   it("runs in the foreground when asked, and the caller's abort cancels it", async () => {
     const t = setup();
-    const workflow = findWorkflow(project({}), "auto-iterate");
+    const workflow = findWorkflow(project({}), "autodev");
     const abort = new AbortController();
     const launched = launch(t.deps, t.followers, { workflow, provider: "spawn", parent: t.parent as never, cwd: "/w", background: false, signal: abort.signal });
     expect(launched.jobId).toBeUndefined();
@@ -233,7 +233,7 @@ describe("launching a saved workflow", () => {
   it("keeps running when the session refuses a record, and warns once", async () => {
     const t = setup();
     const parent = { id: "s", session: { id: "s", append: () => { throw new Error("closed"); } } };
-    const launched = launch(t.deps, t.followers, { workflow: findWorkflow(project({}), "auto-iterate"), provider: "codex", parent: parent as never, cwd: "/w" });
+    const launched = launch(t.deps, t.followers, { workflow: findWorkflow(project({}), "autodev"), provider: "codex", parent: parent as never, cwd: "/w" });
     t.engine.started[0]!.settle({ value: 1, stopReason: "completed", agentsStarted: 0 });
     expect((await launched.result).stopReason).toBe("completed");
     expect(t.warnings).toHaveLength(1);
@@ -255,7 +255,7 @@ describe("Workflows panel API", () => {
     expect(bare).toMatchObject({ cwd: null, provider: "codex", workflows: [], runs: [] });
     const listed = await (await handler(new Request("http://h/api/tack/workflows?session=s1"))).json() as { cwd: string; workflows: { name: string }[] };
     expect(listed.cwd).toBe(root);
-    expect(listed.workflows.map((w) => w.name)).toEqual(["x", "auto-iterate"]);
+    expect(listed.workflows.map((w) => w.name)).toEqual(["x", "autodev"]);
   });
 
   it("refuses a run without a session or outside the web composition, and a cancel it cannot perform", async () => {

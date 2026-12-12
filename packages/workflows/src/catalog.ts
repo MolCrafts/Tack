@@ -6,7 +6,7 @@
  * Search order, first name wins: `<cwd>/.tack/workflows`, `<cwd>/.claude/workflows`,
  * then the workflows this package ships. A Grok `.grok/workflows/*.rhai` loop
  * is listed but not runnable: DSH's engine runs JavaScript, so a Rhai loop is
- * translated once into a `.tack/workflows/*.js` file (see `workflows/auto-iterate.js`
+ * translated once into a `.tack/workflows/*.js` file (see `workflows/autodev.js`
  * for the oracle and performance loops translated that way).
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
