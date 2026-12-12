@@ -354,8 +354,10 @@ without supervision, wave by wave:
 
 1. **Bootstrap**: the target branch, the ledger, and the backends. For each of
    `backends` (default cpu, cuda, hip, metal, sycl) it checks the toolchain and
-   where a device is: on this host (`local`), on the molq cluster (`remote`;
-   a smoke job must see the device), or nowhere (`build-only`).
+   where a device is, inside one smoke job on the molq cluster: there
+   (`remote`) or nowhere (`build-only`). Nothing is built, tested, timed or
+   probed on this host, CPU included, unless `compute.local` is `true`: then a
+   backend with a device here runs here (`local`).
 2. **Census**: capability gaps (the oracle can, this code cannot), backend
    gaps (works on CPU, missing on a usable backend) and performance gaps,
    ranked; it takes up to `staff` independent items.
@@ -378,8 +380,8 @@ without supervision, wave by wave:
 11. **Ledger**: done, blocked and pending, with the numbers. The next run reads
     it.
 
-**GPU runs on Lavas.** A backend with no device here is built, tested and
-timed as Tack compute jobs (below): workers write a run script and submit it
+**Compute runs on Lavas.** Every backend is built, tested and timed as Tack
+compute jobs (below), CPU included: workers write a run script and submit it
 with `tack compute submit … -- bash /job/run.sh`, mounting the worktree and the
 run directory read-only and asking for GPUs. The job is recorded in the run's
 session (`$TACK_SESSION_ID`), shows there as a background job, and stages its
