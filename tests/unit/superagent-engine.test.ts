@@ -6,11 +6,13 @@ import { parseConfig } from "../../packages/superagent/src/config.ts";
 import { Engine } from "../../packages/superagent/src/core/engine.ts";
 import { FileStore } from "../../packages/superagent/src/core/store.ts";
 import { Workspaces } from "../../packages/superagent/src/workspace/workspaces.ts";
+import { gitRemotes, LabRecorder, repoHome, repoWorkspace } from "../../packages/superagent/src/lab.ts";
+import { readDoc } from "../../packages/lab/src/index.ts";
 import { commitFile, FakeDriver, FakeTracker, git, mention, result, upstream, type Script } from "../superagent-fakes.ts";
 
 const REPO = "acme/demo";
 
-function setup(script: Script, opts: { files?: Record<string, string>; config?: Record<string, unknown>; store?: FileStore; stateDir?: string } = {}) {
+function setup(script: Script, opts: { files?: Record<string, string>; config?: Record<string, unknown>; store?: FileStore; stateDir?: string; root?: string } = {}) {
   const remote = upstream(opts.files);
   const tracker = new FakeTracker(remote);
   tracker.addIssue(REPO, 1, { title: "Add hello file" });
@@ -19,7 +21,9 @@ function setup(script: Script, opts: { files?: Record<string, string>; config?: 
   const clock = { t: 1_000_000 };
   const store = opts.store ?? new FileStore(join(stateDir, "state.json"));
   const driver = new FakeDriver(script);
-  const engine = new Engine({ config, store, tracker, workspaces: new Workspaces(stateDir, tracker), drivers: { codex: driver, claude: driver }, now: () => clock.t });
+  const root = opts.root;
+  const workspaces = new Workspaces(root === undefined ? stateDir : (repo) => repoHome(root, repo), tracker);
+  const engine = new Engine({ config, store, tracker, workspaces, drivers: { codex: driver, claude: driver }, ...(root !== undefined && { recorder: new LabRecorder(() => root) }), now: () => clock.t });
   /** One pass plus whatever attempt it started, then one more pass for the outbox. */
   const settle = async (passes = 4): Promise<void> => {
     for (let i = 0; i < passes; i++) {
@@ -358,5 +362,41 @@ End with <tack-result>.`;
     await engine.intake([mention(REPO, 1, 11, "@tack /claude add hello")]);
     await settle();
     expect(engine.task(`${REPO}#1`)!.driver).toBe("claude");
+  });
+});
+
+describe("engine: records in the repository's workspace", () => {
+  it("checks out under the workspace and records each attempt as an execution of the task's run", async () => {
+    const root = mkdtempSync(join(tmpdir(), "superagent-ws-"));
+    const { engine, settle } = setup(writesHello, { root });
+    await engine.intake([mention(REPO, 1, 11)]);
+    await settle();
+    const task = engine.task(`${REPO}#1`)!;
+    expect(task.stage).toBe("waiting");
+    expect(task.workspace).toBe(join(root, "projects", "superagent", "work", "acme__demo", "1"));
+    const run = join(root, "projects", "superagent", "experiments", "acme-demo", "runs", "number=1");
+    const execution = JSON.parse(readFileSync(join(run, "executions", "e01", "execution.json"), "utf8")) as Record<string, unknown>;
+    expect(execution).toMatchObject({ status: "succeeded", executor: { plugin: "@tack/superagent", task: `${REPO}#1`, attempt: 1 } });
+    const journal = JSON.parse(readFileSync(join(run, "executions", "e01", "workflow.json"), "utf8")) as { task_configs: { task_id: string; status: string }[] };
+    expect(journal.task_configs.map((entry) => [entry.task_id, entry.status])).toEqual([["checkout", "completed"], ["worker", "completed"], ["result", "completed"]]);
+    expect(readDoc(join(run, "knowledges", "summary.md"))!.body).toContain("Added hello.txt and checked it.");
+    expect(readDoc(join(root, "index.md"))!.record.type).toBe("workspace.root");
+  });
+
+  it("picks the DSH workspace cloned from the repository, else the first usable one", () => {
+    const clone = mkdtempSync(join(tmpdir(), "superagent-clone-"));
+    git(clone, "init", "-q");
+    git(clone, "remote", "add", "origin", "git@github.com:Acme/Demo.git");
+    const other = mkdtempSync(join(tmpdir(), "superagent-other-"));
+    const owned = mkdtempSync(join(tmpdir(), "superagent-owned-"));
+    writeFileSync(join(owned, "index.md"), "# a project's own index\n");
+    expect(gitRemotes(clone)).toEqual(["acme/demo"]);
+    expect(repoWorkspace(REPO, [owned, other, clone])).toBe(clone);
+    expect(repoWorkspace("acme/else", [owned, other, clone])).toBe(other);
+    expect(repoWorkspace("acme/else", [owned])).toBeUndefined();
+    // Records in a checkout stay out of its git status.
+    repoHome(clone, REPO);
+    expect(readFileSync(join(clone, ".git", "info", "exclude"), "utf8")).toContain("/projects/");
+    expect(git(clone, "status", "--porcelain")).toBe("");
   });
 });

@@ -286,9 +286,27 @@ the patch does not name comes from Tack's credential store
 **Where to run it.** Run one `tack web` per set of repositories, and give
 each repository to exactly one instance: two instances polling the same
 repository both act on the same mention. Run it on an always-on machine that
-can build the projects. Keep its state (`$TACK_HOME/superagent`) on local
-disk. Give it its own user or container with no personal logins, because a
-worker without a sandbox can read the whole machine.
+can build the projects, with its DSH workspaces on local disk. Give it its own
+user or container with no personal logins, because a worker without a
+sandbox can read the whole machine.
+
+**Where the work goes.** Each repository's mirror, task checkouts and records
+go to the DSH workspace cloned from that repository (its git remote names
+it), else to DSH's first workspace; nothing is configured for it. They are
+written in molab's workspace format, so `molab serve` on that directory shows
+every task in molab's workbench:
+
+```
+projects/superagent/
+  work/<owner>__<name>/{mirror.git, <number>/}   mirror and checkouts
+  experiments/<owner>-<name>/runs/number=<n>/     one run per issue or PR
+    executions/eNN/                                 one attempt: status, journal, run.log
+    knowledges/summary.md                           the latest summary
+```
+
+When the workspace is itself a checkout, `/index.md` and `/projects/` go into
+its local `.git/info/exclude`. `stateDir` is used only when DSH has no
+workspace.
 
 - **Intake.** Polling (`pollIntervalMs`) needs no public URL. A GitHub
   webhook at `webhookPath` (HMAC with `github.webhookSecretFile`) gives lower

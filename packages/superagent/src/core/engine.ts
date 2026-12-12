@@ -20,6 +20,7 @@ import { runHook, slug, type Workspaces } from "../workspace/workspaces.js";
 import { ACTIVE_STAGES, BOT_MARKER, failureBackoffMs, taskKey, type AttemptRecord, type Driver, type Effect, type EffectKind, type Task, type TaskStage, type Trigger, type TriggerKind } from "./model.js";
 import { ciForPrompt, type CiPromptEntry } from "./ci.js";
 import type { Store } from "./store.js";
+import type { AttemptLog, Recorder } from "../lab.js";
 
 export type Disposition = "stored" | "duplicate" | "filtered";
 export type Log = (level: "info" | "warn" | "error", message: string) => void;
@@ -30,6 +31,8 @@ export interface EngineDeps {
   tracker: Tracker;
   workspaces: Workspaces;
   drivers: Partial<Record<Driver, WorkerDriver>>;
+  /** Writes each attempt as a run execution in the repository's workspace (../lab.ts). */
+  recorder?: Recorder;
   log?: Log;
   now?: () => number;
 }
@@ -62,6 +65,9 @@ export class Engine {
   private readonly tracker: Tracker;
   private readonly workspaces: Workspaces;
   private readonly drivers: Partial<Record<Driver, WorkerDriver>>;
+  private readonly recorder: Recorder | undefined;
+  /** The live attempt's record, by task key. */
+  private readonly records = new Map<string, AttemptLog>();
   private readonly log: Log;
   private readonly now: () => number;
   private chain: Promise<unknown> = Promise.resolve();
@@ -80,8 +86,27 @@ export class Engine {
     this.tracker = deps.tracker;
     this.workspaces = deps.workspaces;
     this.drivers = deps.drivers;
+    this.recorder = deps.recorder;
     this.log = deps.log ?? (() => {});
     this.now = deps.now ?? Date.now;
+  }
+
+  /** Start recording an attempt; a recorder failure is logged and never stops the work. */
+  private beginRecord(task: Task, record: AttemptRecord): AttemptLog | undefined {
+    try {
+      const log = this.recorder?.begin(task, record);
+      if (log !== undefined) this.records.set(task.key, log);
+      return log;
+    } catch (error) {
+      this.log("warn", `${task.key}: cannot record the attempt: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
+  private endRecord(key: string, outcome: NonNullable<AttemptRecord["outcome"]>, summary?: string, error?: string): void {
+    const log = this.records.get(key);
+    this.records.delete(key);
+    log?.end(outcome, summary, error);
   }
 
   /** Serialize every read-modify-write of the store. */
@@ -479,9 +504,11 @@ export class Engine {
     const record: AttemptRecord = { n: task.attempts, driver: task.driver, startedAt: this.now(), turns: 0 };
     const consumed: string[] = [];
     let session: WorkerSession | undefined;
+    let rec: AttemptLog | undefined;
     const onEvent = (event: WorkerEvent): void => {
       live.lastEventAt = this.now();
       if (event.type === "usage" || event.type === "turn") return;
+      rec?.log(`${event.type}${event.text !== undefined ? `: ${event.text.slice(0, 500)}` : ""}`);
       live.events.push({ at: live.lastEventAt, type: event.type, ...(event.text !== undefined && { text: event.text }) });
       if (live.events.length > 50) live.events.shift();
     };
@@ -491,6 +518,8 @@ export class Engine {
     };
     try {
       await this.update(task.key, (t) => void t.history.push(record));
+      rec = this.beginRecord(task, record);
+      rec?.step("checkout", "running");
       const issue = await this.tracker.issue(task.repo, task.number);
       checkAbort();
       if (issue === undefined || issue.state === "closed") throw new Cancelled(issue === undefined ? "issue no longer exists" : "issue closed");
@@ -507,6 +536,7 @@ export class Engine {
       const env = this.hookEnv({ ...task, branch });
       const { path, created } = await this.workspaces.ensure({ repo: task.repo, number: task.number, branch, base, env });
       checkAbort();
+      rec?.step("checkout", "completed", `${branch} (base ${base})`);
       const workflow = loadWorkflow(path);
       if (created && workflow.hooks.after_create) {
         try {
@@ -558,6 +588,7 @@ export class Engine {
         ci_sha: ci.length > 0 ? fresh.pushedSha! : "",
       });
 
+      rec?.step("worker", "running", driverName);
       const resume = fresh.session?.driver === driverName ? fresh.session.ref : undefined;
       session = await driver.open({
         cwd: path,
@@ -581,6 +612,7 @@ export class Engine {
       for (let turn = 1; turn <= maxTurns; turn++) {
         record.turns = turn;
         const outcome = await session.turn(text);
+        rec?.log(`turn ${turn}: ${outcome.status}${outcome.error !== undefined ? ` (${outcome.error})` : ""}`);
         if (session.ref !== "" && session.ref !== opened.ref) await this.update(task.key, (t) => void (t.session = { driver: driverName, ref: session!.ref }));
         checkAbort();
         if (outcome.status !== "completed") throw new Error(outcome.error ?? `turn ${outcome.status}`);
@@ -600,6 +632,7 @@ export class Engine {
       }
       if (workflow.hooks.after_run) await runHook("after_run", workflow.hooks.after_run, path, workflow.hooks.timeout_ms, env, false).catch(() => undefined);
       if (result === undefined) throw new Error(`no result block after ${maxTurns} turns`);
+      rec?.step("worker", "completed", `${record.turns} turn(s)`);
       await this.finishAttempt(task.key, record, result, answer, path);
     } catch (error) {
       await this.failAttempt(task.key, record, consumed, error);
@@ -670,6 +703,8 @@ export class Engine {
       await this.save(copy);
       this.log("info", `${key} attempt ${record.n}: ${result.status}${pushed ? " (push queued)" : ""}`);
     });
+    this.records.get(key)?.step("result", "completed", `${result.status}${pushed ? ", push queued" : ""}`);
+    this.endRecord(key, result.status, result.summary);
   }
 
   private async endBlocked(key: string, record: AttemptRecord, message: string): Promise<void> {
@@ -686,6 +721,7 @@ export class Engine {
       await this.addEffect(key, "comment", { body: message });
       await this.save(copy);
     });
+    this.endRecord(key, "blocked", message);
   }
 
   /** Failed checks on the commit last pushed for this task, with logs saved in the checkout. */
@@ -704,6 +740,7 @@ export class Engine {
     record.endedAt = this.now();
     record.error = message;
     record.outcome = message.startsWith("stalled") ? "stalled" : error instanceof Cancelled ? "interrupted" : "failed";
+    this.endRecord(key, this.stopped ? "interrupted" : record.outcome, undefined, message);
     await this.serial(async () => {
       const task = this.store.tasks.get(key);
       if (task === undefined) return;

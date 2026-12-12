@@ -1,7 +1,13 @@
 /**
- * @tack/superagent: the DSH plugin entry. Written against DSH seams only (no
- * `@tack/*` imports, structural types for the host), so the same package can
- * later be mounted by another DSH host such as WiSE Runtime.
+ * @tack/superagent: the DSH plugin entry. Written against DSH seams only
+ * (structural types for the host; the one `@tack/*` import is `@tack/lab`, a
+ * plain library for molab's workspace format), so the same package can later
+ * be mounted by another DSH host such as WiSE Runtime.
+ *
+ * Work and records follow DSH's workspaces (./lab.ts): a repository's
+ * mirror, task checkouts and run records go to the DSH workspace cloned from
+ * it, else to DSH's first workspace; `stateDir` is used only when DSH has no
+ * workspace.
  *
  * Requires DSH's storage domain for durable state. Optional host seams are
  * picked up when present: `tools` (agent tools), `connection` (owner-only
@@ -24,6 +30,7 @@ import { GitHubTracker } from "./tracker/github/tracker.js";
 import { webhookHandler } from "./tracker/github/webhook.js";
 import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
+import { LabRecorder, repoHome, repoWorkspace } from "./lab.js";
 import { CodexDriver } from "./worker/codex.js";
 import { ClaudeDriver } from "./worker/claude.js";
 import { z } from "zod";
@@ -121,17 +128,26 @@ export interface Built {
   tools: ToolLike[];
 }
 
-/** Everything but the host wiring (kept apart so tests can build it without a DSH host). */
-export function build(config: SuperagentConfig, store: Store, secrets: SecretResolver, log: Log): Built {
+/**
+ * Everything but the host wiring (kept apart so tests can build it without a
+ * DSH host). `workspaceRoot` names the workspace a repository's work goes to
+ * (undefined: `stateDir`, and no records).
+ */
+export function build(config: SuperagentConfig, store: Store, secrets: SecretResolver, log: Log, workspaceRoot?: (repo: string) => string | undefined): Built {
   const auth = config.auth === "app" ? new AppAuth(config.githubApiUrl, secrets) : new TokenAuth(secrets);
   const tracker = new GitHubTracker({ apiUrl: config.githubApiUrl, auth, trigger: config.trigger, label: config.label, botLogin: config.botLogin });
-  const workspaces = new Workspaces(config.stateDir, tracker);
+  const home = (repo: string): string => {
+    const root = workspaceRoot?.(repo);
+    return root !== undefined ? repoHome(root, repo) : join(config.stateDir, "work", repo.replace("/", "__"));
+  };
+  const workspaces = new Workspaces(home, tracker);
   const engine = new Engine({
     config,
     store,
     tracker,
     workspaces,
     drivers: { codex: new CodexDriver(config.codexCommand), claude: new ClaudeDriver({ command: config.claudeCommand }) },
+    ...(workspaceRoot !== undefined && { recorder: new LabRecorder(workspaceRoot) }),
     log,
   });
   return { engine, tracker, tools: superagentTools(engine) };
@@ -145,7 +161,16 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
   const domain = await ctx.storageDomain.open(domainSpec());
   const store = domainStore(domain);
   const secrets = secretResolver(config.github, (n) => ctx.get(n));
-  const { engine, tools } = build(config, store, secrets, log);
+  // DSH's registered workspaces, read at each use: one added later is picked up.
+  const dshWorkspaces = (): string[] => {
+    const registry = ctx.get("workspaceRegistry") as { list(): { path: string }[] } | undefined;
+    try {
+      return registry?.list().map((workspace) => workspace.path) ?? [];
+    } catch {
+      return [];
+    }
+  };
+  const { engine, tools } = build(config, store, secrets, log, (repo) => repoWorkspace(repo, dshWorkspaces()));
   await engine.start();
 
   ctx.effect(() => {
@@ -177,7 +202,7 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
       c.effect(() => c.webServer.register({ kind: "exact", path: config.webhookPath, handler }), "superagent: GitHub webhook");
     });
   }
-  log("info", `superagent: serving ${config.repos.join(", ") || "(no repositories)"} with ${config.maxWorkers} worker slot(s); state in ${config.stateDir}`);
+  log("info", `superagent: serving ${config.repos.join(", ") || "(no repositories)"} with ${config.maxWorkers} worker slot(s); work and records in the matching DSH workspace`);
 }
 
 export { Engine, FileStore, parseConfig };
