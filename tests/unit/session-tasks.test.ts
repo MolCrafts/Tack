@@ -77,3 +77,69 @@ describe("autodev board persistence", () => {
     expect(after.canCancel("w-1")).toBe(false);
   });
 });
+
+import { recorders, SessionBinder, type JobHandle } from "../../packages/superagent/src/sessions.ts";
+import type { Task } from "../../packages/superagent/src/core/model.ts";
+
+describe("superagent tasks belong to sessions", () => {
+  it("opens a session on the first attempt, reuses it, and carries each attempt as a job", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tack-sa-"));
+    dirs.push(dir);
+    const started: { spec: { kind: string; label: string; owner: string }; output: string[]; done?: Promise<unknown>; cancel?: () => void }[] = [];
+    const jobs = {
+      start(spec: { kind: string; label: string; owner: string; run(handle: JobHandle): { cancel(): void; done: Promise<unknown> } }) {
+        const entry: (typeof started)[number] = { spec, output: [] };
+        const ran = spec.run({ append: (text) => void entry.output.push(text), updateProgress: () => {} });
+        entry.done = ran.done;
+        entry.cancel = ran.cancel;
+        started.push(entry);
+        return `job-${started.length}`;
+      },
+    };
+    const opened: string[] = [];
+    const cancelled: string[] = [];
+    const binder = new SessionBinder({
+      path: join(dir, "sessions.json"),
+      jobs: () => jobs,
+      exists: async (id) => opened.includes(id),
+      open: async (task) => {
+        opened.push(`session-${opened.length + 1}`);
+        return `session-${opened.length}`;
+      },
+      cancel: (key) => void cancelled.push(key),
+      warn: () => {},
+    });
+    const task = { key: "o/r#7", repo: "o/r", number: 7, title: "fix it" } as Task;
+    const log = binder.begin(task, { n: 1, driver: "codex", startedAt: 0, turns: 0 } as never);
+    log.step("checkout", "running");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    log.log("worker says hi");
+    expect(started[0]!.spec).toMatchObject({ kind: "superagent", owner: "session-1", label: "o/r#7 attempt 1 (codex)" });
+    expect(started[0]!.output.join("")).toContain("[checkout] running");
+    expect(started[0]!.output.join("")).toContain("worker says hi");
+    started[0]!.cancel!();
+    expect(cancelled).toEqual(["o/r#7"]);
+    log.end("ready", "pushed");
+    await expect(started[0]!.done).resolves.toMatchObject({ status: "completed", result: "pushed" });
+
+    const second = binder.begin(task, { n: 2, driver: "codex", startedAt: 0, turns: 0 } as never);
+    second.end("failed", undefined, "boom");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(opened).toEqual(["session-1"]);
+    expect(binder.sessionOf("o/r#7")).toBe("session-1");
+    // An attempt that ended before its session was ready still settles.
+    await expect(started[1]!.done).resolves.toMatchObject({ status: "failed", detail: "boom" });
+  });
+
+  it("combines recorders", () => {
+    const seen: string[] = [];
+    const one = { begin: () => ({ step: () => void seen.push("a-step"), log: () => {}, end: () => void seen.push("a-end") }) };
+    const two = { begin: () => ({ step: () => void seen.push("b-step"), log: () => {}, end: () => void seen.push("b-end") }) };
+    const both = recorders(one, undefined, two)!;
+    const log = both.begin({} as Task, {} as never)!;
+    log.step("x", "running");
+    log.end("ready");
+    expect(seen).toEqual(["a-step", "b-step", "a-end", "b-end"]);
+    expect(recorders(undefined, one)).toBe(one);
+  });
+});

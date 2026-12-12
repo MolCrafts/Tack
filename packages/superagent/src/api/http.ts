@@ -4,6 +4,8 @@
  *
  *   GET  /api/superagent            status, tasks, health
  *   GET  /api/superagent?task=KEY   one task
+ *   GET  /api/superagent?session=ID the tasks of one DSH session
+ * Every task carries `sessionId`, the DSH session it belongs to (./sessions.ts).
  *   POST /api/superagent  {action: pause|resume|retry|cancel|enqueue, ...}
  */
 import type { Engine } from "../core/engine.js";
@@ -44,15 +46,22 @@ export async function control(engine: Engine, body: Record<string, unknown>): Pr
   }
 }
 
-export async function handle(engine: Engine, request: Request): Promise<Response> {
+export async function handle(engine: Engine, request: Request, sessionOf: (key: string) => string | undefined = () => undefined): Promise<Response> {
   try {
     if (request.method === "GET") {
-      const key = new URL(request.url).searchParams.get("task");
+      const params = new URL(request.url).searchParams;
+      const snapshot = engine.snapshot();
+      const tasks = snapshot.tasks.map((task) => {
+        const sessionId = sessionOf(task.key);
+        return sessionId === undefined ? task : { ...task, sessionId };
+      });
+      const key = params.get("task");
       if (key !== null) {
-        const task = engine.snapshot().tasks.find((t) => t.key === key);
+        const task = tasks.find((t) => t.key === key);
         return task === undefined ? json({ error: `no task ${key}` }, 404) : json({ task });
       }
-      return json(engine.snapshot());
+      const session = params.get("session");
+      return json({ ...snapshot, tasks: session === null ? tasks : tasks.filter((t) => "sessionId" in t && t.sessionId === session) });
     }
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     const body = (await request.json()) as unknown;
