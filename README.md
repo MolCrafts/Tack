@@ -398,7 +398,10 @@ cited as its run), URLs or DOIs, and workspace files; other knowledge document
 paths become `cites` edges. A `Report` or `Finding` cites at least one
 `molab:` ref, its body is Markdown molab renders (no HTML page), and nothing
 links a page served from this machine: the MolPlot pages are for looking
-during the session.
+during the session. `molplot_chart` also keeps each chart (its page and its
+Vega-Lite spec) as an asset of the session's workspace,
+`projects/molplot/assets/<title>`, and returns its `molab:asset/<id>`, which a
+report cites.
 
 **Notes in force.** A persona that writes `{{molab_active_notes}}` gets the
 served scope's Notes whose `fields.status` is `active` (molab's default

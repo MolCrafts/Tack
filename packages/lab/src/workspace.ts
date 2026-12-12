@@ -129,6 +129,8 @@ export interface AssetInput {
   createdBy: AgentRef;
   mediaType?: string;
   tags?: Record<string, string>;
+  /** Provenance of an import (default: the source's path). */
+  uri?: string;
 }
 
 /** A registered asset. */
@@ -189,7 +191,7 @@ abstract class Host {
 
   /** Copy a file or directory in as an imported asset of this host. */
   importAsset(input: AssetInput): AssetRecord {
-    return this.writeAsset(this.dir, assetSlug(input.title), input, { kind: "import", uri: resolve(input.source) });
+    return this.writeAsset(this.dir, assetSlug(input.title), input, { kind: "import", uri: input.uri ?? resolve(input.source) });
   }
 }
 

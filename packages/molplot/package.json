@@ -31,5 +31,8 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "dependencies": {
+    "@tack/lab": "0.1.0"
   }
 }
