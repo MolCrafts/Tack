@@ -12,7 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startBridge } from "../../packages/harness/src/bridge.js";
 import { ClaudeCodeHarness } from "../../packages/harness/src/claude/harness.js";
-import { CodexHarness, codexInstructions } from "../../packages/harness/src/codex/harness.js";
+import { BRIDGE_TOOL_TIMEOUT_SEC, CodexHarness, codexInstructions, threadSettings } from "../../packages/harness/src/codex/harness.js";
 import { Host, type PluginModule } from "../../packages/harness/src/host.js";
 import { claudeProjectSlug, copyClaudeSession, copyCodexRollouts } from "../../packages/harness/src/record.js";
 import { CODEX_PROVIDER_ID, CODEX_TOKEN_ENV, claudeAccountEnv, codexProviderArgs, isQuotaError } from "../../packages/harness/src/account.js";
@@ -282,5 +282,13 @@ describe("records", () => {
 
   it("copies nothing when Codex kept no rollout", () => {
     expect(copyCodexRollouts(temp("tack-harness-empty-"), ["t"], temp("tack-harness-record-"))).toEqual([]);
+  });
+});
+
+describe("Codex thread settings", () => {
+  it("lets a bridge tool call run past Codex's 300 s default (foreground workflows run for hours)", () => {
+    const settings = threadSettings({ cwd: "/tmp", instructions: "", permissions: "full", toolsUrl: "http://127.0.0.1:1/mcp" } as never);
+    expect(settings.config).toEqual({ mcp_servers: { tack: { url: "http://127.0.0.1:1/mcp", default_tools_approval_mode: "approve", tool_timeout_sec: BRIDGE_TOOL_TIMEOUT_SEC } } });
+    expect(BRIDGE_TOOL_TIMEOUT_SEC).toBeGreaterThan(24 * 3600);
   });
 });
