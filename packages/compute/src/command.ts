@@ -33,6 +33,9 @@ Commands:
   submit --label <l> [options] -- <argv...>
                                submit a job
   cancel <job>                 cancel a job
+  delete <job...> | --session <id>
+                               remove finished jobs from the ledger (all of a
+                               session's with --session); staged results stay
   logs <job> [--stream stderr] read a job's output
   wait <job> [--timeout <s>]   wait until a job ends; exit 0 when it completed
 
@@ -119,8 +122,9 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const print = (value: unknown, text: string) => ctx.out(json ? `${JSON.stringify(value, null, 2)}\n` : `${text}\n`);
   try {
     if (command === "register") return await register(ctx, values, overrides.molq);
-    if (!["list", "status", "submit", "cancel", "logs", "wait"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (!["list", "status", "submit", "cancel", "delete", "logs", "wait"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (["status", "cancel", "logs", "wait"].includes(command) && target === undefined) throw new CommandError(`${command} needs a job id`);
+    if (command === "delete" && positionals.length < 2 && values.session === undefined) throw new CommandError("delete needs job ids, or --session <id>");
     const session = values.session ?? deps.env.TACK_SESSION_ID;
     let body: Record<string, unknown> | undefined;
     if (command === "submit") {
@@ -179,6 +183,12 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       const { job } = (await webApi(deps, connection, API, { body: { action: "cancel", job: target } })) as { job: ComputeJob };
       print(job, describe(job));
       return 0;
+    }
+    if (command === "delete") {
+      const ids = positionals.slice(1);
+      const result = (await webApi(deps, connection, API, { body: { action: "delete", ...(ids.length > 0 ? { jobs: ids } : { session: values.session }) } })) as { deleted: string[]; refused: { id: string; reason: string }[] };
+      print(result, [`deleted ${result.deleted.length} job${result.deleted.length === 1 ? "" : "s"}${result.deleted.length > 0 ? `: ${result.deleted.join(" ")}` : ""}`, ...result.refused.map((r) => `kept ${r.id}: ${r.reason}`)].join("\n"));
+      return result.refused.length > 0 ? 1 : 0;
     }
     if (command === "logs") {
       const { text } = (await webApi(deps, connection, API, { body: { action: "logs", job: target, stream: values.stream === "stderr" ? "stderr" : "stdout" } })) as { text: string };

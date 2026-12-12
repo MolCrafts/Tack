@@ -299,7 +299,9 @@ molq), `pollMs`.
   it, `job_output` follows it, and the session is told when it ends.
 - **Terminals and shell-only workers** run `tack compute submit --label … [--gpus
   N --mount src:dst …] -- <argv>`, `list`, `status`, `wait`, `logs`, `cancel`
-  against the same ledger (starting `tack web` when none answers). A job
+  against the same ledger (starting `tack web` when none answers);
+  `delete <job…>` or `delete --session <id>` removes finished jobs from it
+  (their staged results stay; the Compute tab's Delete does the same). A job
   belongs to `--session`, else `$TACK_SESSION_ID` (Tack sets it for Codex
   workers), else a new session titled `Compute: <label>` in the current
   directory.
