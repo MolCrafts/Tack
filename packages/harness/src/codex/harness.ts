@@ -53,7 +53,8 @@ function threadSettings(spec: SessionSpec): Pick<ThreadStartParams, "cwd" | "mod
     approvalPolicy: "never",
     sandbox: SANDBOX[spec.permissions],
     developerInstructions: codexInstructions(spec),
-    ...(spec.toolsUrl !== undefined && { config: { mcp_servers: { [BRIDGE_SERVER_NAME]: { url: spec.toolsUrl } } } }),
+    // The bridge's tools run under the host's own policy; Codex's `never` would otherwise refuse every call.
+    ...(spec.toolsUrl !== undefined && { config: { mcp_servers: { [BRIDGE_SERVER_NAME]: { url: spec.toolsUrl, default_tools_approval_mode: "approve" } } } }),
   };
 }
 

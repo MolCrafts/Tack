@@ -51,8 +51,10 @@ describe.each(["default", "supervise"])("profile %s", (profile) => {
     expect(offending).toEqual([]);
   });
 
-  it("keeps DeepSeek as the default provider", () => {
-    const row = dumps.get(profile)!.rows.find((candidate) => candidate.id === "agent-default-model");
-    expect(row?.lines).toContain("    provider: deepseek-official");
+  it("runs the session's agent on the main harness, not DeepSeek's router", () => {
+    const rows = dumps.get(profile)!.rows;
+    expect(rows.find((candidate) => candidate.id === "agent-default-model")?.lines).toContain("    provider: codex");
+    expect(rows.find((candidate) => candidate.id === "tack-main")?.disabled).not.toBe("true");
+    expect(rows.find((candidate) => candidate.id === "llm-deepseek")?.disabled).toBe("true");
   });
 });
