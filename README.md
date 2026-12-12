@@ -92,8 +92,8 @@ the Tack versions it supports:
 
 A plugin can also add commands to the CLI. Each declared command becomes
 `tack <name>` while the plugin is installed in any profile (Tack's own
-packages declare theirs the same way: `tack question` comes from
-`@tack/question`):
+packages declare theirs the same way: `tack taskforge` comes from
+`@tack/taskforge`):
 
 ```json
 "tack": {

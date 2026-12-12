@@ -1,5 +1,5 @@
 /**
- * `@tack/harness`: Tack's harness layer (docs/specs/question-plugins.md §4).
+ * `@tack/harness`: Tack's harness layer (docs/specs/taskforge.md §4).
  *
  * A {@link Host} loads plugins through DSH's plugin system (cordis) and runs
  * them on a switchable harness — Codex (`codex app-server`) or Claude Code

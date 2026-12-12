@@ -6,7 +6,7 @@
  * only place that implements DSH's subagent contract or touches `@openai/*`.
  * Outside the harness layer, Tack drives no agent and wraps no SDK.
  *
- * The harness layer (`@tack/harness`, docs/specs/question-plugins.md §3) is
+ * The harness layer (`@tack/harness`, docs/specs/taskforge.md §3) is
  * the one place that runs agents for Tack's own plugins: Codex over its
  * app-server protocol (spawning the CLI, no `@openai/*` import) and Claude
  * Code through the Claude Agent SDK. Plugins never import a harness SDK.

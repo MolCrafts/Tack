@@ -3,7 +3,7 @@
  *
  * A plugin declares them in its package.json:
  *
- *   "tack": { "commands": { "question": { "description": "...", "module": "./lib/command.js" } } }
+ *   "tack": { "commands": { "taskforge": { "description": "...", "module": "./lib/command.js" } } }
  *
  * and the module exports `run(argv, context)`, returning an exit code (or
  * nothing for 0). Tack finds commands by reading manifests only, without

@@ -1,6 +1,6 @@
 # Tack 出题流程规格（question-flow）
 
-状态：草案 v1（2026-11-24）。本文件是 `@tack/question` 出题、盲解、评分流程的总规格；各阶段的详细行为在 `question-flow/` 目录下。
+状态：草案 v1（2026-11-24）。本文件是 `@tack/taskforge` 出题、盲解、评分流程的总规格；各阶段的详细行为在 `question-flow/` 目录下。
 
 ## 0. 原则
 
@@ -13,14 +13,14 @@
 
 | 阶段 | Tack 工具 | 详细规格 |
 |---|---|---|
-| 启动检查与总流程、Stage08 冻结与发布、整题科学审核 | q_publish | question-flow/00-08-overall-publish.md |
-| Stage01 输入与环境就绪 | q_intake | question-flow/01-02-intake-brief.md |
-| Stage02 科学研究与设计简报 | q_brief | question-flow/01-02-intake-brief.md |
-| 实时研究与追问（Stage02/03/06/07/08 共用） | q_research | question-flow/research-live-inquiry.md |
-| Stage03 初版题包与整题审核 | q_author | question-flow/03-author.md |
-| Stage04 隔离限时盲解 | q_blind | question-flow/04-blind.md |
-| Stage06 解题原因调查 | q_experience | question-flow/06-07-experience-reconstruct.md |
-| Stage07 科学重构 | q_reconstruct | question-flow/06-07-experience-reconstruct.md |
+| 启动检查与总流程、Stage08 冻结与发布、整题科学审核 | taskforge_publish | question-flow/00-08-overall-publish.md |
+| Stage01 输入与环境就绪 | taskforge_intake | question-flow/01-02-intake-brief.md |
+| Stage02 科学研究与设计简报 | taskforge_brief | question-flow/01-02-intake-brief.md |
+| 实时研究与追问（Stage02/03/06/07/08 共用） | taskforge_research | question-flow/research-live-inquiry.md |
+| Stage03 初版题包与整题审核 | taskforge_author | question-flow/03-author.md |
+| Stage04 隔离限时盲解 | taskforge_blind | question-flow/04-blind.md |
+| Stage06 解题原因调查 | taskforge_experience | question-flow/06-07-experience-reconstruct.md |
+| Stage07 科学重构 | taskforge_reconstruct | question-flow/06-07-experience-reconstruct.md |
 
 没有 Stage05，没有 Hint 路由；协议只有 research-loop-v2。
 
@@ -31,17 +31,17 @@
 | 主控 | 一个长期 agent 会话，按阶段调用确定性命令 | Tack harness 会话（Codex app-server 或 Claude Agent SDK），确定性命令实现为插件工具 |
 | 阶段命令 | 每阶段的子命令（prepare / finalize / record / decide …），输出 JSON，成功退出码 0、拒绝时 `ready=false` 与退出码 2 | 同名工具 action，参数与输出 JSON 字段相同；拒绝时返回 `ready=false` 与相同的原因文字（工具以错误结果返回） |
 | 任务目录 | inputs/、skillbank/、artifacts/<question_id>/vN/…、changelog/ 等 | 完全相同的相对路径、文件名、JSON 字段与摘要算法 |
-| 回答者 | 宿主多 agent 机制创建的持续子 agent（第一问创建，之后同一 agent 续问） | harness 的子 agent 机制（Codex 多 agent / Claude Code subagent），由 q_research dispatch 给出创建/续问参数，bind 记录实际身份 |
-| 指导文字 | 流程总则、共同质量要求、阶段 Skill、题型 Skill、各项契约 | Tack 自带 `packages/question/guidance/`，内容逐条等价，只把命令换成 Tack 工具名 |
-| 盲解执行服务 | 外部执行服务：隔离沙箱运行官方 agent CLI，限时、封存提交、独立评分；agent 写入服务收据与每轮结果 | q_blind 通过 molq 提交解题作业（任务镜像 + 官方 CLI，不含 Tack）与独立评分作业；服务收据、每轮结果与平台故障记录由 Tack 按相同格式写入；解题者收到的提示与 CLI 配置与规格一致 |
+| 回答者 | 宿主多 agent 机制创建的持续子 agent（第一问创建，之后同一 agent 续问） | harness 的子 agent 机制（Codex 多 agent / Claude Code subagent），由 taskforge_research dispatch 给出创建/续问参数，bind 记录实际身份 |
+| 指导文字 | 流程总则、共同质量要求、阶段 Skill、题型 Skill、各项契约 | Tack 自带 `packages/taskforge/guidance/`，内容逐条等价，只把命令换成 Tack 工具名 |
+| 盲解执行服务 | 外部执行服务：隔离沙箱运行官方 agent CLI，限时、封存提交、独立评分；agent 写入服务收据与每轮结果 | taskforge_blind 通过 molq 提交解题作业（任务镜像 + 官方 CLI，不含 Tack）与独立评分作业；服务收据、每轮结果与平台故障记录由 Tack 按相同格式写入；解题者收到的提示与 CLI 配置与规格一致 |
 | 完成闹钟 | 宿主监听器 + 事件投递 + ack | Tack 作业监视器在作业结束时把通知作为下一条消息送入原会话；事件 id、去重语义相同 |
-| 计算 | agent 在隔离计算环境中运行 | q_compute / q_image（molq） |
+| 计算 | agent 在隔离计算环境中运行 | taskforge_compute / taskforge_image（molq） |
 | 用户交互 | agent 在对话中向用户提问 | 批量运行器的收件箱与决策记录（自动应答策略见插件 README） |
 | 进度页 | 任务目录内的 HTML 进度页，本机预览 | 相同的 HTML 文件；预览可选 |
 
 ## 3. 指导文字
 
-`packages/question/guidance/` 下的文件是给主控与回答者的全部指导，内容与规格要求逐条一致：
+`packages/taskforge/guidance/` 下的文件是给主控与回答者的全部指导，内容与规格要求逐条一致：
 
 - `flow.md`：流程总则（快速开始提示词、启动规则、核心原则、完整流程、版本与修复边界）；
 - `rules/`：共同质量要求、实时研究协议、外部工具与资源、逐问审核、进度页、上下文开销等共同契约；
