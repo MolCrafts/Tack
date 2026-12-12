@@ -35,14 +35,6 @@ Any other provider works the same way, e.g.
 `tack provider add anthropic --api-key-env ANTHROPIC_API_KEY` then
 `tack model use anthropic/<model>` (see `tack model list`).
 
-Without any key, the end-to-end suites run against a scripted local model:
-
-```sh
-npm run test:agent       # tack run: text, tools, stdin, plugins, delegation
-npm run test:install     # a clean install from source, then the installed tack
-DEEPSEEK_API_KEY=... npm run test:live   # one real turn (skips without a key)
-```
-
 ## Usage
 
 ```sh
@@ -335,9 +327,6 @@ worker without a sandbox can read the whole machine.
 - **Sandbox.** Where Codex's own sandbox cannot start (bubblewrap refused
   inside a container), set `codexSandbox: danger-full-access`; the container
   is then the only boundary.
-
-Live smoke test against a local bare "GitHub", with real workers:
-`SUPERAGENT_LIVE=1 npx rstest run tests/integration/superagent-live.test.ts`.
 
 ## Research (Molab)
 

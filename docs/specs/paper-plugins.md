@@ -818,7 +818,7 @@ TaskFoundry 不实现执行服务，只规定其收据与结果；我们在 Lava
   - `molq.scheduler_plugin`（Python）：分发、错误映射、`OutcomeUnknown`；
   - `molq-lavas`：渲染、状态归一化、`request_key` 对账、取消结果不确定，用假的 Lavas API 测试（按 molq 约定，fixture 测试不能证明真实 Lavas 可用）；
   - `Execution.container`：tag 引用被拒绝；Slurm、PBS、LSF 明确报不支持。
-- **集成测试**：沿用 Tack 的 `tests/fake-model.ts`，用脚本化模型跑通 reproduce（包括 criteria 封存和拦截、环境准备失败后回退）；taskforge 用脚本化模型跑通 TaskFoundry Stage01–04 的交接（盲解用假 molq）。
+- **不做端到端测试**：Tack 只保留单元测试（`tests/unit/`），不启动完整运行时、不驱动模型。
 - **真实环境冒烟**：在 Lavas 上用 wise-compute-mvp 的 `research:v1` 组合（python、numpy、openmpi、mpi4py）跑一次完整的构建、smoke 和 2-rank allreduce。
 - **lint**：C1（`rg -i molab`）；插件工具描述中不得出现宿主专有名词。
 

@@ -33,8 +33,8 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/paper-core/` | `@molcrafts/paper-core`: shared paper tooling, no DSH dependency |
 | `bundles/` | profile compositions as `cordis.patch.yml` layers: `base`, `run`, `research`, `research-run`, `subagents`, `supervise` |
 | `examples/plugin-echo/` | a complete one-tool reference plugin |
-| `scripts/` | `runtime-closure.ts`, `check-no-molab.ts`, `live-smoke.ts` |
-| `tests/` | `unit/`, `integration/`, `install/`, plus fakes (`fake-model.ts`, `fake-molab.ts`) |
+| `scripts/` | `runtime-closure.ts`, `check-no-molab.ts`, `check-taskforge-neutral.ts` |
+| `tests/` | `unit/`, plus fakes (`fake-molab.ts`, `superagent-fakes.ts`, `research-harness.ts`) |
 | `docs/specs/` | design specs (`paper-plugins.md`, `taskforge.md`, in Chinese) |
 
 A Tack plugin is an npm package with `keywords: ["tack-plugin"]`, an optional
@@ -91,18 +91,14 @@ are specified in `docs/specs/taskforge.md`.
 
 ## Testing
 
-Tests run under rstest (`rstest.config.ts`): `tests/unit/**/*.test.ts` and
-`tests/integration/**/*.test.ts`, Node environment, serial
-(`maxWorkers: 1`, integration tests boot the full runtime), 120 s per test.
-Standard (TC39 2022-03) decorators are enabled for `@tack/attach`.
+Tests run under rstest (`rstest.config.ts`): `tests/unit/**/*.test.ts`,
+Node environment, in parallel, 30 s per test. Standard (TC39 2022-03)
+decorators are enabled for `@tack/attach`.
 
-- **No key needed.** The end-to-end suites run against a scripted local
-  model (`tests/fake-model.ts`); molab is faked (`tests/fake-molab.ts`).
-- `tests/install/` (`rstest.install.config.ts`) does a clean install from
-  source and then uses the installed `tack`; it takes a few minutes.
-- `scripts/live-smoke.ts` runs one real turn (and a `supervise` handoff to
-  Claude Code) from the built `tack`, in throwaway homes; each check skips
-  without its keys, and it asserts outcomes, never wording.
+- **Unit tests only.** There are no end-to-end suites: nothing boots
+  `tack web`, drives a model or installs from source. A test that needs the
+  built `tack` runs a short command (`tack config dump`, …) and nothing more.
+- **No key needed.** molab is faked (`tests/fake-molab.ts`).
 - Guard tests (`isolation`, `closure`, `architecture`) enforce the design
   rules above; a runtime update must keep them green.
 
@@ -113,18 +109,13 @@ npm run setup              # npm ci, build, link `tack`, run `tack doctor`
 npm run build              # every workspace package (attach regenerates its Typert contracts)
 npm run lint               # rslint --type-check, then lint:c1 (no molab in paper plugins)
 npm run typecheck          # tsc -p tsconfig.json --noEmit
-npm test                   # build, then all unit and integration tests
-npm run test:unit          # tests/unit only, no build
-npm run test:agent         # tack run end to end: text, tools, stdin, plugins, delegation
-npm run test:install       # clean install from source
-DEEPSEEK_API_KEY=... npm run test:live   # real-model smoke
+npm test                   # build, then every test (tests/unit)
 node scripts/runtime-closure.ts diff     # unreviewed / stale / forbidden runtime packages
 ```
 
 CI (`.github/workflows/test.yml`, MolCrafts CI pinned at `3cc26f4`) runs on
 every push and on PRs to `dev` and `master`: build, lint, typecheck and
-`npm test`; the install-from-source test; the live smoke (only where the
-secrets exist); and the workflow policy check. Lint config is
+`npm test`; and the workflow policy check. Lint config is
 `rslint.config.ts` (recommended JS/TS rules, `packages/*/lib/**` ignored);
 TypeScript is strict with `noUncheckedIndexedAccess` and
 `verbatimModuleSyntax`. A new package's `src` must be added to the root

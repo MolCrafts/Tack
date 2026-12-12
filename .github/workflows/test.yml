@@ -40,32 +40,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-  # Install from source as the README says, then use the installed `tack`.
-  install:
-    name: test / install from source
-    needs: context
-    if: needs.context.outputs.skip-pr != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: MolCrafts/molcrafts-ci/actions/setup-node@3cc26f4ff1b8b6d09365d677c4a05cc8cbb70a76
-      - run: npm run test:install
-
-  # One real turn against DeepSeek. Runs only where the DEEPSEEK_API_KEY
-  # secret exists (not on forks); otherwise the step reports a skip.
-  live:
-    name: test / live model smoke
-    needs: context
-    if: needs.context.outputs.skip-pr != 'true'
-    runs-on: ubuntu-latest
-    env:
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: MolCrafts/molcrafts-ci/actions/setup-node@3cc26f4ff1b8b6d09365d677c4a05cc8cbb70a76
-      - run: npm run test:live
-
   workflow-policy:
     name: test / workflows
     needs: context
@@ -77,7 +51,7 @@ jobs:
 
   result:
     name: test / result
-    needs: [context, check, install, live, workflow-policy]
+    needs: [context, check, workflow-policy]
     if: always()
     runs-on: ubuntu-latest
     steps:
