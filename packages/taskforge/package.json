@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.5",
-    "@tack/harness": "0.1.0"
+    "@tack/harness": "0.1.0",
+    "@tack/lab": "0.1.0"
   }
 }

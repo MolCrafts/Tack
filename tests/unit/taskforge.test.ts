@@ -17,6 +17,7 @@ import { roundPackage, roundsRoot, solverSpec, verifierSpec, type Headless } fro
 import { batchVerdict, platformFailure, readReward } from "../../packages/taskforge/src/grade/index.js";
 import { stagePackageDigest } from "../../packages/taskforge/src/flow/author.js";
 import { itemRequest, itemTask, itemTaskId, launchMessage, type BatchItem } from "../../packages/taskforge/src/batch/runner.js";
+import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "../../packages/taskforge/src/batch/lab.js";
 import { intakePrepare } from "../../packages/taskforge/src/flow/intake.js";
 import { stage04Results } from "../../packages/taskforge/src/solve/service.js";
 import { watchOnce } from "../../packages/taskforge/src/watch.js";
@@ -332,20 +333,24 @@ describe("plugin on the Tack host", () => {
 });
 
 describe("batch runner", () => {
-  it("starts Stage01 from the item's request, prompts with the task's own configuration, and finishes on Stage08's record", () => {
+  it("starts Stage01 in the item's work directory, prompts with the task's own configuration, and finishes on Stage08's record", () => {
     const dir = temp("q-batch-");
     writeFileSync(join(dir, "paper.txt"), "sum of 1..100 is 5050\n");
     writeFileSync(join(dir, "SKILL.md"), "# skill\n");
     const item: BatchItem = {
       id: "lj-1",
       goal: "A question about Lennard-Jones clusters.",
-      request: { schema_version: 1, artifact_root: join(dir, "tasks"), materials: [join(dir, "paper.txt")], execution: { mode: "author-and-validate", question_type: "optimization" }, validation: { max_blind_rounds: 2, analysis_threshold: 0.5 }, skillbank: [join(dir, "SKILL.md")] },
+      request: { schema_version: 1, materials: [join(dir, "paper.txt")], execution: { mode: "author-and-validate", question_type: "optimization" }, validation: { max_blind_rounds: 2, analysis_threshold: 0.5 }, skillbank: [join(dir, "SKILL.md")] },
     };
-    const task = itemTask("lj", item);
-    expect(task).toBe(join(dir, "tasks", itemTaskId("lj", "lj-1")));
+    const run = itemRun(join(dir, "ws"), "lj", item.id);
+    expect(run.dir).toBe(join(dir, "ws", "projects", "taskforge", "experiments", "lj", "runs", "item=lj-1"));
+    const work = itemWorkDir(run, item.id);
+    expect(work).toBe(join(dir, "ws", "projects", "taskforge", "work", "lj", "lj-1"));
+    const task = itemTask("lj", item, work);
+    expect(task).toBe(join(work, itemTaskId("lj", "lj-1")));
     expect(itemTaskId("lj", "lj-1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(itemTaskId("other", "lj-1")).not.toBe(itemTaskId("lj", "lj-1"));
-    const prepared = intakePrepare(itemRequest("lj", item));
+    const prepared = intakePrepare(itemRequest("lj", item, work));
     expect(prepared.task_dir).toBe(task);
     const text = launchMessage(item, task, join(dir, "out"), config(dir, "molq"));
     expect(text).toContain(`任务目录：${task}`);
@@ -356,8 +361,36 @@ describe("batch runner", () => {
     expect(text).toContain("最大盲解轮数：2");
     expect(text).toContain("A question about Lennard-Jones clusters.");
     expect(finalDelivery(task)).toBeUndefined();
+
+    // The attempt's journal follows the flow's files.
+    const execution = startAttempt(run, { harness: "codex", harness_session_id: "t-1" });
+    syncItem(run, execution, task);
+    const status = (): Record<string, unknown> => Object.fromEntries(execution.journal().task_configs.map((entry) => [entry.task_id, entry.status]));
+    expect(status()).toMatchObject({ "stage01-intake": "running", "stage02-brief": "pending", "stage08-publish": "pending" });
+    writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ status: "ready" }));
+    mkdirSync(join(task, "inputs", "brief"), { recursive: true });
+    writeFileSync(join(task, "inputs", "brief", "QuestionDesignBrief.json"), "{}");
+    writeFileSync(join(task, "inputs", "brief", "QuestionDesignBrief.md"), "# 简报\n");
+    const qid = String(prepared.question_id);
+    mkdirSync(join(task, "artifacts", qid, "v1", "problems"), { recursive: true });
+    writeFileSync(join(task, "artifacts", qid, "v1", "problems", "task.toml"), "x = 1\n");
+    syncItem(run, execution, task);
+    expect(status()).toMatchObject({ "stage01-intake": "completed", "stage02-brief": "completed", "stage03-author": "completed", "stage08-publish": "running" });
+    expect(readFileSync(join(run.dir, "knowledges", "design-brief.md"), "utf8")).toContain("class: Plan");
+    expect(existsSync(join(run.experiment.dir, "assets", "item-lj-1--package-v1", "asset.json"))).toBe(true);
+
     writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ status: "ready", final_freeze: { signal: "frozen", delivery_path: join(dir, "out") } }));
     expect(finalDelivery(task)).toMatchObject({ signal: "frozen", record: { delivery_path: join(dir, "out") } });
-    expect(() => itemTask("lj", { id: "x", request: { schema_version: 1 } })).toThrow(/artifact_root/);
+    syncItem(run, execution, task);
+    expect(status()["stage08-publish"]).toBe("completed");
+    expect(readFileSync(join(run.dir, "knowledges", "delivery.md"), "utf8")).toContain("class: Report");
+    endAttempt(execution, "succeeded");
+    expect(execution.record()).toMatchObject({ status: "succeeded", executor: { plugin: "@tack/taskforge", harness_session_id: "t-1" } });
+
+    // A restarted runner seals a leftover open attempt and resumes from it.
+    const leftover = startAttempt(run, {});
+    const next = startAttempt(run, {});
+    expect(leftover.record()).toMatchObject({ status: "interrupted" });
+    expect(next.record()).toMatchObject({ id: "e03", mode: "resume", based_on_execution_id: "e02" });
   });
 });
