@@ -74,9 +74,9 @@ A manifest names the batch directory, the concurrency, the controller harness
 and model, the policy (`autoAccept`: answer each decision request with the
 agent's own recommendation), and the items. An item is a Stage01 request (the
 `taskforge_intake prepare` object, or a path to its JSON file), an optional goal and
-an optional delivery directory (default `<batch dir>/delivery/<id>`); its task
-directory is `<artifact_root>/<task_id>`, where a request without a `task_id`
-gets a UUID derived from the batch name and item id (stable across restarts):
+an optional delivery directory (default `<batch dir>/delivery/<id>`). A
+request without a `task_id` gets a UUID derived from the batch name and item
+id (stable across restarts); its `artifact_root` is set by the runner (below):
 
 ```json
 {
@@ -84,7 +84,7 @@ gets a UUID derived from the batch name and item id (stable across restarts):
   "controller": { "harness": "codex", "model": "gpt-5.5" },
   "policy": { "autoAccept": true },
   "items": [{ "id": "lj-13", "request": {
-    "schema_version": 1, "artifact_root": "/data/tasks",
+    "schema_version": 1,
     "materials": ["/data/papers/lj13.pdf"],
     "execution": { "mode": "author-and-validate", "question_type": "optimization" },
     "validation": { "max_blind_rounds": 3 },
@@ -97,5 +97,29 @@ per task. An item is done when Stage08 records `final_publication` or
 `final_freeze` in `inputs/input-manifest.json`. The runner keeps `state.json`
 and `events.jsonl` in the batch directory and resumes every unfinished
 session after a restart.
+
+Every item is also a run in molab's workspace format (`@tack/lab`), so molab's
+workbench shows the batch. The workspace is the one enclosing the batch
+directory, else the one enclosing the working directory, else the working
+directory itself; no root is configured.
+
+```
+projects/taskforge/
+  work/<batch>/<id>/<task_id>/     the flow's task directory, unchanged
+  experiments/<batch>/
+    runs/item=<id>/
+      executions/eNN/              one controller session: status, journal, run.log
+      knowledges/                  design-brief.md (Plan), delivery.md (Report)
+    assets/item-<id>--package-vN/  each published package
+```
+
+The task directory is in the project's `work/` (molab's place for files
+agents write) because a run directory holds only molab's own entries; the
+attempt names it in `executor.task_dir`.
+
+The attempt's journal lists the flow's stages and every oracle and blind
+round with its status, read from the task's files after each turn. A
+restarted runner seals the attempt it left open as `interrupted` and starts a
+new one (`mode: resume`).
 
 Tests: `tests/unit/taskforge.test.ts`.

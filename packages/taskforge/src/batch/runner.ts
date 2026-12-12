@@ -12,6 +12,11 @@
  * (answered with the recommendation when the policy is accept-recommendation,
  * otherwise needs-user until `batch reply`) · waiting-jobs (jobs in progress: their notice wakes
  * the session) · idle (nudged a bounded number of times, then stalled).
+ *
+ * Every item is a run in molab's workspace format (./lab.ts): the workspace
+ * enclosing the batch directory, else the one enclosing the working
+ * directory, else the working directory. The task directory lives in the
+ * project's `work/`; each controller session is one attempt of the run.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -24,6 +29,8 @@ import { loadConfig, type TaskforgeConfig } from "../shared/config.js";
 import { openJobs } from "../shared/jobs.js";
 import { appendJsonl, readJson, writeJson } from "../shared/task.js";
 import { intakePrepare } from "../flow/intake.js";
+import { findWorkspaceRoot, type Execution, type Run, type TerminalStatus } from "@tack/lab";
+import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "./lab.js";
 
 export interface BatchItem {
   /** The item's name in this batch. */
@@ -52,6 +59,8 @@ export interface ItemState {
   id: string;
   /** The task directory, once Stage01 prepare made it. */
   task?: string;
+  /** The item's run directory in the workspace. */
+  run?: string;
   delivery: string;
   status: ItemStatus;
   /** `published` or `frozen` once Stage08 delivered. */
@@ -94,18 +103,21 @@ export function itemTaskId(batch: string, item: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** The item's Stage01 request; without a task_id, the task id is the batch's name-based one for the item. */
-export function itemRequest(batch: string, item: BatchItem): Record<string, unknown> {
+/**
+ * The item's Stage01 request: `artifact_root` is the item's work directory
+ * (./lab.ts, `itemWorkDir`), and without a task_id the task id is the batch's
+ * name-based one for the item.
+ */
+export function itemRequest(batch: string, item: BatchItem, workDir: string): Record<string, unknown> {
   const request = typeof item.request === "string" ? (JSON.parse(readFileSync(resolve(item.request), "utf8")) as Record<string, unknown>) : { ...item.request };
   request.task_id ??= itemTaskId(batch, item.id);
+  request.artifact_root = workDir;
   return request;
 }
 
-/** The task directory an item's request names (`<artifact_root>/<task_id>`). */
-export function itemTask(batch: string, item: BatchItem): string {
-  const request = itemRequest(batch, item);
-  if (typeof request.artifact_root !== "string" || request.artifact_root.trim() === "") throw new Error(`item ${item.id}: request.artifact_root is required`);
-  return join(resolve(request.artifact_root), String(request.task_id));
+/** The task directory of an item (`<work dir>/<task_id>`). */
+export function itemTask(batch: string, item: BatchItem, workDir: string): string {
+  return join(workDir, String(itemRequest(batch, item, workDir).task_id));
 }
 
 /**
@@ -159,12 +171,16 @@ export class BatchRunner {
   config: TaskforgeConfig;
   state: BatchState;
   private readonly sessions = new Map<string, Session>();
+  private readonly attempts = new Map<string, { run: Run; execution: Execution; stopAlive: () => void }>();
+  /** The workspace the items' runs are written to. */
+  readonly root: string;
   private readonly statePath: string;
   private stopped = false;
 
   constructor(readonly manifest: BatchManifest) {
     this.config = loadConfig();
     mkdirSync(manifest.dir, { recursive: true });
+    this.root = findWorkspaceRoot(manifest.dir) ?? findWorkspaceRoot(process.cwd()) ?? process.cwd();
     this.statePath = join(manifest.dir, "state.json");
     this.state = readJson<BatchState>(this.statePath) ?? { name: manifest.name, updatedAt: new Date().toISOString(), items: {} };
     for (const item of manifest.items) {
@@ -179,7 +195,32 @@ export class BatchRunner {
   }
 
   private log(id: string, event: Record<string, unknown>): void {
-    appendJsonl(join(this.manifest.dir, "events.jsonl"), { at: new Date().toISOString(), item: id, ...event });
+    const line = { at: new Date().toISOString(), item: id, ...event };
+    appendJsonl(join(this.manifest.dir, "events.jsonl"), line);
+    const attempt = this.attempts.get(id);
+    if (attempt !== undefined && !attempt.execution.sealed) attempt.execution.log(JSON.stringify(line));
+  }
+
+  /** Refresh the item's workspace record from its task directory; a failure here never stops the item. */
+  private sync(id: string): void {
+    const attempt = this.attempts.get(id);
+    const task = this.state.items[id]?.task;
+    if (attempt === undefined || task === undefined) return;
+    try {
+      syncItem(attempt.run, attempt.execution, task);
+    } catch (error) {
+      appendJsonl(join(this.manifest.dir, "events.jsonl"), { at: new Date().toISOString(), item: id, type: "record-error", error: String(error) });
+    }
+  }
+
+  /** Seal the item's attempt. */
+  private endAttempt(id: string, status: TerminalStatus, error?: string): void {
+    const attempt = this.attempts.get(id);
+    if (attempt === undefined) return;
+    this.sync(id);
+    this.attempts.delete(id);
+    attempt.stopAlive();
+    endAttempt(attempt.execution, status, error);
   }
 
   async init(): Promise<void> {
@@ -210,9 +251,12 @@ export class BatchRunner {
 
   private async open(item: BatchItem, state: ItemState): Promise<void> {
     // Stage01 prepare, once: a restarted runner finds the task's question config and leaves its snapshots alone.
-    const task = state.task ?? itemTask(this.manifest.name, item);
+    const run = itemRun(this.root, this.manifest.name, item.id);
+    state.run = run.dir;
+    const work = itemWorkDir(run, item.id);
+    const task = state.task ?? itemTask(this.manifest.name, item, work);
     if (!existsSync(join(task, "inputs", "question-config.json"))) {
-      const prepared = intakePrepare(itemRequest(this.manifest.name, item));
+      const prepared = intakePrepare(itemRequest(this.manifest.name, item, work));
       this.log(item.id, { type: "intake-prepared", task: prepared.task_dir, question_id: prepared.question_id });
     }
     state.task = task;
@@ -235,6 +279,9 @@ export class BatchRunner {
       ...(resume !== undefined && { resume }),
     });
     this.sessions.set(item.id, session);
+    const execution = startAttempt(run, { batch: this.manifest.name, item: item.id, task_dir: task, harness: controller.harness, harness_session_id: session.id });
+    this.attempts.set(item.id, { run, execution, stopAlive: execution.keepAlive() });
+    this.sync(item.id);
     state.sessionId = session.id;
     state.startedAt ??= new Date().toISOString();
     this.log(item.id, { type: resume === undefined ? "started" : "resumed", session: session.id, account: state.account ?? "login" });
@@ -272,6 +319,7 @@ export class BatchRunner {
     state.inTurn = false;
     state.lastTurn = { at: new Date().toISOString(), status: turn.status, ...(turn.answer !== undefined && { answer: turn.answer.slice(-2000) }), ...(turn.error !== undefined && { error: turn.error }) };
     this.log(item.id, { type: "turn-end", status: turn.status, error: turn.error ?? null, answer: turn.answer?.slice(-600) ?? null });
+    this.sync(item.id);
     const session = this.sessions.get(item.id);
     if (session === undefined) return;
     const policy = { autoAccept: true, maxNudges: 3, maxRetries: 5, ...this.manifest.policy };
@@ -295,6 +343,7 @@ export class BatchRunner {
       state.status = "failed";
       state.note = turn.error;
       this.save();
+      this.endAttempt(item.id, "failed", turn.error);
       return;
     }
     if (session.status() === "running") return; // a queued message (e.g. a notice) is already being handled
@@ -306,7 +355,7 @@ export class BatchRunner {
       state.finishedAt = new Date().toISOString();
       this.save();
       this.log(item.id, { type: "finished", signal: delivery.signal });
-      await this.close(item.id);
+      await this.close(item.id, "succeeded");
       await this.fill();
       return;
     }
@@ -428,10 +477,12 @@ export class BatchRunner {
     }
   }
 
-  private async close(id: string): Promise<void> {
+  /** Close the item's session and seal its attempt (interrupted unless the item finished). */
+  private async close(id: string, status: TerminalStatus = "interrupted"): Promise<void> {
     const session = this.sessions.get(id);
     this.sessions.delete(id);
     await session?.close().catch(() => undefined);
+    this.endAttempt(id, status);
   }
 
   done(): boolean {
@@ -457,6 +508,7 @@ export class BatchRunner {
     this.stopped = true;
     await Promise.all([...this.sessions.values()].map((session) => session.close({ force: true }).catch(() => undefined)));
     this.sessions.clear();
+    for (const id of [...this.attempts.keys()]) this.endAttempt(id, "interrupted", "the batch runner was stopped");
   }
 }
 
