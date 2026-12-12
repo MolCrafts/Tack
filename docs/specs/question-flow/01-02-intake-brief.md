@@ -219,8 +219,8 @@
 - **task_id**：UUID，任务目录名就是它。
 - **question_id**：请求中指定时只做安全路径段校验。未指定时使用 Snowflake 规则：
   - 纪元为 1704067200000 ms（2024-01-01T00:00:00Z）。
-  - 节点号取环境变量 `TACK_QUESTION_NODE_ID`，必须是整数且在 [0,1023]。未设置时用"主机名的 SHA-256 十六进制前 8 位按 16 进制转整数后对 1024 取模"。
-  - 状态目录取环境变量 `TACK_QUESTION_STAGE01_ID_STATE_DIR`，缺省为 `<系统临时目录>/q-stage01`。其中 `snowflake-<node>.lock` 用独占文件锁，`snowflake-<node>.state` 保存上次的计数器（先写临时文件、fsync、原子替换，再 fsync 目录）。
+  - 节点号取环境变量 `TACK_TASKFORGE_NODE_ID`，必须是整数且在 [0,1023]。未设置时用"主机名的 SHA-256 十六进制前 8 位按 16 进制转整数后对 1024 取模"。
+  - 状态目录取环境变量 `TACK_TASKFORGE_STAGE01_ID_STATE_DIR`，缺省为 `<系统临时目录>/q-stage01`。其中 `snowflake-<node>.lock` 用独占文件锁，`snowflake-<node>.state` 保存上次的计数器（先写临时文件、fsync、原子替换，再 fsync 目录）。
   - 计数器 = max(当前相对毫秒数 × 4096, 上次计数器 + 1)。计数器除以 4096 后达到 2^41 时报错。
   - ID = (计数器 ÷ 4096 的整数部分) 左移 22 位，按位或 (节点号左移 12 位)，再按位或 (计数器 mod 4096)，结果写成十进制字符串。
 - **续接身份**：T 下已存在 `inputs/question-config.json` 时，沿用其中的 question_id。请求中再给出不同的 question_id 会报错；请求省略 question_id 时沿用旧值。task_id 必须由请求显式给出才能落在同一个 T。
@@ -374,7 +374,7 @@
    - 旧任务保留原始证据，不把历史问答追认为实时过程，也不回填。
 9. **故障处理**：工具、权限或网络故障时，保存当前问题、实际错误和已完成记录，修复后续接。必要时可以在工具之外完成真实交互，并保留原始调用、回复和接续关系。不能循环重做已完成的问题，不能改为主控代答，不能降低目标。工具无法保存证据时，报告已完成的研究和具体阻塞，不能声称流程已完成。
 10. **结束前**：最终复核的 artifacts 必须是实际的两个 Brief 文件。finish 绑定同样的字节，finalize 绑定同样的字节。修改被复核过的产物后，必须 reopen、继续调查和复核，不能只重新调用 finish。
-11. **进度页**：研究开始前提供浏览器预览入口（`q_research <T> serve 0` 打印回环 URL）并请求打开。分别报告"是否提供了入口"、"是否请求了打开"、"是否实际观察到渲染"这三件事。不等待用户确认，预览故障不阻塞研究。
+11. **进度页**：研究开始前提供浏览器预览入口（`taskforge_research <T> serve 0` 打印回环 URL）并请求打开。分别报告"是否提供了入口"、"是否请求了打开"、"是否实际观察到渲染"这三件事。不等待用户确认，预览故障不阻塞研究。
 12. **上下文开销**：
     - 用 `research status` 和 `research event` 定点查询历史，不每步输出整份日志。
     - 所请求范围的原文仍在上下文中时，investigate 可以传 `known_sha256`，以省略重复原文。
@@ -608,19 +608,19 @@ common.md 中与 Brief 相关的要求：
 
 | 命令 | 输入 | 语义 |
 |---|---|---|
-| `q_intake prepare --input <request.json>` | 请求 JSON | 校验请求，确定身份，复制快照，写 question-config，建版本目录，撤销就绪状态 |
-| `q_intake finalize --task-dir T --environment-config <env.json>` | 环境 JSON | 规范化后写环境文件；ready=true 时发布 input-manifest |
-| `q_brief prepare --task-dir T` | — | 校验 Stage01 就绪，建立或续接 brief 阶段的 inquiry run，写 agent-context.json，返回上下文路径 |
-| `q_brief finalize --task-dir T --brief-json J --brief-md M` | 两个 Brief 文件（位于 T 内） | 核验 inquiry 完成、依据未变、字节已绑定、题型一致；复制到 inputs/brief，更新 manifest |
-| `q_research T research {ask,investigate,dispatch,bind,complete,review,finish,reopen} <json文件>` | 每次一个 JSON 文件 | 记录一个实时研究动作，见 §6.3 |
-| `q_research T research status [STAGE]` / `event STAGE N [RUN_ID]` / `--help` / `help ACTION` | — | 只读查询 |
-| `q_research T serve [PORT]` | 端口（0 表示随机） | 渲染进度页，并在回环地址上提供只服务该 HTML 文件的预览 |
-| `q_research T render` | — | 重新生成 `出题过程.html` |
-| `q_research T note <json>` | 非空的 title 和 text | 在进度页上追加一条说明（写入 authoring-loop state） |
+| `taskforge_intake prepare --input <request.json>` | 请求 JSON | 校验请求，确定身份，复制快照，写 question-config，建版本目录，撤销就绪状态 |
+| `taskforge_intake finalize --task-dir T --environment-config <env.json>` | 环境 JSON | 规范化后写环境文件；ready=true 时发布 input-manifest |
+| `taskforge_brief prepare --task-dir T` | — | 校验 Stage01 就绪，建立或续接 brief 阶段的 inquiry run，写 agent-context.json，返回上下文路径 |
+| `taskforge_brief finalize --task-dir T --brief-json J --brief-md M` | 两个 Brief 文件（位于 T 内） | 核验 inquiry 完成、依据未变、字节已绑定、题型一致；复制到 inputs/brief，更新 manifest |
+| `taskforge_research T research {ask,investigate,dispatch,bind,complete,review,finish,reopen} <json文件>` | 每次一个 JSON 文件 | 记录一个实时研究动作，见 §6.3 |
+| `taskforge_research T research status [STAGE]` / `event STAGE N [RUN_ID]` / `--help` / `help ACTION` | — | 只读查询 |
+| `taskforge_research T serve [PORT]` | 端口（0 表示随机） | 渲染进度页，并在回环地址上提供只服务该 HTML 文件的预览 |
+| `taskforge_research T render` | — | 重新生成 `出题过程.html` |
+| `taskforge_research T note <json>` | 非空的 title 和 text | 在进度页上追加一条说明（写入 authoring-loop state） |
 
 CLI 的输出约定：
 - 成功：stdout 输出 JSON（Stage01 和 Stage02 键排序、缩进 2），退出码 0。
-- 被捕获的错误：输出 `{"ready":false,"error":...}`（Stage01、Stage02）或 `{"error":...}`（q_research），退出码 2。
+- 被捕获的错误：输出 `{"ready":false,"error":...}`（Stage01、Stage02）或 `{"error":...}`（taskforge_research），退出码 2。
 
 ---
 
@@ -631,8 +631,8 @@ CLI 的输出约定：
 - 使用 Python 3.12，从仓库根目录运行（模块方式调用），不需要网络和外部模型。
 - 把参考仓库**复制**一份到临时目录再运行：因为 agent-context 会写入仓库内 contracts 的绝对路径，而且原仓库要求只读。所有产物都写到临时 artifact_root。
 - 固定以下环境变量：
-  - `TACK_QUESTION_NODE_ID`：例如 7。
-  - `TACK_QUESTION_STAGE01_ID_STATE_DIR`：指向临时目录。
+  - `TACK_TASKFORGE_NODE_ID`：例如 7。
+  - `TACK_TASKFORGE_STAGE01_ID_STATE_DIR`：指向临时目录。
 - 为了得到确定的比较结果，请求中显式给出 `task_id` 和 `question_id`。
 
 ### 8.2 只跑 Stage01
@@ -677,7 +677,7 @@ CLI 的输出约定：
 **前置**：按 §8.2 构造一个已 ready 的 T。也可以手工构造最小 T，满足以下条件：input-manifest 中 status 为 ready；question-config 含 question_type 和 `research_process: live-inquiry-v1`；skillbank 至少有一个文件；skillbank/manifest.json 带 entries，指向含 MANIFEST.json 和 questions/brief.json 的目录。
 
 **流程**（宿主调用用固定值模拟；仅用于测试机制，生产环境必须是真实调用）：
-1. 执行 `q_brief prepare`。
+1. 执行 `taskforge_brief prepare`。
 2. 在 T 内写草稿：`draft/brief.json`（内容为 `{"question_type": ...}`）和 `draft/brief.md`。
 3. ask。
 4. investigate 材料文件的第 1–2 行。
@@ -686,7 +686,7 @@ CLI 的输出约定：
 7. 可选：review 的决策为 followup，再对追问重复第 4–6 步。
 8. review：决策为 sufficient，artifacts 为两个草稿文件。
 9. finish：deliverables 为同样的两个路径。
-10. 执行 `q_brief finalize`。
+10. 执行 `taskforge_brief finalize`。
 
 **负例**：
 - 没有 finish 就 finalize；

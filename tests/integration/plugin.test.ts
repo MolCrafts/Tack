@@ -96,10 +96,10 @@ describe("plugin lifecycle", () => {
 });
 
 describe("Tack's own plugin commands", () => {
-  it("runs `tack question` from @tack/question without installing anything", async () => {
-    const help = await spawnTack(["question", "--help"], { home });
+  it("runs `tack taskforge` from @tack/taskforge without installing anything", async () => {
+    const help = await spawnTack(["taskforge", "--help"], { home });
     expect(help.code, help.stderr).toBe(0);
-    expect(help.stdout).toContain("tack question batch run <manifest.json>");
-    expect((await spawnTack(["question", "no-such-thing"], { home })).code).toBe(2);
+    expect(help.stdout).toContain("tack taskforge batch run <manifest.json>");
+    expect((await spawnTack(["taskforge", "no-such-thing"], { home })).code).toBe(2);
   });
 });

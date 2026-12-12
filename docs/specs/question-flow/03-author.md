@@ -1,7 +1,7 @@
 # Stage03 初版题包 —— 行为规格（独立重写用）
 
 参考系统：/mdata/lijichen/（只读）。本文件只描述行为，不含代码。所有"路径"均为相对任务目录（task_dir）的路径，除非特别说明为绝对路径。
-覆盖来源：q_author/，《stage03》、external-resources.md、review-dialogue.md、review-questions.json、scientific-question-quality.md、authoring-quality-repair.md，README.md Stage03 段，skillbank/*/*/stages/author.md；并读取了被调用的依赖 实现（generic_references）、实现（require/snapshot/review/reassess）、实现，以及 Stage01 中产生输入字段的 实现。
+覆盖来源：taskforge_author/，《stage03》、external-resources.md、review-dialogue.md、review-questions.json、scientific-question-quality.md、authoring-quality-repair.md，README.md Stage03 段，skillbank/*/*/stages/author.md；并读取了被调用的依赖 实现（generic_references）、实现（require/snapshot/review/reassess）、实现，以及 Stage01 中产生输入字段的 实现。
 
 ---
 
@@ -34,7 +34,7 @@
 | inputs/brief/QuestionDesignBrief.json | Stage02 | 必须为普通文件；内容不解析。 |
 | inputs/brief/QuestionDesignBrief.md | Stage02 | 必须为普通文件；内容不解析。 |
 | inputs/research-process/journal.json | Stage02 及实时研究工具 | 若"实时研究必需"（见 2.3），brief 阶段的研究运行必须已完成并绑定这两份 Brief 的当前字节；author 阶段的运行由本阶段 prepare 建立/续接。 |
-| inputs/authoring-loop/state.json（可选，旧式访谈/审核状态） | q_research 旧工具 | 仅在存在时于 finalize 中做字节完整性核对（见 4.3）。 |
+| inputs/authoring-loop/state.json（可选，旧式访谈/审核状态） | taskforge_research 旧工具 | 仅在存在时于 finalize 中做字节完整性核对（见 4.3）。 |
 | inputs/materials/ | Stage01 | 代码不直接校验；其目录摘要进入实时研究依据；agent-context 只列出 materials[].stored 路径。 |
 | inputs/source-package/ | Stage01（仅 validate-only） | 必须是真实目录；只读快照。 |
 
@@ -67,7 +67,7 @@
 | skill_root | 常量字符串 "skillbank" |
 | skill_digest | 见 2.1 skillbank manifest 规则（十六进制 SHA-256 或 null） |
 | question_skill | {root: "skillbank", digest: 同 skill_digest} |
-| stage_skill | {root: 本阶段内置 Skill 目录的绝对路径（q_author/skill）, digest: 该目录的目录摘要（算法见 3.3）} |
+| stage_skill | {root: 本阶段内置 Skill 目录的绝对路径（taskforge_author/skill）, digest: 该目录的目录摘要（算法见 3.3）} |
 | common_specs | {instruction: {path: skill/instruction-authoring-standard-v1.md 绝对路径, sha256: 文件 SHA-256}, artifact: {path: skill/artifact-contract-v1.md 绝对路径, sha256: 文件 SHA-256}} |
 | authoring_focus | 常量：{background: {required: true, same_instruction_file: true, source_grounded: true, must_not_contain: ["answer mapping", "method recommendation", "solver steps", "hidden grader labels"]}} |
 | package_destination | "artifacts/<question_id>/v1/problems"（相对 task_dir，question_id 取自 config） |
@@ -220,7 +220,7 @@ instruction.md 内容（包括"题目背景"小节是否存在、四问是否回
 6. 调查、计算、写作、实现方式由 Agent 决定。准备资源时发现条件缺失应补充或如实报告；不能为方便运行悄悄降低用户要求。使用合成数据时说明保留了哪些研究条件、结果能解释什么（19 行）。
 7. 涉及外部软件、算法或仓库：读外部资源规范，在公开目录写 resource.json，说明来源、用法、科研条件。安装、复现与求解由解题侧完成，不要求作者预先准备所有工具；公开与私有评价都不能用简化替身冒充指定工具（21 行）。
 8. 审核：依据通用要求和题型定义审核**实际完整题包**。先直接读题面判断任务是否清楚、值得做，再检查资源、评价和作者理由是否支持。指出正文具体位置与缺口；术语密集、背景薄弱或任务难定位时修订成品后再审。作者记录中的解释、文件齐全、实现测试通过、诚实披露局限都不能代替成品判断（25 行）。
-9. 主控自主选择成品审核方法；旧 q_research 访谈是可选辅助；实时研究过程仍须完成；可参考逐问审核。程序只检查过程先后与产物归属，不按固定问题、追问次数或科学关键词决定质量；主控仍须依 Skill 判断科学质量。作者侧检查与评价器校准不能冒充盲解结果或难度验证（27 行）。
+9. 主控自主选择成品审核方法；旧 taskforge_research 访谈是可选辅助；实时研究过程仍须完成；可参考逐问审核。程序只检查过程先后与产物归属，不按固定问题、追问次数或科学关键词决定质量；主控仍须依 Skill 判断科学质量。作者侧检查与评价器校准不能冒充盲解结果或难度验证（27 行）。
 10. 只出题时完成作者交付即止，未验证事项如实说明；启动盲解或发布以用户范围为准。现有任务在同一目录迭代，保留必要历史，不生成多套并列最终目录（29 行）。
 11. 按进度页规则：研究开始前提供浏览器预览入口并请求打开；未确认渲染或预览故障如实记录，继续研究与交付，不等待用户确认；本地 .html 路径只作为可下载产物。
 12. validate-only 下 inputs/source-package 只读；修订用工作副本，按既有目录合同 finalize，不创建难度变体（33 行）。
@@ -371,7 +371,7 @@ instruction.md 内容（包括"题目背景"小节是否存在、四问是否回
 
 7.3 Agent 在本阶段使用的配套接口（定义属其它规格，这里只列语义）：
 - 实时研究：research ask / dispatch / bind / investigate / complete / review / finish / reopen / status / event / help（stage 字段取 "author"）。finish 的 deliverables 须包含候选题包目录（任务内路径），且该路径必须出现在 decision=sufficient 的最终 review 的 artifacts 中。
-- 进度页：q_research render / serve 0 / note。
+- 进度页：taskforge_research render / serve 0 / note。
 - 可选成品审核：snapshot、review、review-question、review-answer、review-followup、review-preliminary、review-history、review-reconcile、reassess、start-cycle。
 
 7.4 推荐的 Agent 操作顺序（由契约推出，非程序强制）：prepare → 提供进度页预览 → 在任务内工作目录（不能是目的地本身）编写题包，期间按实时研究协议提问—调查—真实回答—复核 → 对实际完整题包做整题审核（可借 10 问清单）→ 最终 review（artifacts 含题包目录）为 sufficient → finish（deliverables 为同一目录，字节不再变动；注意运行测试产生的 __pycache__ 也会改变研究模块的目录摘要）→ finalize → 按执行范围交给 Stage04 或 Stage08。

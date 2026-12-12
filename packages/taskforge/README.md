@@ -1,0 +1,104 @@
+# @tack/taskforge
+
+One Tack plugin with three parts — **author**, **solve**, **grade** — that turns
+research materials into a validated research question delivered as a Harbor
+task (schema 1.3). Design: `docs/specs/taskforge.md`.
+
+- Runs on the Tack host (`@tack/harness`) through DSH's plugin system (cordis):
+  it registers tools (`ctx.tools`), instructions (`ctx.instructions`) and the
+  `answerer` role (`ctx.roles`), and uses `ctx.harness` for headless solver
+  launches and notices to live sessions. The controller can be any Tack
+  harness (Codex, Claude Code).
+- All computation goes through molq (`molq job …`, `molq-image …`) to one
+  configured cluster. The plugin names no platform (`npm run lint:taskforge`).
+- Compute jobs never contain Tack: a blind round is the task image plus the
+  official agent CLI (`codex exec` / `claude -p`), the statement and
+  `environment/`; grading runs `tests/test.sh` in a separate job.
+
+## Tools
+
+| Tool | Part | What |
+|---|---|---|
+| `taskforge_intake` | author | Stage01: snapshot the request's materials, brief, skillbank; record the environment check |
+| `taskforge_research` | author | live inquiry of the brief, author, experience and difficulty stages (append-only, chained) |
+| `taskforge_brief` / `taskforge_author` | author | Stage02 design brief; Stage03 initial package, published to `artifacts/<question_id>/v1/problems` |
+| `taskforge_experience` / `taskforge_reconstruct` | author | Stage06 why a round was solved; Stage07 the next revision vN+1 |
+| `taskforge_publish` | author | Stage08 freeze (author-only) or publication, delivered to an output directory |
+| `taskforge_compute` / `taskforge_image` | author | computations as molq jobs (shards, results dir; a notice when they end); images through molq's preparer |
+| `taskforge_decide` | author | a decision only the user or operator can make, with options and a recommendation |
+| `taskforge_solve` | solve | Stage04 execution service: readiness receipt, blind and oracle rounds as jobs, status, regrade |
+| `taskforge_blind` | grade | Stage04 records: receipt, round results, routing decisions, review resolution |
+| `taskforge_atif` | grade | every trajectory to ATIF with Harbor's converters and validator (`atif/`) |
+
+A task is the flow's directory (`docs/specs/question-flow/`): `inputs/`,
+`skillbank/`, `artifacts/<question_id>/vN/{problems,trace,changelog}`; the
+service keeps rounds under `trace/validation/service/`. Beside them:
+`decisions.jsonl`, `records/` (controller sessions), `atif/`.
+
+Blind routing: a valid score strictly above the task threshold → `needs_analysis`;
+all required rounds at or below → `blind_resisted` (then the whole-question
+review); a model/sandbox fault is a `platform_failure` (no score, no round used);
+an ungradable round → `needs_review`.
+
+## Configuration
+
+`~/.tack/taskforge.json` (or `$TACK_TASKFORGE_CONFIG`, or the plugin's
+`settings`): molq CLIs and cluster, the image preparer, files with molq's own
+process variables, the jobs' environment (proxy), the default image, the
+solver (harness, model, provider base URL and key variable, key files, CLI
+binaries staged into jobs, CA file), the Harbor Python for ATIF, and the blind
+threshold. See `src/shared/config.ts`.
+
+Model accounts: `controllerAccount` (the batch controller session) and
+`solver.account` (blind solver jobs) each name one account — a wagent account
+(`{"wagent": "<account id>"}`: endpoint from wagent's registry, token from its
+private credentials file; a subscription account means the CLI's own login) or
+an explicit one (`{"endpoints": {"codex": "…/v1", "claude-code": "…"},
+"tokenFile": "…", "gateway": true}`). Tack does not choose or rotate accounts:
+switch by editing the config. Solver jobs read it at every submission; the
+batch runner watches it and moves the controller session to the new account at
+its next turn boundary, resuming the same conversation. On a quota failure the
+item stops (`needs-user`) until the account is switched.
+
+## Running
+
+```bash
+tack taskforge batch run manifest.json        # one host, many materials, concurrently
+tack taskforge batch status <batch dir>
+tack taskforge batch reply <batch dir> <item> "text" [--decision d1]
+tack taskforge task status <task dir>
+tack taskforge atif <task dir>
+```
+
+A manifest names the batch directory, the concurrency, the controller harness
+and model, the policy (`autoAccept`: answer each decision request with the
+agent's own recommendation), and the items. An item is a Stage01 request (the
+`taskforge_intake prepare` object, or a path to its JSON file), an optional goal and
+an optional delivery directory (default `<batch dir>/delivery/<id>`); its task
+directory is `<artifact_root>/<task_id>`, where a request without a `task_id`
+gets a UUID derived from the batch name and item id (stable across restarts):
+
+```json
+{
+  "name": "lj", "dir": "/data/batches/lj", "concurrency": 2,
+  "controller": { "harness": "codex", "model": "gpt-5.5" },
+  "policy": { "autoAccept": true },
+  "items": [{ "id": "lj-13", "request": {
+    "schema_version": 1, "artifact_root": "/data/tasks",
+    "materials": ["/data/papers/lj13.pdf"],
+    "execution": { "mode": "author-and-validate", "question_type": "optimization" },
+    "validation": { "max_blind_rounds": 3 },
+    "skillbank": ["/data/skills/optimization"] } }]
+}
+```
+
+The runner runs Stage01 prepare itself, then starts one controller session
+per task. An item is done when Stage08 records `final_publication` or
+`final_freeze` in `inputs/input-manifest.json`. The runner keeps `state.json`
+and `events.jsonl` in the batch directory and resumes every unfinished
+session after a restart.
+
+Checks: `node scripts/taskforge-e2e.ts` (cluster, no model: a published package →
+oracle calibration → verifier → verdict, plus one computation),
+`node scripts/harness-smoke.ts` (both harnesses, real models), and
+`tests/unit/taskforge.test.ts`.

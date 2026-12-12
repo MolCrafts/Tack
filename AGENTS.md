@@ -34,7 +34,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `examples/plugin-echo/` | a complete one-tool reference plugin |
 | `scripts/` | `runtime-closure.ts`, `check-no-molab.ts`, `live-smoke.ts` |
 | `tests/` | `unit/`, `integration/`, `install/`, plus fakes (`fake-model.ts`, `fake-molab.ts`) |
-| `docs/specs/` | design specs (`paper-plugins.md`, `question-plugins.md`, in Chinese) |
+| `docs/specs/` | design specs (`paper-plugins.md`, `taskforge.md`, in Chinese) |
 
 A Tack plugin is an npm package with `keywords: ["tack-plugin"]`, an optional
 `tack.compat` semver range, and `dsh.bundle.patch` pointing at its
@@ -50,7 +50,7 @@ job/scheduler layer); `molab_cancel_execution` cancels the molq job too.
 After starting, the agent schedules its own check (DSH schedule tools);
 Tack polls nothing. In `docs/specs/paper-plugins.md` §8.1, molab submits
 reproduce compute through molq. Question authoring, blind solving and grading
-are specified in `docs/specs/question-plugins.md`.
+are specified in `docs/specs/taskforge.md`.
 
 ## Design preferences
 
@@ -76,7 +76,7 @@ are specified in `docs/specs/question-plugins.md`.
   (`tests/unit/architecture.test.ts`). `@tack/harness` is the one place that
   runs agents for Tack's own plugins (Codex by spawning the CLI's app-server,
   Claude Code through `@anthropic-ai/claude-agent-sdk`); plugins never import
-  a harness SDK (docs/specs/question-plugins.md §3).
+  a harness SDK (docs/specs/taskforge.md §3).
 - **Approvals fail closed.** In web mode an approval with no connected page
   is denied at once, and after a bounded wait when one is connected.
 - **C1: the paper plugins never mention molab.** No `molab` (any case) in

@@ -1,9 +1,9 @@
-# 实时研究与追问（live-inquiry）及 q_research 行为规格
+# 实时研究与追问（live-inquiry）及 taskforge_research 行为规格
 
 参考系统：/mdata/lijichen/（只读阅读，未运行）。本文只描述行为，不含代码。行号均为大致位置。
 术语：**主控** = 执行出题流程的主 agent（提问者、复核者、唯一写入者）；**回答者** = 由主控经宿主原生协作工具创建的持续 subagent；**宿主** = 提供 collaboration 工具的运行环境（Codex Desktop 等）。
 
-q_research 实际包含三代机制，独立实现时要区分：
+taskforge_research 实际包含三代机制，独立实现时要区分：
 
 | 机制 | 标识 | 当前地位 |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ dispatch 与 bind **不产生事件**，只修改 run.execution；complete 产�
 
 ## 3. 命令语义与拒绝条件
 
-命令形式：q_research <任务目录> research <动作> [参数]。变更类动作的参数是**一个 JSON 文件路径**（文件内容为对象）。成功时向标准输出打印缩进 2 的 JSON，退出码 0；可预期错误（参数错误、文件错误、流程拒绝）打印仅含 error 字段的 JSON，退出码 2，已提交状态保持不变。
+命令形式：taskforge_research <任务目录> research <动作> [参数]。变更类动作的参数是**一个 JSON 文件路径**（文件内容为对象）。成功时向标准输出打印缩进 2 的 JSON，退出码 0；可预期错误（参数错误、文件错误、流程拒绝）打印仅含 error 字段的 JSON，退出码 2，已提交状态保持不变。
 未确定：reopen 的 JSON 缺 stage 或 reason 键时会触发未捕获的键错误，表现为 Python 回溯与非 2 退出码。
 
 ### 3.0 所有变更动作的公共检查

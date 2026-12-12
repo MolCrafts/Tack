@@ -4,8 +4,8 @@
 路径均相对于"任务目录"（下称 TASK），除非另注。行号为大致位置。
 
 覆盖来源：
-- q_experience/
-- q_reconstruct/
+- taskforge_experience/
+- taskforge_reconstruct/
 - 共享依赖（行为必须一并复现）：实现（basis/register/require_accepted）、实现（question/answer/followup/close）、实现（摘要、路径、锁）、实现（阈值政策）、实现（resource.json 结构检查）、实现（实时研究过程 prepare/require/archive）
 - 《stage06》、stage07.md、interview-renewal.md、type-skill-format-v1.md、live-inquiry.md、research-interview.md
 - README.md「核心原则」「完整流程」「Stage06」「Stage07」「题目版本与修复边界」
@@ -116,7 +116,7 @@ Stage07 所有子命令（除问答四命令）都要求：来源加载（2.1）
 
 - 任务内 skillbank/ 是 Stage01 复制的冻结快照；context 中 question_skill.root = "skillbank"。程序**不解析** MANIFEST 布局，不自动加载题型问题；Agent 自己按题型入口读取。
 - Agent 在 interview-ready 计划中显式列出实际读取的文件（guidance_sources），例如 skillbank/<绑定路径>/SKILL.md、stages/experience.md、questions/experience.json、common.md、review.md 等。
-- 阶段自带的通用起始问题（q_experience/skill/questions.json、q_reconstruct/skill/questions.json）与题型问题都只是"调查入口"，不要求机械拼接，不按数量认定充分。
+- 阶段自带的通用起始问题（taskforge_experience/skill/questions.json、taskforge_reconstruct/skill/questions.json）与题型问题都只是"调查入口"，不要求机械拼接，不按数量认定充分。
 - 通用引用 generic_references（四个合同文件的绝对路径）：scientific_quality → 《scientific-question-quality》；external_resources → 《external-resources》；interview → 《research-interview》；review → 《review-dialogue》。
 
 ### 2.6 摘要算法（两实现逐项对比时必须一致）
@@ -209,7 +209,7 @@ prepare 不检查目标版本目录是否已存在（只在 finalize 时检查�
 
 - 是否"启用"：question-config.json 中 research_process = "live-inquiry-v1"，或 inputs/research-process/journal.json 已存在。未启用（历史任务）时 prepare 返回 {required: false, legacy: true}，finalize 不检查、不归档。
 - prepare：计算依据 = {inputs: 阶段来源依据, config: 配置文件字节 SHA-256, skill: skillbank 包摘要, materials: inputs/materials 包摘要或 null}。若该阶段最近一次运行不存在、依据不同、或执行模式不是 native-turns-v1，则新建运行（新 UUID、status = open，追加 started 事件），旧运行保留；否则续接。返回 run_id、journal 路径、进度页 TASK/出题过程.html。
-- 过程中的 ask / dispatch / bind / investigate / complete / review / finish / reopen 由 q_research 的 research 子命令完成。
+- 过程中的 ask / dispatch / bind / investigate / complete / review / finish / reopen 由 taskforge_research 的 research 子命令完成。
 - finalize 时 require：该阶段最近运行必须 status = complete 且执行模式为 native-turns-v1；每个 answer 事件必须对应一次真实完成的回答轮次；没有仍在进行的轮次；运行依据等于当前依据；每个交接物（Stage06：经验卡草稿文件；Stage07：候选包目录与设计收据文件）的摘要与类型必须出现在 finished 事件的 deliverables 中。交接物必须位于任务内。
 - 归档：finalize 成功时把整份 journal 写到对应版本根的 trace/research-process.json。
 
@@ -325,7 +325,7 @@ prepare 不检查目标版本目录是否已存在（只在 finalize 时检查�
 ### 4.7 interview-renewal
 
 - 合同立场：配置、指导或目标变化时，保留旧研究记录并向主控报告差异；**不自动阻断交付，也不要求整轮访谈重开**；主控按实质影响选择局部复核、直接修改设计或主动重新研究。
-- renew-interview 是显式可选操作（q_research 的子命令，作用于 Stage02 的 authoring-loop 访谈记录，而非 Stage06/07 的 dialogue.json）：请求只允许字段 reason（必填非空白）、specification、live_agents、pending_dispatch、retired_completed_run；需核验原生代理全部已完成（或"已退役运行"证据完整）、已准备但未绑定的派发已对账（not_sent，或 completed 且代理一致并被观测完成），否则拒绝；在控制器锁内把旧 inputs/authoring-loop 整体移入 inputs/authoring-loop-history/<随机 id>/authoring-loop，并复制 inputs/brief，写 renewal.json（时间、理由、宿主状态、旧/新指导收据、"旧记录不是新接受"说明）；建立新的空访谈（允许空问题列表）；安装失败时回滚。它不继承旧答案的接受状态。
+- renew-interview 是显式可选操作（taskforge_research 的子命令，作用于 Stage02 的 authoring-loop 访谈记录，而非 Stage06/07 的 dialogue.json）：请求只允许字段 reason（必填非空白）、specification、live_agents、pending_dispatch、retired_completed_run；需核验原生代理全部已完成（或"已退役运行"证据完整）、已准备但未绑定的派发已对账（not_sent，或 completed 且代理一致并被观测完成），否则拒绝；在控制器锁内把旧 inputs/authoring-loop 整体移入 inputs/authoring-loop-history/<随机 id>/authoring-loop，并复制 inputs/brief，写 renewal.json（时间、理由、宿主状态、旧/新指导收据、"旧记录不是新接受"说明）；建立新的空访谈（允许空问题列表）；安装失败时回滚。它不继承旧答案的接受状态。
 - 对 Stage06/07 的对应行为：没有 renew 命令；依据（配置、skillbank、通用合同、材料、阶段 Skill、来源）变化后，重新 prepare 与 interview-ready 时，dialogue 初始化会自动把旧问答归档为 dialogue-<摘要>.json 并新建；实时研究 prepare 会为新依据建立新运行，旧运行保留。finalize 中依据变化只反映在 applies_to_current_basis 标志里，不阻断（但实时研究 require 的依据变化会阻断）。
 
 ### 4.8 与合同文字的出入（标"未确定"）
@@ -362,7 +362,7 @@ prepare 不检查目标版本目录是否已存在（只在 finalize 时检查�
 5. 经验与接受说明：读回全部问答——哪些原因已成立、哪些仍不确定、哪些原设计判断应重新研究？把本题事实与可迁移经验分开；**不从一次成功推断所有模型或所有题目**。通过 close 记录有理由的接受说明，再形成引用问答和原始证据的经验卡。
 6. 只消费当前 Stage04 needs_analysis 或明确记录的验证缺陷，不消费 Hint 或旧阶段路由。
 
-Stage06 通用起始问题（q_experience/skill/questions.json，原样）：
+Stage06 通用起始问题（taskforge_experience/skill/questions.json，原样）：
 1. 实际完成了什么科学工作，哪些独立证据支持结果？
 2. 哪些关键步骤推动了成功，哪些工作已由公开内容提前完成？
 3. 有哪些竞争原因解释，什么检查能区分它们？
@@ -383,7 +383,7 @@ Stage06 通用起始问题（q_experience/skill/questions.json，原样）：
 10. 本阶段不生成高/中/低难度变体。
 11. 新版本按任务协议回到 Stage04 重新验证；旧包、原提交和证据保留。
 
-Stage07 通用起始问题（q_reconstruct/skill/questions.json，原样）：
+Stage07 通用起始问题（taskforge_reconstruct/skill/questions.json，原样）：
 1. 成功证据推翻哪些旧判断，哪些仍有来源支持？
 2. 什么研究问题和卡点值得重新构建任务？
 3. 完成新任务增加什么认识，评价如何识别？

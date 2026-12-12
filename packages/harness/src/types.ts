@@ -1,5 +1,5 @@
 /**
- * The harness layer's contract (docs/specs/question-plugins.md §4).
+ * The harness layer's contract (docs/specs/taskforge.md §4).
  *
  * A harness runs an agent: interactively on the host (`start` / `resume`), or
  * as a pure-data description of an official agent CLI run that a compute job

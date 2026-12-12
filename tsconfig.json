@@ -31,7 +31,7 @@
     "packages/attach/scripts",
     "packages/workflows/src",
     "packages/harness/src",
-    "packages/question/src",
+    "packages/taskforge/src",
     "packages/superagent/src"
   ]
 }

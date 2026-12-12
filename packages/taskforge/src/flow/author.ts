@@ -1,0 +1,307 @@
+/**
+ * Stage03 — the initial question package (taskforge_author).
+ *
+ * `prepare` checks the Stage01 inputs and the finalized brief, opens the
+ * author stage's live inquiry and writes `inputs/author/agent-context.json`;
+ * `finalize` requires the finished author inquiry that reviewed the actual
+ * package, checks the package's required paths, `environment/resource.json`
+ * and the `task.toml` run contract, copies the package to
+ * `artifacts/<question_id>/v1/problems/`, keeps the journal as trace and
+ * records `initial_package` in the input manifest. Behaviour:
+ * docs/specs/question-flow/03-author.md.
+ */
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { FlowError, bySegments, fileSha256, writeAtomic } from "./files.js";
+import { Real, canonicalSha256, fileText, sha256Hex } from "./json.js";
+import { prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
+import { briefFiles, isObject, readyTask, skillDigest, type Obj } from "./stage-inputs.js";
+import { guidanceRoot } from "../shared/guidance.js";
+
+const fail = (message: string): never => {
+  throw new FlowError(message);
+};
+
+export const REQUIRED_PATHS = ["instruction.md", "task.toml", "environment", "environment/resources.yaml", "environment/resource.json", "tests", "tests/test.sh"];
+export const REQUIRED_DIRECTORIES = ["environment", "tests"];
+const RESOURCE_FIELDS = ["name", "source", "usage", "conditions", "access"];
+const INSTRUCTION = "Read the stage Skill, shared quality requirements, bound question-type definition, Brief and sources. Deliver a complete standalone scientific package with consistent resources and evaluation. Write for a scientifically literate reader unfamiliar with this specialty, following the shared background guidance: develop the Brief research setting into an understandable statement and explain necessary terms on first use, while preserving scientific difficulty and solver freedom. The main agent chooses investigation, reproduction, reference solutions and review methods according to the user request and Skill. Live inquiry is required for new tasks: ask, investigate, answer and review in order, deciding follow-ups from the evidence. Final review must inspect the actual package; finish with its path. Legacy dialogue tools are optional aids; there is no authoring review cap or Oracle prerequisite. Explain changes to research claims and preserve truthful evidence. Structural ready is not scientific acceptance.";
+
+/**
+ * Package digest of the stage: files by path, each as "path\0bytes\0",
+ * leaving out `__pycache__` and `.pyc`; symbolic links refused.
+ */
+export function stagePackageDigest(dir: string): string {
+  if (lstatSync(dir).isSymbolicLink()) fail(`symlinks are not allowed in the initial package: ${dir}`);
+  const files: string[] = [];
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      if (entry.isSymbolicLink()) fail(`symlinks are not allowed in the initial package: ${path}`);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        const rel = relative(dir, path).split(sep).join("/");
+        if (!rel.split("/").includes("__pycache__") && !rel.endsWith(".pyc")) files.push(rel);
+      }
+    }
+  };
+  walk(dir);
+  const parts: Buffer[] = [];
+  for (const file of files.sort(bySegments)) parts.push(Buffer.from(file, "utf8"), Buffer.from([0]), readFileSync(join(dir, file)), Buffer.from([0]));
+  return sha256Hex(Buffer.concat(parts));
+}
+
+function stageSkill(): { root: string; digest: string } {
+  const root = join(guidanceRoot(), "taskforge_author", "skill");
+  return { root, digest: stagePackageDigest(root) };
+}
+
+function commonSpecs(): Obj {
+  const root = join(guidanceRoot(), "taskforge_author", "skill");
+  const spec = (name: string) => ({ path: join(root, name), sha256: fileSha256(join(root, name)) });
+  return { instruction: spec("instruction-authoring-standard-v1.md"), artifact: spec("artifact-contract-v1.md") };
+}
+
+function briefInputs(task: string): Obj {
+  const { json, markdown } = briefFiles(task);
+  return { brief_json: fileSha256(json), brief_markdown: fileSha256(markdown) };
+}
+
+/** Stage01 readiness and the finalized brief, with the brief stage's inquiry handed off. */
+function checkedTask(taskDir: string) {
+  const ready = readyTask(taskDir);
+  const brief = briefFiles(ready.task);
+  requireInquiry(ready.task, "brief", "recorded", [brief.json, brief.markdown]);
+  return { ...ready, brief };
+}
+
+function sourcePackage(task: string, config: Obj): Obj | null {
+  const execution = config.execution as Obj;
+  if (execution.mode !== "validate-only") return null;
+  const source = config.source_package;
+  if (!isObject(source) || typeof source.stored !== "string") fail("validate-only task has no source package handoff");
+  const stored = join(task, (source as Obj).stored as string);
+  if (!existsSync(stored) || lstatSync(stored).isSymbolicLink() || !statSync(stored).isDirectory()) fail(`validate-only source package snapshot is missing: ${stored}`);
+  return { path: (source as Obj).stored, source: (source as Obj).source ?? null, sha256: stagePackageDigest(stored), immutable_snapshot: true };
+}
+
+/** Stage03 prepare. */
+export function authorPrepare(taskDir: string): Obj {
+  const { task, manifest, config, questionType, questionId } = checkedTask(taskDir);
+  const source = sourcePackage(task, config);
+  const research = prepareInquiry(task, "author", briefInputs(task));
+  const skill = stageSkill();
+  const specs = commonSpecs();
+  const contracts = join(guidanceRoot(), "contracts");
+  const execution = config.execution as Obj;
+  const digest = skillDigest(task);
+  const destination = `artifacts/${questionId}/v1/problems`;
+  const context = {
+    schema_version: 1,
+    stage: "author",
+    generic_references: {
+      scientific_quality: join(contracts, "scientific-question-quality.md"),
+      external_resources: join(contracts, "external-resources.md"),
+      interview: join(contracts, "research-interview.md"),
+      review: join(contracts, "review-dialogue.md"),
+    },
+    task_id: config.task_id ?? manifest.task_id ?? null,
+    question_id: questionId,
+    question_type: questionType,
+    profile: execution.profile ?? "default",
+    brief: { json: "inputs/brief/QuestionDesignBrief.json", markdown: "inputs/brief/QuestionDesignBrief.md" },
+    materials: (Array.isArray(config.materials) ? config.materials : []).filter((item): item is Obj => isObject(item) && typeof item.stored === "string").map((item) => item.stored),
+    source_package: source,
+    skill_root: "skillbank",
+    skill_digest: digest,
+    question_skill: { root: "skillbank", digest },
+    stage_skill: skill,
+    common_specs: specs,
+    authoring_focus: { background: { required: true, same_instruction_file: true, source_grounded: true, must_not_contain: ["answer mapping", "method recommendation", "solver steps", "hidden grader labels"] } },
+    package_destination: destination,
+    required_package_paths: REQUIRED_PATHS,
+    required_package_directories: REQUIRED_DIRECTORIES,
+    review_protocol: join(contracts, "review-dialogue.md"),
+    instruction: INSTRUCTION,
+    research_process: research,
+  };
+  const contextPath = join(task, "inputs", "author", "agent-context.json");
+  writeAtomic(contextPath, fileText(context));
+  return {
+    prepared: true,
+    task_dir: task,
+    context: contextPath,
+    question_type: questionType,
+    skill_root: join(task, "skillbank"),
+    skill_digest: digest,
+    stage_skill_root: skill.root,
+    stage_skill_digest: skill.digest,
+    common_specs: specs,
+    package_destination: join(task, destination),
+    required_package_paths: REQUIRED_PATHS,
+    required_package_directories: REQUIRED_DIRECTORIES,
+    source_package: source,
+    next: "conduct live inquiry while authoring in the task; review and finish against the actual package, then finalize",
+  };
+}
+
+/** The required paths of a package, first failure reported. */
+export function checkRequiredPaths(root: string): void {
+  for (const path of REQUIRED_PATHS) {
+    const full = join(root, path);
+    if (!existsSync(full) || lstatSync(full).isSymbolicLink()) fail(`initial package is missing required path: ${path}`);
+    if (REQUIRED_DIRECTORIES.includes(path)) {
+      if (!statSync(full).isDirectory()) fail(`initial package path must be a directory: ${path}`);
+    } else if (!statSync(full).isFile()) fail(`initial package required path is invalid: ${path}`);
+  }
+}
+
+/** environment/resource.json: schema 1 and a resources array of complete records. */
+export function checkResourceJson(root: string): void {
+  const environment = join(root, "environment");
+  const path = join(environment, "resource.json");
+  if (lstatSync(environment).isSymbolicLink() || !existsSync(path) || lstatSync(path).isSymbolicLink() || !lstatSync(path).isFile()) fail("environment/resource.json must be a regular public file; see contracts/external-resources.md");
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
+  } catch {
+    fail("environment/resource.json must contain readable UTF-8 JSON");
+  }
+  if (!isObject(value) || typeof value.schema_version !== "number" || value.schema_version !== 1 || !Number.isInteger(value.schema_version) || isFloatLiteral(path)) fail("environment/resource.json requires schema_version=1");
+  const resources = (value as Obj).resources;
+  if (!Array.isArray(resources)) fail("environment/resource.json requires a resources array (empty when none are used)");
+  (resources as unknown[]).forEach((item, index) => {
+    if (!isObject(item)) fail(`environment/resource.json: resources[${index}] must be an object`);
+    for (const field of RESOURCE_FIELDS) {
+      const text = (item as Obj)[field];
+      if (typeof text !== "string" || text.trim() === "") fail(`environment/resource.json: resources[${index}].${field} must be a nonempty string`);
+    }
+  });
+}
+
+/** Whether the file spells schema_version as a real (`1.0`), which JSON.parse would read as an integer. */
+function isFloatLiteral(path: string): boolean {
+  return /"schema_version"\s*:\s*-?\d+(\.\d+|[eE][-+]?\d+)/.test(readFileSync(path, "utf8"));
+}
+
+/** TOML read by the host's Python tomllib; reals are tagged so they stay reals. */
+export function readToml(path: string): Obj {
+  const script = [
+    "import json,sys,tomllib",
+    "def tag(v):",
+    "  if isinstance(v,bool): return v",
+    "  if isinstance(v,float): return {'__real__': repr(v)}",
+    "  if isinstance(v,dict): return {k: tag(x) for k,x in v.items()}",
+    "  if isinstance(v,list): return [tag(x) for x in v]",
+    "  if hasattr(v,'isoformat'): return {'__datetime__': v.isoformat()}",
+    "  return v",
+    "try:",
+    "  data=tomllib.loads(open(sys.argv[1],'rb').read().decode('utf-8'))",
+    "except Exception as e:",
+    "  print(json.dumps({'__error__': str(e)})); sys.exit(0)",
+    "print(json.dumps({'__value__': tag(data)}))",
+  ].join("\n");
+  const result = JSON.parse(execFileSync("python3", ["-I", "-c", script, path], { encoding: "utf8" })) as Obj;
+  if ("__error__" in result) fail(`task.toml is not valid TOML; repair the external package: ${String(result.__error__)}`);
+  return result.__value__ as Obj;
+}
+
+const isPositiveInteger = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value > 0;
+const isTable = (value: unknown): value is Obj => isObject(value) && !("__real__" in value) && !("__datetime__" in value);
+
+/** A versioned image: a sha256 digest, or a tag other than `latest`. */
+export function versionedImage(image: unknown): boolean {
+  if (typeof image !== "string" || image === "" || /\s/.test(image)) return false;
+  const at = image.lastIndexOf("@");
+  if (at >= 0) return at > 0 && /^sha256:[0-9a-fA-F]{64}$/.test(image.slice(at + 1));
+  const last = image.slice(image.lastIndexOf("/") + 1);
+  const colon = last.lastIndexOf(":");
+  if (colon <= 0 || colon === last.length - 1) return false;
+  return last.slice(colon + 1) !== "latest";
+}
+
+/** task.toml: the Harbor 1.3 run contract. */
+export function checkTaskToml(root: string): Obj {
+  const toml = readToml(join(root, "task.toml"));
+  const reject = (what: string): never => fail(`task.toml ${what}; repair the external package`);
+  if (toml.schema_version !== "1.3") reject('schema_version must be "1.3"');
+  const task = toml.task;
+  if (!isTable(task) || typeof task.name !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(task.name)) reject("requires [task].name in organization/name form");
+  const environment = toml.environment;
+  if (!isTable(environment)) reject("requires an [environment] table");
+  const env = environment as Obj;
+  if (typeof env.workdir !== "string" || !env.workdir.startsWith("/")) reject("environment.workdir must be absolute");
+  if (!versionedImage(env.docker_image)) reject("environment.docker_image requires a version tag or sha256 digest");
+  if (!isTable(toml.agent)) reject("requires an [agent] table");
+  if (!isPositiveInteger((toml.agent as Obj).timeout_sec)) reject("agent.timeout_sec must be a positive integer");
+  if (!isTable(toml.verifier)) reject("requires a [verifier] table");
+  const verifier = toml.verifier as Obj;
+  if (verifier.environment_mode !== "separate") reject('verifier.environment_mode must be "separate"');
+  if (!isPositiveInteger(verifier.timeout_sec)) reject("verifier.timeout_sec must be a positive integer");
+  const artifacts = toml.artifacts;
+  if (!Array.isArray(artifacts) || artifacts.length === 0) reject("requires a non-empty top-level artifacts list");
+  (artifacts as unknown[]).forEach((artifact, index) => {
+    const ok = isTable(artifact)
+      && typeof artifact.source === "string" && artifact.source.startsWith("/")
+      && typeof artifact.destination === "string" && artifact.destination.trim() !== "" && !artifact.destination.startsWith("/")
+      && artifact.destination !== "." && !artifact.destination.split("/").includes("..");
+    if (!ok) reject(`artifacts[${index}] must declare an absolute source and relative destination`);
+  });
+  return toml;
+}
+
+/** Copy a package tree to its destination through a staging sibling and a rename. */
+function publishCopy(source: string, destination: string): void {
+  const rel = relative(source, destination);
+  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) fail("initial package source and destination overlap");
+  stagePackageDigest(source); // refuses symbolic links anywhere in the tree
+  mkdirSync(dirname(destination), { recursive: true });
+  const staging = join(dirname(destination), `.staging-${process.pid}-${Date.now()}`);
+  try {
+    cpSync(source, staging, { recursive: true, preserveTimestamps: true });
+    rmSync(destination, { recursive: true, force: true });
+    renameSync(staging, destination);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/** Stage03 finalize. */
+export function authorFinalize(taskDir: string, packageDir: string): Obj {
+  const { task, manifest, questionType, questionId, brief } = checkedTask(taskDir);
+  const skill = stageSkill();
+  const source = resolve(packageDir);
+  if (!existsSync(source) || lstatSync(packageDir).isSymbolicLink() || !statSync(source).isDirectory()) fail(`initial package source must be an existing regular directory: ${source}`);
+  const receipt = requireInquiry(task, "author", briefInputs(task), [source]);
+  checkRequiredPaths(source);
+  checkResourceJson(source);
+  checkTaskToml(source);
+  const destination = join(task, "artifacts", questionId, "v1", "problems");
+  publishCopy(source, destination);
+  checkRequiredPaths(destination);
+  if (receipt !== undefined) writeAtomic(join(task, "artifacts", questionId, "v1", "trace", "research-process.json"), fileText(verifiedJournal(task)));
+  const digest = stagePackageDigest(destination);
+  const next: Obj = { ...manifest };
+  delete next.manifest_sha256;
+  next.initial_package = {
+    root: `artifacts/${questionId}/v1/problems`,
+    sha256: digest,
+    brief_json_sha256: fileSha256(brief.json),
+    brief_markdown_sha256: fileSha256(brief.markdown),
+    skill: { root: "skillbank", digest: skillDigest(task), loaded_for_stage: "author" },
+    stage_skill: skill,
+    difficulty_layout: "none-at-initial-authoring",
+    research_process: receipt ?? null,
+  };
+  next.updated_at = nowIso();
+  if (isObject(next.validation) && typeof next.validation.analysis_threshold === "number") next.validation = { ...next.validation, analysis_threshold: new Real(next.validation.analysis_threshold) };
+  next.manifest_sha256 = canonicalSha256(next);
+  const manifestPath = join(task, "inputs", "input-manifest.json");
+  writeAtomic(manifestPath, fileText(next));
+  return { ready: true, task_dir: task, package: destination, package_sha256: digest, manifest: manifestPath, question_type: questionType };
+}
+
+function nowIso(): string {
+  return new Date().toISOString().replace("Z", "000+00:00");
+}

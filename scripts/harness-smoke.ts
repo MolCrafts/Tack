@@ -1,5 +1,5 @@
 /**
- * M1 acceptance (docs/specs/question-plugins.md §12): the same DSH tool plugin
+ * M1 acceptance (docs/specs/taskforge.md §12): the same DSH tool plugin
  * (`examples/plugin-echo`) runs on every harness. For each harness it:
  *   1. starts a session through the Tack host with the plugin loaded;
  *   2. asks the agent to call `tack_echo` with a random token — the tool must

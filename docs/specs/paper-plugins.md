@@ -1,6 +1,6 @@
 # Spec：论文插件族（paper-core · reproduce · taskforge）与计算镜像
 
-> **2026-11-22：本文中 taskforge 的全部内容（§6、`taskfoundry-lavas`、相关里程碑与试点）已废止，代码已删除；出题、解题、评分改由 `question-plugins.md` 规定。**
+> **2026-11-22：本文中 taskforge 的全部内容（§6、`taskfoundry-lavas`、相关里程碑与试点）已废止，代码已删除；出题、解题、评分改由 `taskforge.md` 规定。**
 
 - 状态：草案 v0.7（2026-11-18）
 - 范围：在 Tack / DSH 上实现两类论文工作：**复现论文结果**与**以论文为种子的任务式出题**；两者共用一套**wise-compute 基础镜像 + 可组合 Feature + Lavas**的计算环境

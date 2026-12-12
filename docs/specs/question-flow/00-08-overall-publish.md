@@ -2,7 +2,7 @@
 
 参考系统：/mdata/lijichen/（只读）。本文只描述行为，不含代码。路径均相对该仓库根目录；"任务目录"指单次出题任务的产物根目录（下称 TASK）。"vN"指当前题目版本目录 `artifacts/<question-id>/vN/`。
 
-主要来源：README.md（全文）、AGENTS.md、q_publish/、《stage08》、《review-questions》、《review-dialogue》、实现（review/require，约 280–345 行）、实现（required/require/archive，约 88–355 行）、《stage04》、实现、《scientific-question-quality》、《type-skill-format-v1》、skillbank/*/v*/review.md。
+主要来源：README.md（全文）、AGENTS.md、taskforge_publish/、《stage08》、《review-questions》、《review-dialogue》、实现（review/require，约 280–345 行）、实现（required/require/archive，约 88–355 行）、《stage04》、实现、《scientific-question-quality》、《type-skill-format-v1》、skillbank/*/v*/review.md。
 
 ---
 
@@ -265,13 +265,13 @@ manifest 更新：复制原 manifest，增加/覆盖键 final_freeze 或 final_p
 ### 2.12 Stage08 Skill 的编辑与审阅要求
 
 - 开始前读取 agent-context.json、源题包、用户要求和本题科学审核；先确认背景、研究卡点、任务目标、评价指标、评分含义、可作答依据及结论范围；题型判断按绑定题型 Skill 复核。
-- 题面编辑：按 Stage03 通用题面规范"阅读结构"（q_author/skill/instruction-authoring-standard-v1.md 15–21 行：可辨识章节让读者找到背景、任务、条件与资源、约束、提交、评价；先讲科学场景再展开条件公式接口；术语首次出现即解释；不拼接 Brief 与审核答复；读者无需读作者问答、代码或 interpretation 即可理解题意）从头阅读实际题面；可重排段落、设置章节、拆长句、去重复、解释术语；科学含义一致即可，不要求措辞、段落顺序或字节不变。
+- 题面编辑：按 Stage03 通用题面规范"阅读结构"（taskforge_author/skill/instruction-authoring-standard-v1.md 15–21 行：可辨识章节让读者找到背景、任务、条件与资源、约束、提交、评价；先讲科学场景再展开条件公式接口；术语首次出现即解释；不拼接 Brief 与审核答复；读者无需读作者问答、代码或 interpretation 即可理解题意）从头阅读实际题面；可重排段落、设置章节、拆长句、去重复、解释术语；科学含义一致即可，不要求措辞、段落顺序或字节不变。
 - 必须保留：符号、单位、参数、数据范围、边界条件、预算、容差、概率语义、基准职责、输出格式、评价时序。
 - 中文 instruction_ch.md 与正文 instruction.md 一致；英文 instruction_en.md 与中文语义等价；科学设计、难度、算法空间、物理模型、评分器、提交规则保持原样。原题面已清楚可保留，但接受理由须来自实际阅读，不能把逐字节复制当质量保证。interpretation 不能替正文承担任务说明。
 - interpretation.md：在候选题包中生成或更新，交付于 problem/interpretation.md；面向领域外读者，讲清研究问题、研究价值、已有研究、研究卡点，再解释本题让解题者做什么、怎样评价答案、结果能说明什么；涉及比较、复现或性能改进时才按实际内容解释 baseline、指标和结果；不为补齐解读新增研究任务或虚构未做的实验；非空 UTF-8；纳入包摘要与编辑审阅；缺失不能冻结或发布。
 - 资源说明：交付前按 《external-resources》 核对 resource.json；仅历史源包缺该文件时允许补录已有公开资源的来源与用法，并写 resource_addition_review；新增工具、改版本或改科研条件须返回设计修订；已有资源文件保持原字节；本阶段不安装或实现工具。
 - 两项审阅。
-- 验收后：科学含义变化时回到科学设计或验证阶段。使用 q_research 时按进度页规则提供浏览器预览入口并说明实际展示状态，再报告题包路径、冻结/发布信号和验证范围；未确认的渲染或预览故障不阻塞冻结、发布或交付，不等待用户确认。
+- 验收后：科学含义变化时回到科学设计或验证阶段。使用 taskforge_research 时按进度页规则提供浏览器预览入口并说明实际展示状态，再报告题包路径、冻结/发布信号和验证范围；未确认的渲染或预览故障不阻塞冻结、发布或交付，不等待用户确认。
 
 ---
 
@@ -322,7 +322,7 @@ Stage03 完整题包的科学判断重点：
 
 ### 3.3 产出
 
-- Stage03/Stage07 审核（历史 q_research 路径）：review 动作必须附包摘要（须与快照、Brief 一致）、decision ∈ {accept, rewrite, stop}、非空书面理由；状态相应变为 accepted / draft / stopped；返回中注明"Agent 审核，非程序认证"。新快照保留旧审核，不改写历史。
+- Stage03/Stage07 审核（历史 taskforge_research 路径）：review 动作必须附包摘要（须与快照、Brief 一致）、decision ∈ {accept, rewrite, stop}、非空书面理由；状态相应变为 accepted / draft / stopped；返回中注明"Agent 审核，非程序认证"。新快照保留旧审核，不改写历史。
 - 新任务（实时研究）：审核体现为 author（v1）或 difficulty（vN>1）阶段实时研究的 review 事件（decision ∈ followup / next / sufficient，附正文、设计影响、检查过的工件），并以 finish 绑定实际交付物（包括题包）的摘要；Stage08 冻结引用最后一条 review 正文与研究收据。
 - 盲解后整题科学审核：Agent 保存的审核正文与未验证范围（无固定文件，见 3.1 未确定项）；其结论决定走 Stage08 发布还是 Stage07。
 - Stage08 的 editorial-review.json 中两项审阅属于发布编辑审阅，不是整题科学审核。
@@ -365,7 +365,7 @@ Stage03 完整题包的科学判断重点：
 12. 科学等价性审阅：再与源题面、公开资源、评价契约核对，确认编辑未改变科学含义；保留的条件与消除的歧义可定位；发现科学缺陷返回设计修订，不能靠润色、补局限说明或作者自述消除。
 13. 两项审阅连同 source_package_sha256、candidate_package_sha256、decision 写入 editorial-review.json；decision=accept 后进入冻结或发布。
 14. 科学含义变化时回到科学设计或验证阶段；冻结记录保留源版本、源验证状态和编辑审阅；仅作者审核为 frozen，完成科学审核后为 published。
-15. 使用 q_research 时按进度页规则提供浏览器预览入口并说明实际展示状态，再报告题包路径、冻结/发布信号和验证范围；未确认的渲染或预览故障不阻塞，不等待用户确认。
+15. 使用 taskforge_research 时按进度页规则提供浏览器预览入口并说明实际展示状态，再报告题包路径、冻结/发布信号和验证范围；未确认的渲染或预览故障不阻塞，不等待用户确认。
 
 ### 4.3 《stage08》 额外要求
 
