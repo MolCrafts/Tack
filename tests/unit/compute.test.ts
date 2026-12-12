@@ -59,6 +59,8 @@ function service(dir: string, molq = fakeMolq(), jobs = fakeJobs(), live = true)
   return { svc, table, molq, jobs, warnings };
 }
 
+import { errorText } from "../../packages/compute/src/service.ts";
+
 describe("compute ledger and watcher", () => {
   it("submits through molq to the one cluster, records the job in its session and carries it as a DSH job until molq says it ended", async () => {
     const dir = home();
@@ -204,5 +206,15 @@ describe("tack compute", () => {
     expect(posts[1]).toMatchObject({ workspace: dir, plugin: "cli" });
     expect(posts[1]!.session).toBeUndefined();
     expect(await computeCommand(["submit", "--label", "x"], ctx, { ...deps, env: {} })).toBe(1);
+  });
+});
+
+describe("molq errors in the ledger", () => {
+  it("keeps the platform's own reason next to molq's message", () => {
+    expect(errorText({ message: "Lavas CreateSandboxTemplate failed after dispatch", kind: "OUTCOME_UNKNOWN", context: { msg: "failed to list mountpoints" } })).toBe(
+      'Lavas CreateSandboxTemplate failed after dispatch {"kind":"OUTCOME_UNKNOWN","context":{"msg":"failed to list mountpoints"}}',
+    );
+    expect(errorText({ message: "Lavas whoami failed" })).toBe("Lavas whoami failed");
+    expect(errorText(undefined)).toBeUndefined();
   });
 });

@@ -121,7 +121,7 @@ export class ComputeService {
     const reply = await this.deps.molq.submit(config.cluster, projectRoot, spec, requestKey);
     if (!reply.ok) {
       job.state = "failed";
-      job.error = reply.error?.message ?? "molq refused the job";
+      job.error = errorText(reply.error) ?? "molq refused the job";
       job.endedAt = this.now();
       await this.save(job);
       return job;
@@ -250,6 +250,14 @@ export class ComputeService {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
   }
+}
+
+/** molq's error message with its context (the platform's own reason), for the ledger. */
+export function errorText(error: { message?: string } & Record<string, unknown> | undefined): string | undefined {
+  if (error === undefined) return undefined;
+  const { message, ...rest } = error;
+  const context = Object.keys(rest).length > 0 ? ` ${JSON.stringify(rest).slice(0, 1500)}` : "";
+  return `${message ?? "molq error"}${context}`;
 }
 
 /** Where molq stages the job's results back: `<project root>/.molq/jobs/<run id>`. */
