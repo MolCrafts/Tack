@@ -46,7 +46,10 @@ export function codexInstructions(spec: SessionSpec): string {
   return `${spec.instructions}\n\n## Subagent roles\nSpawn these with spawn_agent when the work calls for them.\n\n${lines.join("\n\n")}`;
 }
 
-function threadSettings(spec: SessionSpec): Pick<ThreadStartParams, "cwd" | "model" | "approvalPolicy" | "sandbox" | "developerInstructions" | "config"> {
+/** How long Codex waits for one bridge tool call: seven days, the longest a Tack run is expected to take. */
+export const BRIDGE_TOOL_TIMEOUT_SEC = 7 * 24 * 3600;
+
+export function threadSettings(spec: SessionSpec): Pick<ThreadStartParams, "cwd" | "model" | "approvalPolicy" | "sandbox" | "developerInstructions" | "config"> {
   return {
     cwd: spec.cwd,
     ...(spec.model !== undefined && { model: spec.model }),
@@ -54,7 +57,11 @@ function threadSettings(spec: SessionSpec): Pick<ThreadStartParams, "cwd" | "mod
     sandbox: SANDBOX[spec.permissions],
     developerInstructions: codexInstructions(spec),
     // The bridge's tools run under the host's own policy; Codex's `never` would otherwise refuse every call.
-    ...(spec.toolsUrl !== undefined && { config: { mcp_servers: { [BRIDGE_SERVER_NAME]: { url: spec.toolsUrl, default_tools_approval_mode: "approve" } } } }),
+    // They include foreground workflows and subagents that run for hours: Codex's default MCP call timeout
+    // (300 s) cancelled autodev's first agent mid-run, so the bridge gets BRIDGE_TOOL_TIMEOUT_SEC instead.
+    ...(spec.toolsUrl !== undefined && {
+      config: { mcp_servers: { [BRIDGE_SERVER_NAME]: { url: spec.toolsUrl, default_tools_approval_mode: "approve", tool_timeout_sec: BRIDGE_TOOL_TIMEOUT_SEC } } },
+    }),
   };
 }
 
