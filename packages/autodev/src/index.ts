@@ -17,6 +17,7 @@ import { parseConfig, providers, sessionCwd, type Workflows } from "./host.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { labRecorder } from "./record.js";
+import { fileBoardStore } from "./persist.js";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
 
 export const name = "tack-autodev";
@@ -56,8 +57,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       return [];
     }
   };
-  const board = new RunBoard(undefined, labRecorder(workspaceDirs));
+  const board = new RunBoard(undefined, labRecorder(workspaceDirs), config.persist ? fileBoardStore() : undefined);
   board.listen(ctx);
+  ctx.effect(() => () => board.flush(), "tack-autodev: keep the board");
   const followers = new Followers(ctx, ctx.logger);
   const deps: LaunchDeps = { engine: ctx.workflowEngine, jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
 

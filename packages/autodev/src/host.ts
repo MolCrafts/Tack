@@ -11,6 +11,8 @@ export interface WorkflowsConfig {
   maxResultChars: number;
   /** Per-run ceiling on `agent()` calls (the engine's own cap applies above it). */
   maxTotalAgents?: number;
+  /** Keep the board in `$TACK_HOME/autodev/board.json` across restarts (default on). */
+  persist: boolean;
 }
 
 export function parseConfig(raw: unknown): WorkflowsConfig {
@@ -18,7 +20,8 @@ export function parseConfig(raw: unknown): WorkflowsConfig {
   const provider = typeof value.provider === "string" && value.provider.trim() !== "" ? value.provider.trim() : "codex";
   const maxResultChars = typeof value.maxResultChars === "number" && value.maxResultChars > 0 ? Math.floor(value.maxResultChars) : 50_000;
   const maxTotalAgents = typeof value.maxTotalAgents === "number" && value.maxTotalAgents > 0 ? Math.floor(value.maxTotalAgents) : undefined;
-  return { provider, maxResultChars, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
+  const persist = value.persist !== false;
+  return { provider, maxResultChars, persist, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
 }
 
 interface WorkingDirectory {

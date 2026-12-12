@@ -61,6 +61,12 @@ export interface WorkflowEvents {
   on(event: "workflow/end", listener: (info: Info, result: { stopReason: "completed" | "cancelled" | "error"; error?: string; agentsStarted: number }) => void): () => void;
 }
 
+/** Where the board keeps its runs across restarts (./persist.ts): one source for the panel, the session tab and `tack autodev status`. */
+export interface BoardStore {
+  load(): RunView[];
+  save(runs: RunView[]): void;
+}
+
 const MAX_LINES = 400;
 const MAX_RUNS = 50;
 
@@ -70,10 +76,41 @@ export class RunBoard {
   private readonly cancels = new Map<string, (reason?: string) => void>();
   private readonly records = new Map<string, RunRecord>();
 
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+
   constructor(
     private readonly now: () => Date = () => new Date(),
     private readonly recorder?: RunRecorder,
-  ) {}
+    private readonly store?: BoardStore,
+  ) {
+    // Runs kept from an earlier process: one still running then was cut off by the restart.
+    for (const run of store?.load() ?? []) {
+      if (run.status === "running") {
+        run.status = "error";
+        run.error ??= "interrupted: tack web stopped while the run was going";
+        run.endedAt ??= this.stamp();
+        for (const agent of run.agents) if (agent.outcome === "running") agent.outcome = "cancelled";
+      }
+      this.runs.set(run.id, run);
+    }
+  }
+
+  /** Write the board soon (coalesced); `flush` writes it now. */
+  private changed(): void {
+    if (this.store === undefined || this.saveTimer !== undefined) return;
+    this.saveTimer = setTimeout(() => this.flush(), 500);
+    (this.saveTimer as { unref?: () => void }).unref?.();
+  }
+
+  flush(): void {
+    if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    try {
+      this.store?.save([...this.runs.values()]);
+    } catch {
+      // The board stays usable in memory.
+    }
+  }
 
   /** Open the record of a run started here and replay what the board already holds. */
   private record(run: RunView): void {
@@ -104,17 +141,20 @@ export class RunBoard {
       run.phase = title;
       this.line(run, "phase", title);
       this.records.get(run.id)?.phase(title);
+      this.changed();
     });
     ctx.on("workflow/log", (info, message) => {
       const run = this.ensure(info);
       this.line(run, "log", message);
       this.records.get(run.id)?.line(message);
+      this.changed();
     });
     ctx.on("workflow/agent-start", (info, agent) => {
       const run = this.ensure(info);
       const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() };
       run.agents.push(entry);
       this.records.get(run.id)?.agentStart(entry);
+      this.changed();
     });
     ctx.on("workflow/agent-end", (info, agent) => {
       const run = this.ensure(info);
@@ -123,6 +163,7 @@ export class RunBoard {
       found.outcome = agent.outcome;
       found.endedAt = this.stamp();
       this.records.get(run.id)?.agentEnd(found);
+      this.changed();
     });
     ctx.on("workflow/end", (info, result) => this.settle(String(info.id), result));
   }
@@ -135,6 +176,7 @@ export class RunBoard {
       this.record(run);
     } else this.pending.set(runId, saved);
     this.cancels.set(runId, cancel);
+    this.changed();
   }
 
   /**
@@ -158,6 +200,7 @@ export class RunBoard {
       }
     }
     this.cancels.delete(runId);
+    this.flush();
     const record = this.records.get(runId);
     if (final && record !== undefined) {
       this.records.delete(runId);
@@ -214,6 +257,7 @@ export class RunBoard {
     };
     this.runs.set(id, run);
     this.record(run);
+    this.changed();
     // Forget the oldest settled runs; a live run is never dropped.
     if (this.runs.size > MAX_RUNS) {
       for (const [key, entry] of this.runs) {

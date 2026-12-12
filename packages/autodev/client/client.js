@@ -240,6 +240,22 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
               current && h("div", { className: "twf-card" }, h(RunDetail, { runId: current, onCancelled: refresh }))))));
     }
 
+    /** The right-sidebar tab of a session that owns autodev runs: those runs, live. */
+    function AutodevTab({ sessionId, useProjection }) {
+      const tasks = useProjection ? useProjection("tackTasks") : undefined;
+      const [state, refresh] = usePoll((signal) => call(sessionId ? { session: sessionId } : {}, { signal }), [sessionId]);
+      useEffect(() => { refresh(); }, [tasks]);
+      const [selected, setSelected] = useState(null);
+      const runs = state.value?.runs ?? [];
+      const current = selected ?? runs.find((r) => r.status === "running")?.id ?? runs[0]?.id ?? null;
+      return h("div", { className: "twf", style: { padding: 12, overflow: "auto" } },
+        h("style", null, CSS),
+        state.error && h("p", { className: "twf-error", role: "alert" }, state.error),
+        runs.length === 0 && h("p", { className: "twf-empty" }, "No autodev run of this session is on the board."),
+        runs.length > 1 && h("div", null, runs.map((run) => h(RunRow, { key: run.id, run, active: run.id === current, onSelect: setSelected }))),
+        current && h(RunDetail, { runId: current, onCancelled: refresh }));
+    }
+
     function AutodevIcon() {
       return h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
         h("rect", { x: 3, y: 4, width: 6, height: 5, rx: 1.2 }),
@@ -251,8 +267,10 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
     function AutodevMain({ renderSlot }) { return renderSlot(PANEL_SLOT, {}); }
 
     return {
-      inject: ["slots", "layout"],
+      inject: ["slots", "layout", "sidebarRightTabs"],
       apply(ctx) {
+        ctx.effect(() => ctx.sidebarRightTabs.register({ id: "@tack/autodev", kind: "autodev", priority: "extension", title: () => "Autodev" }), "tack-autodev: tab type");
+        ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: "@tack/autodev" }, AutodevTab));
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: "tack-autodev", children: { [PANEL_SLOT]: { kind: "single", scope: "session-maybe" } } }, AutodevMain));
         ctx.slots.inject(PANEL_SLOT, () => ctx.slots.register({ name: PANEL_SLOT, inject: () => ({ showConversation: () => ctx.layout.selectPanel(null) }) }, AutodevPanel));
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: "tack-autodev", label: "Autodev", order: 12 }, AutodevIcon));
