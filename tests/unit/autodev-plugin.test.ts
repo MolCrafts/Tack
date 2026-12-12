@@ -183,7 +183,7 @@ describe("launching a saved workflow", () => {
     expect(request.subagentProvider).toBe("codex");
     expect(request.args).toEqual({ a: 1 });
     expect(String(request.script)).toContain(PRELUDE);
-    expect(t.jobs.jobs[0]!.spec).toMatchObject({ kind: "workflow", label: "x", owner: "session-1", toolCall: { callId: "call-1" } });
+    expect(t.jobs.jobs[0]!.spec).toMatchObject({ kind: "autodev", label: "x", owner: "session-1", toolCall: { callId: "call-1" } });
     await Promise.resolve();
     const info = { id: launched.runId, meta: workflow.meta };
     t.events.emit("workflow/phase", info, "A");
@@ -237,7 +237,7 @@ describe("Autodev panel API", () => {
   function api(overrides: Partial<Workflows> = {}, get: (name: string) => unknown = () => undefined) {
     const board = new RunBoard();
     const workflows = { board, run: () => { throw new Error("not here"); }, ...overrides } as Workflows;
-    return (request: Request) => autodevRequest({ workflows, config: { provider: "codex", maxResultChars: 1000 }, get }, request);
+    return (request: Request) => autodevRequest({ workflows, config: { provider: "codex", maxResultChars: 1000, persist: false }, get }, request);
   }
 
   it("describes the loop and lists only the runs it started", async () => {

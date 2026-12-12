@@ -224,6 +224,14 @@ Tack has one route to compute, `@tack/compute` (in the `web` and `research`
 profiles): molq submits every job to one registered cluster (Lavas), and one
 ledger in `tack web` records it. Every job belongs to a session.
 
+Opening a session opens its Tack tasks: every Tack plugin task is a
+background job its session owns, the `tackTasks` session projection
+(@tack/ui) lists them from the session's own log, and the browser opens the
+matching right-sidebar tab (Compute, Autodev) when the session comes on
+screen. Those tabs, the Autodev panel and the `tack` commands all read the
+same backend in `tack web`; the autodev board is kept in
+`$TACK_HOME/autodev/board.json` across restarts.
+
 ```bash
 tack compute register --definition ~/.tack/molq/lavas-cluster.json --molq <path to molq>
 ```

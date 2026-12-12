@@ -1,6 +1,6 @@
 # Tack 规范化：计算、会话、单一数据源
 
-状态：分阶段实施。阶段 1（`@tack/compute`，以及把 autodev 迁过去）已于 2026-12-12 完成。
+状态：分阶段实施。阶段 1（`@tack/compute`，以及把 autodev 迁过去）和阶段 2 的会话绑定部分（`tackTasks` 投影、自动弹出 Compute 和 Autodev 标签页、autodev 看板持久化）已于 2026-12-12 完成；superagent 的“每个任务一个会话”还没做。
 
 ## 三条规则
 
@@ -37,9 +37,9 @@
 
 ### 会话绑定与自动弹出（`@tack/devkit` + `@tack/ui`）
 
-- 后端：`bindSession(session, {plugin, kind, id, title})` 往会话日志里写一条 `plugin:tack/task` 插件记录（`appendPluginRecord`，带 ignorable 标记，所以 DSH 重启后会话照常能加载）。
-- 投影：`tackTask` 这个 session projection 把上面的记录折叠成 `{plugin, kind, id, title}`，再通过 DSH 的控制流推送给浏览器，不需要额外的 HTTP 轮询。
-- 前端：`@tack/ui` 订阅 `sidebarRight.mounted`。打开的会话如果带 `tackTask`，就自动打开对应插件在右侧栏的标签页（`sidebarRight.openTab`）。每个插件都注册一个 `session` 作用域的右侧栏标签页。
+- 后端：不写自定义记录。每个 Tack 插件任务本来就是会话拥有的 DSH 后台作业（kind 为 `compute`、`autodev`、`superagent`、`taskforge` 或 `research`），DSH 自己会把 `job/registered` 和 `job/settled` 写进会话日志。DSH 禁止仓库外的插件调用 `appendPluginRecord`，所以这里不用它。
+- 投影：`@tack/ui` 注册 `tackTasks` session projection，只折叠上面两种官方事件，得到 `{kinds, running, tasks}`。它随会话列表推送给浏览器，并由 projection cache 持久化，重启后不需要重放日志。
+- 前端：`@tack/ui` 订阅 `sidebarRight.mounted` 和会话列表。会话一上屏，就为 `kinds` 里每个已注册的标签页类型调用一次 `sidebarRight.openTab(kind)`；每次重新进入会话都会再打开一次。每个插件注册一个与作业 kind 同名的右侧栏标签页：`compute`（@tack/compute）和 `autodev`（@tack/autodev）。标签页从 tack web 的后端读取数据，并在投影变化时重新读取。
 - 注意：DSH 的 README 规定只有 DSH 自己的 experimental 代码才能调用 `appendPluginRecord`。运行时并不拦截，但这是违反约定的用法，需要和 DSH 方确认，或者请他们开放一个正式接口。
 
 ### 单一数据源
@@ -53,6 +53,6 @@
 ## 阶段
 
 1. `@tack/compute`（配置、注册、账本、watcher、DSH job、工具、命令行），并把 autodev 迁过来。
-2. 会话绑定、`tackTask` 投影、右侧栏自动弹出；autodev 看板持久化并改为推送；superagent 每个任务对应一个会话。
+2. 会话绑定、`tackTasks` 投影、右侧栏自动弹出；autodev 看板持久化（`$TACK_HOME/autodev/board.json`）；superagent 每个任务对应一个会话。
 3. taskforge 迁进 tack web（会话、计算、面板）。
 4. research 系列：执行记录带上会话 id，计算目标统一，加面板标签页。

@@ -201,7 +201,8 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
     return { runId: String(started.id), result: settled! };
   }
   const jobId = jobs.start({
-    kind: "workflow",
+    // The job kind names the session's Tack task (the tackTasks projection) and its right-sidebar tab.
+    kind: "autodev",
     label: name,
     owner: parent.id,
     ...(request.toolCall !== undefined && { toolCall: request.toolCall }),
