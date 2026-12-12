@@ -66,6 +66,7 @@ const TACK_BUNDLE_COMPUTE = "@tack/compute";
 /** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
 const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
 const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
+const TACK_BUNDLE_RESEARCH_JOBS = "@tack/research-jobs";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
 /** One-shot subagent providers, after the app bundles and before Tack policy; then autodev, which runs on them. */
@@ -86,7 +87,7 @@ export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
    * `tack web --profile research`: Molab-bound research. Web-based because approving compute
    * needs an answerer and waiting on it needs the schedule service, both web-host rows.
    */
-  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH],
+  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_JOBS],
   /** `tack run --profile research-run`: the molab tools on the headless stack, for reading and recording. */
   "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_RESEARCH_RUN],
 };

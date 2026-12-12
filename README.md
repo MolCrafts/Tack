@@ -8,6 +8,54 @@ brand, and a small set of Molab research tools.
 Pieces of that runtime get replaced with Tack's own only after they have been
 used as published.
 
+## How Tack works
+
+Tack's plugins are built on a few rules. Each section below shows how one
+plugin applies them, and a new plugin follows them too.
+
+**DeepSeek Harness stays as published.** Tack adds plugins, profiles and a
+brand on top. It does not fork or patch DSH, and it uses DSH's public APIs:
+sessions, background jobs, session projections, storage domains, the
+right sidebar. When DSH reserves an API for its own packages (for example
+`appendPluginRecord`), Tack does without it.
+
+**One route to compute.** Every computation goes through molq to one
+registered cluster (Lavas). `tack compute register` registers that cluster
+once in molq's global registry, so every session and process sees it.
+`$TACK_HOME/compute.json` is Tack's only compute configuration. Plugins and
+the workers they start submit with `@tack/compute`: the `compute_*` tools
+or `tack compute submit`. They never build molq command lines, read cluster
+definitions, or run work on the local machine.
+
+**Every task belongs to a session.** A compute job, an autodev run, a
+superagent task, a taskforge item or a research execution is a background job
+owned by one DSH session.
+- Started from a conversation: it belongs to that conversation.
+- Started from the panel or the command line: it opens a new session with a
+  title.
+- Started by a worker: the worker inherits its parent session as
+  `$TACK_SESSION_ID`.
+
+The session's Jobs control lists the task, `job_wait` follows it, and the
+agent is told when it ends. Opening the session opens the task's
+right-sidebar tab, because the `tackTasks` projection reads the job events
+DSH already logs.
+
+**The backend is the single source of truth.** Plugins run in `tack web`, and
+their state lives there: storage domains, or files only `tack web` writes.
+The browser tabs and panels, the agent's tools and the `tack <plugin>`
+commands are all clients of that one backend. A command starts `tack web`
+when none is running. It never keeps its own copy of a task.
+
+**Records stay in the workspace.** Runs are also written to the session's
+workspace in molab's format (`@tack/lab`), so they can be browsed, rerun and
+traced outside Tack.
+
+**Plugins share code, not processes.** `@tack/devkit` holds what the
+development plugins share: the client for `tack web` and opening sessions.
+Each plugin declares its own tools, its `tack` command, its HTTP route
+under `/api/`, and the right-sidebar tab named after its job kind.
+
 ## Install (from source)
 
 Requires Node 22.12 or newer and git.
@@ -541,6 +589,17 @@ Harness's own:
 experiment's current workflow source, so a workflow molab cannot compile never
 reaches compute, and then starts the attempt. There is no human approval
 step.
+
+**Each execution belongs to its session.** `@tack/research-jobs` (in the
+research profile) watches each successful `molab_start_execution` and keeps
+the execution in a ledger in `tack web`. It carries the execution as a
+`research` background job of the session that started it, and follows it in
+molab until it ends. The Jobs control lists the execution, `job_wait`
+follows it, the session is told when it ends, and opening the session opens
+the **Research** tab. An execution that ran on the molab host (target
+`local`) rather than through molq is flagged there. Research's compute
+belongs on the registered cluster: register a molab target that points at
+molq's `lavas` cluster and name it in `target`.
 
 **Waiting on compute.** The Research preset mounts DSH's schedule tools: after
 starting an attempt the agent schedules its own check, and the web host's
