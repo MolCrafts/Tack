@@ -21,6 +21,8 @@ import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "../../
 import { intakePrepare } from "../../packages/taskforge/src/flow/intake.js";
 import { stage04Results } from "../../packages/taskforge/src/solve/service.js";
 import { watchOnce } from "../../packages/taskforge/src/watch.js";
+import { useCompute } from "../../packages/taskforge/src/shared/molq.js";
+import { ComputeService, loadConfig as computeConfig, MemoryTable, Molq, type ComputeJob } from "../../packages/compute/src/index.js";
 import { finalDelivery, imageBuildNote, openDecisions, taskStatus } from "../../packages/taskforge/src/author/tools.js";
 import { guidanceRoot } from "../../packages/taskforge/src/shared/guidance.js";
 import { accountKey, resolveAccount } from "../../packages/taskforge/src/shared/accounts.js";
@@ -297,7 +299,12 @@ describe("plugin on the Tack host", () => {
   it("runs calibration and blind rounds through solver and verifier jobs to a verdict and one notice", async () => {
     const dir = temp("q-chain-");
     const task = taskWithPackage(dir, 2);
-    const cfg = config(dir, fakeMolq(dir, "0.4"));
+    const cfg = config(dir, "unused");
+    // Every job goes through the compute service (as in tack web), here over a scripted molq.
+    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", runRoot: join(dir, "runs") }, { TACK_HOME: join(dir, "home") });
+    const table = new MemoryTable<ComputeJob>();
+    const compute = new ComputeService({ config: () => computeSettings, molq: new Molq(() => computeSettings), table, logger: { warn: () => {} } });
+    const release = useCompute(compute, async (owner) => (owner.task === task ? "dsh-session-1" : undefined));
     const host = new Host([new CodexHarness(), new ClaudeCodeHarness()]);
     await host.plugin(plugin as never, { watch: false, settings: { ...cfg, solver: { ...cfg.solver } } });
     const tools = new Map(host.tools().map((tool: ToolDefinition) => [tool.name, tool]));
@@ -309,6 +316,7 @@ describe("plugin on the Tack host", () => {
     await expect(call("taskforge_solve", { task_dir: task, action: "run", mode: "blind" })).rejects.toThrow(/in progress/);
     const notices: string[] = [];
     for (let pass = 0; pass < 4 && notices.length === 0; pass++) {
+      await compute.poll();
       await watchOnce(cfg, (session, text) => {
         expect(session).toBe("s1");
         notices.push(text);
@@ -329,6 +337,11 @@ describe("plugin on the Tack host", () => {
     await watchOnce(cfg, () => {
       throw new Error("no further notice expected");
     });
+    // The compute ledger holds every job, in the item's session, submitted by taskforge.
+    const jobs = compute.list();
+    expect(jobs.length).toBe(4);
+    expect(jobs.every((job) => job.plugin === "taskforge" && job.sessionId === "dsh-session-1" && job.state === "completed" && job.cluster === "test-cluster")).toBe(true);
+    release();
   });
 });
 

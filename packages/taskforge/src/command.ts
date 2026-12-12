@@ -4,14 +4,13 @@
  * `run(argv, context)` in its own process with everything after the name.
  * The commands are listed in USAGE.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
-import { BatchRunner, readState, type BatchManifest } from "./batch/runner.js";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { connectWeb, defaultWebClientDeps, type WebClientDeps, webApi } from "@tack/devkit";
+import type { ItemState } from "./batch/runner.js";
 import { loadConfig } from "./shared/config.js";
 import { taskStatus } from "./author/tools.js";
 import { exportTaskAtif } from "./grade/index.js";
-import { watchOnce } from "./watch.js";
 import { FlowError } from "./flow/files.js";
 import { intakeFinalize, intakePrepare } from "./flow/intake.js";
 import { briefFinalize, briefPrepare } from "./flow/brief.js";
@@ -31,17 +30,25 @@ export interface CommandContext {
 }
 
 const USAGE = [
-  "  tack taskforge batch run <manifest.json>           run (foreground) until every item settles",
-  "  tack taskforge batch status <batch dir>            one line per item",
+  "  Batches run in `tack web` (started when none answers); each item is a session there:",
+  "  tack taskforge batch run <manifest.json>            start or resume a batch; prints each item's session",
+  "  tack taskforge batch status [<batch dir>]          one line per item (every batch without a dir)",
   "  tack taskforge batch reply <batch dir> <item> <text> [--decision <id>]",
+  "  tack taskforge batch cancel <batch dir> <item>     stop one item for good",
+  "  tack taskforge batch stop <batch dir>              stop the batch (it does not resume)",
   "  tack taskforge task status <task dir>              a task's status (Stage01, current package and rounds, delivery, jobs, decisions)",
   "  tack taskforge atif <task dir>                     export and validate every trajectory of a task",
-  "  tack taskforge watch-once                          one job-watcher pass (no sessions are notified)",
   "  tack taskforge flow <stage> <action> --task-dir <task> ...  a flow stage command (intake, brief, author, blind, experience, reconstruct, publish)",
   "  tack taskforge flow research <task> <action> [JSON file]    the live inquiry",
 ].join("\n");
 
 const consoleContext: CommandContext = { home: "", out: (text) => void process.stdout.write(text), err: (text) => void process.stderr.write(text) };
+
+let clientDeps: Partial<WebClientDeps> = {};
+/** Tests replace how the command reaches tack web. */
+export function setWebClientDeps(deps: Partial<WebClientDeps>): void {
+  clientDeps = deps;
+}
 
 /** `tack taskforge ...`; returns the exit code. */
 export async function run(argv: string[], context: CommandContext = consoleContext): Promise<number> {
@@ -51,6 +58,60 @@ export async function run(argv: string[], context: CommandContext = consoleConte
     context.err(`${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
+}
+
+const API = "/api/tack/taskforge";
+
+function itemLine(item: ItemState, batch?: string): string {
+  return `${batch !== undefined ? `${batch}/` : ""}${item.id}\t${item.status}\tturns=${item.turns}\tsession=${item.dshSessionId ?? "-"}\t${item.lastTurn?.at ?? ""}${item.note ? `\t${item.note}` : ""}`;
+}
+
+/** `batch ...`: a client of the batches in tack web. */
+async function batch(sub: string | undefined, rest: string[], context: CommandContext, print: (text: string) => void): Promise<number> {
+  const deps = { ...defaultWebClientDeps(), ...clientDeps };
+  const connect = () => connectWeb(context, deps, { probe: API, plugin: "@tack/taskforge", start: true, cwd: deps.cwd });
+  if (sub === "run" && rest[0] !== undefined) {
+    const connection = await connect();
+    const reply = await webApi(deps, connection, API, { body: { action: "run", manifestPath: resolve(rest[0]) } });
+    const view = reply.batch as { name: string; dir: string; items: ItemState[] };
+    print(`batch ${view.name} runs in tack web (${connection.origin}); state in ${view.dir}`);
+    print("each item opens its own session as it starts; follow them with `tack taskforge batch status " + view.dir + "` or in the browser");
+    for (const item of view.items) print(itemLine(item));
+    return 0;
+  }
+  if (sub === "status") {
+    const connection = await connect();
+    const reply = await webApi(deps, connection, API);
+    const wanted = rest[0] === undefined ? undefined : resolve(rest[0]);
+    const batches = (reply.batches as { name: string; dir: string; running: boolean; items: ItemState[] }[]).filter((view) => wanted === undefined || view.dir === wanted);
+    if (wanted !== undefined && batches.length === 0) throw new Error(`tack web runs no batch in ${wanted}`);
+    for (const view of batches) {
+      if (wanted === undefined) print(`# ${view.name} ${view.running ? "running" : "stopped"} ${view.dir}`);
+      for (const item of view.items) print(itemLine(item));
+    }
+    return 0;
+  }
+  if (sub === "reply" && rest.length >= 3) {
+    const [dir, item, ...words] = rest;
+    const decisionIndex = words.indexOf("--decision");
+    const decision = decisionIndex >= 0 ? words[decisionIndex + 1] : undefined;
+    const text = words.filter((_, index) => index !== decisionIndex && index !== decisionIndex + 1).join(" ");
+    await webApi(deps, await connect(), API, { body: { action: "reply", dir: resolve(dir!), item, text, ...(decision !== undefined && { decision }) } });
+    print(`queued for ${item}`);
+    return 0;
+  }
+  if (sub === "cancel" && rest.length === 2) {
+    const reply = await webApi(deps, await connect(), API, { body: { action: "cancel", dir: resolve(rest[0]!), item: rest[1] } });
+    print(reply.cancelled === true ? `cancelled ${rest[1]}` : `${rest[1]} is not running`);
+    return 0;
+  }
+  if (sub === "stop" && rest[0] !== undefined) {
+    const reply = await webApi(deps, await connect(), API, { body: { action: "stop", dir: resolve(rest[0]) } });
+    print(reply.stopped === true ? "stopped" : "the batch was not running");
+    return 0;
+  }
+  context.err(`usage:\n${USAGE}\n`);
+  return 2;
 }
 
 async function dispatch(argv: string[], context: CommandContext): Promise<number> {
@@ -64,38 +125,7 @@ async function dispatch(argv: string[], context: CommandContext): Promise<number
     return 0;
   }
   const [command, sub, ...rest] = argv;
-  if (command === "batch" && sub === "run" && rest[0] !== undefined) {
-    const manifest = JSON.parse(readFileSync(resolve(rest[0]), "utf8")) as BatchManifest;
-    const runner = new BatchRunner(manifest);
-    const stop = () => {
-      void runner.stop().finally(() => process.exit(0));
-      setTimeout(() => process.exit(0), 15_000).unref();
-    };
-    process.on("SIGTERM", stop);
-    process.on("SIGINT", stop);
-    await runner.run();
-    print(JSON.stringify(readState(manifest.dir), null, 2));
-    return 0;
-  }
-  if (command === "batch" && sub === "status" && rest[0] !== undefined) {
-    const state = readState(resolve(rest[0]));
-    if (state === undefined) throw new Error(`no batch state in ${rest[0]}`);
-    for (const item of Object.values(state.items)) {
-      print(`${item.id}\t${item.status}\tturns=${item.turns}\tsession=${item.sessionId ?? "-"}\t${item.lastTurn?.at ?? ""}${item.note ? `\t${item.note}` : ""}`);
-    }
-    return 0;
-  }
-  if (command === "batch" && sub === "reply" && rest.length >= 3) {
-    const [dir, item, ...words] = rest;
-    const decisionIndex = words.indexOf("--decision");
-    const decision = decisionIndex >= 0 ? words[decisionIndex + 1] : undefined;
-    const text = words.filter((_, index) => index !== decisionIndex && index !== decisionIndex + 1).join(" ");
-    const inbox = join(resolve(dir!), "inbox");
-    mkdirSync(inbox, { recursive: true });
-    writeFileSync(join(inbox, `${Date.now()}-${randomUUID().slice(0, 8)}.json`), JSON.stringify({ item, text, ...(decision !== undefined && { decision }) }));
-    print(`queued for ${item}`);
-    return 0;
-  }
+  if (command === "batch") return batch(sub, rest, context, print);
   if (command === "task" && sub === "status" && rest[0] !== undefined) {
     print(JSON.stringify(taskStatus(loadConfig(), resolve(rest[0])), null, 2));
     return 0;
@@ -172,10 +202,6 @@ async function dispatch(argv: string[], context: CommandContext): Promise<number
       print(printedInOrder({ ready: false, error: error.message }));
       return 2;
     }
-  }
-  if (command === "watch-once") {
-    print(JSON.stringify(await watchOnce(loadConfig(), () => false), null, 2));
-    return 0;
   }
   return usage();
 }

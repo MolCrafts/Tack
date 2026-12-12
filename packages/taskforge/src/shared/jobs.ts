@@ -83,7 +83,7 @@ export async function submit(
   spec: Record<string, unknown>,
 ): Promise<JobRecord> {
   mkdirSync(base.projectRoot, { recursive: true });
-  const reply = await submitJob(config, base.projectRoot, spec, `q-${randomUUID()}`);
+  const reply = await submitJob(config, base.projectRoot, spec, `q-${randomUUID()}`, { label: base.name, task: base.task, ...(base.sessionId !== undefined && { harnessSessionId: base.sessionId }) });
   const ref = reply.result?.ref as Record<string, unknown> | undefined;
   if (!reply.ok || ref === undefined || typeof ref.run_id !== "string") {
     throw new Error(`molq refused the ${base.kind} job ${base.name}: ${JSON.stringify(reply.error ?? reply.result).slice(0, 2000)}`);

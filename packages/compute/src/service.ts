@@ -81,6 +81,22 @@ export class ComputeService {
     return this.deps.table.get(id);
   }
 
+  /** The job molq knows by this ref (its `run_id`). */
+  byRef(ref: Record<string, unknown>): ComputeJob | undefined {
+    const runId = ref.run_id;
+    return typeof runId === "string" ? this.list().find((job) => job.ref?.run_id === runId) : undefined;
+  }
+
+  /** The compute configuration, read now. */
+  settings(): ComputeConfig {
+    return this.deps.config();
+  }
+
+  /** Image preparation (`molq-image`) for the registered cluster. */
+  image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }) {
+    return this.deps.molq.image(action, input);
+  }
+
   private async save(job: ComputeJob): Promise<ComputeJob> {
     job.updatedAt = this.now();
     await this.deps.table.put(job.id, job);

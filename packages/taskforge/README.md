@@ -9,8 +9,19 @@ task (schema 1.3). Design: `docs/specs/taskforge.md`.
   `answerer` role (`ctx.roles`), and uses `ctx.harness` for headless solver
   launches and notices to live sessions. The controller can be any Tack
   harness (Codex, Claude Code).
-- All computation goes through molq (`molq job …`, `molq-image …`) to one
-  configured cluster. The plugin names no platform (`npm run lint:taskforge`).
+- Batches run in `tack web` (`@tack/taskforge/dsh`, in the `web` profile).
+  Each batch item is bound to its own DSH session. Each of the item's
+  attempts is a background job of kind `taskforge` in that session.
+  Opening the session opens the Taskforge tab, which shows the item and
+  takes replies. The browser, the agent and `tack taskforge batch ...` all
+  read the same batches (`/api/tack/taskforge`); see
+  `docs/specs/normalization.md`.
+- All computation goes through `@tack/compute` (molq to the cluster
+  registered in `$TACK_HOME/compute.json`). Every job lands in its ledger and
+  is carried in the item's session. Taskforge reads job state from that
+  ledger and runs no molq itself; images also go through the compute service
+  (`molq-image` with its preparer). The plugin names no platform
+  (`npm run lint:taskforge`).
 - Compute jobs never contain Tack: a blind round is the task image plus the
   official agent CLI (`codex exec` / `claude -p`), the statement and
   `environment/`; grading runs `tests/test.sh` in a separate job.
@@ -43,11 +54,12 @@ an ungradable round → `needs_review`.
 ## Configuration
 
 `~/.tack/taskforge.json` (or `$TACK_TASKFORGE_CONFIG`, or the plugin's
-`settings`): molq CLIs and cluster, the image preparer, files with molq's own
-process variables, the jobs' environment (proxy), the default image, the
+`settings`): the jobs' environment (proxy), the default image, the
 solver (harness, model, provider base URL and key variable, key files, CLI
 binaries staged into jobs, CA file), the Harbor Python for ATIF, and the blind
-threshold. See `src/shared/config.ts`.
+threshold. See `src/shared/config.ts`. The cluster, molq, the image preparer
+and molq's credentials are `@tack/compute`'s (`tack compute register`); old
+`molq`, `cluster`, `imagePreparer` and `processEnv*` keys are ignored.
 
 Model accounts: `controllerAccount` (the batch controller session) and
 `solver.account` (blind solver jobs) each name one account — a wagent account
@@ -63,9 +75,11 @@ item stops (`needs-user`) until the account is switched.
 ## Running
 
 ```bash
-tack taskforge batch run manifest.json        # one host, many materials, concurrently
-tack taskforge batch status <batch dir>
+tack taskforge batch run manifest.json        # starts it in tack web (started when none answers)
+tack taskforge batch status [<batch dir>]
 tack taskforge batch reply <batch dir> <item> "text" [--decision d1]
+tack taskforge batch cancel <batch dir> <item>
+tack taskforge batch stop <batch dir>
 tack taskforge task status <task dir>
 tack taskforge atif <task dir>
 ```
@@ -95,8 +109,10 @@ id (stable across restarts); its `artifact_root` is set by the runner (below):
 The runner runs Stage01 prepare itself, then starts one controller session
 per task. An item is done when Stage08 records `final_publication` or
 `final_freeze` in `inputs/input-manifest.json`. The runner keeps `state.json`
-and `events.jsonl` in the batch directory and resumes every unfinished
-session after a restart.
+and `events.jsonl` in the batch directory. `tack web` lists its batches in
+`$TACK_HOME/taskforge/batches.json`, and when it restarts it resumes every
+batch that was running, in the items' same sessions. A reply to a batch that
+has finished reopens it.
 
 Every item is also a run in molab's workspace format (`@tack/lab`), so molab's
 workbench shows the batch. The workspace is the one enclosing the batch

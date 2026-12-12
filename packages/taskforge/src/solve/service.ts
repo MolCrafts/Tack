@@ -8,6 +8,7 @@
  *   <revision>/trace/validation/service/tack-session.json            readiness receipt
  *   <revision>/trace/validation/service/blind/round-NN/stage04-result.json   attempt result
  */
+import { clusterName } from "../shared/molq.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -44,7 +45,7 @@ export function serviceReady(config: TaskforgeConfig, task: string, solver: { ha
     session_id: same ? existing!.session_id : `tack-${randomUUID()}`,
     service_id: "taskforge",
     package_sha256: pkg.frozen.digest,
-    runtime: { cluster: config.cluster, solver_harness: solver.harness, solver_model: solver.model, timeout_sec: pkg.timeout, isolation: "one fresh container job per attempt; separate verifier job" },
+    runtime: { cluster: clusterName() ?? null, solver_harness: solver.harness, solver_model: solver.model, timeout_sec: pkg.timeout, isolation: "one fresh container job per attempt; separate verifier job" },
     ready_at: same ? existing!.ready_at : new Date().toISOString(),
   };
   writeJson(path, receipt);

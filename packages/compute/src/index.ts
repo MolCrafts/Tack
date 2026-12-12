@@ -25,6 +25,10 @@ export { Molq, parseReply } from "./molq.js";
 export { buildSpec } from "./spec.js";
 export { MemoryTable, stateOf, type ComputeJob } from "./ledger.js";
 export { COMPUTE_API } from "./web.js";
+export { type SubmitRequest } from "./service.js";
+
+/** The service other plugins in this host submit through: `ctx.get("tackCompute")`. */
+export const COMPUTE_SERVICE = "tackCompute";
 
 interface Domain {
   table(name: string): unknown;
@@ -34,6 +38,7 @@ interface Domain {
 interface Context {
   storageDomain: { open(spec: unknown): Promise<Domain> };
   get(name: string): unknown;
+  provide(name: string, value: unknown): void;
   effect(execute: () => (() => unknown) | Promise<() => unknown>, label?: string): unknown;
   inject<K extends "tools" | "connection">(names: K[], callback: (ctx: Context & Services) => void): unknown;
   logger: { warn(message: string): void; info(message: string): void };
@@ -78,6 +83,7 @@ export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
       await domain.close();
     };
   }, "tack-compute: watcher");
+  ctx.provide(COMPUTE_SERVICE, service);
   ctx.inject(["tools"], (c) => {
     for (const tool of computeTools(service)) c.effect(() => c.tools.register(tool), `tack-compute: tool ${(tool as { name?: string }).name ?? ""}`);
   });

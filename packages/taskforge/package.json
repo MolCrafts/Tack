@@ -1,7 +1,7 @@
 {
   "name": "@tack/taskforge",
   "version": "0.1.0",
-  "description": "Tack's taskforge plugin: author, blind-solve and grade research questions as Harbor tasks, with compute through molq",
+  "description": "Tack's taskforge plugin: author, blind-solve and grade research questions as Harbor tasks; batches run in tack web, each item in its own session, compute through @tack/compute",
   "license": "MIT",
   "type": "module",
   "keywords": [
@@ -12,6 +12,11 @@
       "types": "./src/index.ts",
       "default": "./lib/index.js"
     },
+    "./dsh": {
+      "types": "./src/dsh.ts",
+      "default": "./lib/dsh.js"
+    },
+    "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "tack": {
@@ -25,7 +30,8 @@
   },
   "files": [
     "lib",
-    "guidance"
+    "guidance",
+    "cordis.patch.yml"
   ],
   "engines": {
     "node": ">=22.12"
@@ -35,7 +41,22 @@
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.5",
+    "@tack/compute": "0.1.0",
+    "@tack/devkit": "0.1.0",
     "@tack/harness": "0.1.0",
     "@tack/lab": "0.1.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
   }
 }

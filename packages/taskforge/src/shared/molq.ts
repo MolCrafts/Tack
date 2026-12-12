@@ -1,88 +1,130 @@
 /**
- * molq, as the plugin's only route to compute (spec §5): `molq job ...` for
- * jobs and `molq-image ...` for images. Both CLIs print one JSON object; the
- * platform behind the configured cluster is molq's business.
+ * Compute, through Tack's one route (docs/specs/normalization.md): every job
+ * goes to `@tack/compute`'s service, which submits it with molq to the
+ * registered cluster, keeps it in its ledger and carries it in its DSH
+ * session. Taskforge reads job state from that ledger and never runs molq
+ * itself. In tack web the service is the host's own (`ctx.get("tackCompute")`,
+ * installed by ../dsh.ts); tests install one of their own with `useCompute`.
+ *
+ * The replies keep molq's shapes (`{ref, snapshot}`, `{snapshots: [...]}`), so
+ * the flow code reads them as before.
  */
-import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { envFile, type TaskforgeConfig } from "./config.js";
+import type { ComputeJob, ComputeService } from "@tack/compute";
+import type { TaskforgeConfig } from "./config.js";
 
 export interface MolqReply {
   ok: boolean;
   result?: Record<string, unknown>;
   error?: { kind?: string; message?: string; context?: unknown } & Record<string, unknown>;
-  raw: string;
+  raw?: string;
 }
 
-function processEnv(config: TaskforgeConfig): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...config.processEnv };
-  for (const file of config.processEnvFiles) Object.assign(env, envFile(file));
-  return env;
+/** The slice of the compute service taskforge uses. */
+export type ComputePort = Pick<ComputeService, "submit" | "byRef" | "cancel" | "logs" | "settings" | "image">;
+
+/** Who a job belongs to: the flow task, and the DSH session that task is bound to. */
+export interface JobOwner {
+  label: string;
+  task: string;
+  /** The controller's harness session id, when a tool submitted it. */
+  harnessSessionId?: string;
 }
 
-function call(command: string, args: readonly string[], config: TaskforgeConfig, timeoutMs: number): Promise<MolqReply> {
-  return new Promise((resolve) => {
-    execFile(command, args, { env: processEnv(config), maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
-      const raw = `${stdout}`.trim();
-      const line = raw.split("\n").filter((text) => text.trim().startsWith("{")).at(-1);
-      let parsed: { result?: unknown; error?: unknown } = {};
-      try {
-        if (line !== undefined) parsed = JSON.parse(line) as typeof parsed;
-      } catch {
-        parsed = {};
-      }
-      const errorObject = parsed.error as { data?: Record<string, unknown>; message?: string } | undefined;
-      const flatError = errorObject === undefined ? undefined : { ...(errorObject.data ?? {}), message: (errorObject.data?.message as string | undefined) ?? errorObject.message };
-      if (parsed.result !== undefined && parsed.error === undefined) {
-        resolve({ ok: true, result: parsed.result as Record<string, unknown>, raw });
-        return;
-      }
-      resolve({
-        ok: false,
-        error: flatError ?? { message: `${command} ${args[0] ?? ""} ${args[1] ?? ""} failed: ${error?.message ?? ""} ${stderr.slice(-2000)} ${raw.slice(-2000)}`.trim() },
-        raw,
-      });
-    });
-  });
+let port: ComputePort | undefined;
+let sessionFor: (owner: JobOwner) => Promise<string | undefined> = async () => undefined;
+
+/** Install the compute service (and how a job's DSH session is found); returns the uninstaller. */
+export function useCompute(service: ComputePort, sessions?: (owner: JobOwner) => Promise<string | undefined>): () => void {
+  port = service;
+  if (sessions !== undefined) sessionFor = sessions;
+  return () => {
+    if (port === service) port = undefined;
+    sessionFor = async () => undefined;
+  };
 }
 
-/** A JSON argument as an `@file` request file (keeps big specs off the command line). */
-export function requestFile(config: TaskforgeConfig, kind: string, value: unknown): string {
-  const dir = join(config.stateDir, "requests");
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${kind}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
-  writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
-  return `@${path}`;
+function compute(): ComputePort {
+  if (port === undefined) throw new Error("taskforge computes through @tack/compute, which runs in `tack web`: start the batch there (`tack taskforge batch run`)");
+  return port;
 }
 
-export function submitJob(config: TaskforgeConfig, projectRoot: string, spec: Record<string, unknown>, requestKey: string): Promise<MolqReply> {
-  return call(config.molq, ["job", "submit", config.cluster, "--project-root", projectRoot, "--spec", requestFile(config, "spec", spec), "--request-key", requestKey, "--json"], config, 1_800_000);
+/** The ledger's state in molq's words. */
+const MOLQ_STATE: Record<ComputeJob["state"], string> = { submitting: "submitted", queued: "queued", running: "running", completed: "succeeded", failed: "failed", cancelled: "cancelled", lost: "lost" };
+const TERMINAL_STATES = new Set(["completed", "failed", "cancelled", "lost"]);
+
+function snapshotOf(job: ComputeJob): Record<string, unknown> {
+  return {
+    state: MOLQ_STATE[job.state],
+    raw_state: job.rawState ?? null,
+    terminal: TERMINAL_STATES.has(job.state),
+    exit_code: job.exitCode ?? null,
+    ...(job.diagnostic !== undefined && { native_diagnostic: job.diagnostic }),
+    ...(job.error !== undefined && { error: job.error }),
+    compute_job: job.id,
+  };
 }
 
-export function jobStatus(config: TaskforgeConfig, ref: Record<string, unknown>): Promise<MolqReply> {
-  return call(config.molq, ["job", "status", "--ref", requestFile(config, "ref", ref), "--json"], config, 900_000);
+export async function submitJob(_config: TaskforgeConfig, projectRoot: string, spec: Record<string, unknown>, requestKey: string, owner?: JobOwner): Promise<MolqReply> {
+  const service = compute();
+  const label = owner?.label ?? String((spec.scheduling as { name?: unknown } | undefined)?.name ?? "taskforge");
+  const sessionId = (owner !== undefined ? await sessionFor(owner) : undefined) ?? "";
+  try {
+    const job = await service.submit({ label, sessionId, plugin: "taskforge", projectRoot, spec, requestKey });
+    if (job.ref === undefined) return { ok: false, error: { message: job.error ?? "the compute service could not submit the job" } };
+    return { ok: true, result: { ref: job.ref, snapshot: snapshotOf(job) } };
+  } catch (error) {
+    return { ok: false, error: { message: error instanceof Error ? error.message : String(error) } };
+  }
 }
 
-export function jobCancel(config: TaskforgeConfig, ref: Record<string, unknown>): Promise<MolqReply> {
-  return call(config.molq, ["job", "cancel", "--ref", requestFile(config, "ref", ref), "--json"], config, 900_000);
+/** The job's state as the compute ledger has it (the service polls molq). */
+export async function jobStatus(_config: TaskforgeConfig, ref: Record<string, unknown>): Promise<MolqReply> {
+  const job = compute().byRef(ref);
+  if (job === undefined) return { ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id)}` } };
+  return { ok: true, result: { snapshots: [snapshotOf(job)] } };
 }
 
-export function jobLogs(config: TaskforgeConfig, ref: Record<string, unknown>, stream: "stdout" | "stderr"): Promise<MolqReply> {
-  return call(config.molq, ["job", "logs", "--ref", requestFile(config, "ref", ref), "--stream", stream, "--json"], config, 300_000);
+export async function jobCancel(_config: TaskforgeConfig, ref: Record<string, unknown>): Promise<MolqReply> {
+  const service = compute();
+  const job = service.byRef(ref);
+  if (job === undefined) return { ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id)}` } };
+  try {
+    return { ok: true, result: { snapshot: snapshotOf(await service.cancel(job.id)) } };
+  } catch (error) {
+    return { ok: false, error: { message: error instanceof Error ? error.message : String(error) } };
+  }
 }
 
-export function prepareImage(config: TaskforgeConfig, profile: Record<string, unknown>, lock?: Record<string, unknown>): Promise<MolqReply> {
-  return call(config.molqImage, ["prepare", "--preparer", config.imagePreparer, "--target", config.cluster, "--profile", requestFile(config, "profile", profile), ...(lock ? ["--lock", requestFile(config, "lock", lock)] : [])], config, 7_200_000);
+export async function jobLogs(_config: TaskforgeConfig, ref: Record<string, unknown>, stream: "stdout" | "stderr"): Promise<MolqReply> {
+  const service = compute();
+  const job = service.byRef(ref);
+  if (job === undefined) return { ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id)}` } };
+  try {
+    return { ok: true, result: { stream, text: await service.logs(job.id, stream) } };
+  } catch (error) {
+    return { ok: false, error: { message: error instanceof Error ? error.message : String(error) } };
+  }
 }
 
-export function planImage(config: TaskforgeConfig, profile: Record<string, unknown>): Promise<MolqReply> {
-  return call(config.molqImage, ["plan", "--preparer", config.imagePreparer, "--target", config.cluster, "--profile", requestFile(config, "profile", profile)], config, 600_000);
+export function prepareImage(_config: TaskforgeConfig, profile: Record<string, unknown>, lock?: Record<string, unknown>): Promise<MolqReply> {
+  return compute().image("prepare", { profile, ...(lock !== undefined && { lock }) });
 }
 
-export function resolveImage(config: TaskforgeConfig, reference: string): Promise<MolqReply> {
-  return call(config.molqImage, ["resolve", "--preparer", config.imagePreparer, "--target", config.cluster, "--reference", reference], config, 1_800_000);
+export function planImage(_config: TaskforgeConfig, profile: Record<string, unknown>): Promise<MolqReply> {
+  return compute().image("plan", { profile });
+}
+
+export function resolveImage(_config: TaskforgeConfig, reference: string): Promise<MolqReply> {
+  return compute().image("resolve", { reference });
+}
+
+/** The registered cluster jobs go to (for records). */
+export function clusterName(): string | undefined {
+  try {
+    return compute().settings().cluster;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A molq snapshot's state facts, from `job status` (or a snapshot list). */
@@ -94,7 +136,7 @@ export interface JobFacts {
   diagnostic?: unknown;
 }
 
-const TERMINAL = new Set(["succeeded", "failed", "cancelled", "timed_out"]);
+const TERMINAL = new Set(["succeeded", "failed", "cancelled", "timed_out", "lost"]);
 
 /** `job status` answers `{snapshots: [one per ref]}`; `job submit` answers `{ref, snapshot}`. */
 export function jobFacts(result: Record<string, unknown> | undefined): JobFacts | undefined {

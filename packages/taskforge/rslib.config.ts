@@ -10,5 +10,5 @@ export default defineConfig({
     },
   ],
   source: { entry: { index: ["./src/**/*.ts"] } },
-  output: { target: "node", distPath: { root: "./lib" }, externals: [/^@deepseek-ai\//, /^@tack\//] },
+  output: { target: "node", distPath: { root: "./lib" }, externals: [/^@deepseek-ai\//, /^@tack\//], copy: [{ from: "./client/client.js", to: "client.js" }] },
 });
