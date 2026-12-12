@@ -205,8 +205,15 @@ conversation's directory, starts one with JSON `args` and a worker provider,
 and follows every run in this Tack, including those the model wrote: phase
 progress, each agent with its outcome and time, the narration, the return
 value or error, and **Cancel run** for runs started by name. The conversation
-shows the same run as DSH's workflow node, with its phases and members. Runs
-live in memory; a restarted Tack shows new runs only.
+shows the same run as DSH's workflow node, with its phases and members. The
+panel's board lives in memory; a restarted Tack shows new runs only there.
+
+A run started by name is also written to the session's workspace in molab's
+format (the molab workspace enclosing the working directory, else the DSH
+workspace containing it), so it outlives the process and molab's workbench
+shows it: `projects/workflows/experiments/<workflow>/runs/…/executions/eNN/`
+with its status, one journal task per phase and per `agent()` call, the log
+lines in `run.log` and the return value in `out/result.json`.
 
 **`auto-iterate`** closes a code base's gaps against a reference
 implementation without supervision, wave by wave: Census (gaps against the

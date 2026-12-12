@@ -182,7 +182,7 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
         deps.logger.warn(`tack-workflows: run ${runId} dispose failed: ${String(error)}`);
       }
       followers.finish(runId, result.stopReason);
-      deps.board.settle(runId, result);
+      deps.board.settle(runId, result, true);
       return result;
     });
     return started;
