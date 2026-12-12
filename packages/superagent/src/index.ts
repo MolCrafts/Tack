@@ -31,7 +31,9 @@ import { GitHubTracker } from "./tracker/github/tracker.js";
 import { webhookHandler } from "./tracker/github/webhook.js";
 import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
-import { LabRecorder, repoHome, repoWorkspace } from "./lab.js";
+import { LabRecorder, repoHome, repoWorkspace, type Recorder } from "./lab.js";
+import { recorders, SessionBinder, type Jobs } from "./sessions.js";
+import { openSession } from "@tack/devkit";
 import { CodexDriver } from "./worker/codex.js";
 import { ClaudeDriver } from "./worker/claude.js";
 import { z } from "zod";
@@ -134,7 +136,7 @@ export interface Built {
  * DSH host). `workspaceRoot` names the workspace a repository's work goes to
  * (undefined: `stateDir`, and no records).
  */
-export function build(config: SuperagentConfig, store: Store, secrets: SecretResolver, log: Log, workspaceRoot?: (repo: string) => string | undefined): Built {
+export function build(config: SuperagentConfig, store: Store, secrets: SecretResolver, log: Log, workspaceRoot?: (repo: string) => string | undefined, extra?: Recorder): Built {
   const auth = config.auth === "app" ? new AppAuth(config.githubApiUrl, secrets) : new TokenAuth(secrets);
   const tracker = new GitHubTracker({ apiUrl: config.githubApiUrl, auth, trigger: config.trigger, label: config.label, botLogin: config.botLogin });
   const home = (repo: string): string => {
@@ -148,7 +150,10 @@ export function build(config: SuperagentConfig, store: Store, secrets: SecretRes
     tracker,
     workspaces,
     drivers: { codex: new CodexDriver(config.codexCommand), claude: new ClaudeDriver({ command: config.claudeCommand }) },
-    ...(workspaceRoot !== undefined && { recorder: new LabRecorder(workspaceRoot) }),
+    ...((): { recorder?: Recorder } => {
+      const recorder = recorders(workspaceRoot !== undefined ? new LabRecorder(workspaceRoot) : undefined, extra);
+      return recorder !== undefined ? { recorder } : {};
+    })(),
     log,
   });
   return { engine, tracker, tools: superagentTools(engine) };
@@ -171,7 +176,27 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
       return [];
     }
   };
-  const { engine, tools } = build(config, store, secrets, log, (repo) => repoWorkspace(repo, dshWorkspaces()));
+  const workspaceOf = (repo: string) => repoWorkspace(repo, dshWorkspaces());
+  // Every task belongs to a DSH session (./sessions.ts); opened only where tack web can open sessions.
+  let cancelTask: (key: string) => void = () => {};
+  const binder = new SessionBinder({
+    path: join(config.stateDir, "sessions.json"),
+    jobs: () => ctx.get("jobs") as Jobs | undefined,
+    exists: async (sessionId) => {
+      const controller = ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
+      const found = await controller?.resolveAgent(sessionId).catch(() => undefined);
+      return found !== undefined && "agent" in found;
+    },
+    open: async (task) => {
+      if (ctx.get("sessionController") === undefined) return undefined;
+      const { sessionId } = await openSession((name) => ctx.get(name), workspaceOf(task.repo) ?? config.stateDir, `Superagent: ${task.repo}#${task.number} ${task.title}`.slice(0, 120));
+      return sessionId;
+    },
+    cancel: (key) => cancelTask(key),
+    warn: (message) => log("warn", message),
+  });
+  const { engine, tools } = build(config, store, secrets, log, workspaceOf, binder);
+  cancelTask = (key) => void engine.cancel(key).catch((error: unknown) => log("warn", `${key}: cancel failed: ${String(error)}`));
   await engine.start();
 
   ctx.effect(() => {
@@ -189,7 +214,7 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
   });
 
   ctx.inject(["connection"], (c) => {
-    c.effect(() => c.connection.fetch.register({ path: "/api/superagent", methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => handle(engine, request) }), "superagent: management API");
+    c.effect(() => c.connection.fetch.register({ path: "/api/superagent", methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => handle(engine, request, (key) => binder.sessionOf(key)) }), "superagent: management API");
   });
 
   if (config.webhookPath !== "") {

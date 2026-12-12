@@ -99,13 +99,20 @@ const tasks = [
 const snapshot = { paused: false, running: 1, maxWorkers: 2, config, health: { pollFailures: 0, lastPollAt: NOW - 4_000 }, tasks, effects: { pending: 0, failed: [] } };
 
 describe("Superagent panel", () => {
-  it("registers a sidebar entry and a main panel, as the Workflows panel does", () => {
+  it("registers a sidebar entry, a main panel and the session tab", () => {
     const plugin = load();
-    expect(plugin.inject).toEqual(["slots", "layout"]);
-    const registered: { name: string; id?: string; label?: string }[] = [];
-    plugin.apply({ slots: { inject: (_name: string, fn: () => void) => fn(), register: (spec: { name: string }) => registered.push(spec) }, layout: { selectPanel: () => {} } });
-    expect(registered.map((r) => r.name)).toEqual(["main", "tack.superagent.panel", "sidebar.panellist"]);
-    expect(registered[2]).toMatchObject({ id: "tack-superagent", label: "Superagent" });
+    expect(plugin.inject).toEqual(["slots", "layout", "sidebarRightTabs"]);
+    const registered: { name: string; id?: string; label?: string; key?: string }[] = [];
+    const tabs: { id: string; kind: string }[] = [];
+    plugin.apply({
+      effect: (fn: () => unknown) => void fn(),
+      sidebarRightTabs: { register: (definition: { id: string; kind: string }) => void tabs.push(definition) },
+      slots: { inject: (_name: string, fn: () => void) => fn(), register: (spec: { name: string }) => registered.push(spec) },
+      layout: { selectPanel: () => {} },
+    });
+    expect(tabs).toMatchObject([{ id: "@tack/superagent", kind: "superagent" }]);
+    expect(registered.map((r) => r.name)).toEqual(["sidebar.right.pane.tab", "main", "tack.superagent.panel", "sidebar.panellist"]);
+    expect(registered[3]).toMatchObject({ id: "tack-superagent", label: "Superagent" });
   });
 
   it("shows how to switch the Superagent on when its API is not mounted", () => {

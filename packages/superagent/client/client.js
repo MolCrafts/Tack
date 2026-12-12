@@ -326,6 +326,20 @@ button.tsa-card { display:block; width:100%; text-align:left; }
       return h(SuperagentView, { data: state.value, error: state.error, now, selected, onSelect: setSelected, act, showConversation, adding, setAdding });
     }
 
+    /** The right-sidebar tab of a session a superagent task belongs to: that task, live. */
+    function SuperagentTab({ sessionId }) {
+      const [state, refresh] = useSnapshot();
+      const [now, setNow] = useState(() => Date.now());
+      useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+      const act = async (body) => { const result = await post(body); refresh(); return result; };
+      const tasks = (state.value?.tasks ?? []).filter((t) => t.sessionId === sessionId);
+      return h("div", { className: "tsa", style: { height: "100%", overflow: "auto", padding: 12 } },
+        h("style", null, CSS),
+        state.error && h("p", { className: "tsa-banner is-bad", role: "alert" }, `Cannot reach the Superagent: ${state.error.message}`),
+        state.value && tasks.length === 0 && h("p", { className: "tsa-empty" }, "No superagent task belongs to this session."),
+        tasks.map((task) => h(TaskDetail, { key: task.key, task, now, act })));
+    }
+
     function SuperagentIcon() {
       return h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
         h("circle", { cx: 6, cy: 6, r: 2.2 }),
@@ -337,8 +351,10 @@ button.tsa-card { display:block; width:100%; text-align:left; }
     function SuperagentMain({ renderSlot }) { return renderSlot(PANEL_SLOT, {}); }
 
     return {
-      inject: ["slots", "layout"],
+      inject: ["slots", "layout", "sidebarRightTabs"],
       apply(ctx) {
+        ctx.effect(() => ctx.sidebarRightTabs.register({ id: "@tack/superagent", kind: "superagent", priority: "extension", title: () => "Superagent" }), "tack-superagent: tab type");
+        ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: "@tack/superagent" }, SuperagentTab));
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: "tack-superagent", children: { [PANEL_SLOT]: { kind: "single", scope: "session-maybe" } } }, SuperagentMain));
         ctx.slots.inject(PANEL_SLOT, () => ctx.slots.register({ name: PANEL_SLOT, inject: () => ({ showConversation: () => ctx.layout.selectPanel(null) }) }, SuperagentPanel));
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: "tack-superagent", label: "Superagent", order: 13 }, SuperagentIcon));
