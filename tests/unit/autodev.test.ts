@@ -66,13 +66,29 @@ function happy(overrides: Record<string, (prompt: string) => unknown> = {}, cens
 }
 
 describe("autodev workflow", () => {
+  it("keeps all compute off this host by default, CPU included; compute.local lets a local device run", async () => {
+    const remote = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 0 }, happy());
+    const boot = remote.calls.find((c) => c.label === "bootstrap")!;
+    expect(boot.prompt).toContain("NO LOCAL COMPUTE");
+    expect(boot.prompt).toContain("inside ONE Tack compute smoke job (not on this host)");
+    expect(boot.prompt).not.toContain("whether a device is present (nvidia-smi");
+    const port = remote.calls.find((c) => c.label === "port-df-mp2-cuda")!;
+    expect(port.prompt).toContain("never on this host");
+    expect(port.prompt).not.toContain("compile locally");
+    expect(remote.value).toMatchObject({ backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }] });
+
+    const local = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 0, compute: { local: true } }, happy());
+    expect(local.calls.find((c) => c.label === "bootstrap")!.prompt).not.toContain("NO LOCAL COMPUTE");
+    expect(local.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }] });
+  });
+
   it("takes a gap through every stage, ports to a remote GPU backend through Tack compute, merges and stops when no gaps remain", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
       "bootstrap", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
       "deliver-w1", "cleanup-w1", "ledger-w1", "census-w2",
     ]);
-    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
+    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
     // Every job goes through Tack compute (molq behind it), recorded in the run's session; workers never call molq.
     expect(port.prompt).toContain("tack compute submit --label autodev-");

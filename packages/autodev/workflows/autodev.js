@@ -51,6 +51,10 @@ const branchPrefix = a.branch_prefix ?? "autodev/"
 // holds no credential and names no cluster.
 const c = a.compute ?? {}
 const remoteOn = c.enabled !== false
+// Tack's rule: compute goes through molq to the registered cluster, CPU work
+// included. Only `compute.local: true` lets a backend with a device on this
+// host build and run here.
+const localOn = !remoteOn || c.local === true
 const compute = {
   image: c.image ?? "",
   gpus: c.gpus ?? 1,
@@ -86,8 +90,11 @@ law += "Transplant the oracle's algorithm from its source and cite the files and
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
 law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. "
+if (remoteOn && !localOn) {
+  law += "NO LOCAL COMPUTE: never configure, build, test, run the oracle, benchmark or probe hardware on this host, for any backend, CPU included. Every such step is a Tack compute job per REMOTE COMPUTE; on this host you only edit, use git, write run.sh, submit, wait and read results. "
+}
 if (remoteOn) {
-  law += `REMOTE COMPUTE: a backend marked remote has no device on this host; run its build, tests, accuracy check and timings as Tack compute jobs (\`tack compute\`: molq to Tack's registered Lavas cluster; the job is recorded in this session through $TACK_SESSION_ID, so never pass --session). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (outside the repo, below a root the cluster stages from) and write run.sh there: JOB=$PWD first (the job runs in its own job directory, the only directory staged back); then rsync -a --exclude '/build*/' --exclude '/.git/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
+  law += `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as Tack compute jobs (\`tack compute\`: molq to Tack's registered Lavas cluster; the job is recorded in this session through $TACK_SESSION_ID, so never pass --session). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (outside the repo, below a root the cluster stages from) and write run.sh there: JOB=$PWD first (the job runs in its own job directory, the only directory staged back); then rsync -a --exclude '/build*/' --exclude '/.git/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
     `Submit: tack compute submit --label autodev-<slug>-<backend>-<step> --request-key autodev-<slug>-<backend>-<step> --project-root <run directory>${compute.image ? ` --image ${compute.image}` : ""} --gpus ${compute.gpus} --cpus ${compute.cpus} --memory-gib ${compute.memoryGib} --time-limit ${compute.timeLimit} --mount <worktree>:/src --mount <run directory>:/job${extraMounts} --json -- bash /job/run.sh > job.json (omitting --image uses Tack's default image); wait: tack compute wait <id from job.json> --timeout <seconds>; then read stdout, stderr and results.json from <run directory>/.molq/jobs/<ref.run_id from job.json>/ (tack compute logs <id> also prints stdout). Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh, and never call molq directly. On your own failure or abort: tack compute cancel <id>. Quote the run directory, job id and state in your summary. `
 }
 law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. "
@@ -293,21 +300,25 @@ phase("Bootstrap")
 const boot = await run(
   law + `BOOTSTRAP. Report the repository root and the branch work merges into${targetBranch ? ` (requested: ${targetBranch}; it must exist)` : " (the current branch unless the rules name one)"}. ` +
     `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked; commit it alone as "chore(autodev): ledger" if new). ` +
-    `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. ` +
-(remoteOn
+    (localOn
+      ? `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. `
+      : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE Tack compute smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
+(remoteOn && localOn
       ? "Remote compute: if a backend has a toolchain but no device, check that Tack's compute answers (`tack compute list`; it fails when no cluster is registered: then the backend is build-only and you say so). " +
         `Image: ${compute.image ? `use ${compute.image}` : "Tack's default image (omit --image)"}. ` +
         "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi, without copying /src) and wait for it: only a job that saw the device makes the backend remote=true. Report the job's cluster and image. "
-      : "") +
+      : remoteOn
+        ? `Image: ${compute.image ? `use ${compute.image}` : "Tack's default image (omit --image)"}. The smoke job follows the recipe in REMOTE COMPUTE but only queries toolchains and devices, without copying /src; \`tack compute list\` failing means no cluster is registered: then report status blocked. Report the job's cluster and image. `
+        : "") +
     "List leftover worktrees and branches under " + branchPrefix + " from earlier runs (do not remove them). Return status, summary, branch, backends.",
   { label: "bootstrap", schema: bootSchema },
 )
 if (boot === null || boot.status === "blocked") return { status: "blocked", summary: boot?.summary ?? "bootstrap failed" }
 const branch = boot.branch || targetBranch || "the current branch"
-const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && b.toolchain === true && (b.device === true || (remoteOn && b.remote === true) || (allowBuildOnly && b.name !== "cpu")))
+const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && b.toolchain === true && ((localOn && b.device === true) || (remoteOn && b.remote === true) || (allowBuildOnly && b.name !== "cpu")))
 if (remoteOn && !compute.image && boot.image) compute.image = boot.image
-const where = (b) => (b.device === true ? "local" : remoteOn && b.remote === true ? "remote" : "build-only")
-if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: true })
+const where = (b) => (localOn && b.device === true ? "local" : remoteOn && (b.remote === true || (!localOn && b.name === "cpu")) ? "remote" : "build-only")
+if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: localOn, remote: !localOn })
 const usableNames = usable.map((b) => b.name)
 const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.name)
 const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
@@ -400,7 +411,7 @@ while (wave < maxWaves) {
           law + `PORT ${s.item.slug} to ${name} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. ` +
             `Design: ${s.research.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
             `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. ` +
-            (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} ` : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
+            (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? (localOn ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} ` : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote} `) : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
             "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + ".",
           { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: stageSchema },
         )
