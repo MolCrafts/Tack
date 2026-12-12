@@ -2,7 +2,8 @@
  * `tack-molplot`: MolPlot as a Tack capability.
  *
  * `molplot_chart` asks MolPlot for a Vega-Lite spec and serves it as a
- * `<molplot-chart>` page (pan and zoom are MolPlot's). `molplot_serve`
+ * `<molplot-chart>` page (pan and zoom are MolPlot's), and keeps it as an
+ * asset of the session's workspace in molab's format (./keep.ts). `molplot_serve`
  * opens MolPlot's figure workbench on a Python script.
  */
 import { type ChildProcess, spawn } from "node:child_process";
@@ -19,6 +20,7 @@ import {
   serveFigures,
   type SpecRunner,
 } from "./chart.js";
+import { chartRoot, keepChart, type KeptChart } from "./keep.js";
 
 export const name = "tack-molplot";
 export const inject = ["tools"];
@@ -28,11 +30,12 @@ export interface MolplotTool {
   description: string;
   parameters: Record<string, unknown>;
   output: typeof chartOutput;
-  execute(args: unknown): Promise<{ text: string; meta: Record<string, unknown> }>;
+  execute(args: unknown, exec?: { agent?: unknown }): Promise<{ text: string; meta: Record<string, unknown> }>;
 }
 
 interface ToolContext {
   tools: { register(definition: unknown): (() => void) | void };
+  get?(name: string): unknown;
   effect?(execute: () => () => void | Promise<void>): void;
 }
 
@@ -131,6 +134,8 @@ function slug(name: string | undefined, title: string): string {
 export interface ChartDeps {
   runner: SpecRunner;
   server: FigureServer;
+  /** Keep the chart in the calling session's workspace; returns its asset reference, or undefined. */
+  keep?: (chart: KeptChart, exec: { agent?: unknown } | undefined) => string | undefined;
 }
 
 /** Chart and workbench tools. A test injects the runner, the server, and the workbench. */
@@ -156,11 +161,20 @@ export function molplotTools(deps: ChartDeps, workbench: (script: string, port: 
         required: ["kind", "title"],
         additionalProperties: false,
       },
-      async execute(args) {
+      async execute(args, exec) {
         const request = requestOf(args);
         const spec = await deps.runner.spec(request);
-        const url = deps.server.publish(slug(request.name, request.title), chartPage(request.title, spec));
-        return { text: `MolPlot chart is at ${url}. Use this live page during the session; a saved research report cites the registered asset instead.`, meta: { url, kind: request.kind, title: request.title } };
+        const page = slug(request.name, request.title);
+        const html = chartPage(request.title, spec);
+        const url = deps.server.publish(page, html);
+        let asset: string | undefined;
+        try {
+          asset = deps.keep?.({ name: page.replace(/\.html$/, ""), title: request.title, kind: request.kind, spec, html }, exec);
+        } catch {
+          asset = undefined; // the live page still works
+        }
+        const kept = asset === undefined ? "" : ` It is kept in the workspace as ${asset}; a saved report cites that reference.`;
+        return { text: `MolPlot chart is at ${url}. Use this live page during the session.${kept}`, meta: { url, kind: request.kind, title: request.title, ...(asset !== undefined && { asset }) } };
       },
     },
     {
@@ -238,10 +252,15 @@ export function apply(ctx: ToolContext): void {
     },
     close: () => figures?.close() ?? Promise.resolve(),
   };
+  const get = (name: string): unknown => ctx.get?.(name);
+  const keep = (kept: KeptChart, exec: { agent?: unknown } | undefined): string | undefined => {
+    const root = chartRoot(get, exec?.agent);
+    return root === undefined ? undefined : keepChart(root, kept).ref;
+  };
   const [chart, workbench] = molplotTools({ runner: { spec: (request) => {
     if (runner === undefined) throw new Error("molplot: chart runner is not ready");
     return runner.spec(request);
-  } }, server });
+  } }, server, keep });
   if (chart === undefined || workbench === undefined) return;
   const stop = async () => {
     stopped = true;
@@ -253,7 +272,7 @@ export function apply(ctx: ToolContext): void {
   };
   if (ctx.effect !== undefined) ctx.effect(() => stop);
   try {
-    dispose.push(ctx.tools.register({ ...chart, execute: async (args: unknown) => {
+    dispose.push(ctx.tools.register({ ...chart, execute: async (args: unknown, exec?: { agent?: unknown }) => {
       if (stopped) throw new Error("molplot: plugin is closed");
       ready ??= (async () => {
         const python = molplotPython();
@@ -262,7 +281,7 @@ export function apply(ctx: ToolContext): void {
       })();
       await ready;
       if (stopped) throw new Error("molplot: plugin is closed");
-      return chart.execute(args);
+      return chart.execute(args, exec);
     } }));
     dispose.push(ctx.tools.register(workbench));
   } catch (error) {

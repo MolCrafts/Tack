@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@rstest/core";
 import { chartPage } from "../../packages/molplot/src/chart.js";
 import { molplotTools } from "../../packages/molplot/src/index.js";
+import { keepChart } from "../../packages/molplot/src/keep.js";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 describe("molplot", () => {
   it("puts MolPlot's element around the spec and loads MolPlot's bundle", () => {
@@ -50,5 +54,24 @@ describe("molplot", () => {
     await expect(chart!.execute({ kind: "bar", title: "Bad", categories: ["a"], series: [{ id: "e", values: [1, 2] }] })).rejects.toThrow(/values/);
     const bench = await workbench!.execute({ script: "figures.py" });
     expect(bench.meta.url).toBe("http://127.0.0.1:8772/?script=figures.py");
+  });
+
+  it("keeps the chart as an asset of the session's workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "molplot-ws-"));
+    const [chart] = molplotTools({
+      runner: { spec: async (request) => ({ mark: request.kind, title: request.title }) },
+      server: { url: "", publish: (name) => `http://127.0.0.1:8771/${name}`, close: async () => {} },
+      keep: (kept) => keepChart(root, kept).ref,
+    });
+    const value = await chart!.execute({ kind: "scatter", title: "Energy vs step", x: [1, 2], y: [3, 4] });
+    expect(String(value.meta.asset)).toMatch(/^molab:asset\/[0-9a-f-]{36}$/);
+    expect(value.text).toContain(String(value.meta.asset));
+    const slot = join(root, "projects", "molplot", "assets", "energy-vs-step");
+    expect(JSON.parse(readFileSync(join(slot, "asset.json"), "utf8"))).toMatchObject({ title: "Energy vs step", file: "payload", media_type: "text/html", origin: { kind: "import", uri: "molplot_chart:energy-vs-step" }, tags: { kind: "scatter" } });
+    expect(JSON.parse(readFileSync(join(slot, "payload", "spec.vl.json"), "utf8"))).toEqual({ mark: "scatter", title: "Energy vs step" });
+    expect(readFileSync(join(slot, "payload", "chart.html"), "utf8")).toContain("<molplot-chart");
+    // Without a workspace the chart is only served.
+    const [plain] = molplotTools({ runner: { spec: async () => ({}) }, server: { url: "", publish: (name) => name, close: async () => {} }, keep: () => undefined });
+    expect((await plain!.execute({ kind: "scatter", title: "t", x: [1], y: [2] })).meta.asset).toBeUndefined();
   });
 });
