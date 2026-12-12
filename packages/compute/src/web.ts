@@ -33,7 +33,13 @@ export async function computeRequest(service: ComputeService, get: (service: str
       if (body.action === "cancel") return Response.json({ job: await service.cancel(body.job) }, { headers: HEADERS });
       return Response.json({ text: await service.logs(body.job, body.stream === "stderr" ? "stderr" : "stdout") }, { headers: HEADERS });
     }
-    if (body.action !== "submit") return fail("action must be submit, cancel or logs", 400);
+    if (body.action === "delete") {
+      const ids = Array.isArray(body.jobs) ? body.jobs.map(String) : undefined;
+      const sessionId = typeof body.session === "string" && body.session !== "" ? body.session : undefined;
+      if ((ids === undefined || ids.length === 0) && sessionId === undefined) return fail("name the jobs to delete, or a session", 400);
+      return Response.json(await service.delete({ ...(ids !== undefined && ids.length > 0 ? { ids } : {}), ...(sessionId !== undefined && { sessionId }) }), { headers: HEADERS });
+    }
+    if (body.action !== "submit") return fail("action must be submit, cancel, delete or logs", 400);
     if (typeof body.label !== "string" || body.label === "") return fail("label is required", 400);
     const hasSession = typeof body.session === "string" && body.session !== "";
     const hasWorkspace = typeof body.workspace === "string" && body.workspace !== "";

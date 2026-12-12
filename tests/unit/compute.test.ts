@@ -135,6 +135,25 @@ describe("compute ledger and watcher", () => {
   });
 });
 
+describe("deleting jobs", () => {
+  it("drops finished jobs by id or by session, keeps live ones, and serves it over the API", async () => {
+    const t = service(home(), fakeMolq(["running"]));
+    const a = await t.svc.submit({ label: "a", sessionId: "s1", plugin: "cli", argv: ["true"] });
+    const b = await t.svc.submit({ label: "b", sessionId: "s1", plugin: "cli", argv: ["true"] });
+    const c = await t.svc.submit({ label: "c", sessionId: "s2", plugin: "cli", argv: ["true"] });
+    await t.svc.cancel(a.id);
+    await t.svc.cancel(c.id);
+    expect(await t.svc.delete({ sessionId: "s1" })).toEqual({ deleted: [a.id], refused: [{ id: b.id, reason: "queued: cancel it first" }] });
+    expect(await t.svc.delete({ ids: [c.id, "c-none"] })).toEqual({ deleted: [c.id], refused: [{ id: "c-none", reason: "no such job" }] });
+    expect(t.svc.list().map((job) => job.label)).toEqual(["b"]);
+    await expect(t.svc.delete({})).rejects.toThrow(/name the jobs/);
+    const call = (body: unknown) => computeRequest(t.svc, () => undefined, new Request("http://h/api/tack/compute", { method: "POST", body: JSON.stringify(body) }));
+    expect((await call({ action: "delete" })).status).toBe(400);
+    await t.svc.cancel(b.id);
+    expect(await (await call({ action: "delete", jobs: [b.id] })).json()).toEqual({ deleted: [b.id], refused: [] });
+  });
+});
+
 describe("compute API", () => {
   it("submits for a named session or opens one in a workspace, and lists by session", async () => {
     const t = service(home());
@@ -206,6 +225,25 @@ describe("tack compute", () => {
     expect(posts[1]).toMatchObject({ workspace: dir, plugin: "cli" });
     expect(posts[1]!.session).toBeUndefined();
     expect(await computeCommand(["submit", "--label", "x"], ctx, { ...deps, env: {} })).toBe(1);
+  });
+
+  it("deletes jobs by id or by --session, and needs one of them", async () => {
+    const dir = home();
+    writeFileSync(join(dir, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "c" } } }));
+    const posts: Record<string, unknown>[] = [];
+    const fetch = (async (_input: string | URL, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json({ jobs: [] });
+      posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return Response.json({ deleted: ["c-1"], refused: [] });
+    }) as typeof globalThis.fetch;
+    const out: string[] = [];
+    const ctx = { home: dir, out: (t: string) => out.push(t), err: () => {} };
+    const deps = { fetch, cwd: dir, sleep: async () => {}, startWeb: async () => { throw new Error("no"); }, env: {} };
+    expect(await computeCommand(["delete", "c-1", "c-2"], ctx, deps)).toBe(0);
+    expect(await computeCommand(["delete", "--session", "session-x"], ctx, deps)).toBe(0);
+    expect(posts).toEqual([{ action: "delete", jobs: ["c-1", "c-2"] }, { action: "delete", session: "session-x" }]);
+    expect(out[0]).toContain("deleted 1 job: c-1");
+    expect(await computeCommand(["delete"], ctx, deps)).toBe(1);
   });
 });
 

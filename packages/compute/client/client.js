@@ -68,7 +68,8 @@ html.dark .tcp, html[data-theme="dark"] .tcp { --tcp-line:#30333a; --tcp-muted:#
         error && h("div", { className: "tcp-error", role: "alert" }, error),
         h("div", { className: "tcp-row", style: { marginTop: 6 } },
           h("button", { className: "tcp-btn", onClick: () => (logs === null ? act({ action: "logs", job: job.id }, (r) => setLogs(r.text)) : setLogs(null)) }, logs === null ? "Output" : "Hide output"),
-          live && h("button", { className: "tcp-btn is-danger", onClick: () => act({ action: "cancel", job: job.id }, onChanged) }, "Cancel")),
+          live && h("button", { className: "tcp-btn is-danger", onClick: () => act({ action: "cancel", job: job.id }, onChanged) }, "Cancel"),
+          !live && h("button", { className: "tcp-btn", title: "Remove it from the ledger; its staged results stay on disk", onClick: () => act({ action: "delete", jobs: [job.id] }, onChanged) }, "Delete")),
         logs !== null && h("pre", { className: "tcp-pre" }, logs || "(empty)"));
     }
 

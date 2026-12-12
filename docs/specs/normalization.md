@@ -31,7 +31,7 @@
 - **接口**：
   - 工具：`compute_submit`、`compute_status`、`compute_cancel`、`compute_logs`，自动绑定调用方的会话。
   - HTTP 路由：`/api/tack/compute`。
-  - 命令行：`tack compute register|list|status|submit|cancel|logs`，是 devkit 客户端。
+  - 命令行：`tack compute register|list|status|submit|cancel|delete|logs`，是 devkit 客户端。
   - 只能用 shell 的 Codex worker（比如 autodev 的 worker）调 `tack compute submit`。Codex provider 会把 `TACK_SESSION_ID`（父会话 id）和 `TACK_WEB_URL` 放进 worker 的环境变量，所以 worker 提交的任务也会记到同一个账本、同一个会话下。
 - **UI**：右侧栏的 Compute 标签页，列出当前会话的任务，也可以看全部任务。
 

@@ -191,6 +191,28 @@ export class ComputeService {
     return this.save(job);
   }
 
+  /**
+   * Drop finished jobs from the ledger: the named ones, or every finished job
+   * of a session (one that was deleted, say). What molq staged back stays on
+   * disk. A job still queued or running is refused: cancel it first.
+   */
+  async delete(selector: { ids?: string[]; sessionId?: string }): Promise<{ deleted: string[]; refused: { id: string; reason: string }[] }> {
+    const deleted: string[] = [];
+    const refused: { id: string; reason: string }[] = [];
+    const ids = selector.ids ?? this.list({ ...(selector.sessionId !== undefined && { sessionId: selector.sessionId }) }).map((job) => job.id);
+    if (selector.ids === undefined && selector.sessionId === undefined) throw new Error("name the jobs to delete, or a session");
+    for (const id of ids) {
+      const job = this.get(id);
+      if (job === undefined) refused.push({ id, reason: "no such job" });
+      else if (!TERMINAL.has(job.state)) refused.push({ id, reason: `${job.state}: cancel it first` });
+      else {
+        await this.deps.table.delete(id);
+        deleted.push(id);
+      }
+    }
+    return { deleted, refused };
+  }
+
   async logs(id: string, stream: "stdout" | "stderr" = "stdout"): Promise<string> {
     const job = this.get(id);
     if (job?.ref === undefined) throw new Error(`no submitted compute job ${id}`);
