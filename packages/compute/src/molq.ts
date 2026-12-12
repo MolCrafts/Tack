@@ -38,6 +38,23 @@ export const execMolq: MolqRunner = (config, args, timeoutMs) =>
     });
   });
 
+/** `molq-image <args>` (no `--json`: it always prints one JSON object). */
+export const execMolqImage: MolqRunner = (config, args, timeoutMs) =>
+  new Promise((settle) => {
+    execFile(config.molqImage, [...args], { env: molqEnv(config), maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
+      const reply = parseReply(`${stdout}`, `molq-image ${args[0] ?? ""} failed: ${error?.message ?? ""} ${`${stderr}`.slice(-1500)}`.trim());
+      if (reply.ok || stdout.trim() === "") return settle(reply);
+      // molq-image prints its result bare, not as JSON-RPC.
+      try {
+        const line = `${stdout}`.trim().split("\n").filter((text) => text.trim().startsWith("{")).at(-1);
+        const value = JSON.parse(line ?? "") as Record<string, unknown>;
+        settle(error === null ? { ok: true, result: value } : { ok: false, error: { message: String(value.error ?? value.message ?? error.message), ...value } });
+      } catch {
+        settle(reply);
+      }
+    });
+  });
+
 /** A JSON value as an `@file` argument under the run root. */
 export function argFile(config: ComputeConfig, kind: string, value: unknown): string {
   const dir = join(config.runRoot, ".requests");
@@ -51,7 +68,21 @@ export class Molq {
   constructor(
     private readonly config: () => ComputeConfig,
     private readonly runner: MolqRunner = execMolq,
+    private readonly imageRunner: MolqRunner = execMolqImage,
   ) {}
+
+  /** `molq-image plan|prepare|resolve` against the registered cluster with the configured preparer. */
+  image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }) {
+    const config = this.config();
+    if (config.cluster === undefined || config.imagePreparer === undefined) {
+      return Promise.resolve<MolqReply>({ ok: false, error: { message: `images need cluster and imagePreparer in ${config.path} (run \`tack compute register\`)` } });
+    }
+    const args = [action, "--preparer", config.imagePreparer, "--target", config.cluster];
+    if (input.profile !== undefined) args.push("--profile", argFile(config, "profile", input.profile));
+    if (input.lock !== undefined) args.push("--lock", argFile(config, "lock", input.lock));
+    if (input.reference !== undefined) args.push("--reference", input.reference);
+    return this.imageRunner(config, args, action === "plan" ? 600_000 : 7_200_000);
+  }
 
   private call(args: readonly string[], timeoutMs: number) {
     return this.runner(this.config(), args, timeoutMs);

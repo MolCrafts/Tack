@@ -66,6 +66,8 @@ export interface ItemState {
   /** `published` or `frozen` once Stage08 delivered. */
   signal?: string;
   sessionId?: string;
+  /** The DSH session the item belongs to, when the batch runs in tack web (../dsh.ts). */
+  dshSessionId?: string;
   record?: string;
   /** The model account the controller session runs on ("login": the CLI's own) and the config entry it came from. */
   account?: string;
@@ -166,6 +168,22 @@ ${item.goal ?? "请从参考材料中提炼研究背景和目标判断，生成�
 - 你准备进入的下一阶段`;
 }
 
+/**
+ * What a host that runs batches (tack web, ../dsh.ts) learns from the runner.
+ * Every hook is optional and never stops the item when it throws.
+ */
+export interface BatchHooks {
+  /** The DSH session an item belongs to; asked before each attempt, kept in the item's state. */
+  session?(item: BatchItem, state: ItemState): Promise<string | undefined>;
+  /** An attempt (one controller session run) started or ended. */
+  attemptStarted?(id: string, state: ItemState): void;
+  attemptEnded?(id: string, status: TerminalStatus, error?: string): void;
+  /** A line of the batch's event log. */
+  event?(id: string, line: Record<string, unknown>): void;
+  /** The batch state was saved. */
+  changed?(state: BatchState): void;
+}
+
 export class BatchRunner {
   readonly host = new Host();
   config: TaskforgeConfig;
@@ -177,7 +195,10 @@ export class BatchRunner {
   private readonly statePath: string;
   private stopped = false;
 
-  constructor(readonly manifest: BatchManifest) {
+  constructor(
+    readonly manifest: BatchManifest,
+    private readonly hooks: BatchHooks = {},
+  ) {
     this.config = loadConfig();
     mkdirSync(manifest.dir, { recursive: true });
     this.root = findWorkspaceRoot(manifest.dir) ?? findWorkspaceRoot(process.cwd()) ?? process.cwd();
@@ -192,11 +213,26 @@ export class BatchRunner {
   private save(): void {
     this.state.updatedAt = new Date().toISOString();
     writeJson(this.statePath, this.state);
+    this.hook(() => this.hooks.changed?.(this.state));
+  }
+
+  private hook(call: () => void): void {
+    try {
+      call();
+    } catch (error) {
+      appendJsonl(join(this.manifest.dir, "events.jsonl"), { at: new Date().toISOString(), type: "hook-error", error: String(error) });
+    }
+  }
+
+  /** Every item's id and state, in manifest order. */
+  items(): ItemState[] {
+    return this.manifest.items.map((item) => this.state.items[item.id]!).filter((state) => state !== undefined);
   }
 
   private log(id: string, event: Record<string, unknown>): void {
     const line = { at: new Date().toISOString(), item: id, ...event };
     appendJsonl(join(this.manifest.dir, "events.jsonl"), line);
+    this.hook(() => this.hooks.event?.(id, line));
     const attempt = this.attempts.get(id);
     if (attempt !== undefined && !attempt.execution.sealed) attempt.execution.log(JSON.stringify(line));
   }
@@ -221,6 +257,7 @@ export class BatchRunner {
     this.attempts.delete(id);
     attempt.stopAlive();
     endAttempt(attempt.execution, status, error);
+    this.hook(() => this.hooks.attemptEnded?.(id, status, error));
   }
 
   async init(): Promise<void> {
@@ -260,6 +297,14 @@ export class BatchRunner {
       this.log(item.id, { type: "intake-prepared", task: prepared.task_dir, question_id: prepared.question_id });
     }
     state.task = task;
+    if (this.hooks.session !== undefined) {
+      try {
+        const bound = await this.hooks.session(item, state);
+        if (bound !== undefined) state.dshSessionId = bound;
+      } catch (error) {
+        this.log(item.id, { type: "session-error", error: String(error) });
+      }
+    }
     this.save();
     const controller = this.manifest.controller;
     const resume = state.sessionId;
@@ -281,6 +326,7 @@ export class BatchRunner {
     this.sessions.set(item.id, session);
     const execution = startAttempt(run, { batch: this.manifest.name, item: item.id, task_dir: task, harness: controller.harness, harness_session_id: session.id });
     this.attempts.set(item.id, { run, execution, stopAlive: execution.keepAlive() });
+    this.hook(() => this.hooks.attemptStarted?.(item.id, state));
     this.sync(item.id);
     state.sessionId = session.id;
     state.startedAt ??= new Date().toISOString();
@@ -483,6 +529,19 @@ export class BatchRunner {
     this.sessions.delete(id);
     await session?.close().catch(() => undefined);
     this.endAttempt(id, status);
+  }
+
+  /** Stop one item for good (its owner cancelled it): the session closes, the item fails. */
+  async cancelItem(id: string, reason = "cancelled by its owner"): Promise<boolean> {
+    const state = this.state.items[id];
+    if (state === undefined) return false;
+    state.status = "failed";
+    state.note = reason;
+    state.finishedAt = new Date().toISOString();
+    this.save();
+    this.log(id, { type: "cancelled", reason });
+    await this.close(id);
+    return true;
   }
 
   done(): boolean {

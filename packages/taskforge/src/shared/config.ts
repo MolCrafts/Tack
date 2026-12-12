@@ -1,8 +1,9 @@
 /**
- * The taskforge plugin's configuration. Everything about the compute platform
- * lives here (a molq cluster name, files whose variables molq's process needs,
- * the jobs' network environment), never in the plugin's code: the plugin only
- * speaks molq's generic job and image interfaces (spec §5, Q1).
+ * The taskforge plugin's configuration: the jobs' network environment, the
+ * solver, accounts. The cluster, molq and their credentials are not here:
+ * every job goes through \`@tack/compute\` (\`$TACK_HOME/compute.json\`,
+ * docs/specs/normalization.md), which owns them. Old \`molq\`, \`cluster\`,
+ * \`imagePreparer\` and \`processEnv*\` keys are ignored.
  *
  * Read from the plugin config, else the JSON file named by
  * `$TACK_TASKFORGE_CONFIG`, else `~/.tack/taskforge.json`.
@@ -53,18 +54,6 @@ export interface SolverConfig {
 export interface TaskforgeConfig {
   /** Where the plugin keeps its job records and notices. */
   stateDir: string;
-  /** molq's job CLI. */
-  molq: string;
-  /** molq's image CLI (`molq-image`). */
-  molqImage: string;
-  /** molq cluster every job goes to. */
-  cluster: string;
-  /** molq image preparer that builds and resolves images for that cluster. */
-  imagePreparer: string;
-  /** KEY=VALUE files whose variables molq's own process needs (never passed to jobs). */
-  processEnvFiles: string[];
-  /** Extra variables for molq's process. */
-  processEnv: Record<string, string>;
   /** Environment every job gets (e.g. the machine's egress proxy). */
   jobEnv: Record<string, string>;
   /** Image for computations that name none (digest-pinned). */
@@ -93,12 +82,6 @@ export function tackHome(env: NodeJS.ProcessEnv = process.env): string {
 
 export const DEFAULTS: TaskforgeConfig = {
   stateDir: join(tackHome(), "question"),
-  molq: "molq",
-  molqImage: "molq-image",
-  cluster: "default",
-  imagePreparer: "default",
-  processEnvFiles: [],
-  processEnv: {},
   jobEnv: {},
   defaultImage: "",
   imageBuild: { env: {} },
@@ -151,12 +134,6 @@ export function parseConfig(raw: unknown): TaskforgeConfig {
   const number = (input: unknown, fallback: number) => (typeof input === "number" && Number.isFinite(input) && input > 0 ? input : fallback);
   return {
     stateDir: expand(text(value.stateDir, DEFAULTS.stateDir)),
-    molq: expand(text(value.molq, DEFAULTS.molq)),
-    molqImage: expand(text(value.molqImage, DEFAULTS.molqImage)),
-    cluster: text(value.cluster, DEFAULTS.cluster),
-    imagePreparer: text(value.imagePreparer, DEFAULTS.imagePreparer),
-    processEnvFiles: strings(value.processEnvFiles, []).map(expand),
-    processEnv: stringMap(value.processEnv),
     jobEnv: stringMap(value.jobEnv),
     defaultImage: text(value.defaultImage, DEFAULTS.defaultImage),
     imageBuild: {

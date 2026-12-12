@@ -1,6 +1,6 @@
 # Spec：Tack taskforge 出题插件（出题 · 解题 · 评分三部分）
 
-状态：v0.4 草案（2026-11-24），待确认后实施。
+状态：v0.4 草案（2026-11-24），待确认后实施。2026-12-12：批处理已迁入 tack web，计算改走 `@tack/compute`（见 §3 的更新说明和 `normalization.md`）。
 
 v0.4 相对 v0.3 的变更：
 - **流程照抄**：出题流程的阶段、交付物、检查、路由、评分逻辑与既定流程完全一致；给 agent 的提示词、要求、问题清单照抄原文，只去掉外部名称、把命令换成 Tack 工具（`packages/taskforge/guidance/flow/`）。各阶段的行为规格见 `question-flow.md` 与 `question-flow/`。
@@ -75,6 +75,13 @@ v0.4 相对 v0.3 的变更：
 `packages/taskforge/guidance/flow/`：照抄的流程总则（README.md）、各阶段指导（taskforge_intake/ … taskforge_publish/ 下的 skill/）、题型（skillbank/<题型>/<版本>/）、题型共创（skills/question-type-design/）、共同契约（contracts/）。任务绑定一个题型版本，复制进项目目录 `skillbank/`。主控的系统提示只指向这些文件并给出工具对应，不另写要求。
 
 ## 3. DSH 只用插件系统
+
+> **2026-12-12 更新（`docs/specs/normalization.md` 阶段 3）：本节部分作废。**
+> - 批处理不再跑在独立的 `tack` 进程里，而是由 `@tack/taskforge/dsh` 在 `tack web` 里运行。
+> - 每个批处理条目绑定一个 DSH 会话，条目的每次尝试都是该会话里 kind 为 `taskforge` 的后台作业，会话右侧栏显示 Taskforge 标签页。
+> - `tack taskforge batch ...` 改成 `tack web` 的客户端（`/api/tack/taskforge`）。
+> - 计算统一走 `@tack/compute`：插件不再直接调用 molq，集群配置也只在 `compute.json` 里。
+> - 主控 agent 仍然运行在 Tack 的 harness 上（Codex 或 Claude Code），不使用 DSH 的 agent loop，所以下面"不用的部分"里关于 agent loop 的约定仍然有效。
 
 ### 用到的部分
 
