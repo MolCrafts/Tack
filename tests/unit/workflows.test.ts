@@ -5,11 +5,12 @@
  * engine, and the Workflows panel API.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findWorkflow, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/workflows/src/index.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/workflows/src/launch.ts";
+import { labRecorder, type RunRecorder } from "../../packages/workflows/src/record.ts";
 import { workflowsRequest } from "../../packages/workflows/src/web.ts";
 import type { Workflows } from "../../packages/workflows/src/host.ts";
 
@@ -164,11 +165,11 @@ function fakeJobs() {
   };
 }
 
-function setup() {
+function setup(recorder?: RunRecorder) {
   const events = bus();
   const engine = fakeEngine(events);
   const jobs = fakeJobs();
-  const board = new RunBoard();
+  const board = new RunBoard(undefined, recorder);
   board.listen(events as never);
   const warnings: string[] = [];
   const logger = { warn: (message: string) => void warnings.push(message) };
@@ -265,5 +266,43 @@ describe("Workflows panel API", () => {
     expect((await post({ action: "run", name: "x", session: "s", args: [1] })).status).toBe(400);
     expect((await post({ action: "cancel", run: "nope" })).status).toBe(409);
     expect((await post({ action: "explode" })).status).toBe(400);
+  });
+});
+
+describe("recording runs in the session's workspace", () => {
+  it("writes a run started here as an execution: phases and agents in the journal, log lines, the value, the final status", async () => {
+    const root = mkdtempSync(join(tmpdir(), "workflows-ws-"));
+    const cwd = join(root, "sub");
+    mkdirSync(cwd);
+    const t = setup(labRecorder(() => [root]));
+    const workflow = findWorkflow(project({ ".tack/workflows/x.js": FILE("x") }), "x");
+    const launched = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd });
+    await Promise.resolve();
+    const info = { id: launched.runId, meta: workflow.meta };
+    t.events.emit("workflow/phase", info, "A");
+    t.events.emit("workflow/agent-start", info, { seq: 1, label: "w", phase: "A", childId: "child-1" });
+    t.events.emit("workflow/log", info, "hello");
+    t.events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
+    t.engine.started[0]!.settle({ value: { ok: true }, stopReason: "completed", agentsStarted: 1 });
+    await t.jobs.jobs[0]!.outcome;
+    const runs = join(root, "projects", "workflows", "experiments", "x", "runs");
+    const [run] = readdirSync(runs);
+    const execution = join(runs, run!, "executions", "e01");
+    expect(JSON.parse(readFileSync(join(execution, "execution.json"), "utf8"))).toMatchObject({ status: "succeeded", executor: { plugin: "@tack/workflows", dsh_session_id: "session-1", workflow_run: launched.runId, provider: "codex" } });
+    const journal = JSON.parse(readFileSync(join(execution, "workflow.json"), "utf8")) as { task_configs: { task_id: string; status: string }[] };
+    expect(journal.task_configs.map((task) => [task.task_id, task.status])).toEqual([["A", "completed"], ["agent-1", "completed"]]);
+    expect(readFileSync(join(execution, "run.log"), "utf8")).toBe("hello\n");
+    expect(JSON.parse(readFileSync(join(execution, "out", "result.json"), "utf8"))).toEqual({ ok: true });
+  });
+
+  it("records nothing for a session outside every workspace", async () => {
+    const t = setup(labRecorder(() => []));
+    const outside = mkdtempSync(join(tmpdir(), "workflows-outside-"));
+    const workflow = findWorkflow(project({ ".tack/workflows/x.js": FILE("x") }), "x");
+    launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: outside });
+    await Promise.resolve();
+    t.engine.started[0]!.settle({ value: 1, stopReason: "completed", agentsStarted: 0 });
+    await t.jobs.jobs[0]!.outcome;
+    expect(existsSync(join(outside, "projects"))).toBe(false);
   });
 });

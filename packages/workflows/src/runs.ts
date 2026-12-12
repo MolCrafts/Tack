@@ -1,9 +1,12 @@
+import type { RunRecord, RunRecorder } from "./record.js";
+
 /**
  * Every workflow run the engine starts in this process, seen through the
  * engine's observe-only `workflow/*` events: runs started here and runs the
  * model writes with DSH's own `workflow` tool alike. The Workflows panel
  * reads this; nothing here can cancel a run it did not start (the engine
- * hands observers identities, never live runs).
+ * hands observers identities, never live runs). Runs started here are also
+ * written to the session's workspace by the recorder (./record.ts).
  */
 
 export type RunStatus = "running" | "completed" | "cancelled" | "error";
@@ -65,8 +68,33 @@ export class RunBoard {
   private readonly runs = new Map<string, RunView>();
   private readonly pending = new Map<string, NonNullable<RunView["saved"]>>();
   private readonly cancels = new Map<string, (reason?: string) => void>();
+  private readonly records = new Map<string, RunRecord>();
 
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly now: () => Date = () => new Date(),
+    private readonly recorder?: RunRecorder,
+  ) {}
+
+  /** Open the record of a run started here and replay what the board already holds. */
+  private record(run: RunView): void {
+    if (this.recorder === undefined || run.saved === undefined || this.records.has(run.id)) return;
+    let record: RunRecord | undefined;
+    try {
+      record = this.recorder(run);
+    } catch {
+      return;
+    }
+    if (record === undefined) return;
+    this.records.set(run.id, record);
+    for (const line of run.lines) {
+      if (line.kind === "phase") record.phase(line.text);
+      else record.line(line.text);
+    }
+    for (const agent of run.agents) {
+      record.agentStart(agent);
+      if (agent.outcome !== "running") record.agentEnd(agent);
+    }
+  }
 
   /** Subscribe the engine's events. */
   listen(ctx: WorkflowEvents): void {
@@ -75,17 +103,26 @@ export class RunBoard {
       const run = this.ensure(info);
       run.phase = title;
       this.line(run, "phase", title);
+      this.records.get(run.id)?.phase(title);
     });
-    ctx.on("workflow/log", (info, message) => this.line(this.ensure(info), "log", message));
+    ctx.on("workflow/log", (info, message) => {
+      const run = this.ensure(info);
+      this.line(run, "log", message);
+      this.records.get(run.id)?.line(message);
+    });
     ctx.on("workflow/agent-start", (info, agent) => {
       const run = this.ensure(info);
-      run.agents.push({ seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() });
+      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() };
+      run.agents.push(entry);
+      this.records.get(run.id)?.agentStart(entry);
     });
     ctx.on("workflow/agent-end", (info, agent) => {
-      const found = this.ensure(info).agents.find((entry) => entry.seq === agent.seq);
+      const run = this.ensure(info);
+      const found = run.agents.find((entry) => entry.seq === agent.seq);
       if (found === undefined) return;
       found.outcome = agent.outcome;
       found.endedAt = this.stamp();
+      this.records.get(run.id)?.agentEnd(found);
     });
     ctx.on("workflow/end", (info, result) => this.settle(String(info.id), result));
   }
@@ -93,13 +130,18 @@ export class RunBoard {
   /** Mark the run the engine is about to announce as started here; called right after `start()` returns. */
   adopt(runId: string, saved: NonNullable<RunView["saved"]>, cancel: (reason?: string) => void): void {
     const run = this.runs.get(runId);
-    if (run !== undefined) run.saved = saved;
-    else this.pending.set(runId, saved);
+    if (run !== undefined) {
+      run.saved = saved;
+      this.record(run);
+    } else this.pending.set(runId, saved);
     this.cancels.set(runId, cancel);
   }
 
-  /** Record a run's settlement (the engine event, or the run's own result when it carries the value). */
-  settle(runId: string, result: { stopReason: RunStatus; error?: string; agentsStarted: number; value?: unknown }): void {
+  /**
+   * Record a run's settlement: the engine event, then (for a run started
+   * here) the run's own result with its value, `final`, which closes its record.
+   */
+  settle(runId: string, result: { stopReason: RunStatus; error?: string; agentsStarted: number; value?: unknown }, final = false): void {
     const run = this.runs.get(runId);
     if (run === undefined) return;
     if (run.status === "running") {
@@ -116,6 +158,11 @@ export class RunBoard {
       }
     }
     this.cancels.delete(runId);
+    const record = this.records.get(runId);
+    if (final && record !== undefined) {
+      this.records.delete(runId);
+      record.end(run);
+    }
   }
 
   /** Cancel a run started here. */
@@ -166,6 +213,7 @@ export class RunBoard {
       startedAt: this.stamp(),
     };
     this.runs.set(id, run);
+    this.record(run);
     // Forget the oldest settled runs; a live run is never dropped.
     if (this.runs.size > MAX_RUNS) {
       for (const [key, entry] of this.runs) {

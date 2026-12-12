@@ -16,6 +16,7 @@ import { findWorkflow, listWorkflows } from "./catalog.js";
 import { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows } from "./host.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
+import { labRecorder } from "./record.js";
 import { mountWorkflowsWeb, type WorkflowsWebContext } from "./web.js";
 
 export const name = "tack-workflows";
@@ -47,7 +48,15 @@ interface ToolExec {
 
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = parseConfig(rawConfig);
-  const board = new RunBoard();
+  // Runs started here are also recorded in the session's workspace (molab format); DSH's workspaces are read at each run.
+  const workspaceDirs = (): string[] => {
+    try {
+      return (ctx.get("workspaceRegistry") as { list(): { path: string }[] } | undefined)?.list().map((workspace) => workspace.path) ?? [];
+    } catch {
+      return [];
+    }
+  };
+  const board = new RunBoard(undefined, labRecorder(workspaceDirs));
   board.listen(ctx);
   const followers = new Followers(ctx, ctx.logger);
   const deps: LaunchDeps = { engine: ctx.workflowEngine, jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
