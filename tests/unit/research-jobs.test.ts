@@ -3,7 +3,7 @@
  * (docs/specs/normalization.md, phase 4).
  */
 import { describe, expect, it } from "@rstest/core";
-import { locatorOf, MolabReader, researchRequest, ResearchJobs, startedExecution, type ResearchJob } from "../../packages/research-jobs/src/index.ts";
+import { domainSpec, locatorOf, MolabReader, researchRequest, ResearchJobs, startedExecution, type ResearchJob } from "../../packages/research-jobs/src/index.ts";
 
 class Table<V> {
   readonly map = new Map<string, V>();
@@ -40,6 +40,10 @@ function setup(table = new Table<ResearchJob>()) {
 const at = { project: "p1", experiment: "E1", run: "R1" };
 
 describe("research executions in their sessions", () => {
+  it("names its storage unit as DSH's storage allows", () => {
+    expect((domainSpec() as { name: string }).name).toMatch(/^[a-z][a-z0-9_]*$/);
+  });
+
   it("reads the execution a successful molab_start_execution returned, and ignores failures", () => {
     const execution = { id: "e01", runId: "R1", status: "queued" };
     expect(startedExecution({ isError: false, value: { text: "Started", meta: execution } })).toEqual(execution);

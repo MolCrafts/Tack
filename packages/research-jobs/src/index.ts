@@ -39,7 +39,7 @@ const Config = z.object({
 });
 
 export function domainSpec(): unknown {
-  return { name: "research-jobs", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
+  return { name: "research_jobs", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
 }
 
 const HEADERS = { "Cache-Control": "no-store" };
