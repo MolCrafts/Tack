@@ -14,6 +14,7 @@ export { Host, HarnessService, type PluginModule, type StartOptions } from "./ho
 export { startBridge, renderValue, BRIDGE_SERVER_NAME, type ToolBridge } from "./bridge.js";
 export { CodexHarness, type CodexHarnessOptions } from "./codex/harness.js";
 export { ClaudeCodeHarness, type ClaudeHarnessOptions } from "./claude/harness.js";
+export { checkClaudeCode, type ClaudeCheck, type ClaudeCheckOptions } from "./claude/check.js";
 export { exportAtif, HARBOR_ATIF_SCRIPT, type AtifResult } from "./atif.js";
 export { claudeProjectSlug, copyClaudeSession, copyCodexRollouts } from "./record.js";
 export { shellLine, quote } from "./shell.js";

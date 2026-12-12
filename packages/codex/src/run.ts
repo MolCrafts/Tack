@@ -10,7 +10,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
 import { brandString } from "@deepseek-ai/dsh-brand";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import {
@@ -24,20 +23,13 @@ import type { SessionId } from "@deepseek-ai/dsh-session";
 import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.js";
 import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
+import { appServerArgv, CODEX_VERSION } from "./binary.js";
 import { CodexAppServer, describeTurnError, errorMessage, type Activity, type PermissionMode, type ThreadOptions, type TurnOutcome } from "./wire.js";
 
 const require = createRequire(import.meta.url);
-const codexManifestPath = require.resolve("@openai/codex/package.json");
-const codexManifest = JSON.parse(readFileSync(codexManifestPath, "utf8")) as { version: string; bin: { codex: string } };
 const ownManifest = JSON.parse(readFileSync(require.resolve("@tack/codex/package.json"), "utf8")) as { version: string };
 
-/** The Codex release this provider runs. */
-export const CODEX_VERSION = codexManifest.version;
-
-/** The app-server command: the package-local Codex, independent of `PATH`. */
-export function appServerArgv(): string[] {
-  return [process.execPath, resolve(dirname(codexManifestPath), codexManifest.bin.codex), "app-server", "--stdio"];
-}
+export { appServerArgv, CODEX_VERSION } from "./binary.js";
 
 /** Bytes of Codex's stderr kept for a startup failure. */
 const STDERR_TAIL_BYTES = 2048;

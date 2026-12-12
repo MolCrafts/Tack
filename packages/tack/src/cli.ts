@@ -18,6 +18,7 @@ export type Invocation =
   | { mode: "help" }
   | { mode: "version" }
   | { mode: "doctor"; profile: string; dumpConfig: boolean; tools: boolean }
+  | { mode: "check"; profile: string; targets: string[]; json: boolean; timeoutMs: number }
   | { mode: "plugin"; action: PluginAction; profile: string; names: string[] }
   | { mode: "run"; profile: string; patches: string[]; args: string[]; model?: string }
   | { mode: "web"; profile: string; patches: string[]; args: string[] }
@@ -62,6 +63,9 @@ Examples:
   tack doctor                         report runtime, home, and profile state
   tack doctor --dump-config           print the composed default profile
   tack doctor --tools                 list the tools registered in the default profile
+  tack check                          ask every agent the web profile runs (its model, each subagent) to answer
+  tack check codex/gpt-6.2-astra claude-code/claude-fable-5-2
+                                      check one model per backend before choosing it
   tack plugin add <package>           install a plugin into the default profile;
                                       commands it declares become \`tack <command>\`
   tack plugin list --profile supervise
@@ -277,6 +281,21 @@ Examples:
         dumpConfig: options.dumpConfig === true,
         tools: options.tools === true,
       });
+    });
+
+  program
+    .command("check")
+    .description("check that each agent answers: main, codex[/<model>], claude-code[/<model>], <provider>/<model>")
+    .argument("[targets...]", "what to check (default: the profile's model and every subagent provider it mounts)")
+    .option("--profile <name>", `profile whose model and subagent rows are checked (default: ${DEFAULT_WEB_PROFILE})`, selectProfile)
+    .option("--json", "machine-readable output")
+    .option("--timeout <seconds>", "per check (default 120)", (value) => {
+      const seconds = Number(value);
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new InvalidArgumentError("--timeout needs a positive number of seconds");
+      return seconds;
+    })
+    .action((targets: string[], options: { profile?: string; json?: boolean; timeout?: number }) => {
+      resolve({ mode: "check", profile: options.profile ?? DEFAULT_WEB_PROFILE, targets, json: options.json === true, timeoutMs: (options.timeout ?? 120) * 1000 });
     });
 
   registerAgentCommands(program, resolve);

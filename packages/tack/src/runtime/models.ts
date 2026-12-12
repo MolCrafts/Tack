@@ -99,3 +99,35 @@ export async function removeRoute(ctx: ServiceGetter, id: string): Promise<boole
   await service(ctx, "settings").mutate(MULTI_PROVIDER_NS, [{ op: "unset", path: ["providers", id] }]);
   return true;
 }
+
+/** One short request through the profile's LLM router: whether the route answers with this model. */
+export async function probeSelection(ctx: ServiceGetter, selection: ModelSelection, prompt: string, timeoutMs: number): Promise<{ ok: boolean; answer?: string; error?: string }> {
+  const llm = ctx.get("llm") as { listProviders(): { id: string }[]; stream(options: unknown): AsyncIterable<Record<string, unknown>> } | undefined;
+  if (llm === undefined) return { ok: false, error: "the profile mounts no LLM router" };
+  if (!llm.listProviders().some((provider) => provider.id === selection.provider)) {
+    return { ok: false, error: `provider "${selection.provider}" is not configured; add it with \`tack provider add ${selection.provider}\`` };
+  }
+  const signal = AbortSignal.timeout(timeoutMs);
+  let answer = "";
+  try {
+    for await (const chunk of llm.stream({
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort !== undefined && { reasoningEffort: selection.reasoningEffort }),
+      messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
+      maxTokens: 256,
+      signal,
+    })) {
+      if (chunk.type === "text-delta" && typeof chunk.text === "string") answer += chunk.text;
+      if (chunk.type !== "finish") continue;
+      const reason = chunk.reason as { kind: string; failure?: { message?: string; code?: string } };
+      if (reason.kind === "error" || reason.kind === "aborted") {
+        const failure = reason.failure;
+        return { ok: false, error: signal.aborted ? `no answer within ${Math.round(timeoutMs / 1000)} s` : (failure?.message ?? failure?.code ?? reason.kind) };
+      }
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  return answer.trim() === "" ? { ok: false, error: "the model answered with no text" } : { ok: true, answer: answer.trim() };
+}

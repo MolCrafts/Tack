@@ -11,6 +11,7 @@ import { runMcpAction } from "./mcp.js";
 import { runPluginAction } from "./plugin.js";
 import { AgentCommandError, attachRunOutput, runAgentAction } from "./agent.js";
 import { collectDoctorReport, doctorExitCode, formatDoctorReport } from "./doctor.js";
+import { formatCheck, liveProbes, parseTarget, profileTargets, runCheck, type CheckResult, type CheckTarget } from "./check.js";
 import { resolveTackHome } from "./home.js";
 import { discoverCommands, runPluginCommand } from "./plugin-commands.js";
 import { INSTALL_ANCHOR, PROFILE_TEMPLATES, REQUIRED_ROW_IDS, bindHome, loadRuntime } from "./runtime/dsh.js";
@@ -123,6 +124,27 @@ async function main(): Promise<void> {
       });
       process.stdout.write(formatDoctorReport(report));
       process.exitCode = doctorExitCode(report);
+      return;
+    }
+    case "check": {
+      let targets: CheckTarget[];
+      try {
+        targets = invocation.targets.length > 0 ? invocation.targets.map(parseTarget) : profileTargets(runtime.subagentRows(invocation.profile));
+      } catch (error) {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 2;
+        return;
+      }
+      runtime.ensureProfile(invocation.profile);
+      const probes = liveProbes(runtime, invocation.profile, invocation.timeoutMs);
+      const results: CheckResult[] = [];
+      for (const target of targets) {
+        const result = await runCheck(target, probes);
+        results.push(result);
+        if (!invocation.json) process.stdout.write(formatCheck(result));
+      }
+      if (invocation.json) process.stdout.write(JSON.stringify(results, null, 2) + "\n");
+      process.exitCode = results.every((result) => result.ok) ? 0 : 1;
       return;
     }
     case "plugin":
