@@ -58,6 +58,8 @@ tack plugin add <package|tarball|path>   # install into the default profile
 tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
 
+tack compute register --definition lavas.json      # once; see Compute
+tack compute submit --label smoke --gpus 1 -- nvidia-smi -L
 tack autodev run --args-file args.json --follow   # a tack web session; see Autodev
 tack superagent status                           # see Superagent
 ```
@@ -216,6 +218,41 @@ tack check main --profile research                      # the agent of that prof
 tack check --json
 ```
 
+## Compute
+
+Tack has one route to compute, `@tack/compute` (in the `web` and `research`
+profiles): molq submits every job to one registered cluster (Lavas), and one
+ledger in `tack web` records it. Every job belongs to a session.
+
+```bash
+tack compute register --definition ~/.tack/molq/lavas-cluster.json --molq <path to molq>
+```
+
+registers the cluster once in molq's global registry
+(`~/.molcrafts/molq/registry.db`; every session and process sees it). It
+updates the cluster instead when it already exists, and makes it Tack's
+cluster in `$TACK_HOME/compute.json`. That file is the only compute
+configuration: `molq`, `cluster`, `defaultImage`, `runRoot` (run directories,
+under the cluster's shared roots), `env` / `envFiles` (scheduler keys for
+molq), `pollMs`.
+
+- **Agents** call `compute_submit` (argv, image, read-only mounts, GPUs, CPUs,
+  memory, time limit, or a full molq spec), `compute_status`,
+  `compute_cancel` and `compute_logs`. The job belongs to the calling session
+  and appears in its Jobs control as a background job: `job_wait` waits for
+  it, `job_output` follows it, and the session is told when it ends.
+- **Terminals and shell-only workers** run `tack compute submit --label … [--gpus
+  N --mount src:dst …] -- <argv>`, `list`, `status`, `wait`, `logs`, `cancel`
+  against the same ledger (starting `tack web` when none answers). A job
+  belongs to `--session`, else `$TACK_SESSION_ID` (Tack sets it for Codex
+  workers), else a new session titled `Compute: <label>` in the current
+  directory.
+- The ledger (DSH storage domain `compute`) survives restarts: unfinished jobs
+  are polled again and carried in their sessions again. Output is staged back
+  to `<run root>/<job>/.molq/jobs/<run>/` (`stdout`, `stderr`, and whatever the
+  job wrote there). `tack compute logs` reads it when the cluster serves no
+  live logs.
+
 ## Autodev
 
 `@tack/autodev`, on every profile except `supervise`, runs **autodev**:
@@ -283,15 +320,15 @@ without supervision, wave by wave:
 11. **Ledger**: done, blocked and pending, with the numbers. The next run reads
     it.
 
-**GPU runs on Lavas.** A backend with no device here (this host has nvcc but
-no GPU) is built, tested and timed as molq jobs on the cluster Tack's taskforge
-plugin uses (`cluster` in `$TACK_HOME/taskforge.json`, or `compute.cluster`).
-Workers write a run script and a molq spec that mounts the worktree read-only
-and asks for `accelerators: [{kind: "gpu"}]`. They submit with a request key,
-so a resubmission after a crash finds the same job, and they collect
-`results.json` from the run directory. The workflow and the job hold no
-credential; molq reads its own configuration. CPU numbers compared with a
-remote GPU come from the same job.
+**GPU runs on Lavas.** A backend with no device here is built, tested and
+timed as Tack compute jobs (below): workers write a run script and submit it
+with `tack compute submit … -- bash /job/run.sh`, mounting the worktree and the
+run directory read-only and asking for GPUs. The job is recorded in the run's
+session (`$TACK_SESSION_ID`), shows there as a background job, and stages its
+output back to `<run directory>/.molq/jobs/<run>/`. A request key makes a
+resubmission after a crash find the same job. Workers never call molq
+directly and hold no credential. CPU numbers compared with a remote GPU come
+from the same job.
 
 **Gates.** Capability work must stay within `max_ratio` × the oracle's CPU time
 (default 10). Performance work must beat the target branch by `min_speedup`
@@ -314,7 +351,7 @@ and stay within tolerance. A backend that could not run anywhere is reported
   "backend_commands": { "cuda": "cmake -B build-cuda -DATOMIVERSE_CUDA=ON && cmake --build build-cuda --target <touched>" },
   "test": "ctest -R '^(<changed tests>|<domain>/<case>)$'",
   "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
-  "compute": { "image": "harbor.will/<project>/atomiverse-cuda@sha256:<digest>", "gpus": 1 },
+  "compute": { "gpus": 1 },
   "target_branch": "dev",
   "staff": 2,
   "max_waves": 3
@@ -328,9 +365,9 @@ Other arguments:
   AGENTS.md are always read first.
 - `optimize_rounds`: default 2.
 - `allow_build_only`: default true.
-- `compute`: `cluster`, `molq`, `image`, `gpus`, `gpu_model`, `cpus`,
-  `memory_gib`, `time_limit_seconds`, `run_root`; `{"enabled": false}` keeps
-  everything on this host.
+- `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
+  `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
+  keeps everything on this host. The cluster is Tack's (see Compute).
 - `intermediates`: extra cleanup patterns.
 - `deliver`, `handoff_label`, `max_agents`, `require_perf`, `ledger`,
   `branch_prefix`.
