@@ -129,6 +129,38 @@ export interface Readiness {
 /** The built-in provider route and the reference its key is read from. */
 const DEFAULT_PROVIDER_KEYS: Readonly<Record<string, string>> = { "deepseek-official": "DEEPSEEK_API_KEY" };
 
+/** A subagent provider row: which backend, and the config it runs with. */
+export interface SubagentRow {
+  id: string;
+  kind: "codex" | "claude-code" | "spawn";
+  config: Record<string, unknown>;
+}
+
+const SUBAGENT_PACKAGES: Readonly<Record<string, SubagentRow["kind"]>> = {
+  "@tack/codex": "codex",
+  "@deepseek-ai/dsh-subagent-claude-code": "claude-code",
+  "@deepseek-ai/dsh-subagent-spawn-in-process": "spawn",
+};
+
+/** Walk an entry tree (groups and nested plugin lists) for enabled subagent provider rows. */
+export function findSubagentRows(entries: readonly { id: string; name: string; config?: unknown; disabled?: boolean | null }[]): SubagentRow[] {
+  const rows: SubagentRow[] = [];
+  const visit = (list: readonly unknown[]): void => {
+    for (const item of list) {
+      if (item === null || typeof item !== "object") continue;
+      const entry = item as { id?: unknown; name?: unknown; config?: unknown; disabled?: unknown };
+      if (entry.disabled === true) continue;
+      const kind = typeof entry.name === "string" ? SUBAGENT_PACKAGES[entry.name] : undefined;
+      const config = entry.config !== null && typeof entry.config === "object" && !Array.isArray(entry.config) ? (entry.config as Record<string, unknown>) : {};
+      if (kind !== undefined && typeof entry.id === "string") rows.push({ id: entry.id, kind, config });
+      if (Array.isArray(entry.config)) visit(entry.config);
+      else if (Array.isArray(config.plugins)) visit(config.plugins);
+    }
+  };
+  visit(entries);
+  return rows;
+}
+
 export interface CredentialStatus {
   ref: string;
   configured: boolean;
@@ -185,6 +217,10 @@ export interface Runtime {
   credentialStatus(refs: readonly string[]): Promise<CredentialStatus[]>;
   /** The profile's default model and whether its provider key is configured (one boot). */
   readiness(name: string): Promise<Readiness>;
+  /** The subagent provider rows the composed profile mounts, with their configs. */
+  subagentRows(name: string): SubagentRow[];
+  /** One short request through the profile's LLM router. */
+  probeModel(name: string, selection: ModelSelection, prompt: string, timeoutMs: number): Promise<{ ok: boolean; answer?: string; error?: string }>;
 }
 
 /**
@@ -462,6 +498,8 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
         const info = await credentialsService(ctx).describe(credentials.credentialRef(keyRef));
         return { model, keyRef, keySet: info.configured, ...(info.source !== undefined && { keySource: info.source }) };
       }, true),
+    subagentRows: (name) => findSubagentRows(appBoot.composeEntries(composeLayers(load(name)))),
+    probeModel: (name, selection, prompt, timeoutMs) => withHostPlane(name, (ctx) => models.probeSelection(ctx, selection, prompt, timeoutMs)),
     listTools: (name) =>
       withHostPlane(name, (ctx) => {
         const tools = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;

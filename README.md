@@ -45,6 +45,7 @@ tack version             # Tack and runtime versions
 tack doctor              # runtime, home, and profile state
 tack doctor --dump-config
 tack doctor --tools      # tools registered in a profile
+tack check               # does each agent (model, subagents) answer?
 tack run --attach "task" # run it on a running `tack web` instead (see Attach)
 tack agent <action>      # follow, answer and steer those sessions
 
@@ -167,6 +168,39 @@ tack run --profile supervise "npm test fails; get it passing"
 
 A research session (`tack web --profile research`) uses the same subagent
 tools for its workers, plus the in-process `subagent`.
+
+**Which model runs where.** The agent you talk to (the "director") runs on the
+profile's default model through DSH's LLM router: `tack model use
+<provider>/<model>`, with a route from `tack provider add` (an Anthropic
+model needs an `anthropic-messages` route and an API key; a Claude Code login
+is not one). The in-process `subagent` runs on the same router. `subagent_codex`
+runs on the Codex login of this machine, with the model its row fixes, and
+`subagent_claude_code` on Claude Code's own login and settings, with the model
+its row fixes; set either in the profile's `cordis.patch.yml`:
+
+```yaml
+- id: subagent-codex
+  config:
+    model: gpt-6.2-astra
+- id: subagent-claude-code
+  config:
+    model: claude-fable-5-2
+```
+
+**Checking a combination.** `tack check` asks each of them for a one-word
+reply the way it really runs: the director through the profile's router, Codex
+through the same package-local Codex and app-server protocol (it also lists the
+models this login is offered), Claude Code through the SDK's pinned build with
+the credentials DSH would pass. With no argument it checks the profile's
+(default `web`) model and every mounted subagent provider with its configured
+model; it exits 1 when any check fails.
+
+```sh
+tack check                                              # the web profile as configured
+tack check codex/gpt-6.3-astra claude-code/claude-fable-5-2
+tack check anthropic/claude-fable-5-2 --profile research  # a router route, before `tack model use`
+tack check --json
+```
 
 ## Workflows
 
