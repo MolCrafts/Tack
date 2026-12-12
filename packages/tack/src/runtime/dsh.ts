@@ -57,16 +57,16 @@ const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 /** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
-/** Saved workflows on DSH's workflow engine, run on those providers, with the Workflows panel. */
-const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
+/** Autodev on DSH's workflow engine, run on those providers, with the Autodev panel and `tack autodev`. */
+const TACK_BUNDLE_AUTODEV = "@tack/autodev";
 /** MCP servers from $TACK_HOME/mcp.json, each through DSH's own MCP client; every profile. */
 const TACK_BUNDLE_MCP = "@tack/mcp";
 /** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
 const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
-/** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
+/** One-shot subagent providers, after the app bundles and before Tack policy; then autodev, which runs on them. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_AUTODEV];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts

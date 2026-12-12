@@ -1,5 +1,5 @@
 /**
- * Start a saved workflow on DSH's engine (`ctx.workflowEngine`) under a live
+ * Start the autodev loop on DSH's engine (`ctx.workflowEngine`) under a live
  * agent, the way DSH's own `workflow` tool starts one in the background: the
  * run is an owned job (its settlement reaches the owner as a completion
  * notice, `job_output`/`job_kill` work on it), and its lifecycle is written
@@ -144,7 +144,7 @@ export class Followers {
       session.append(type, data);
     } catch (error) {
       this.sessions.delete(runId);
-      this.logger.warn(`tack-workflows: stopped recording run ${runId} after ${type} failed: ${String(error)}`);
+      this.logger.warn(`tack-autodev: stopped recording run ${runId} after ${type} failed: ${String(error)}`);
     }
   }
 }
@@ -179,7 +179,7 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
       try {
         await started.dispose();
       } catch (error) {
-        deps.logger.warn(`tack-workflows: run ${runId} dispose failed: ${String(error)}`);
+        deps.logger.warn(`tack-autodev: run ${runId} dispose failed: ${String(error)}`);
       }
       followers.finish(runId, result.stopReason);
       deps.board.settle(runId, result, true);

@@ -58,7 +58,8 @@ tack plugin add <package|tarball|path>   # install into the default profile
 tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
 
-tack run "run the autodev workflow on Atomiverse against PySCF"   # see Workflows
+tack autodev run --args-file args.json --follow   # a tack web session; see Autodev
+tack superagent status                           # see Superagent
 ```
 
 Tack flags (`--profile`, `--patch`, `--model` for `run`) come first; the first
@@ -215,52 +216,43 @@ tack check main --profile research                      # the agent of that prof
 tack check --json
 ```
 
-## Workflows
+## Autodev
 
-A workflow is a JavaScript script that fans work out to subagents with
-`agent()`, `parallel()`, `pipeline()`, `phase()` and `log()`. The engine is
-DeepSeek Harness's own (`dsh-workflow-ptc`, the Claude Code dynamic-workflow
-vocabulary), and the model can still write one on the spot with DSH's
-`workflow` tool. `@tack/workflows`, on every profile except `supervise`, adds
-workflows you keep and run by name:
+`@tack/autodev`, on every profile except `supervise`, runs **autodev**:
+Tack's autonomous development loop, a script on DeepSeek Harness's own
+workflow engine (`dsh-workflow-ptc`; the model can still write ad-hoc
+scripts with DSH's `workflow` tool). Every `agent()` in it runs on the run's
+provider: `codex` by default (`provider` in the `tack-autodev` row config),
+or `claude-code`, `spawn`, … for one run.
 
-| Where | Format |
-| --- | --- |
-| `<cwd>/.tack/workflows/*.js` | Claude Code format: `export const meta = {...}`, then the body |
-| `<cwd>/.claude/workflows/*.js` | the same files Claude Code runs |
-| shipped with Tack | `autodev` (below) |
-| `<cwd>/.grok/workflows/*.rhai` | listed, not run: translate a Grok loop once into a `.js` file of the same name |
+Every run belongs to a session, wherever it starts:
 
-The first file with a given `meta.name` wins, in that order. Files starting
-with `_` are skipped.
+- **From a terminal:** `tack autodev run --args-file args.json --title "…" [--follow]`
+  sends the run to `tack web`, which opens a new session titled after it in
+  the current directory (`--workspace <dir>` for another, `--session <id>` to
+  join one). If no `tack web` answers, the command starts one in the
+  background (`$TACK_HOME/web/web.log`) and logs in with its launch link, as
+  `tack agent login` would; `--no-start` refuses instead. `tack autodev status
+  <run> [--follow]` and `tack autodev cancel <run>` follow and stop it.
+- **From a conversation:** the tool `autodev_run {args, provider}`. Under
+  `tack web` the run is a background job of the calling session
+  (`job_output`, `job_kill`; the session is told when it finishes); under
+  `tack run` the tool waits for it, because a headless run ends with its turn.
+- **From the browser:** the sidebar's **Autodev** panel starts a run in the
+  open conversation with JSON `args` and a worker provider.
 
-`workflow_list` shows them; `workflow_run {name, args, provider}` runs one.
-Every `agent()` that names no `provider` runs on the run's provider:
-`codex` by default (`provider` in the `tack-workflows` row config), or
-`claude-code`, `spawn`, … for one run. Under `tack web` the run is a
-background job of the calling session (`job_output`, `job_kill`; the session
-is told when it finishes); under `tack run` the tool waits for it, because a
-headless run ends with its turn. Claude Code and Grok scripts run unchanged:
-`isolation: 'worktree'` / `isolation_worktree: true` become an instruction to
-work in a git worktree of the worker's own, `capability_mode: 'read-only'` an
-instruction to edit nothing, `output_schema` is `schema`, and `effort` and
-`agentType` are dropped (the engine itself takes `label`, `phase`, `schema`,
-`provider` and `model`).
+The Autodev panel follows every run in this Tack: phase progress, each agent
+with its outcome and time, the narration, the return value or error, and
+**Cancel run**. The run's session shows the same run as DSH's workflow node,
+and receives the return value. The panel's board lives in memory; a
+restarted Tack shows new runs only there.
 
-The sidebar's **Workflows** panel lists the workflows of the open
-conversation's directory, starts one with JSON `args` and a worker provider,
-and follows every run in this Tack, including those the model wrote: phase
-progress, each agent with its outcome and time, the narration, the return
-value or error, and **Cancel run** for runs started by name. The conversation
-shows the same run as DSH's workflow node, with its phases and members. The
-panel's board lives in memory; a restarted Tack shows new runs only there.
-
-A run started by name is also written to the session's workspace in molab's
-format (the molab workspace enclosing the working directory, else the DSH
-workspace containing it), so it outlives the process and molab's workbench
-shows it: `projects/workflows/experiments/<workflow>/runs/…/executions/eNN/`
-with its status, one journal task per phase and per `agent()` call, the log
-lines in `run.log` and the return value in `out/result.json`.
+Each run is also written to the session's workspace in molab's format (the
+molab workspace enclosing the working directory, else the DSH workspace
+containing it), so it outlives the process and molab's workbench shows it:
+`projects/autodev/experiments/autodev/runs/…/executions/eNN/` with its
+status, one journal task per phase and per `agent()` call, the log lines in
+`run.log` and the return value in `out/result.json`.
 
 **`autodev`** develops a code base against a reference implementation
 without supervision, wave by wave:
@@ -353,7 +345,10 @@ source or its end:
 | Gate | accuracy against the oracle and timings, per backend | CI and review |
 | Delivers | a local merge, or a PR | a PR it keeps green |
 
-They stay two plugins and connect through a PR:
+They stay two plugins and connect through a PR. The code both need for
+development work lives in `@tack/devkit`, a library: their terminal commands
+reach `tack web` through it, and it opens the session a terminal-started run
+belongs to.
 `"deliver": "pr", "handoff_label": "tack"` opens a PR per landed item with the
 superagent's label. The superagent then treats the labeled PR as a handoff: it
 checks out the PR's own branch, makes CI pass, answers review and resolves
@@ -457,7 +452,10 @@ workspace.
   queue a new one, which is the same as commenting `@tack` on the issue.
 - **Steering from a conversation or a script.** The agent tools
   `superagent_status`, `superagent_control` (pause, resume, retry, cancel) and
-  `superagent_enqueue`. The owner-only `GET/POST /api/superagent`.
+  `superagent_enqueue`. The owner-only `GET/POST /api/superagent`, and from a
+  terminal `tack superagent status [owner/repo#n]`, `enqueue owner/repo#n
+  <instruction>`, `pause`, `resume`, `retry`, `cancel` (through
+  `@tack/devkit`, like `tack autodev`).
   `paused: true` in the patch starts the agent paused on every start;
   otherwise a pause set from the panel survives restarts.
 - **Sandbox.** Where Codex's own sandbox cannot start (bubblewrap refused

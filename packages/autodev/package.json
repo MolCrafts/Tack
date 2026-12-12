@@ -1,7 +1,7 @@
 {
-  "name": "@tack/workflows",
+  "name": "@tack/autodev",
   "version": "0.1.0",
-  "description": "Saved workflows on DSH's workflow engine: Claude-style workflow files and translated Grok loops run by name on Tack's subagents, with a Workflows panel in Tack's browser UI",
+  "description": "Autodev: an autonomous development loop on DSH's workflow engine. It finds capability, backend and speed gaps against a reference, implements and verifies them with compute through molq, and merges or hands a PR to @tack/superagent. Runs belong to tack web sessions and an Autodev panel follows them",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -30,8 +30,8 @@
   "tack": {
     "compat": ">=0.9.0 <1.0.0",
     "commands": {
-      "workflow": {
-        "description": "start, follow and cancel saved workflows; every run opens (or joins) a tack web session",
+      "autodev": {
+        "description": "start, follow and cancel autodev runs; each run opens (or joins) a tack web session",
         "module": "./lib/command.js"
       }
     }
@@ -51,6 +51,7 @@
     }
   },
   "dependencies": {
+    "@tack/devkit": "0.1.0",
     "@tack/lab": "0.1.0"
   },
   "peerDependencies": {

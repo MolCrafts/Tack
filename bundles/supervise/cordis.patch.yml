@@ -47,8 +47,8 @@
 - id: tool-workflow
   disabled: true
 
-# Saved workflows (@tack/workflows) run on the same engine.
-- id: tack-workflows
+# Autodev (@tack/autodev) runs on the same engine.
+- id: tack-autodev
   disabled: true
 
 # ── Delegation ───────────────────────────────────────────────────────────────
