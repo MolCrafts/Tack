@@ -5,7 +5,7 @@
  * engine, and the Workflows panel API.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findWorkflow, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/workflows/src/index.ts";
@@ -266,6 +266,41 @@ describe("Workflows panel API", () => {
     expect((await post({ action: "run", name: "x", session: "s", args: [1] })).status).toBe(400);
     expect((await post({ action: "cancel", run: "nope" })).status).toBe(409);
     expect((await post({ action: "explode" })).status).toBe(400);
+    expect((await post({ action: "run", name: "x", session: "s", workspace: "/w" })).status).toBe(400);
+    expect((await post({ action: "run", name: "x", workspace: "relative" })).status).toBe(503);
+  });
+
+  it("opens a titled session in the workspace for a run started without one", async () => {
+    const root = mkdtempSync(join(tmpdir(), "workflows-open-"));
+    const created: unknown[] = [], renamed: unknown[] = [], registered: string[] = [];
+    let parent: unknown;
+    const agent = { session: { id: "new", header: { cwd: root } } };
+    const services: Record<string, unknown> = {
+      sessionController: {
+        resolveAgent: async () => ({ agent }),
+        create: async (request: { sessionId: string }) => { created.push(request); return { sessionId: request.sessionId }; },
+        rename: async (request: unknown) => { renamed.push(request); },
+      },
+      workspaceRegistry: { list: () => [], create: async (path: string) => { registered.push(path); return { id: "ws-1", path }; } },
+      agentPresets: { resolve: async () => ({ id: "default" }) },
+    };
+    const handler = api({
+      run: (request) => {
+        parent = request.parent;
+        return { runId: "run-1", jobId: "job-1", provider: "codex", result: Promise.resolve({ stopReason: "completed", agentsStarted: 0 }), workflow: { name: "autodev", path: "/a.js" } } as never;
+      },
+    }, (name) => services[name]);
+    const response = await handler(new Request("http://h/api/tack/workflows", { method: "POST", body: JSON.stringify({ action: "run", name: "autodev", workspace: root }) }));
+    const body = await response.json() as { sessionId: string; runId: string };
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ runId: "run-1", jobId: "job-1" });
+    expect(body.sessionId).toMatch(/^session-/);
+    expect(registered).toEqual([realpathSync(root)]);
+    expect(created).toEqual([{ sessionId: body.sessionId, workspaceId: "ws-1", agentPreset: "default" }]);
+    expect(renamed).toEqual([{ sessionId: body.sessionId, title: "Workflow: autodev" }]);
+    expect(parent).toBe(agent);
+    const missing = await handler(new Request("http://h/api/tack/workflows", { method: "POST", body: JSON.stringify({ action: "run", name: "autodev", workspace: join(root, "gone") }) }));
+    expect(missing.status).toBe(404);
   });
 });
 
