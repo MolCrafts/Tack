@@ -1,8 +1,10 @@
 /**
- * Per-task workspaces. One bare mirror per repository is fetched with a
- * short-lived credential passed on the command line (never stored in git
- * config); each task gets a full local clone of the mirror under
- * `<stateDir>/work/<owner>__<name>/<number>`, whose `origin` is the mirror.
+ * Per-task workspaces. Each repository has a home directory (in the matching
+ * DSH workspace, see ../lab.ts: `<project>/work/<owner>__<name>`); in it one
+ * bare mirror (`mirror.git`) is fetched with a short-lived credential passed
+ * on the command line (never stored in git config), and each task gets a full
+ * local clone of the mirror under `<home>/<number>`, whose `origin` is the
+ * mirror.
  *
  * A full clone rather than `git worktree`: a worktree's git directory lives
  * outside the checkout, and Codex's workspace-write sandbox would refuse the
@@ -22,29 +24,45 @@ export function slug(text: string, max = 40): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max).replace(/-+$/, "") || "task";
 }
 
-export class Workspaces {
-  readonly root: string;
-  private readonly locks = new Map<string, Promise<unknown>>();
+/** A repository's home directory: where its mirror and task checkouts live. */
+export type RepoHome = (repo: string) => string;
 
+function checkRepo(repo: string): string[] {
+  const parts = repo.split("/");
+  if (parts.length !== 2 || parts.some((p) => !/^[\w.-]+$/.test(p) || p === "." || p === "..")) throw new Error(`not a repository and number: ${JSON.stringify(repo)}`);
+  return parts;
+}
+
+export class Workspaces {
+  private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly locate: RepoHome;
+
+  /** `home` is a repository's home directory, or a directory under which each one is `work/<owner>__<name>`. */
   constructor(
-    stateDir: string,
+    home: RepoHome | string,
     private readonly source: WorkspaceSource,
   ) {
-    this.root = resolve(stateDir);
+    this.locate = typeof home === "string" ? (repo) => join(resolve(home), "work", checkRepo(repo).join("__")) : home;
+  }
+
+  /** The repository's home directory (created on first use). */
+  home(repo: string): string {
+    checkRepo(repo);
+    const dir = resolve(this.locate(repo));
+    mkdirSync(dir, { recursive: true });
+    return dir;
   }
 
   mirror(repo: string): string {
-    return join(this.root, "mirrors", `${repo.replace("/", "__")}.git`);
+    return join(this.home(repo), "mirror.git");
   }
 
   path(repo: string, number: number): string {
-    const parts = repo.split("/");
-    if (parts.length !== 2 || parts.some((p) => !/^[\w.-]+$/.test(p) || p === "." || p === "..") || !Number.isInteger(number) || number < 0) {
-      throw new Error(`not a repository and number: ${JSON.stringify(repo)} #${number}`);
-    }
-    const work = resolve(this.root, "work");
-    const dir = resolve(work, parts.join("__"), String(number));
-    if (!dir.startsWith(work + sep)) throw new Error(`workspace path escapes the state directory: ${dir}`);
+    checkRepo(repo);
+    if (!Number.isInteger(number) || number < 0) throw new Error(`not a repository and number: ${JSON.stringify(repo)} #${number}`);
+    const home = resolve(this.locate(repo));
+    const dir = resolve(home, String(number));
+    if (!dir.startsWith(home + sep)) throw new Error(`workspace path escapes the repository's home: ${dir}`);
     return dir;
   }
 
@@ -62,15 +80,15 @@ export class Workspaces {
       const mirror = this.mirror(repo);
       if (!existsSync(mirror)) {
         mkdirSync(mirror, { recursive: true });
-        await run(["git", "init", "--bare", "-q", mirror], { cwd: this.root });
+        await run(["git", "init", "--bare", "-q", mirror], { cwd: this.home(repo) });
       }
       const url = await this.source.gitUrl(repo);
-      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*"], { cwd: this.root, timeoutMs: 10 * 60_000, redact: [url] });
+      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*"], { cwd: this.home(repo), timeoutMs: 10 * 60_000, redact: [url] });
     });
   }
 
   async hasBranch(repo: string, branch: string): Promise<boolean> {
-    const result = await exec(["git", "-C", this.mirror(repo), "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: this.root });
+    const result = await exec(["git", "-C", this.mirror(repo), "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: this.home(repo) });
     return result.code === 0;
   }
 
@@ -96,7 +114,7 @@ export class Workspaces {
     rmSync(path, { recursive: true, force: true });
     mkdirSync(path, { recursive: true });
     try {
-      await run(["git", "clone", "-q", "--no-checkout", mirror, path], { cwd: this.root, timeoutMs: 10 * 60_000 });
+      await run(["git", "clone", "-q", "--no-checkout", mirror, path], { cwd: this.home(spec.repo), timeoutMs: 10 * 60_000 });
       await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
       await run(["git", "config", "user.name", this.source.identity.name], { cwd: path });
       await run(["git", "config", "user.email", this.source.identity.email], { cwd: path });

@@ -266,9 +266,10 @@ describe("config, store, backoff, workspaces", () => {
     expect(b.global.get()).toEqual({ paused: true, cursors: { "a/b": "t" }, effectSeq: 3 });
   });
 
-  it("keeps workspace paths inside the state directory", () => {
+  it("keeps workspace paths inside the repository's home", () => {
     const w = new Workspaces("/state", { gitUrl: async () => "", identity: { name: "n", email: "e" } });
     expect(w.path("acme/demo", 3)).toBe("/state/work/acme__demo/3");
+    expect(new Workspaces((repo) => `/ws/${repo.replace("/", "__")}`, { gitUrl: async () => "", identity: { name: "n", email: "e" } }).path("acme/demo", 3)).toBe("/ws/acme__demo/3");
     for (const bad of ["../..", "..", "a/..", "a/b/c", "a b/c"]) expect(() => w.path(bad, 3)).toThrow(/not a repository/);
   });
 });

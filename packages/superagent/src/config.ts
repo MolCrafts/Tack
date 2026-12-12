@@ -7,7 +7,7 @@ import { isAbsolute, join } from "node:path";
 import type { Driver } from "./core/model.js";
 
 export interface SuperagentConfig {
-  /** Where mirrors and workspaces live (default `$TACK_HOME/superagent`). */
+  /** Mirrors and checkouts when DSH has no workspace (default `$TACK_HOME/superagent`); otherwise they follow DSH's workspaces. */
   stateDir: string;
   /** Repositories the bot serves, as owner/name. */
   repos: string[];
