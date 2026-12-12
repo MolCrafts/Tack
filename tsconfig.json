@@ -31,6 +31,7 @@
     "packages/attach/scripts",
     "packages/autodev/src",
     "packages/devkit/src",
+    "packages/compute/src",
     "packages/harness/src",
     "packages/lab/src",
     "packages/main/src",

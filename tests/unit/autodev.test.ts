@@ -66,23 +66,26 @@ function happy(overrides: Record<string, (prompt: string) => unknown> = {}, cens
 }
 
 describe("autodev workflow", () => {
-  it("takes a gap through every stage, ports to a remote GPU backend over molq, merges and stops when no gaps remain", async () => {
+  it("takes a gap through every stage, ports to a remote GPU backend through Tack compute, merges and stops when no gaps remain", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
       "bootstrap", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
       "deliver-w1", "cleanup-w1", "ledger-w1", "census-w2",
     ]);
-    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas-gpu" } });
+    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
-    expect(port.prompt).toContain("molq job submit");
-    expect(port.prompt).toContain('"accelerators":[{"kind":"gpu"');
+    // Every job goes through Tack compute (molq behind it), recorded in the run's session; workers never call molq.
+    expect(port.prompt).toContain("tack compute submit --label autodev-");
+    expect(port.prompt).toContain("--gpus 1");
+    expect(port.prompt).toContain("never call molq directly");
     // molq runs the command in its own job directory: run.sh comes in through a mount, results go back from .molq/jobs/<run_id>.
-    expect(port.prompt).toContain('"argv":["bash","/job/run.sh"]');
-    expect(port.prompt).toContain(".molq/jobs/<run_id from ref.json>/");
-    expect(port.prompt).toContain("REMOTE BACKENDS (molq cluster lavas-gpu");
+    expect(port.prompt).toContain("--mount <run directory>:/job --json -- bash /job/run.sh");
+    expect(port.prompt).toContain(".molq/jobs/<ref.run_id from job.json>/");
+    expect(port.prompt).toContain("--exclude '/build*/'");
+    expect(port.prompt).toContain("REMOTE BACKENDS (Tack compute, image harbor.will/x/cuda@sha256:");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("READ-ONLY");
     expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("ISOLATION");
-    expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("job cancel");
+    expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("tack compute cancel <id>");
   });
 
   it("reverts an optimize round that is not fast enough, and blocks an item whose GPU path is off", async () => {
@@ -124,9 +127,9 @@ describe("autodev workflow", () => {
     expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda slower than cpu/);
   });
 
-  it("adds the configured read-only mounts to every molq job", async () => {
+  it("adds the configured read-only mounts to every compute job", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { cluster: "lavas", mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
-    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain('{"source":"/mdata/fc","target":"/opt/fc","read_only":true}');
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("--mount /mdata/fc:/opt/fc --json");
   });
 
   it("keeps a backend with no device anywhere as build-only, and delivers as a PR labeled for the superagent", async () => {
@@ -141,7 +144,7 @@ describe("autodev workflow", () => {
       }),
     );
     expect(run.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "build-only" }], compute: null, landed: ["df-mp2"] });
-    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).not.toContain("molq job submit");
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).not.toContain("tack compute submit");
     const deliver = run.calls.find((c) => c.label === "deliver-w1")!.prompt;
     expect(deliver).toContain("OPEN PULL REQUESTS");
     expect(deliver).toContain("label tack");

@@ -45,14 +45,13 @@ const handoffLabel = a.handoff_label ?? ""
 const ledger = a.ledger ?? `.tack/autodev/${String(target).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`
 const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : []
 const branchPrefix = a.branch_prefix ?? "autodev/"
-// Compute: a backend with no device on this host runs on the molq cluster
-// Tack's taskforge plugin uses (Lavas GPU sandboxes). The workflow holds no
-// credential; workers call the molq CLI, which reads its own configuration.
+// Compute: a backend with no device on this host runs as a Tack compute job:
+// `tack compute` submits it through molq to the cluster Tack registered once
+// (Lavas GPU sandboxes) and records it in this run's session. The workflow
+// holds no credential and names no cluster.
 const c = a.compute ?? {}
 const remoteOn = c.enabled !== false
 const compute = {
-  cluster: c.cluster ?? "",
-  molq: c.molq ?? "molq",
   image: c.image ?? "",
   gpus: c.gpus ?? 1,
   gpuModel: c.gpu_model ?? "",
@@ -61,7 +60,7 @@ const compute = {
   timeLimit: c.time_limit_seconds ?? 7200,
 }
 // Extra read-only inputs every job gets, e.g. pre-fetched build dependencies: [{source, target}].
-const extraMounts = (Array.isArray(c.mounts) ? c.mounts : []).map((m) => `,{"source":"${m.source}","target":"${m.target}","read_only":true}`).join("")
+const extraMounts = (Array.isArray(c.mounts) ? c.mounts : []).map((m) => ` --mount ${m.source}:${m.target}`).join("")
 const runRoot = c.run_root ?? "<repo>/../.tack-autodev-runs"
 const intermediates = Array.isArray(a.intermediates) && a.intermediates.length > 0
   ? a.intermediates
@@ -88,8 +87,8 @@ law += "Every backend computes the same observable as the CPU path, within the s
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
 law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. "
 if (remoteOn) {
-  law += `REMOTE COMPUTE: a backend marked remote has no device on this host; run its build, tests, accuracy check and timings as molq jobs on cluster ${compute.cluster || "<the cluster from bootstrap>"} (Lavas). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (outside the repo, below a root molq stages from), write run.sh there (JOB=$PWD first: molq runs the command in its own job directory, the only directory staged back; then cp -a /src/. /src-copy && cd /src-copy, build, test, benchmark, print results as JSON lines to stdout and write them to "$JOB/results.json"), and spec.json = {"execution":{"container":{"image":"${compute.image || "<image digest from bootstrap>"}","mounts":[{"source":"<worktree>","target":"/src","read_only":true},{"source":"<run directory>","target":"/job","read_only":true}${extraMounts}],"env":{}},"units":[{"id":"main","command":{"kind":"argv","argv":["bash","/job/run.sh"]}}]},"resources":{"nodes":1,"tasks":1,"cpus_per_task":${compute.cpus},"memory_bytes":"${compute.memoryGib * 1024 ** 3}","time_limit_seconds":${compute.timeLimit},"accelerators":[{"kind":"gpu","quantity":${compute.gpus},"scope":"per_node"${compute.gpuModel ? `,"model":"${compute.gpuModel}"` : ""}}]},"scheduling":{"name":"autodev-<slug>-<backend>"}}. ` +
-    `Submit: ${compute.molq} job submit <cluster> --project-root <run directory> --spec @spec.json --request-key autodev-<slug>-<backend>-<step> --json > ref.json; wait: ${compute.molq} job wait --ref @ref.json --timeout <seconds>; then read stdout, stderr and results.json from <run directory>/.molq/jobs/<run_id from ref.json>/ (the job directory; files in the run directory itself are only visible to the job through the /job mount). Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh or spec.json. On your own failure or abort: ${compute.molq} job cancel --ref @ref.json. Quote the run directory and job state in your summary. `
+  law += `REMOTE COMPUTE: a backend marked remote has no device on this host; run its build, tests, accuracy check and timings as Tack compute jobs (\`tack compute\`: molq to Tack's registered Lavas cluster; the job is recorded in this session through $TACK_SESSION_ID, so never pass --session). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (outside the repo, below a root the cluster stages from) and write run.sh there: JOB=$PWD first (the job runs in its own job directory, the only directory staged back); then rsync -a --exclude '/build*/' --exclude '/.git/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
+    `Submit: tack compute submit --label autodev-<slug>-<backend>-<step> --request-key autodev-<slug>-<backend>-<step> --project-root <run directory>${compute.image ? ` --image ${compute.image}` : ""} --gpus ${compute.gpus} --cpus ${compute.cpus} --memory-gib ${compute.memoryGib} --time-limit ${compute.timeLimit} --mount <worktree>:/src --mount <run directory>:/job${extraMounts} --json -- bash /job/run.sh > job.json (omitting --image uses Tack's default image); wait: tack compute wait <id from job.json> --timeout <seconds>; then read stdout, stderr and results.json from <run directory>/.molq/jobs/<ref.run_id from job.json>/ (tack compute logs <id> also prints stdout). Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh, and never call molq directly. On your own failure or abort: tack compute cancel <id>. Quote the run directory, job id and state in your summary. `
 }
 law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. "
 
@@ -101,7 +100,7 @@ const backendSchema = {
     name: { type: "string" },
     toolchain: { type: "boolean", description: "its compiler/SDK is installed and the project can be configured for it" },
     device: { type: "boolean", description: "a device of this kind is present on this host" },
-    remote: { type: "boolean", description: "no local device, but the molq cluster offers one (tests and timings run there)" },
+    remote: { type: "boolean", description: "no local device, but Tack compute (the Lavas cluster) offers one (tests and timings run there)" },
     build: { type: "string", description: "scoped configure+build command for this backend" },
     test: { type: "string", description: "how this backend's tests are selected" },
     notes: { type: "string" },
@@ -112,7 +111,7 @@ const bootSchema = {
   required: ["status", "summary", "branch", "backends"],
   properties: {
     status: { type: "string" }, summary: { type: "string" }, branch: { type: "string" }, backends: { type: "array", items: backendSchema },
-    cluster: { type: "string", description: "molq cluster for remote backends ('' if none works)" },
+    cluster: { type: "string", description: "the cluster Tack compute ran the smoke job on ('' if none works)" },
     image: { type: "string", description: "digest-pinned image (repo@sha256:...) with the GPU toolchain, for remote jobs" },
   },
 }
@@ -296,9 +295,9 @@ const boot = await run(
     `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked; commit it alone as "chore(autodev): ledger" if new). ` +
     `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. ` +
 (remoteOn
-      ? `Remote compute: if a backend has a toolchain but no device, find the molq cluster: ${compute.cluster ? `use ${compute.cluster}` : "read cluster and molq from $TACK_HOME/taskforge.json (default ~/.tack/taskforge.json; ignore every secret in it), else the Lavas cluster in `" + compute.molq + " cluster list`"}; confirm it answers (\`${compute.molq} cluster list\`). ` +
-        `Image: ${compute.image ? `use ${compute.image}` : "pick a digest-pinned image with the backend's toolchain (the taskforge defaultImage if it has one, else build one with molq-image on that cluster and report its digest)"}. ` +
-        "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi) and wait for it: only a job that saw the device makes the backend remote=true. Report cluster and image. "
+      ? "Remote compute: if a backend has a toolchain but no device, check that Tack's compute answers (`tack compute list`; it fails when no cluster is registered: then the backend is build-only and you say so). " +
+        `Image: ${compute.image ? `use ${compute.image}` : "Tack's default image (omit --image)"}. ` +
+        "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi, without copying /src) and wait for it: only a job that saw the device makes the backend remote=true. Report the job's cluster and image. "
       : "") +
     "List leftover worktrees and branches under " + branchPrefix + " from earlier runs (do not remove them). Return status, summary, branch, backends.",
   { label: "bootstrap", schema: bootSchema },
@@ -306,14 +305,13 @@ const boot = await run(
 if (boot === null || boot.status === "blocked") return { status: "blocked", summary: boot?.summary ?? "bootstrap failed" }
 const branch = boot.branch || targetBranch || "the current branch"
 const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && b.toolchain === true && (b.device === true || (remoteOn && b.remote === true) || (allowBuildOnly && b.name !== "cpu")))
-if (remoteOn && !compute.cluster && boot.cluster) compute.cluster = boot.cluster
 if (remoteOn && !compute.image && boot.image) compute.image = boot.image
 const where = (b) => (b.device === true ? "local" : remoteOn && b.remote === true ? "remote" : "build-only")
 if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: true })
 const usableNames = usable.map((b) => b.name)
 const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.name)
 const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
-const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (molq cluster ${compute.cluster}, image ${compute.image}): ${remote.join(", ")} — their tests and timings run as molq jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""
+const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (Tack compute, image ${compute.image || "Tack's default"}): ${remote.join(", ")} — their tests and timings run as Tack compute jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""
 log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, staff ${staff}, waves ≤ ${maxWaves}`)
 
 const landed = []
@@ -402,7 +400,7 @@ while (wave < maxWaves) {
           law + `PORT ${s.item.slug} to ${name} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. ` +
             `Design: ${s.research.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
             `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. ` +
-            (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a molq job (REMOTE COMPUTE).${remoteNote} ` : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
+            (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} ` : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
             "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + ".",
           { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: stageSchema },
         )
@@ -500,7 +498,7 @@ while (wave < maxWaves) {
     law + `CLEANUP wave ${wave}. Items: ${JSON.stringify(slugs)}; ${deliver === "merge" ? "merged" : "opened as PRs (keep their branches)"}: ${JSON.stringify(merged)}. ` +
       `1) For each worktree of these items (git worktree list): wipe its build directories (every backend's), then git worktree remove it. ` +
       (deliver === "merge" ? `2) git branch -d ${branchPrefix}<slug> only for merged ones (never -D); keep unmerged branches for a later wave. ` : "2) Keep every branch (PRs and blocked items need them). ") +
-      `3) In the main checkout, remove untracked intermediates this wave produced: build directories, and files matching ${JSON.stringify(intermediates)} — list them with git status --ignored --porcelain first and delete only untracked or ignored paths, never a tracked file. 4) git worktree prune. ${remote.length > 0 ? `5) For every molq job of these items still live (ref.json under ${runRoot}/<slug>-*), ${compute.molq} job cancel --ref @ref.json; keep each results.json and the summary of stdout/stderr in the ledger notes, then delete those run directories. ` : ""}No feature work. Return status and summary with the space freed.`,
+      `3) In the main checkout, remove untracked intermediates this wave produced: build directories, and files matching ${JSON.stringify(intermediates)} — list them with git status --ignored --porcelain first and delete only untracked or ignored paths, never a tracked file. 4) git worktree prune. ${remote.length > 0 ? `5) For every compute job of these items still live (job.json under ${runRoot}/<slug>-*), tack compute cancel <id>; keep each results.json and the summary of stdout/stderr in the ledger notes, then delete those run directories. ` : ""}No feature work. Return status and summary with the space freed.`,
     { label: `cleanup-${w}`, schema: simpleSchema },
   )
 
@@ -508,7 +506,7 @@ while (wave < maxWaves) {
   phase("Ledger")
   await run(
     law + `LEDGER wave ${wave}. Update ${ledger}: move ${JSON.stringify(merged)} to ## done with the date and their notes ${JSON.stringify(greens.filter((g) => merged.includes(g.slug)).map((g) => ({ slug: g.slug, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
-      `record ${JSON.stringify(blocked.filter((b) => b.wave === wave))} under ## blocked with the reason and the kept branch; a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the molq cluster and the run's job state; leave the rest of ## pending as the census wrote it minus what moved. ` +
+      `record ${JSON.stringify(blocked.filter((b) => b.wave === wave))} under ## blocked with the reason and the kept branch; a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the compute job id and state; leave the rest of ## pending as the census wrote it minus what moved. ` +
       `If the project keeps a roadmap row for a merged item, flip it there too. Commit only those files as "chore(autodev): wave ${wave}". Return status and summary.`,
     { label: `ledger-${w}`, schema: simpleSchema },
   )
@@ -525,7 +523,7 @@ return {
   branch,
   deliver,
   backends: usable.map((b) => ({ name: b.name, where: where(b) })),
-  compute: remote.length > 0 ? { cluster: compute.cluster, image: compute.image } : null,
+  compute: remote.length > 0 ? { image: compute.image } : null,
   waves: wave,
   landed,
   blocked,
