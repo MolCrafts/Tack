@@ -34,6 +34,7 @@
     "@tack/base": "0.6.0",
     "@tack/codex": "0.1.0",
     "@tack/harness": "0.1.0",
+    "@tack/main": "0.1.0",
     "@tack/mcp": "0.1.0",
     "@tack/molplot": "0.1.0",
     "@tack/plugins": "0.4.0",

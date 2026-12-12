@@ -14,6 +14,10 @@
     "./check": {
       "types": "./src/check.ts",
       "default": "./lib/check.js"
+    },
+    "./binary": {
+      "types": "./src/binary.ts",
+      "default": "./lib/binary.js"
     }
   },
   "files": [

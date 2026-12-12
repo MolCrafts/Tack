@@ -14,3 +14,8 @@ export const CODEX_VERSION = codexManifest.version;
 export function appServerArgv(): string[] {
   return [process.execPath, resolve(dirname(codexManifestPath), codexManifest.bin.codex), "app-server", "--stdio"];
 }
+
+/** The package-local Codex executable (a Node script with a shebang). */
+export function codexBinary(): string {
+  return resolve(dirname(codexManifestPath), codexManifest.bin.codex);
+}

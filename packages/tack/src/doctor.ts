@@ -61,7 +61,7 @@ export function formatDoctorReport(report: DoctorReport): string {
   lines.push(`TACK_HOME   ${report.home}${report.homeExists ? "" : " (missing)"}`);
   if (report.readiness) {
     const { model, keyRef, keySet, keySource } = report.readiness;
-    const key = keyRef === undefined ? "key reference unknown" : `${keyRef} ${keySet ? `set${keySource ? ` (${keySource})` : ""}` : "not set"}`;
+    const key = keyRef === undefined ? (keySet && keySource ? keySource : "key reference unknown") : `${keyRef} ${keySet ? `set${keySource ? ` (${keySource})` : ""}` : "not set"}`;
     lines.push(`Model       ${model} (${key})`);
   }
   lines.push(`Plugins     ${report.packageManager ? `${report.packageManager.name} ${report.packageManager.version} (bundled)` : "unavailable"}`);

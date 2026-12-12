@@ -32,6 +32,7 @@
     "packages/workflows/src",
     "packages/harness/src",
     "packages/lab/src",
+    "packages/main/src",
     "packages/taskforge/src",
     "packages/superagent/src"
   ]

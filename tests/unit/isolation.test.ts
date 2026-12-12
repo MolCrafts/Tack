@@ -18,9 +18,11 @@ const ADAPTER_DIRS = [
   join(REPO_ROOT, "packages", "codex", "src"),
   /** Loads DSH's MCP client with keys from DSH's credential store. */
   join(REPO_ROOT, "packages", "mcp", "src"),
+  /** The main harness: an LLM adapter over DSH's router contract. */
+  join(REPO_ROOT, "packages", "main", "src"),
 ];
 /** Every manifest that names runtime packages, and the dependency fields it names them in. */
-const PINNED_MANIFESTS = ["tack", "research", "codex", "mcp"].map((dir) => join(REPO_ROOT, "packages", dir, "package.json"));
+const PINNED_MANIFESTS = ["tack", "research", "codex", "mcp", "main"].map((dir) => join(REPO_ROOT, "packages", dir, "package.json"));
 
 type Manifest = Partial<Record<"dependencies" | "peerDependencies" | "devDependencies", Record<string, string>>>;
 
@@ -65,6 +67,7 @@ describe("runtime dependency isolation", () => {
       ...walk(join(REPO_ROOT, "packages", "research", "src")),
       ...walk(join(REPO_ROOT, "packages", "codex", "src")),
       ...walk(join(REPO_ROOT, "packages", "mcp", "src")),
+      ...walk(join(REPO_ROOT, "packages", "main", "src")),
       ...walk(join(REPO_ROOT, "bundles")),
       ...walk(join(REPO_ROOT, "examples")),
     ];

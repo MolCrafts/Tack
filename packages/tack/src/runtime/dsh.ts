@@ -63,8 +63,10 @@ const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
 const TACK_BUNDLE_MCP = "@tack/mcp";
 /** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
 const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
+/** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
+const TACK_BUNDLE_MAIN = "@tack/main";
 /** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -128,6 +130,8 @@ export interface Readiness {
 
 /** The built-in provider route and the reference its key is read from. */
 const DEFAULT_PROVIDER_KEYS: Readonly<Record<string, string>> = { "deepseek-official": "DEEPSEEK_API_KEY" };
+/** @tack/main's routes: Codex and Claude Code on their own logins. */
+const NATIVE_LOGIN_ROUTES: ReadonlySet<string> = new Set(["codex", "claude-code"]);
 
 /** A subagent provider row: which backend, and the config it runs with. */
 export interface SubagentRow {
@@ -493,6 +497,8 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       withHostPlane(name, async (ctx) => {
         const selection = models.currentSelection(ctx);
         const model = `${selection.provider}/${selection.model}`;
+        // The main harness's routes run on the engine's own login: `tack check` is the test.
+        if (NATIVE_LOGIN_ROUTES.has(selection.provider)) return { model, keySet: true, keySource: `${selection.provider} login; verify with \`tack check\`` };
         const keyRef = models.configuredRoutes(ctx)[selection.provider]?.apiKeyEnv ?? DEFAULT_PROVIDER_KEYS[selection.provider];
         if (keyRef === undefined) return { model, keySet: false };
         const info = await credentialsService(ctx).describe(credentials.credentialRef(keyRef));

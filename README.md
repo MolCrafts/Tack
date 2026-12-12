@@ -22,18 +22,15 @@ If linking needs permissions you don't have, set a user prefix first
 
 ## First test
 
-With a DeepSeek key (Tack's default provider):
+The agent runs on Codex or Claude Code, on this machine's own logins
+(`codex login`, `claude auth login`); no API key is needed:
 
 ```sh
-printf %s "$DEEPSEEK_API_KEY" | tack auth set DEEPSEEK_API_KEY
-tack doctor              # ends with "Ready       yes"
+tack check main          # the default: codex/default answers
 tack run "list the files in this directory"
 tack web                 # Tack's browser UI over DSH, on Tack's home
+tack model use claude-code/claude-fable-5-2   # or run the agent on Claude Code
 ```
-
-Any other provider works the same way, e.g.
-`tack provider add anthropic --api-key-env ANTHROPIC_API_KEY` then
-`tack model use anthropic/<model>` (see `tack model list`).
 
 ## Usage
 
@@ -169,11 +166,26 @@ tack run --profile supervise "npm test fails; get it passing"
 A research session (`tack web --profile research`) uses the same subagent
 tools for its workers, plus the in-process `subagent`.
 
-**Which model runs where.** The agent you talk to (the "director") runs on the
-profile's default model through DSH's LLM router: `tack model use
-<provider>/<model>`, with a route from `tack provider add` (an Anthropic
-model needs an `anthropic-messages` route and an API key; a Claude Code login
-is not one). The in-process `subagent` runs on the same router. `subagent_codex`
+**The main harness.** The agent you talk to runs on Codex or Claude Code, not
+on DSH's model router (`@tack/main`, the seam wise-runtime uses): the routes
+`codex/<model>` and `claude-code/<model>` (`default` is the engine's own
+default) are LLM routes whose every step is one native turn of a Codex thread
+or a Claude Code session bound to the DSH session. The engine's own tools
+(shell, file edits, search, plan) run natively and show in the conversation as
+reasoning; DSH's other tools (`ask_user_question`, `schedule_*`, `job_*`,
+`molab_*`, `workflow_*`, `subagent_*`, MCP connectors) reach it over a
+per-session MCP bridge and run under DSH's policy. The binding is kept in
+`$TACK_HOME/tack-main/sessions.json`, so a session resumes the same native
+session after a restart; switching the engine in the model picker starts a new
+one with the conversation so far, and switching the model keeps it. The
+default is `codex/default` in every profile (`tack model use` changes it; the
+web model picker changes one session). Codex runs in its `workspace-write`
+sandbox, or without one where the sandbox cannot start (a container without
+user namespaces; the log says so); set `permissions` on the `tack-main` row to
+choose. DeepSeek's routes are off.
+
+**Which model runs where.** The in-process `subagent` runs on the session's
+own route, so it is another native session of the same engine. `subagent_codex`
 runs on the Codex login of this machine, with the model its row fixes, and
 `subagent_claude_code` on Claude Code's own login and settings, with the model
 its row fixes; set either in the profile's `cordis.patch.yml`:
@@ -188,7 +200,8 @@ its row fixes; set either in the profile's `cordis.patch.yml`:
 ```
 
 **Checking a combination.** `tack check` asks each of them for a one-word
-reply the way it really runs: the director through the profile's router, Codex
+reply the way it really runs: `main` through the profile's default route (the
+main harness), Codex
 through the same package-local Codex and app-server protocol (it also lists the
 models this login is offered), Claude Code through the SDK's pinned build with
 the credentials DSH would pass. With no argument it checks the profile's
@@ -198,7 +211,7 @@ model; it exits 1 when any check fails.
 ```sh
 tack check                                              # the web profile as configured
 tack check codex/gpt-6.3-astra claude-code/claude-fable-5-2
-tack check anthropic/claude-fable-5-2 --profile research  # a router route, before `tack model use`
+tack check main --profile research                      # the agent of that profile
 tack check --json
 ```
 
@@ -555,7 +568,7 @@ The pin is one version for every `@deepseek-ai/*` package. Use the version of
 | Variable | Meaning |
 | --- | --- |
 | `TACK_HOME` | Tack home; profiles, sessions, and settings live here. Default `~/.tack`. |
-| `DEEPSEEK_API_KEY` | Key for the default provider (DeepSeek). Other providers use their own names, e.g. `ANTHROPIC_API_KEY`; `tack auth set` stores them in `$TACK_HOME`. |
+| `DEEPSEEK_API_KEY` | Only for a DeepSeek route added back by hand; the agent runs on Codex or Claude Code logins. `tack auth set` stores keys in `$TACK_HOME`. |
 | `DEEPSEEK_BASE_URL` | Optional provider base URL. |
 
 A `.env` file in the working directory or in `$TACK_HOME` is also read.
