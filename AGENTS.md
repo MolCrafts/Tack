@@ -26,6 +26,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/harness/` | `@tack/harness`: Tack's harness layer: a cordis host for plugins (`tools`/`instructions`/`roles` services) run on a switchable harness (Codex app-server, Claude Agent SDK) with plugin tools served over MCP; headless official-CLI descriptions for compute jobs; Harbor-layout records and ATIF via Harbor's converters |
 | `packages/autodev/` | `@tack/autodev`: the autodev loop on DSH's workflow engine; `autodev_run`, `tack autodev`, the Autodev panel |
 | `packages/compute/` | `@tack/compute`: the one route to compute: molq to the registered cluster (Lavas), one ledger in tack web, each job bound to a session and carried as a DSH job; `compute_*` tools, `tack compute` |
+| `packages/research-jobs/` | `@tack/research-jobs`: every molab execution Research starts (`tools/post-execute` on `molab_start_execution`) kept in a ledger and carried as a `research` job in its session; the Research tab |
 | `packages/devkit/` | `@tack/devkit`: library shared by autodev and superagent: terminal commands reach `tack web` (starting it when needed), and every run opens or joins a session there |
 | `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`) |
