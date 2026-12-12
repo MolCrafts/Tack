@@ -76,6 +76,9 @@ describe("autodev workflow", () => {
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
     expect(port.prompt).toContain("molq job submit");
     expect(port.prompt).toContain('"accelerators":[{"kind":"gpu"');
+    // molq runs the command in its own job directory: run.sh comes in through a mount, results go back from .molq/jobs/<run_id>.
+    expect(port.prompt).toContain('"argv":["bash","/job/run.sh"]');
+    expect(port.prompt).toContain(".molq/jobs/<run_id from ref.json>/");
     expect(port.prompt).toContain("REMOTE BACKENDS (molq cluster lavas-gpu");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("READ-ONLY");
     expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("ISOLATION");
@@ -119,6 +122,11 @@ describe("autodev workflow", () => {
     expect((tooSlow.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 20\.00x oracle/);
     const gpuLoses = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
     expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda slower than cpu/);
+  });
+
+  it("adds the configured read-only mounts to every molq job", async () => {
+    const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { cluster: "lavas", mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain('{"source":"/mdata/fc","target":"/opt/fc","read_only":true}');
   });
 
   it("keeps a backend with no device anywhere as build-only, and delivers as a PR labeled for the superagent", async () => {
