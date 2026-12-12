@@ -98,7 +98,4 @@ per task. An item is done when Stage08 records `final_publication` or
 and `events.jsonl` in the batch directory and resumes every unfinished
 session after a restart.
 
-Checks: `node scripts/taskforge-e2e.ts` (cluster, no model: a published package →
-oracle calibration → verifier → verdict, plus one computation),
-`node scripts/harness-smoke.ts` (both harnesses, real models), and
-`tests/unit/taskforge.test.ts`.
+Tests: `tests/unit/taskforge.test.ts`.

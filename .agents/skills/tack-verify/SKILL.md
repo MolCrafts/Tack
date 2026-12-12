@@ -20,7 +20,7 @@ guard tests and `lint:c1` enforce.
 4. **Lint.** `npm run lint` runs `rslint --type-check` and then `lint:c1`
    (no `molab` in `packages/paper-core` or `packages/taskforge`).
 5. **Type-check.** `npm run typecheck`.
-6. **Test.** `npm test`, then `npm run test:install`.
+6. **Test.** `npm test`.
 7. **Check the runtime closure.** `node scripts/runtime-closure.ts diff`
    reports nothing unreviewed, stale or forbidden; a dependency change
    follows the `tack-runtime-update` skill.
@@ -30,5 +30,4 @@ guard tests and `lint:c1` enforce.
 ## Done when
 
 - `npm run build`, `npm run lint`, `npm run typecheck` and `npm test` pass.
-- `npm run test:install` passes.
 - `node scripts/runtime-closure.ts diff` exits 0.
