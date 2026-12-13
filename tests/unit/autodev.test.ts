@@ -170,6 +170,9 @@ describe("autodev workflow", () => {
   it("stops on a stalled census and on a blocked bootstrap", async () => {
     const stalled = await runAutodev({ stall_waves: 2 }, happy({ census: () => ({ gaps_remaining: 3, items: [], summary: "" }) }));
     expect(stalled.value).toMatchObject({ status: "census_stalled", waves: 2 });
+    const unresearched = await runAutodev({ optimize_rounds: 0 }, happy({ research: () => ({ status: "blocked", plan: "no primary source" }) }));
+    expect(unresearched.value.blocked).toEqual([{ slug: "df-mp2", wave: 1, why: "research blocked: no primary source", branch: null }]);
+    expect(JSON.parse(JSON.stringify(unresearched.value))).toEqual(unresearched.value);
     const blocked = await runAutodev({}, happy({ bootstrap: () => ({ status: "blocked", summary: "no repo", branch: "", backends: [] }) }));
     expect(blocked.value).toEqual({ status: "blocked", summary: "no repo" });
   });
