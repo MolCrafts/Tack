@@ -409,9 +409,10 @@ directly and hold no credential. CPU numbers compared with a remote GPU come
 from the same job.
 
 **Gates.** Correct is not enough: a capability item is delivered only if its
-CPU path runs at least `min_oracle_speedup` times faster than the oracle on the
-same benchmark, threads and input (default 1.5×), timed on the final,
-simplified branch. Speed never fails Implement or Port: an item that builds,
+CPU path is fast enough against the oracle on the same benchmark, threads and
+input, timed on the final, simplified branch. `speed_level` sets how fast:
+`low` (at least as fast as the oracle), `medium` (1.2× faster, the default) or
+`high` (1.5× faster); `min_oracle_speedup` overrides it with a number. Speed never fails Implement or Port: an item that builds,
 passes and holds accuracy goes on to Verify and Optimize. Below the target, or
 while a GPU path loses to the CPU path, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
@@ -421,8 +422,18 @@ by `min_speedup` (default 1.05×). A GPU path that ran must not be slower than t
 and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
 
+**Unfinished work keeps iterating.** An item that missed a gate but left a
+kept branch (too slow, a backend off, a failed port or verify) is not blocked:
+the next wave continues it on that branch first, reusing its research, telling
+the worker where the last attempt stopped, and the census fills only the
+remaining slots. The ledger lists it under `## in_progress`. After
+`max_item_attempts` attempts (default 4) it is blocked. Only items with no
+branch (research blocked or failed) are blocked at once.
+
 **Stopping.** The run stops when no gaps remain, the census stalls,
-`max_fail_waves` waves in a row land nothing, or the agent budget runs out.
+`max_fail_waves` waves in a row neither land nor carry anything forward, or the
+agent budget runs out. Items still unfinished at the end are returned as
+`unfinished`.
 
 ```json
 {
@@ -449,6 +460,9 @@ Other arguments:
   AGENTS.md are always read first.
 - `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
   below the oracle target or a GPU path is slower than CPU).
+- `speed_level`: `low`, `medium` (default) or `high`; `min_oracle_speedup`
+  overrides it.
+- `max_item_attempts`: default 4 (waves one unfinished item may take).
 - `allow_build_only`: default true.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`

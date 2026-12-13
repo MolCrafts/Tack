@@ -30,7 +30,11 @@ const targetBranch = a.target_branch ?? ""
 const staff = Math.min(Math.max(a.staff ?? 2, 1), 8)
 const maxWaves = Math.min(Math.max(a.max_waves ?? 3, 1), 30)
 const maxAgents = Math.max(a.max_agents ?? 200, 16)
-const oracleSpeedup = a.min_oracle_speedup ?? 1.5
+// How much faster than the oracle the CPU path must be: a named level, or min_oracle_speedup.
+const SPEED_LEVELS = { low: 1.0, medium: 1.2, high: 1.5 }
+const speedLevel = Object.hasOwn(SPEED_LEVELS, a.speed_level) ? a.speed_level : "medium"
+const oracleSpeedup = a.min_oracle_speedup ?? SPEED_LEVELS[speedLevel]
+const maxItemAttempts = Math.min(Math.max(a.max_item_attempts ?? 4, 1), 10)
 const requirePerf = a.require_perf ?? true
 const minSpeedup = a.min_speedup ?? 1.05
 const gpuMinSpeedup = a.gpu_min_speedup ?? 1.0
@@ -81,7 +85,7 @@ const run = async (prompt, opts) => {
 let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `
 law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. "
 if (a.law) law += `PROJECT LAW: ${a.law} `
-if (requirePerf && mode !== "perf") law += `ACCEPTANCE: correct is not enough. A capability item is delivered only if its CPU path runs at least ${oracleSpeedup}x faster than ${oracle} (t_oracle / t_cpu) on the same benchmark, threads and input, and every GPU backend that ran beats the CPU path. Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. The workflow judges speed after Verify and spends the Optimize rounds on closing any gap: in Implement and Port a speed shortfall is not a failure, so set status from build, tests and accuracy alone and report the timings in the summary. `
+if (requirePerf && mode !== "perf") law += `ACCEPTANCE: correct is not enough. A capability item is delivered only if its CPU path runs ${oracleSpeedup > 1 ? `at least ${oracleSpeedup}x faster than` : "at least as fast as"} ${oracle} (t_oracle / t_cpu ≥ ${oracleSpeedup}) on the same benchmark, threads and input, and every GPU backend that ran beats the CPU path. Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. The workflow judges speed after Verify and spends the Optimize rounds on closing any gap: in Implement and Port a speed shortfall is not a failure, so set status from build, tests and accuracy alone and report the timings in the summary. `
 if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `
 if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `
 if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `
@@ -344,6 +348,9 @@ log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `
 
 const landed = []
 const blocked = []
+// Unfinished items with a kept branch: the next wave continues them before taking new work.
+let carry = []
+const attempts = {}
 let wave = 0
 let lastGaps = -1
 let noWork = 0
@@ -360,16 +367,18 @@ while (wave < maxWaves) {
 
   // ── Census ─────────────────────────────────────────────────────────────────
   phase("Census")
-  const skip = [...landed, ...blocked.map((b) => b.slug)]
+  const continuing = carry.slice(0, staff)
+  const skip = [...landed, ...blocked.map((b) => b.slug), ...carry.map((c) => c.item.slug)]
   const census = await run(
     law + `GAP CENSUS wave ${wave} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
       (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
       `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
-      `Pick at most ${staff} independent items (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and commit only that file. ` +
+      (continuing.length ? `This wave already continues ${continuing.map((c) => `${c.item.slug} (branch ${c.branch}: ${c.why})`).join("; ")}; keep them at the top of pending as in progress. ` : "") +
+      `Pick at most ${staff - continuing.length} independent items (none touching the files those continuations own) (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and commit only that file. ` +
       "gaps_remaining counts every open gap you found, including those you did not pick.",
     { label: `census-${w}`, schema: censusSchema },
   )
-  if (census === null) {
+  if (census === null && continuing.length === 0) {
     failStreak += 1
     if (failStreak >= maxFailWaves) {
       stop = "census_failed"
@@ -377,9 +386,11 @@ while (wave < maxWaves) {
     }
     continue
   }
-  lastGaps = census.gaps_remaining
-  const items = census.items.filter((item) => !skip.includes(item.slug)).slice(0, staff)
-  log(`census ${w}: ${census.summary} (gaps ${lastGaps}, taking ${items.map((i) => i.slug).join(", ") || "none"})`)
+  if (census !== null) lastGaps = census.gaps_remaining
+  const fresh = (census?.items ?? []).filter((item) => !skip.includes(item.slug)).slice(0, staff - continuing.length)
+  const items = [...continuing.map((c) => ({ ...c.item, continue: c })), ...fresh]
+  carry = carry.slice(continuing.length)
+  log(`census ${w}: ${census?.summary ?? "census failed"} (gaps ${lastGaps}, taking ${items.map((i) => (i.continue ? `${i.slug} (continued)` : i.slug)).join(", ") || "none"})`)
   if (items.length === 0) {
     noWork += 1
     if (lastGaps === 0) {
@@ -399,6 +410,7 @@ while (wave < maxWaves) {
     items,
     async (_prev, item) => {
       const required = ["cpu", ...(item.backends ?? usableNames).filter((n) => n !== "cpu" && usableNames.includes(n))]
+      if (item.continue) return { item, required, research: item.continue.research }
       const found = await run(
         law + `RESEARCH ${item.slug} (${item.kind}): ${item.title}. Acceptance: ${item.acceptance}. Backends to deliver: ${required.join(", ")}. ` +
           `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
@@ -411,8 +423,11 @@ while (wave < maxWaves) {
     },
     async (s) => {
       if (s.research === null || s.research.status !== "ok") return { ...s, impl: null }
+      const cont = s.item.continue
       const impl = await run(
-        law + `IMPLEMENT ${s.item.slug} (${s.item.kind}) — the CPU path — on a new branch ${branchPrefix}${s.item.slug} from ${branch}. ` +
+        law + (cont
+          ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in this worktree (never a new branch; merge ${branch} into it first if it moved). The last attempt stopped at: ${cont.why}. Fix exactly that first — a speed shortfall is not a failure here, Optimize works on it after Verify. `
+          : `IMPLEMENT ${s.item.slug} (${s.item.kind}) — the CPU path — on a new branch ${branchPrefix}${s.item.slug} from ${branch}. `) +
           `Algorithm: ${s.research.algorithm}. Oracle sources: ${s.research.oracle_files}. Plan: ${s.research.plan}. Make it fast from the start: ${s.research.optimizations ?? "follow the oracle's layout"}. ` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${s.item.kind === "perf" ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research.pin_command ?? "offline"}) and its regression case, `}` +
           "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Return worktree_path, branch and head_sha.",
@@ -514,9 +529,14 @@ while (wave < maxWaves) {
       !green(r.verify) ? `verify: ${r.verify?.summary ?? "failed"}` :
       r.rejected ?? (!green(r.simplify) || usedForbidden(r.simplify.test_commands) ? `simplify: ${r.simplify?.summary ?? "failed"}` : !r.speed.ok ? `speed gate: ${r.speed.note}` : undefined)
     const acc = r.verify ? accuracyVerdict(r.required, r.verify) : { note: "" }
+    const kept = r.impl?.branch ?? r.item.continue?.branch ?? null
+    attempts[r.item.slug] = (attempts[r.item.slug] ?? 0) + 1
+    // Work left on a kept branch is unfinished, not blocked: iterate on it next wave, up to max_item_attempts.
+    const again = why !== undefined && kept !== null && r.research?.status === "ok" && attempts[r.item.slug] < maxItemAttempts
     if (why === undefined) greens.push({ slug: r.item.slug, kind: r.item.kind, branch: r.impl.branch, worktree: r.impl.worktree_path, backends: r.required, speed: r.speed.note, accuracy: acc.note || "exact", optimize: r.rounds.map((o) => o.note) })
-    else blocked.push({ slug: r.item.slug, wave, why, branch: r.impl?.branch ?? null })
-    log(`${r.item.slug}: ${why === undefined ? `green (${r.speed.note}${acc.note ? `; ${acc.note}` : ""})` : why}`)
+    else if (again) carry.push({ item: Object.fromEntries(Object.entries(r.item).filter(([k]) => k !== "continue")), branch: kept, why, research: r.research, attempt: attempts[r.item.slug], wave })
+    else blocked.push({ slug: r.item.slug, wave, why: kept !== null && r.research?.status === "ok" && attempts[r.item.slug] > 1 ? `${why} (gave up after ${attempts[r.item.slug]} attempts)` : why, branch: kept })
+    log(`${r.item.slug}: ${why === undefined ? `green (${r.speed.note}${acc.note ? `; ${acc.note}` : ""})` : again ? `continues next wave (attempt ${attempts[r.item.slug]}/${maxItemAttempts}): ${why}` : why}`)
   }
 
   // ── Deliver ────────────────────────────────────────────────────────────────
@@ -532,7 +552,8 @@ while (wave < maxWaves) {
     landed.push(...merged)
     if (m?.prs?.length) log(`PRs: ${m.prs.join(" ")}`)
   }
-  failStreak = merged.length === 0 ? failStreak + 1 : 0
+  const carried = carry.filter((c) => c.wave === wave)
+  failStreak = merged.length > 0 || carried.length > 0 ? 0 : failStreak + 1
 
   // ── Cleanup (always) ─────────────────────────────────────────────────────
   phase("Cleanup")
@@ -549,7 +570,9 @@ while (wave < maxWaves) {
   phase("Ledger")
   await run(
     law + `LEDGER wave ${wave}. Update ${ledger}: move ${JSON.stringify(merged)} to ## done with the date and their notes ${JSON.stringify(greens.filter((g) => merged.includes(g.slug)).map((g) => ({ slug: g.slug, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
-      `record ${JSON.stringify(blocked.filter((b) => b.wave === wave))} under ## blocked with the reason and the kept branch; a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the compute job id and state; leave the rest of ## pending as the census wrote it minus what moved. ` +
+      `record ${JSON.stringify(blocked.filter((b) => b.wave === wave))} under ## blocked with the reason and the kept branch; ` +
+      (carried.length ? `put ${JSON.stringify(carried.map((c) => ({ slug: c.item.slug, branch: c.branch, attempt: c.attempt, why: c.why })))} under ## in_progress (unfinished, continued next wave on the kept branch, with the numbers so far), never under blocked; ` : "") +
+      `a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the compute job id and state; leave the rest of ## pending as the census wrote it minus what moved. ` +
       `If the project keeps a roadmap row for a merged item, flip it there too. Commit only those files as "chore(autodev): wave ${wave}". Return status and summary.`,
     { label: `ledger-${w}`, schema: simpleSchema },
   )
@@ -570,6 +593,7 @@ return {
   waves: wave,
   landed,
   blocked,
+  unfinished: carry.map((c) => ({ slug: c.item.slug, branch: c.branch, attempt: c.attempt, why: c.why })),
   gaps_remaining: lastGaps,
   agents_used: agentsUsed,
   ledger,

@@ -116,7 +116,7 @@ describe("autodev workflow", () => {
     expect(slow.value).toMatchObject({ landed: ["df-mp2"] });
 
     const wrong = await runAutodev(
-      { optimize_rounds: 1, max_waves: 1 },
+      { optimize_rounds: 1, max_waves: 1, max_item_attempts: 1 },
       happy({
         verify: () => ({
           status: "green", summary: "", test_commands: "t", t_oracle_s: 2,
@@ -154,13 +154,13 @@ describe("autodev workflow", () => {
       n += 1;
       return r;
     };
-    const won = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize, simplify: final }));
+    const won = await runAutodev({ optimize_rounds: 0, max_waves: 1, speed_level: "high" }, happy({ verify, optimize, simplify: final }));
     expect(won.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
     expect(won.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("SPEED TARGET: the CPU path must run at least 1.5x faster than");
     expect((won.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(won.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("ACCEPTANCE: correct is not enough");
 
-    const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
+    const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1, speed_level: "high", max_item_attempts: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
     expect(stuck.labels.filter((l) => l.startsWith("optimize-"))).toHaveLength(3);
     expect((stuck.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 2\.00x slower than oracle/);
   });
@@ -198,15 +198,73 @@ describe("autodev workflow", () => {
         { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cuda },
       ],
     });
-    const tooSlow = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(20, 5) }));
+    const tooSlow = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(20, 5) }));
     expect((tooSlow.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 20\.00x slower than oracle/);
-    const notEnough = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.8, 0.4) }));
+    const notEnough = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.8, 0.4) }));
     expect((notEnough.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 1\.25x faster than oracle.*needs cpu 1\.5x faster than oracle/);
-    const fast = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.5, 0.25) }));
+    const fast = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.5, 0.25) }));
     expect((fast.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(fast.logs.join("\n")).toContain("cpu 2.00x faster than oracle, cuda 2.00x faster than cpu");
-    const gpuLoses = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
+    const gpuLoses = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
     expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda slower than cpu/);
+  });
+
+  it("names speed levels: low = as fast as the oracle, medium (default) = 1.2x, high = 1.5x", async () => {
+    const verify = (cpu: number) => () => ({
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+      backends: [
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu },
+        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu / 4 },
+      ],
+    });
+    const gate = async (args: Record<string, unknown>, cpu: number) =>
+      ((await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, ...args }, happy({ verify: verify(cpu) }))).value as { landed: string[] }).landed;
+    expect(await gate({ speed_level: "low" }, 1)).toEqual(["df-mp2"]);
+    expect(await gate({ speed_level: "low" }, 1.1)).toEqual([]);
+    expect(await gate({}, 1 / 1.25)).toEqual(["df-mp2"]);
+    expect(await gate({}, 1 / 1.1)).toEqual([]);
+    expect(await gate({ speed_level: "high" }, 1 / 1.25)).toEqual([]);
+    expect(await gate({ speed_level: "high", min_oracle_speedup: 1.1 }, 1 / 1.25)).toEqual(["df-mp2"]);
+    const low = await runAutodev({ speed_level: "low", optimize_rounds: 0, max_waves: 1 }, happy());
+    expect(low.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("runs at least as fast as");
+  });
+
+  it("continues an unfinished item on its kept branch next wave instead of blocking it, up to max_item_attempts", async () => {
+    const census = [ITEM, { ...ITEM, slug: "rpa", title: "RPA" }, { ...ITEM, slug: "gw", title: "GW" }];
+    let censusCalls = 0;
+    const censusReply = () => ({ gaps_remaining: 3, items: censusCalls++ === 0 ? census : census.slice(1), summary: "" });
+    let slowWaves = 0;
+    const verify = (prompt: string) => {
+      const slow = prompt.includes("df-mp2") && slowWaves++ < 1;
+      return {
+        status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+        backends: [
+          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: slow ? 2 : 0.5 },
+          { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: slow ? 1 : 0.25 },
+        ],
+      };
+    };
+    const run = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 2, staff: 2 }, happy({ census: censusReply, verify }));
+    expect(run.labels.filter((l) => l.startsWith("research-df-mp2"))).toHaveLength(1);
+    expect(run.labels.filter((l) => l.startsWith("impl-df-mp2"))).toHaveLength(2);
+    const cont = run.calls.filter((c) => c.label === "impl-df-mp2")[1]!.prompt;
+    expect(cont).toContain("CONTINUE df-mp2 (capability), attempt 2: check out the existing branch autodev/df-mp2");
+    expect(cont).toContain("The last attempt stopped at: speed gate: cpu 2.00x slower than oracle");
+    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("This wave already continues df-mp2 (branch autodev/df-mp2");
+    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("Pick at most 1 independent items");
+    expect(run.calls.find((c) => c.label === "ledger-w1")!.prompt).toContain("under ## in_progress");
+    expect(run.labels).not.toContain("research-gw");
+    expect(run.calls.find((c) => c.label === "deliver-w2")!.prompt).toContain('"slug":"df-mp2"');
+    expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).not.toContain('"slug":"df-mp2"');
+    expect(run.value).toMatchObject({ blocked: [], unfinished: [] });
+
+    const never = await runAutodev(
+      { optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 5, max_item_attempts: 2, staff: 1 },
+      happy({ census: () => ({ gaps_remaining: 1, items: [ITEM], summary: "" }), verify: () => ({ ...verify("x"), backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2 }] }) }),
+    );
+    expect(never.labels.filter((l) => l.startsWith("impl-df-mp2"))).toHaveLength(2);
+    expect((never.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^accuracy: cuda did not build \(gave up after 2 attempts\)$/);
+    expect(JSON.parse(JSON.stringify(never.value))).toEqual(never.value);
   });
 
   it("adds the configured read-only mounts to every compute job", async () => {
