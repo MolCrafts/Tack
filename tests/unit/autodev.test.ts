@@ -74,6 +74,7 @@ describe("autodev workflow", () => {
     expect(boot.prompt).not.toContain("whether a device is present (nvidia-smi");
     const port = remote.calls.find((c) => c.label === "port-df-mp2-cuda")!;
     expect(port.prompt).toContain("never on this host");
+    expect(port.prompt).toContain("never report a backend blocked because the docs name different hardware");
     expect(port.prompt).not.toContain("compile locally");
     expect(remote.value).toMatchObject({ backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }] });
 
