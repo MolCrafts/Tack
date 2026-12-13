@@ -484,7 +484,7 @@ while (wave < maxWaves) {
       r.rejected ?? (!green(r.simplify) || usedForbidden(r.simplify.test_commands) ? `simplify: ${r.simplify?.summary ?? "failed"}` : !r.speed.ok ? `speed gate: ${r.speed.note}` : undefined)
     const acc = r.verify ? accuracyVerdict(r.required, r.verify) : { note: "" }
     if (why === undefined) greens.push({ slug: r.item.slug, kind: r.item.kind, branch: r.impl.branch, worktree: r.impl.worktree_path, backends: r.required, speed: r.speed.note, accuracy: acc.note || "exact", optimize: r.rounds.map((o) => o.note) })
-    else blocked.push({ slug: r.item.slug, wave, why, branch: r.impl?.branch })
+    else blocked.push({ slug: r.item.slug, wave, why, branch: r.impl?.branch ?? null })
     log(`${r.item.slug}: ${why === undefined ? `green (${r.speed.note}${acc.note ? `; ${acc.note}` : ""})` : why}`)
   }
 
