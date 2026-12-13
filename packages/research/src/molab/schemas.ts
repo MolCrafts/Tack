@@ -71,7 +71,7 @@ export const KnowledgeList = z.looseObject({
 export type KnowledgeList = z.infer<typeof KnowledgeList>;
 
 /** `GET /api/knowledge/note`: one document with its whole body. */
-export const KnowledgeDoc = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string(), body: z.string() });
+export const KnowledgeDoc = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string(), body: z.string(), fields: z.record(z.string(), z.unknown()).nullish() });
 export type KnowledgeDoc = z.infer<typeof KnowledgeDoc>;
 
 export const SearchHits = z.looseObject({
@@ -97,5 +97,5 @@ export const DryRun = z.looseObject({
 export type DryRun = z.infer<typeof DryRun>;
 
 /** The knowledge classes molab writes. */
-export const KNOWLEDGE_CLASSES = ["Note", "Literature", "Report", "Finding", "Plan", "Roadmap", "Todo", "Milestone", "Observation", "Hypothesis", "Decision", "Manuscript"] as const;
+export const KNOWLEDGE_CLASSES = ["Goal", "Note", "Literature", "Report", "Finding", "Plan", "Roadmap", "Todo", "Milestone", "Observation", "Hypothesis", "Decision", "Manuscript"] as const;
 export type KnowledgeClass = (typeof KNOWLEDGE_CLASSES)[number];

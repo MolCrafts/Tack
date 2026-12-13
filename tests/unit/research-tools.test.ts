@@ -29,6 +29,9 @@ describe("tool set", () => {
     const names = researchTools({ config: parseConfig({}) } as never).map((spec) => (toDshTool(spec) as { name: string }).name);
     expect(names).toEqual([
       "molab_context",
+      "molab_read_knowledge",
+      "molab_targets",
+      "molab_execution_status",
       "molab_dry_run",
       "molab_create_experiment",
       "molab_create_run",
@@ -52,7 +55,7 @@ describe("tool set", () => {
     }, {});
     expect(registered).toEqual([]);
     const dispose = effect!();
-    expect(registered).toHaveLength(9);
+    expect(registered).toHaveLength(12);
     dispose();
     expect([...disposed].sort()).toEqual([...registered].sort());
   });
@@ -109,6 +112,50 @@ describe("molab_start_execution", () => {
     h.molab.dryRun(seeded.experiment, DRY_RUN(seeded.experiment));
   });
   afterEach(() => h.close());
+
+  it("resumes a budgeted pilot by key and checks the exact attempt before acceptance", async () => {
+    h.deps.config.requireResearchBudget = true;
+    await expect(h.call("molab_start_execution", at)).rejects.toThrow(/both/);
+    expect((await h.call("molab_targets", {})).text).toContain("cluster");
+    const reservation = { key: "pilot", run: runRef(at.experiment, at.run), amount: 15 };
+    const decision = { cls: "Decision", name: "Budget", sources: [reservation.run] };
+    const write = (status: string, reservations = [reservation]) => h.call("molab_write_knowledge", {
+      ...decision, fields: { status }, body: JSON.stringify({ target: "cluster", unit: "GPU-minutes", limit: 15, reservations }),
+    });
+    const args = { ...at, budgetPath: "knowledges/budget.md", target: "cluster", requestKey: "pilot" };
+    const submit = (overrides = {}) => h.call("molab_start_execution", { ...args, ...overrides });
+    await write("open");
+    await expect(submit()).rejects.toThrow(/confirmation/);
+    await write("made", [reservation, { ...reservation, key: "retry" }]);
+    await expect(submit()).rejects.toThrow(/exceed/);
+    await write("made", [reservation, reservation]);
+    await expect(submit()).rejects.toThrow(/Duplicate/);
+    await write("made");
+    await expect(submit({ target: "local" })).rejects.toThrow(/target/);
+    await expect(submit({ run: "another" })).rejects.toThrow(/reservation/);
+    await expect(submit({ requestKey: "retry" })).rejects.toThrow(/reservation/);
+    await expect(h.call("molab_start_execution", { ...at, budgetPath: args.budgetPath })).rejects.toThrow(/both/);
+    expect(posts(h)).toHaveLength(0);
+    h.molab.docs.get(args.budgetPath)!.body += "\n\n[derived_from](" + reservation.run + ")\n";
+    await submit();
+    await submit();
+    expect(h.molab.executions.get(at.run)).toHaveLength(1);
+    const attempt = { ...at, execution: "e01" };
+    expect((await h.call("molab_execution_status", attempt)).text).toContain("queued");
+    const path = `/api/projects/P1/experiments/${at.experiment}/runs/${at.run}`;
+    expect(h.molab.requests.slice(-2)).toEqual([`GET ${path}`, `GET ${path}/executions/e01`]);
+    h.molab.settle(at.run, "e01", "succeeded");
+    expect((await h.call("molab_execution_status", attempt)).text).toContain("succeeded");
+    h.molab.outputs("e01", { executionId: "e02" });
+    await expect(h.call("molab_read_outputs", attempt)).rejects.toThrow(/another attempt/);
+  });
+
+  it("reads the whole Goal across pages after a session resumes", async () => {
+    await h.call("molab_write_knowledge", { cls: "Goal", name: "Spec", body: "x".repeat(8000) + "final criterion" });
+    const path = "knowledges/spec.md";
+    expect((await h.call("molab_read_knowledge", { path })).meta).toMatchObject({ cls: "Goal", nextOffset: 8000 });
+    expect((await h.call("molab_read_knowledge", { path, offset: 8000 })).meta).toMatchObject({ body: "final criterion", nextOffset: null });
+  });
 
   it("starts the attempt at once after a successful dry run, with no approval step", async () => {
     const value = await h.call("molab_start_execution", { ...at, target: "cluster" });

@@ -51,6 +51,7 @@ export interface CreateExecution {
   mode?: "initial" | "rerun" | "resume" | "reproduce";
   basedOnExecutionId?: string;
   target?: string;
+  requestKey?: string;
   requestedBy: string;
 }
 
@@ -148,6 +149,15 @@ export class MolabClient {
     return this.#call(DryRun, "GET", `/api/projects/${seg(project)}/experiments/${seg(experiment)}/workflow/dry-run?source=${source}`, undefined, signal);
   }
 
+  targets(signal?: AbortSignal) {
+    const target = z.object({ name: z.string(), isRemote: z.boolean(), clusterId: z.string().nullish() });
+    return this.#call(z.object({ targets: z.array(target) }), "GET", "/api/targets", undefined, signal);
+  }
+
+  execution(at: RunLocator, id: string, signal?: AbortSignal): Promise<Execution> {
+    return this.#call(Execution, "GET", `${runPath(at)}/executions/${seg(id)}`, undefined, signal);
+  }
+
   // ── Attempts ───────────────────────────────────────────────────────────────
   /** Create one attempt; molab submits it. */
   createExecution(at: RunLocator, body: CreateExecution, signal?: AbortSignal): Promise<Execution> {
@@ -162,6 +172,7 @@ export class MolabClient {
   async outputs(at: RunLocator, execution: string, signal?: AbortSignal): Promise<ExecutionOutputs> {
     const endpoint = `${runPath(at)}/executions/${seg(execution)}/outputs`;
     const value = await this.#call(ExecutionOutputs, "GET", endpoint, undefined, signal);
+    if (value.executionId !== execution) throw new MolabError(200, "outputs belong to another attempt", endpoint);
     if (value.assets.length > 0) {
       const run = await this.getRun(at, signal);
       const foreign = value.assets.some((asset) => asset.runId !== run.id || asset.executionId !== execution || asset.projectId !== run.projectId);

@@ -13,6 +13,8 @@ const ResearchConfig = z
         tokenEnv: z.string().min(1).default("MOLAB_TOKEN"),
       })
       .prefault({}),
+    /** Require reservations for Research sessions and the headless research stack. */
+    requireResearchBudget: z.boolean().default(false),
     /** Author recorded on every molab write. */
     createdBy: z.string().min(1).default("tack"),
   })

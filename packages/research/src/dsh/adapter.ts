@@ -9,6 +9,7 @@ import type { ToolSpec, ToolValue } from "../tools/types.js";
 /** The DSH execution fields the research tools read (DSH's ToolRunContext). */
 interface ResearchExec {
   signal: AbortSignal;
+  agent?: { get?(name: "agentPresets"): { composedPreset(agent: object): string | undefined } | undefined };
 }
 
 /**
@@ -35,7 +36,8 @@ export function toDshTool(spec: ToolSpec<never>): unknown {
       presentationMeta: (_args: unknown, value: unknown) => ((value as ToolValue).meta ?? null) as never,
     },
     execute: async (args: never, exec: ResearchExec) => {
-      const value = await spec.execute(args, { signal: exec.signal });
+      const preset = exec.agent?.get?.("agentPresets")?.composedPreset(exec.agent);
+      const value = await spec.execute(args, { signal: exec.signal, preset });
       return losslessValue(value) as never;
     },
   } as never);

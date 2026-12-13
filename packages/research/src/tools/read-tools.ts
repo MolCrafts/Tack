@@ -125,3 +125,51 @@ export function molabReadOutputs(deps: ResearchDeps): ToolSpec<OutputsArgs> {
     },
   };
 }
+
+export function molabReadKnowledge(deps: ResearchDeps): ToolSpec<{ path: string; offset?: number }> {
+  return {
+    name: "molab_read_knowledge",
+    description: "Recover a Goal, Plan, budget Decision, Todo or other document by path from molab_context. Read to nextOffset null before rewriting.",
+    parameters: {
+      path: { type: "string", required: true },
+      offset: { type: "integer", description: "Body character offset from nextOffset." },
+    },
+    async execute(args, exec) {
+      const doc = await deps.molab.readDoc(args.path, exec.signal);
+      const start = Math.max(0, args.offset ?? 0);
+      const end = start + 8000;
+      const page = { name: doc.name, path: doc.relPath, cls: doc.cls, fields: doc.fields, body: doc.body.slice(start, end), nextOffset: end < doc.body.length ? end : null };
+      return { text: JSON.stringify(page), meta: page };
+    },
+  };
+}
+
+export function molabTargets(deps: ResearchDeps): ToolSpec {
+  return {
+    name: "molab_targets",
+    description: "List registered compute destinations. Registration alone says nothing about GPU availability, quota or allocation. Check target defaults before requesting compute.",
+    parameters: {},
+    async execute(_args, exec) {
+      const value = await deps.molab.targets(exec.signal);
+      return { text: JSON.stringify(value), meta: value };
+    },
+  };
+}
+
+export function molabExecutionStatus(deps: ResearchDeps): ToolSpec<{ project: string; experiment: string; run: string; execution: string }> {
+  return {
+    name: "molab_execution_status",
+    description: "Check one exact attempt on wake or resume. For queued or running work schedule another check. Inspect terminal outputs before judging acceptance.",
+    parameters: { ...RUN_PARAMS, execution: { type: "string", required: true } },
+    async execute(args, exec) {
+      // Molab reconciles a remote molq job and stages its products on the run
+      // endpoint. The attempt endpoint alone only reads the last stored record.
+      await deps.molab.getRun(args, exec.signal);
+      const state = await deps.molab.execution(args, args.execution, exec.signal);
+      if (state.id !== args.execution || state.runId !== args.run) throw new Error("Execution identity mismatch. Use run and attempt IDs.");
+      const { id, runId, status, createdAt, startedAt, finishedAt, error, executor } = state;
+      const value = { id, runId, status, createdAt, startedAt, finishedAt, error, executor };
+      return { text: clipJson(value), meta: value };
+    },
+  };
+}

@@ -9,6 +9,7 @@ import type { MolabClient } from "../molab/client.js";
 /** What a tool sees of its call. */
 export interface ToolExec {
   signal: AbortSignal;
+  preset?: string;
 }
 
 /** A tool's value: model-facing text, plus the structured record kept as presentation meta. */
