@@ -56,6 +56,7 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
       },
       tasks: run.phases.map((phase) => ({ id: phase.title, type: "phase" })),
     });
+    run.journalLocation = { root, execution: execution.id };
     const stop = execution.keepAlive();
     let current: string | undefined;
     const guard = (work: () => void): void => {
@@ -72,14 +73,18 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
           current = title;
           execution.task(title, { status: "running", type: "phase" });
         }),
-      agentStart: (agent) => guard(() => execution.task(`agent-${agent.seq}`, { status: "running", type: "agent", reason: agent.label })),
+      agentStart: (agent) => guard(() => execution.task(`agent-${agent.seq}`, {
+        status: "running", type: "agent", reason: agent.label,
+        // Parallel agent calls can explicitly override the script's current phase.
+        config: agent.phase === undefined ? {} : { phase: agent.phase },
+      })),
       agentEnd: (agent) => guard(() => execution.task(`agent-${agent.seq}`, { status: AGENT_STATUS[agent.outcome] })),
       line: (text) => guard(() => execution.log(text)),
       end: (view) => {
         guard(() => {
           if (view.status === "running") return;
           if (current !== undefined) execution.task(current, { status: view.status === "completed" ? "completed" : "failed" });
-          for (const agent of view.agents) if (agent.outcome === "running") execution.task(`agent-${agent.seq}`, { status: "skipped" });
+          for (const agent of view.agents) if (agent.outcome === "running" || agent.outcome === "cancelled") execution.task(`agent-${agent.seq}`, { status: "skipped" });
           if (view.value !== undefined) writeAtomic(join(execution.dir, "out", "result.json"), `${JSON.stringify(view.value, null, 2)}\n`);
           execution.seal(SEAL[view.status], view.error);
         });

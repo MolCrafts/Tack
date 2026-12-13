@@ -16,6 +16,7 @@ import {
   findWorkspaceRoot,
   openWorkspace,
   readDoc,
+  readRunView,
   resolveWorkspaceRoot,
   runDefinitionHash,
   runSlug,
@@ -139,5 +140,26 @@ describe("workspace writer", () => {
     const doc = readDoc(path)!;
     expect(doc.record).toMatchObject({ class: "Note", name: "设计简报", created_by: "Tack", tags: [] });
     expect(doc.body).toContain(`- [@cites package](${asset.ref})`);
+  });
+});
+
+it("reads only the requested item, its latest execution, document roles and package assets", async () => {
+  const root = temp();
+  const experiment = openWorkspace(root).project("taskforge").experiment("Test batch");
+  const run = experiment.run({ item: "q1" });
+  const options = { createdBy: software, executor: { plugin: "@tack/taskforge" } };
+  run.start(options).seal("failed");
+  const execution = run.start(options);
+  execution.task("grade", { status: "running" });
+  const source = join(root, "example.txt");
+  writeFileSync(source, "example");
+  execution.asset({ title: "package v1", source, createdBy: software });
+  run.knowledge({ cls: "Plan", name: "Brief", createdBy: "test", body: "Brief", links: [{ role: "derived_from", label: "item", target: run.ref }] });
+  const read = (item: string) => readRunView(root, "taskforge", "Test batch", { parameters: { item } });
+  expect(await read("unknown")).toBeUndefined();
+  expect(await read("q1")).toMatchObject({
+    execution: "e02", task_configs: [{ task_id: "grade", status: "running" }],
+    docs: [{ file: "brief.md", links: [{ role: "derived_from", target: run.ref }] }],
+    assets: [{ title: "package v1", execution: "e02" }],
   });
 });
