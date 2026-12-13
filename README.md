@@ -413,7 +413,7 @@ every backend that ran is fast enough against the oracle on the same
 benchmark, threads and input, timed on the final, simplified branch.
 `min_oracle_speedup` sets how much faster (t_oracle / t_backend): one number
 for every backend, or one per backend, since CPU and GPU paths differ, e.g.
-`{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails Implement or Port: an item that builds,
+`{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails a step (Implement, Port, Verify, Simplify): an item that builds,
 passes and holds accuracy goes on to Verify and Optimize. Below the target, or
 while a GPU path loses to the CPU path, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
