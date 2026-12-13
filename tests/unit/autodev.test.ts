@@ -154,13 +154,13 @@ describe("autodev workflow", () => {
       n += 1;
       return r;
     };
-    const won = await runAutodev({ optimize_rounds: 0, max_waves: 1, speed_level: "high" }, happy({ verify, optimize, simplify: final }));
+    const won = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5 }, happy({ verify, optimize, simplify: final }));
     expect(won.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
     expect(won.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("SPEED TARGET: the CPU path must run at least 1.5x faster than");
     expect((won.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(won.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("ACCEPTANCE: correct is not enough");
 
-    const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1, speed_level: "high", max_item_attempts: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
+    const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5, max_item_attempts: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
     expect(stuck.labels.filter((l) => l.startsWith("optimize-"))).toHaveLength(3);
     expect((stuck.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 2\.00x slower than oracle/);
   });
@@ -183,7 +183,7 @@ describe("autodev workflow", () => {
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize }));
     expect(run.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
     const first = run.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt;
-    expect(first).toContain("SPEED TARGET: the cuda path must run at least 1x faster than the CPU path; it is now 2.00x slower than cpu");
+    expect(first).toContain("SPEED TARGET: the cuda path must run at least 1x faster than the CPU path and 1.2x faster than the reference implementation named in the project's docs; it is now 2.00x slower than cpu and 2.00x faster than");
     expect(first).not.toContain("SPEED TARGET: the CPU path");
     expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("speed does not decide status here");
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("being slower than the CPU path is not a failure here");
@@ -198,35 +198,38 @@ describe("autodev workflow", () => {
         { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cuda },
       ],
     });
-    const tooSlow = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(20, 5) }));
+    const tooSlow = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(20, 5) }));
     expect((tooSlow.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 20\.00x slower than oracle/);
-    const notEnough = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.8, 0.4) }));
-    expect((notEnough.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 1\.25x faster than oracle.*needs cpu 1\.5x faster than oracle/);
-    const fast = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.5, 0.25) }));
+    const notEnough = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.8, 0.4) }));
+    expect((notEnough.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 1\.25x faster than oracle.*needs cpu 1\.5x, cuda 1\.5x faster than oracle/);
+    const fast = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.5, 0.25) }));
     expect((fast.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(fast.logs.join("\n")).toContain("cpu 2.00x faster than oracle, cuda 2.00x faster than cpu");
-    const gpuLoses = await runAutodev({ speed_level: "high", max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
+    const gpuLoses = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
     expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda slower than cpu/);
   });
 
-  it("names speed levels: low = as fast as the oracle, medium (default) = 1.2x, high = 1.5x", async () => {
-    const verify = (cpu: number) => () => ({
+  it("takes the oracle speedup as numbers, per backend, 1.2x by default", async () => {
+    const verify = (cpu: number, cuda: number) => () => ({
       status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
       backends: [
         { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu },
-        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu / 4 },
+        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cuda },
       ],
     });
-    const gate = async (args: Record<string, unknown>, cpu: number) =>
-      ((await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, ...args }, happy({ verify: verify(cpu) }))).value as { landed: string[] }).landed;
-    expect(await gate({ speed_level: "low" }, 1)).toEqual(["df-mp2"]);
-    expect(await gate({ speed_level: "low" }, 1.1)).toEqual([]);
-    expect(await gate({}, 1 / 1.25)).toEqual(["df-mp2"]);
-    expect(await gate({}, 1 / 1.1)).toEqual([]);
-    expect(await gate({ speed_level: "high" }, 1 / 1.25)).toEqual([]);
-    expect(await gate({ speed_level: "high", min_oracle_speedup: 1.1 }, 1 / 1.25)).toEqual(["df-mp2"]);
-    const low = await runAutodev({ speed_level: "low", optimize_rounds: 0, max_waves: 1 }, happy());
-    expect(low.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("runs at least as fast as");
+    const gate = async (args: Record<string, unknown>, cpu: number, cuda: number) => {
+      const r = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, ...args }, happy({ verify: verify(cpu, cuda) }));
+      return r.value as { landed: string[]; blocked: { why: string }[] };
+    };
+    expect((await gate({}, 1 / 1.25, 0.1)).landed).toEqual(["df-mp2"]);
+    expect((await gate({}, 1 / 1.1, 0.1)).blocked[0]!.why).toMatch(/needs cpu 1\.2x, cuda 1\.2x faster than oracle/);
+    expect((await gate({ min_oracle_speedup: 1 }, 1, 0.5)).landed).toEqual(["df-mp2"]);
+    expect((await gate({ min_oracle_speedup: { cpu: 1.2, cuda: 5 } }, 0.5, 0.25)).blocked[0]!.why).toMatch(/cuda 4\.00x faster than oracle \(needs cpu 1\.2x, cuda 5x faster than oracle\)/);
+    expect((await gate({ min_oracle_speedup: { cpu: 1.2, cuda: 5 } }, 0.5, 0.1)).landed).toEqual(["df-mp2"]);
+    expect((await gate({ min_oracle_speedup: { default: 2 } }, 0.6, 0.1)).landed).toEqual([]);
+    const per = await runAutodev({ min_oracle_speedup: { cpu: 1.2, cuda: 5 }, optimize_rounds: 0, max_waves: 1 }, happy());
+    expect(per.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("CPU path runs at least 1.2x faster than");
+    expect(per.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("(cuda 5x, others 1.2x)");
   });
 
   it("continues an unfinished item on its kept branch next wave instead of blocking it, up to max_item_attempts", async () => {
