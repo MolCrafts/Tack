@@ -44,9 +44,41 @@ export function domainSpec(): unknown {
 
 const HEADERS = { "Cache-Control": "no-store" };
 
-export async function researchRequest(service: ResearchJobs, request: Request): Promise<Response> {
+export async function researchRequest(service: ResearchJobs, request: Request, reader?: Pick<MolabReader, "notes" | "note" | "graph"> & Partial<Pick<MolabReader, "workspace" | "workflow" | "detail">>): Promise<Response> {
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers: HEADERS });
-  const session = new URL(request.url).searchParams.get("session");
+  const query = new URL(request.url).searchParams;
+  const session = query.get("session");
+  if (reader?.workspace && (query.has("workspace") || query.has("workflow"))) {
+    try {
+      const executions = await reader.workspace();
+      if (query.has("workspace")) return Response.json({ executions }, { headers: HEADERS });
+      const at = executions.find((row) => row.run === query.get("run") && row.execution === query.get("execution"));
+      if (!at || !reader.workflow) return Response.json({ error: "Unknown execution" }, { status: 404, headers: HEADERS });
+      const stream = query.get("stream");
+      if (stream !== null) {
+        const offset = Number(query.get("offset") ?? "0");
+        if (!reader.detail || !["run", "stdout", "stderr", "assets"].includes(stream) || !Number.isSafeInteger(offset) || offset < 0) {
+          return Response.json({ error: "Unknown execution stream or offset" }, { status: 400, headers: HEADERS });
+        }
+        return Response.json(await reader.detail(at, at.execution, stream as "run" | "stdout" | "stderr" | "assets", offset), { headers: HEADERS });
+      }
+      return Response.json(await reader.workflow(at, at.execution), { headers: HEADERS });
+    } catch {
+      return Response.json({ error: "Cannot read the execution journal." }, { status: 502, headers: HEADERS });
+    }
+  }
+  if (reader && query.has("notes")) {
+    const path = query.get("path");
+    try {
+      if (path === null && query.has("graph")) return Response.json(await reader.graph(), { headers: HEADERS });
+      const notes = await reader.notes();
+      if (path === null) return Response.json({ notes }, { headers: HEADERS });
+      if (!notes.some((note) => note.relPath === path)) return Response.json({ error: "Unknown research document" }, { status: 404, headers: HEADERS });
+      return Response.json(await reader.note(path), { headers: HEADERS });
+    } catch {
+      return Response.json({ error: "Cannot read the configured Molab project. Check MOLAB_URL and the Molab service." }, { status: 502, headers: HEADERS });
+    }
+  }
   return Response.json({ executions: service.list(session === null ? {} : { sessionId: session }) }, { headers: HEADERS });
 }
 
@@ -94,6 +126,6 @@ export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
     };
   }, "tack-research-jobs: watcher");
   ctx.inject(["connection"], (c) => {
-    c.effect(() => c.connection.fetch.register({ path: RESEARCH_API, methods: ["GET"], requestBody: "buffered", fetch: (request) => researchRequest(service, request) }), "tack-research-jobs: API");
+    c.effect(() => c.connection.fetch.register({ path: RESEARCH_API, methods: ["GET"], requestBody: "buffered", fetch: (request) => researchRequest(service, request, molab) }), "tack-research-jobs: API");
   });
 }

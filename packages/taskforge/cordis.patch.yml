@@ -3,5 +3,5 @@
 # Taskforge tab and `tack taskforge batch ...` read /api/tack/taskforge.
 - insert:
     - id: tack-taskforge
-      name: '@tack/taskforge/dsh'
-      config: {}
+      name: '@tack/taskforge'
+      config: { web: true }

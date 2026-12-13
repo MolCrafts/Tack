@@ -92,3 +92,54 @@ describe("research executions in their sessions", () => {
     expect(calls[0]!.auth).toBe("Bearer t0k");
   });
 });
+
+describe("Research sidebar documents", () => {
+  it("keeps reports visible with an empty session ledger and restricts reads to listed notes", async () => {
+    const { service } = setup();
+    const path = "knowledges/demo.md";
+    const calls: string[] = [];
+    const reader = new MolabReader(() => ({ url: "http://molab" }), async (input) => {
+      const url = new URL(String(input));
+      calls.push(url.pathname);
+      if (url.pathname === "/api/knowledge/graph") return Response.json({
+        nodes: [{ relPath: path, name: "demo", excerpt: "omit" }],
+        edges: [{ source: path, target: "molab:run/123", kind: "ref", role: "derived_from" }],
+      });
+      if (url.pathname === "/api/knowledge") return Response.json({ notes: [{ relPath: path, title: "Pilot", excerpt: "omit" }] });
+      expect(url.searchParams.get("path")).toBe(path);
+      return Response.json({ relPath: path, body: "result", fields: { status: "open" } });
+    });
+    const get = (query: string) => researchRequest(service, new Request("http://x/api/tack/research?notes=1" + query), reader);
+    expect(await (await get("")).json()).toEqual({ notes: [{ relPath: path, title: "Pilot" }] });
+    expect(await (await get("&graph=1")).json()).toEqual({
+      notes: [{ relPath: path, name: "demo" }],
+      edges: [{ source: path, target: "molab:run/123", kind: "ref", role: "derived_from" }],
+    });
+    expect((await get("&path=../config")).status).toBe(404);
+    expect(await (await get("&path=" + encodeURIComponent(path))).json()).toEqual({ body: "result", fields: { status: "open" } });
+    expect(calls.filter((p) => p.endsWith("/note"))).toHaveLength(1);
+  });
+});
+
+it("reads journals only for execution identities in the configured workspace", async () => {
+  const { service } = setup();
+  const paths: string[] = [];
+  const reader = new MolabReader(() => ({ url: "http://molab" }), async input => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    if (path === "/api/workspace/runs") return Response.json({ runs: [{
+      id: "run-a", experimentId: "exp", projectId: "p", executions: [{ executionId: "e02", status: "running" }],
+    }] });
+    if (path.endsWith("/outputs")) return Response.json({ assets: [
+      { projectId: "p", runId: "run-a", executionId: "e02", title: "kept" },
+      { projectId: "p", runId: "run-a", executionId: "e01", title: "wrong execution" },
+    ] });
+    return Response.json({ workflow: { task_configs: [{ task_id: "train" }], links: [] } });
+  });
+  const get = (run: string) => researchRequest(service, new Request("http://x/api/tack/research?workflow=1&execution=e02&run="+run), reader);
+  expect((await get("../other")).status).toBe(404);
+  expect(await (await get("run-a")).json()).toMatchObject({ workflow: { task_configs: [{ task_id: "train" }] } });
+  expect(paths).toEqual(["/api/workspace/runs", "/api/workspace/runs", "/api/projects/p/experiments/exp/runs/run-a/executions/e02/workflow"]);
+  expect((await get("run-a&stream=../../")).status).toBe(400);
+  expect(await (await get("run-a&stream=assets")).json()).toEqual({ assets: [{ title: "kept" }] });
+});

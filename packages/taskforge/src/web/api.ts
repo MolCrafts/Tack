@@ -8,6 +8,7 @@
  *   POST {action: "reply", dir, item, text, decision?}
  *   POST {action: "stop", dir} | {action: "cancel", dir, item}
  */
+import { findWorkspaceRoot, readRunView } from "@tack/lab";
 import { readManifest, type TaskforgeHost } from "./service.js";
 
 export const TASKFORGE_API = "/api/tack/taskforge";
@@ -19,7 +20,16 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 export async function taskforgeRequest(host: TaskforgeHost, request: Request): Promise<Response> {
   try {
     if (request.method === "GET") {
-      const session = new URL(request.url).searchParams.get("session");
+      const params = new URL(request.url).searchParams;
+      const session = params.get("session");
+      if (params.has("journal")) {
+        const batch = host.list().find((row) => row.dir === params.get("dir"));
+        const item = batch?.items.find((row) => row.id === params.get("item"));
+        if (!batch || !item) return json({ error: "Unknown item" }, 404);
+        const root = item.run && findWorkspaceRoot(item.run);
+        const journal = root && await readRunView(root, "taskforge", batch.name, { parameters: { item: item.id } });
+        return json({ journal });
+      }
       return json(session === null ? { batches: host.list() } : { items: host.forSession(session) });
     }
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);

@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require("react");
     const { createElement: h, useEffect, useState } = React;
+    /* Plugin viewer */
     const ENDPOINT = "api/superagent";
     const PANEL_SLOT = "tack.superagent.panel";
     const POLL_MS = 3000;
@@ -316,28 +317,32 @@ button.tsa-card { display:block; width:100%; text-align:left; }
             current ? h(TaskDetail, { key: current.key, task: current, now, act }) : h("p", { className: "tsa-empty" }, "Select a task."))));
     }
 
-    function SuperagentPanel({ showConversation }) {
-      const [state, refresh] = useSnapshot();
-      const [selected, setSelected] = useState(null);
-      const [adding, setAdding] = useState(false);
-      const [now, setNow] = useState(() => Date.now());
-      useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-      const act = async (body) => { const result = await post(body); refresh(); return result; };
-      return h(SuperagentView, { data: state.value, error: state.error, now, selected, onSelect: setSelected, act, showConversation, adding, setAdding });
+    function SuperagentPanel({showConversation}) {
+      return h(SuperagentTab,{back:showConversation,full:true});
     }
 
-    /** The right-sidebar tab of a session a superagent task belongs to: that task, live. */
-    function SuperagentTab({ sessionId }) {
-      const [state, refresh] = useSnapshot();
-      const [now, setNow] = useState(() => Date.now());
-      useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-      const act = async (body) => { const result = await post(body); refresh(); return result; };
-      const tasks = (state.value?.tasks ?? []).filter((t) => t.sessionId === sessionId);
-      return h("div", { className: "tsa", style: { height: "100%", overflow: "auto", padding: 12 } },
-        h("style", null, CSS),
-        state.error && h("p", { className: "tsa-banner is-bad", role: "alert" }, `Cannot reach the Superagent: ${state.error.message}`),
-        state.value && tasks.length === 0 && h("p", { className: "tsa-empty" }, "No superagent task belongs to this session."),
-        tasks.map((task) => h(TaskDetail, { key: task.key, task, now, act })));
+    function SuperagentTab({sessionId,full,back}) {
+      const [state,refresh]=useSnapshot();
+      const [selected,onSelect]=useState("");
+      const [manage,setManage]=useState(false);
+      const [adding,setAdding]=useState(false);
+      const data=state.value;
+      const tasks=(data?.tasks||[]).filter(t=>full || t.sessionId===sessionId);
+      const task=tasks.find(t=>t.key===selected)||tasks.find(isActive)||tasks[0];
+      const request=useJournal(task && ENDPOINT+"?"+new URLSearchParams({task:task.key,journal:"1"}),data);
+      const journal=request.data?.journal;
+      const now=Date.now();
+      const act=async body=>{const result=await post(body);refresh();return result};
+      if(manage && full)return h(SuperagentView,{data,error:state.error,now,selected,onSelect,act,showConversation:()=>setManage(false),adding,setAdding});
+      const empty=state.error?.message || request.error || (!data?"Loading…":task?"No attempt journal recorded.":!full?"No task belongs to this session.":
+        data.config.repos.length?"No tasks recorded.":"No GitHub repository connected.");
+      return h("div",{className:"tsa"},h("style",null,CSS),
+        h(WorkflowView,{key:task?.key,title:"Superagent",back,journal,empty:h("div",null,h("b",null,empty),
+          full && !task && action("Manage tasks",()=>setManage(true))),
+          crumb:picker("Task",tasks.map(t=>({id:t.key,label:t.key})),task?.key,onSelect),
+          meta:journal?.execution || (data?.paused?"Paused":"Attempts"),
+          actions:full && action("Manage",()=>setManage(true)),details:task && h(TaskDetail,{task,now,act}),
+          summary:task && summaryLine(task.key,task.title,stageOf(task,now).label)}));
     }
 
     function SuperagentIcon() {
