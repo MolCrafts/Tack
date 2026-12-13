@@ -152,13 +152,17 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const attempts = executions.get(run.id)!;
       if (rest === "" && method === "GET") return send(200, run);
       if (rest === "/executions" && method === "POST") {
+        if (body?.requestKey) {
+          const existing = attempts.find((item) => item.executor.request_key === body.requestKey);
+          if (existing) return send(201, existing);
+        }
         const attempt: FakeExecution = {
           id: `e${String(attempts.length + 1).padStart(2, "0")}`,
           runId: run.id,
           mode: String(body?.mode ?? "initial"),
           status: "queued",
           createdAt: new Date().toISOString(),
-          executor: { backend: "molq", target: body?.target ?? "local", requested_by: body?.requestedBy ?? null },
+          executor: { backend: "molq", request_key: body?.requestKey, target: body?.target ?? "local", requested_by: body?.requestedBy ?? null },
           environment: {},
         };
         attempts.push(attempt);
@@ -168,6 +172,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
         const attempt = attempts.find((item) => item.id === m![1]);
         if (attempt === undefined) return fail(404, "execution not found");
         const tail = m[2] ?? "";
+        if (tail === "" && method === "GET") return send(200, attempt);
         if (tail === "/cancel" && method === "POST") {
           attempt.status = "cancelled";
           return send(200, attempt);
@@ -180,6 +185,9 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       return fail(404, `no route ${method} ${path}`);
     }
 
+    if (method === "GET" && path === "/api/targets") {
+      return send(200, { targets: [{ name: "local", isRemote: false }, { name: "cluster", isRemote: true, clusterId: "gpu" }], total: 2 });
+    }
     if (method === "GET" && path === "/api/knowledge/search") {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       const hits = [...docs.entries()]

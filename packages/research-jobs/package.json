@@ -17,7 +17,7 @@
     "cordis.patch.yml"
   ],
   "scripts": {
-    "build": "rslib build"
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs research-jobs"
   },
   "dsh": {
     "bundle": {
@@ -27,6 +27,8 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
@@ -34,5 +36,8 @@
   },
   "dependencies": {
     "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "yaml": "2.9.1"
   }
 }

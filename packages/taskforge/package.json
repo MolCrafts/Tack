@@ -37,7 +37,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "rslib build"
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs taskforge"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.5",
@@ -54,6 +54,8 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]

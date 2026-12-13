@@ -8,6 +8,7 @@
  * instead, and a new titled session is opened there (@tack/devkit), so the
  * browser lists it and its conversation receives the return value.
  */
+import { findWorkspaceRoot, readRunView } from "@tack/lab";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
 import { BUNDLED_DIR, findAutodev } from "./catalog.js";
@@ -45,7 +46,11 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       if (runId !== null) {
         const run = board.get(runId);
         if (run === undefined || run.saved === undefined) return Response.json({ error: "This autodev run is not on the board (Tack restarted, or it was pruned)." }, { status: 404, headers: HEADERS });
-        return Response.json({ run: { ...run, cancellable: board.canCancel(run.id) } }, { headers: HEADERS });
+        const root = run.journalLocation?.root ?? findWorkspaceRoot(run.saved.cwd);
+        const journal = root && await readRunView(root, "autodev", run.name, {
+          workflowRun: run.id, execution: run.journalLocation?.execution,
+        }).catch(() => undefined);
+        return Response.json({ run: { ...run, journal, cancellable: board.canCancel(run.id) } }, { headers: HEADERS });
       }
       // Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
       const sessionId = url.searchParams.get("session");

@@ -20,9 +20,10 @@ import { authoringTools, gradingTools } from "./flow/tools.js";
 import { startWatcher } from "./watch.js";
 
 export const name = "taskforge";
-export const inject = ["tools", "instructions", "roles", "harness"];
 
 export interface PluginConfig {
+  /** Activate the batch host in a web profile, leaving harness tools to worker contexts. */
+  web?: boolean;
   /** Which parts to load (default: all). */
   parts?: { author?: boolean; solve?: boolean; grade?: boolean };
   /** Run the job watcher in this host (default true). */
@@ -39,7 +40,19 @@ interface TaskforgeContext {
   on(event: "dispose", listener: () => void): unknown;
 }
 
-export function apply(ctx: TaskforgeContext, raw: PluginConfig = {}): void {
+// The client module loader discovers only package-root rows. Keep the
+// existing /dsh adapter and the harness plugin behind that one entry point.
+type WebHost = Parameters<typeof import("./dsh.js").apply>[0];
+export async function apply(ctx: WebHost & { inject(names: string[], ready: (services: TaskforgeContext) => void): unknown }, raw: PluginConfig = {}): Promise<void> {
+  if (raw.web) {
+    const web = await import("./dsh.js");
+    web.apply(ctx);
+    return;
+  }
+  ctx.inject(["tools", "instructions", "roles", "harness"], (services) => registerTools(services, raw));
+}
+
+function registerTools(ctx: TaskforgeContext, raw: PluginConfig): void {
   const config: TaskforgeConfig = loadConfig(raw.settings);
   const parts = { author: true, solve: true, grade: true, ...raw.parts };
   const tools: ToolDefinition[] = [];

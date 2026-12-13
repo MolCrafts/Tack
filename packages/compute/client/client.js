@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require("react");
     const { createElement: h, useEffect, useState, useCallback } = React;
+    /* Plugin viewer */
     const ENDPOINT = "api/tack/compute";
     const TAB_ID = "@tack/compute";
     const KIND = "compute";
@@ -50,6 +51,17 @@ html.dark .tcp, html[data-theme="dark"] .tcp { --tcp-line:#30333a; --tcp-muted:#
     };
     const resultsDir = (job) => (job.ref && job.ref.run_id ? `${job.projectRoot}/.molq/jobs/${job.ref.run_id}` : job.projectRoot);
 
+    function resources(job) {
+      const r=job.spec?.resources || {};
+      return [
+        r.nodes && r.nodes+" node"+(r.nodes===1?"":"s"),
+        r.cpus_per_task && r.cpus_per_task+" CPU / task",
+        ...(Array.isArray(r.accelerators)?r.accelerators.map(a=>a.quantity+" "+String(a.kind).toUpperCase()+(a.scope==="per_node"?" / node":"")):[]),
+        Number(r.memory_bytes)>0 && (Number(r.memory_bytes)/2**30).toFixed(1)+" GiB",
+        r.time_limit_seconds && Math.round(r.time_limit_seconds/60)+" min limit",
+      ].filter(Boolean).join("  ·  ");
+    }
+
     function Job({ job, onChanged }) {
       const [logs, setLogs] = useState(null);
       const [error, setError] = useState("");
@@ -64,7 +76,9 @@ html.dark .tcp, html[data-theme="dark"] .tcp { --tcp-line:#30333a; --tcp-muted:#
         h("div", { className: "tcp-meta tcp-mono" }, `${job.id} · ${job.cluster}${job.rawState ? ` · ${job.rawState}` : ""} · ${job.plugin}`),
         h("div", { className: "tcp-meta tcp-mono", title: "molq stages the job's output back here" }, resultsDir(job)),
         job.error && h("div", { className: "tcp-error tcp-mono" }, job.error),
-        job.diagnostic && TERMINAL.has(job.state) && job.state !== "completed" && h("div", { className: "tcp-meta tcp-mono" }, JSON.stringify(job.diagnostic)),
+        h("p",null,resources(job)),
+        job.ref?.native_id && h("p",null,"Scheduler job · ",String(job.ref.native_id)),
+        job.diagnostic && TERMINAL.has(job.state) && job.state !== "completed" && h("details",null,h("summary",null,"Scheduler diagnostic"),h("pre",null,JSON.stringify(job.diagnostic,null,2))),
         error && h("div", { className: "tcp-error", role: "alert" }, error),
         h("div", { className: "tcp-row", style: { marginTop: 6 } },
           h("button", { className: "tcp-btn", onClick: () => (logs === null ? act({ action: "logs", job: job.id }, (r) => setLogs(r.text)) : setLogs(null)) }, logs === null ? "Output" : "Hide output"),
@@ -73,15 +87,18 @@ html.dark .tcp, html[data-theme="dark"] .tcp { --tcp-line:#30333a; --tcp-muted:#
         logs !== null && h("pre", { className: "tcp-pre" }, logs || "(empty)"));
     }
 
-    function ComputeTab({ sessionId, useProjection }) {
+    function ComputeTab({ sessionId, useProjection, full, back }) {
       const tasks = useProjection ? useProjection("tackTasks") : undefined;
       const [jobs, setJobs] = useState(null);
       const [error, setError] = useState("");
       const load = useCallback(async () => {
-        if (!sessionId) return;
-        try { setJobs((await call(`${ENDPOINT}?${new URLSearchParams({ session: sessionId })}`)).jobs); setError(""); } catch (cause) { setError(cause.message); }
-      }, [sessionId]);
-      // The pushed projection changes when a job registers or settles; reread the ledger then.
+        if (!full && !sessionId) return;
+        try {
+          const data=await call(full ? ENDPOINT : ENDPOINT+"?"+new URLSearchParams({session:sessionId}));
+          setJobs(data.jobs);
+          setError("");
+        } catch (cause) { setError(cause.message); }
+      }, [sessionId,full]);
       useEffect(() => { void load(); }, [load, tasks]);
       const live = (jobs ?? []).some((job) => !TERMINAL.has(job.state));
       useEffect(() => {
@@ -89,21 +106,36 @@ html.dark .tcp, html[data-theme="dark"] .tcp { --tcp-line:#30333a; --tcp-muted:#
         const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 5000);
         return () => clearInterval(timer);
       }, [live, load]);
-      return h("div", { className: "tcp" },
-        h("style", null, CSS),
-        h("div", { className: "tcp-head" },
-          h("h2", null, "Compute"),
-          h("span", { className: "tcp-meta" }, jobs ? `${jobs.length} job${jobs.length === 1 ? "" : "s"} · molq → registered cluster` : ""),
-          h("span", { className: "tcp-grow" }),
-          h("button", { className: "tcp-btn", onClick: () => void load() }, "Refresh")),
-        error && h("p", { className: "tcp-error", role: "alert" }, error),
-        jobs && jobs.length === 0 && h("p", { className: "tcp-meta" }, "No compute job in this session. Agents submit with compute_submit; terminals with tack compute submit."),
-        (jobs ?? []).map((job) => h(Job, { key: job.id, job, onChanged: () => void load() })));
+      const [chosen,choose]=useState("");
+      const records=(jobs||[]).map(j=>({...j,label:j.id+"  ›  "+j.label,job:j}));
+      const row=records.find(e=>e.id===chosen)||records.find(e=>!TERMINAL.has(e.state))||records[0];
+      const job=row?.job;
+      // Only a scheduler identity can associate a compute job with an execution.
+      const space=useJournal(job?.ref?.native_id?"api/tack/research?workspace=1":null,job?.updatedAt);
+      const matches=space.data?.executions?.filter(e=>e.schedulerJobId && String(e.schedulerJobId)===String(job?.ref?.native_id))||[];
+      const at=matches.length===1?matches[0]:null;
+      const response=useJournal(at && "api/tack/research?"+new URLSearchParams({workflow:"1",run:at.run,execution:at.execution}),job?.updatedAt);
+      const journal=response.data?.workflow || (job && {task_configs:[{task_id:job.id,task_type:job.cluster,status:job.state,reason:job.error}]});
+      return h("div",{className:"tcp",style:{padding:0,width:"100%"}},h("style",null,CSS),
+        h(WorkflowView,{key:job?.id,title:"Compute",back,journal,
+          crumb:picker("Job",records,job?.id,choose),meta:at ? at.experimentName+"  ›  "+at.execution : "molq executor",
+          actions:tool("refresh","Refresh",load),empty:error||(!jobs?"Loading…":full?"No compute jobs recorded.":"No compute job in this session."),
+          summary:job && summaryLine(job.label,job.error||resources(job)||job.rawState||job.state,[job.cluster,job.rawState||job.state,job.plugin,duration(job.submittedAt,job.endedAt)].join("  /  ")),
+          details:job && h(Job,{job,onChanged:load})}));
     }
 
+    function Panel({back}) { return h(ComputeTab,{back,full:true}); }
+    function Icon() {
+      return h("svg",{width:18,height:18,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.7,strokeLinejoin:"round"},
+        h("path",{d:"M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"}));
+    }
     return {
-      inject: ["slots", "sidebarRightTabs"],
+      inject: ["slots", "layout", "sidebarRightTabs"],
       apply(ctx) {
+        const slot="tack.compute.panel",key="tack-compute";
+        ctx.slots.inject("main",()=>ctx.slots.register({name:"main",key,children:{[slot]:{kind:"single",scope:"session-maybe"}}},({renderSlot})=>renderSlot(slot,{})));
+        ctx.slots.inject(slot,()=>ctx.slots.register({name:slot,inject:()=>({back:()=>ctx.layout.selectPanel(null)})},Panel));
+        ctx.slots.inject("sidebar.panellist",()=>ctx.slots.register({name:"sidebar.panellist",id:key,label:"Compute",order:15},Icon));
         ctx.effect(() => ctx.sidebarRightTabs.register({ id: TAB_ID, kind: KIND, priority: "extension", title: () => "Compute" }), "tack-compute: tab type");
         ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: TAB_ID }, ComputeTab));
       },

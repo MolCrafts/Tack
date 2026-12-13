@@ -37,6 +37,7 @@ describe("research profile", () => {
 
   it("mounts tack-research and makes Research the default preset", () => {
     expect(row("tack-research").name).toBe("@tack/research");
+    expect(row("tack-research").lines.join("\n")).toContain("requireResearchBudget: true");
     expect(row("tack-molplot").name).toBe("@tack/molplot");
     expect(row("preset-research").lines.join("\n")).toContain("id: research");
     expect(row("agent-preset-registry").lines.join("\n")).toContain("default: research");
@@ -76,6 +77,7 @@ describe("research-run profile", () => {
     const dump = parseDumpRows(result.stdout);
     const find = (id: string) => dump.find((candidate) => candidate.id === id);
     expect(find("tack-research")?.name).toBe("@tack/research");
+    expect(find("tack-research")?.lines.join("\n")).toContain("requireResearchBudget: true");
     expect(find("tack-research-tool-mask")).toBeUndefined();
     for (const id of ["tool-subagent-codex", "tool-subagent-claude-code", "subagent-spawn-in-process"]) expect(find(id)?.disabled, id).toBeUndefined();
   });
@@ -97,6 +99,7 @@ describe("research persona", () => {
     const named = persona.match(/\b[a-z]+_[a-z_]+\b/g) ?? [];
     expect(named.filter((name) => !names.has(name))).toEqual([]);
     for (const step of ["molab_dry_run", "molab_start_execution", "schedule_create", "molab_read_outputs", "never guess a parameter"]) expect(persona).toContain(step);
+    for (const step of ["Goal", "Literature", "Roadmap", "Todo", "Milestones", "budget confirmation", "budgetPath", "requestKey", "molab_execution_status", "untouched test data"]) expect(persona).toContain(step);
     for (const gone of ["gate", "delegation", "research_", "TACK-GATE"]) expect(persona.toLowerCase()).not.toContain(gone.toLowerCase());
   });
 });

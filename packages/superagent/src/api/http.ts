@@ -8,6 +8,7 @@
  * Every task carries `sessionId`, the DSH session it belongs to (./sessions.ts).
  *   POST /api/superagent  {action: pause|resume|retry|cancel|enqueue, ...}
  */
+import { readRunView } from "@tack/lab";
 import type { Engine } from "../core/engine.js";
 
 const HEADERS = { "Cache-Control": "no-store" };
@@ -46,7 +47,7 @@ export async function control(engine: Engine, body: Record<string, unknown>): Pr
   }
 }
 
-export async function handle(engine: Engine, request: Request, sessionOf: (key: string) => string | undefined = () => undefined): Promise<Response> {
+export async function handle(engine: Engine, request: Request, sessionOf: (key: string) => string | undefined = () => undefined, workspaceOf?: (repo: string) => string | undefined): Promise<Response> {
   try {
     if (request.method === "GET") {
       const params = new URL(request.url).searchParams;
@@ -58,6 +59,11 @@ export async function handle(engine: Engine, request: Request, sessionOf: (key: 
       const key = params.get("task");
       if (key !== null) {
         const task = tasks.find((t) => t.key === key);
+        if (task && params.has("journal")) {
+          const root = workspaceOf?.(task.repo);
+          const journal = root && await readRunView(root, "superagent", task.repo.replace("/", "-"), { parameters: { number: task.number } });
+          return json({ journal });
+        }
         return task === undefined ? json({ error: `no task ${key}` }, 404) : json({ task });
       }
       const session = params.get("session");

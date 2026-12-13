@@ -3,7 +3,8 @@ window.__ModuleLoader__.load({
   id: "@tack/autodev",
   factory: (require) => {
     const React = require("react");
-    const { createElement: h, useEffect, useState, useMemo } = React;
+    const { createElement: h, useEffect, useState } = React;
+    /* Plugin viewer */
     const ENDPOINT = "api/tack/autodev";
     const PANEL_SLOT = "tack.autodev.panel";
     const POLL_MS = 3000;
@@ -72,10 +73,12 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
 `;
 
     async function call(params, init) {
-      const url = init ? ENDPOINT : `${ENDPOINT}?${new URLSearchParams(params)}`;
+      const query = new URLSearchParams(params ?? {}).toString();
+      const url = query ? `${ENDPOINT}?${query}` : ENDPOINT;
       const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...(init ?? {}) });
-      const result = await response.json().catch(() => ({}));
+      const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(result.error ?? `Autodev service returned ${response.status}`), { status: response.status });
+      if (params?.run && !result?.run) throw new Error("Autodev did not return the requested run.");
       return result;
     }
     const post = (body) => call(null, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -162,24 +165,8 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
             !sessionId && h("span", { className: "twf-meta" }, "Open a conversation first; the run belongs to it."))));
     }
 
-    function RunRow({ run, active, onSelect }) {
-      const done = run.agents.filter((a) => a.outcome !== "running").length;
-      return h("button", { className: `twf-card ${active ? "is-active" : ""}`, onClick: () => onSelect(run.id), "aria-pressed": active },
-        h("div", { className: "twf-row" },
-          h(Dot, { status: run.status }),
-          h("span", { className: "twf-name" }, run.name),
-          h("span", { className: "twf-grow" }),
-          h("span", { className: "twf-meta" }, run.status === "running" ? duration(run.startedAt) : ago(run.endedAt))),
-        h("div", { className: "twf-meta" },
-          `${statusLabel[run.status] ?? run.status}${run.phase ? ` · ${run.phase}` : ""} · agents ${done}/${run.agents.length}`,
-          run.saved ? ` · ${run.saved.provider}` : ""));
-    }
-
-    function RunDetail({ runId, onCancelled }) {
-      const [state] = usePoll((signal) => call({ run: runId }, { signal }).then((r) => r.run), [runId]);
-      const [error, setError] = useState("");
-      const run = state.value;
-      if (!run) return h("p", { className: state.error ? "twf-error" : "twf-empty" }, state.error || "Loading run…");
+    function Inspector({run,onCancelled,compact}) {
+      const [error,setError]=useState("");
       const seen = run.lines.filter((l) => l.kind === "phase").map((l) => l.text);
       const cancel = async () => {
         setError("");
@@ -195,14 +182,14 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
         h("p", { className: "twf-desc" }, run.description),
         h("p", { className: "twf-meta twf-mono" }, `${run.id}${run.saved?.jobId ? ` · job ${run.saved.jobId}` : ""} · ${duration(run.startedAt, run.endedAt)}${run.saved ? ` · ${run.saved.provider} · ${run.saved.path}` : ""}`),
         error && h("p", { className: "twf-error", role: "alert" }, error),
-        h(Phases, { phases: run.phases, current: run.status === "running" ? run.phase : undefined, seen }),
+        !compact && h(Phases, { phases: run.phases, current: run.status === "running" ? run.phase : undefined, seen }),
         h("div", { className: "twf-section" },
           h("h3", { className: "twf-eyebrow" }, `Agents · ${run.agents.length}`),
           run.agents.length === 0 ? h("p", { className: "twf-meta" }, "No agent started yet.") :
             h("table", { className: "twf-table" }, h("tbody", null, run.agents.map((a) => h("tr", { key: a.seq },
               h("td", null, `#${a.seq}`),
               h("td", null, h("div", { className: "twf-row" }, h(Dot, { status: a.outcome === "running" ? "running" : a.outcome }), h("span", { className: "twf-mono" }, a.label))),
-              h("td", { className: "twf-meta" }, a.phase ?? ""),
+              h("td", { className: "twf-meta" }, a.phase || "Unassigned"),
               h("td", { className: "twf-meta" }, a.outcome === "running" ? duration(a.startedAt) : `${a.outcome} · ${duration(a.startedAt, a.endedAt)}`)))))),
         h("div", { className: "twf-section" },
           h("h3", { className: "twf-eyebrow" }, "Narration"),
@@ -212,48 +199,123 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
         run.value !== undefined && h("div", { className: "twf-section" }, h("h3", { className: "twf-eyebrow" }, "Return value"), h("pre", { className: "twf-pre" }, JSON.stringify(run.value, null, 2))));
     }
 
-    function AutodevPanel({ useSessions, showConversation }) {
-      const sessionId = useSessions((list) => Object.values(list.byId).find((s) => (s.retainedBy?.mainView ?? 0) > 0)?.id);
-      const [state, refresh] = usePoll((signal) => call({}, { signal }), []);
-      const [selected, setSelected] = useState(null);
-      const data = state.value;
-      const runs = data?.runs ?? [];
-      const current = useMemo(() => selected ?? runs.find((r) => r.status === "running")?.id ?? runs[0]?.id ?? null, [selected, runs]);
-      return h("div", { className: "twf" },
-        h("style", null, CSS),
-        h("header", { className: "twf-head" },
-          h("button", { className: "twf-btn", onClick: showConversation, "aria-label": "Back to conversation", title: "Back to conversation" }, "←"),
-          h("h1", null, "Autodev"),
-          h("span", { className: "twf-grow" }),
-          state.error && h("span", { className: "twf-error", role: "status" }, state.error),
-          data && h("span", { className: "twf-meta" }, `default worker: ${data.provider}`)),
-        h("div", { className: "twf-body" },
-          h("section", { className: "twf-col", "aria-label": "Start" },
-            h("h2", { className: "twf-eyebrow" }, "Start a run"),
-            data?.autodev && h(StartCard, { workflow: data.autodev, providers: data.providers ?? [], provider: data.provider, sessionId, onStarted: (id) => { setSelected(id); refresh(); } }),
-            h("p", { className: "twf-meta" }, "From a terminal: tack autodev run --args-file args.json --follow (opens its own session).")),
-          h("section", { className: "twf-col twf-runs", "aria-label": "Runs" },
-            h("h2", { className: "twf-eyebrow" }, `Runs · ${runs.length}`),
-            runs.length === 0 && h("p", { className: "twf-empty" }, "No autodev run since Tack started. Start one here, from a terminal, or ask in the conversation."),
-            runs.length > 0 && h("div", { style: { display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", gap: 16, alignItems: "start" } },
-              h("div", null, runs.map((run) => h(RunRow, { key: run.id, run, active: run.id === current, onSelect: setSelected }))),
-              current && h("div", { className: "twf-card" }, h(RunDetail, { runId: current, onCancelled: refresh }))))));
+    // phase() advances the script. An agent can independently override phase
+    // in its call options. Sequence is only a join key, never an ownership hint.
+    function callGroups(run) {
+      const tasks=run?.journal?.task_configs || [];
+      const agents=new Map((run?.agents||[]).map(a=>["agent-"+a.seq,{...a,id:"agent-"+a.seq}]));
+      for(const t of tasks.filter(t=>t.task_type==="agent")) {
+        const a=agents.get(t.task_id);
+        const phase=typeof t.config?.phase==="string" && t.config.phase.trim() || a?.phase;
+        agents.set(t.task_id,{...a,id:t.task_id,label:a?.label||t.reason,phase,outcome:t.status==="skipped"&&a?.outcome==="cancelled"?"cancelled":t.status||a?.outcome});
+      }
+      const names=new Set((run?.phases||[]).map(p=>p.title));
+      for(const t of tasks)if(t.task_type==="phase")names.add(t.task_id);
+      for(const a of agents.values())if(a.phase)names.add(a.phase);
+      const groups=[...names].map(name=>({id:name,label:name,calls:[]}));
+      const unknown={id:"@unassigned",label:"Unassigned",calls:[]};
+      for(const agent of agents.values())(groups.find(g=>g.id===agent.phase)||unknown).calls.push(agent);
+      if(unknown.calls.length)groups.push(unknown);
+      for(const group of groups) {
+        const states=group.calls.map(a=>a.outcome);
+        const task=tasks.find(t=>t.task_type==="phase"&&t.task_id===group.id);
+        group.status=states.length ? ["running","failed","cancelled","skipped","completed"].find(s=>states.includes(s)) :
+          task?.status || (run.phase===group.id?run.status:"pending");
+        group.meta=states.length ? states.length+" call"+(states.length===1?"":"s") : "No calls";
+      }
+      return groups;
     }
 
-    /** The right-sidebar tab of a session that owns autodev runs: those runs, live. */
-    function AutodevTab({ sessionId, useProjection }) {
-      const tasks = useProjection ? useProjection("tackTasks") : undefined;
-      const [state, refresh] = usePoll((signal) => call(sessionId ? { session: sessionId } : {}, { signal }), [sessionId]);
-      useEffect(() => { refresh(); }, [tasks]);
-      const [selected, setSelected] = useState(null);
-      const runs = state.value?.runs ?? [];
-      const current = selected ?? runs.find((r) => r.status === "running")?.id ?? runs[0]?.id ?? null;
-      return h("div", { className: "twf", style: { padding: 12, overflow: "auto" } },
-        h("style", null, CSS),
-        state.error && h("p", { className: "twf-error", role: "alert" }, state.error),
-        runs.length === 0 && h("p", { className: "twf-empty" }, "No autodev run of this session is on the board."),
-        runs.length > 1 && h("div", null, runs.map((run) => h(RunRow, { key: run.id, run, active: run.id === current, onSelect: setSelected }))),
-        current && h(RunDetail, { runId: current, onCancelled: refresh }));
+    function AutodevPanel({useSessions,showConversation}) {
+      const sessionId=useSessions(list=>Object.values(list.byId).find(s=>s.retainedBy?.mainView>0)?.id);
+      return h(AutodevTab,{sessionId,back:showConversation,full:true});
+    }
+
+    function AutodevTab({sessionId,useProjection,back,full=false}) {
+      const tasks=useProjection?.("tackTasks");
+      const [state,refresh]=usePoll(signal=>call(!full && sessionId?{session:sessionId}:{},{signal}),[sessionId,full]);
+      useEffect(()=>{refresh()},[tasks]);
+      const [selected,setSelected]=useState(null);
+      const runs=state.value?.runs ?? [];
+      const current=runs.find(r=>r.id===selected) ?? runs.find(r=>r.status==="running") ?? runs[0];
+      return h("div",{className:"twf"},h("style",null,CSS),h(RunDetail,{key:current?.id||"empty",runId:current?.id,
+        data:state.value,runs,error:state.error,refresh,select:setSelected,sessionId,back,full}));
+    }
+
+    function RunDetail(props) {
+      const {runId}=props;
+      const [state]=usePoll(signal=>runId?call({run:runId},{signal}).then(r=>r.run):Promise.resolve(null),[runId]);
+      return h(RunGraph,{...props,run:runId?state.value:null,error:state.error||props.error});
+    }
+
+    function RunGraph({run,runId,runs,error,refresh,select,sessionId,back,full,data}) {
+      const [drawer,show]=useState("");
+      const [expanded,expand]=useState(false);
+      const [view,change]=useState("Workflow");
+      const groups=callGroups(run);
+      const calls=groups.flatMap(g=>g.calls);
+      const active=calls.find(a=>a.outcome==="running")||calls.find(a=>a.outcome==="failed")||calls.at(-1);
+      const count=full?6:3;
+      const [page,move]=useState(null);
+      const activeIndex=groups.findIndex(g=>g.calls.includes(active));
+      const start=page ?? Math.max(0,activeIndex-count+1);
+      const visible=groups.slice(start,start+count);
+      const nodes=[],edges=[];
+      visible.forEach((g,i)=>{
+        const x=10+i*185;
+        nodes.push({...g,x,y:8,w:144,h:100});
+        // Dashed guide denotes declared phase order, never a task dependency.
+        if(i && g.id!=="@unassigned" && run.phases[start+i]?.title===g.id)
+          edges.push({from:visible[i-1].id,to:g.id,role:"order"});
+        if(expanded)g.calls.forEach((a,j)=>nodes.push({id:a.id,label:a.id,detail:a.label,status:a.outcome,x,y:185+j*101,w:144,h:78}));
+      });
+      const group=groups.find(g=>g.id===drawer);
+      const agent=calls.find(a=>a.id===drawer);
+      const task=run?.journal?.task_configs.find(t=>t.task_id===drawer);
+      const detached=run && !run.cancellable && run.status!=="running" && run.journal?.status==="running";
+      const close=()=>show("");
+      const journal=run?.journal;
+      const loc=journal ? [journal.workspace,journal.experiment,journal.run,journal.execution].join("  ›  ") : run?.id.slice(0,8);
+      const raw={task_configs:groups.flatMap(g=>[
+        {id:g.id,type:g.meta,label:g.label,status:g.status},
+        ...g.calls.map(a=>({id:a.id,type:a.phase||"Unassigned",label:a.label,status:a.outcome})),
+      ]),links:[
+        ...(run?.phases||[]).slice(1).map((p,i)=>({from:run.phases[i].title,to:p.title,kind:"control"})),
+        ...groups.flatMap(g=>g.calls.filter(a=>a.phase).map(a=>({from:g.id,to:a.id,kind:"control"}))),
+      ]};
+      const workflow=view==="Workflow";
+      const asset=run?.value!==undefined && view==="Assets";
+      const chosen=agent || active;
+      const status=detached
+        ? "Journal running · board detached" : run?.status==="error" ? run.error : journal?.status||run?.status;
+      return h(Bench,{title:"Autodev",back,views:["Workflow","Knowledge","Assets"],view,change:v=>{close();change(v)},
+        crumb:picker("Run",runs.map(r=>({id:r.id,label:r.id===runId&&loc?loc:r.id.slice(0,8)+" · "+r.status})),runId,select),
+        tools:h(React.Fragment,null,workflow && h("b",null,"Call groups"),
+          workflow && groups.length>count && picker("Phases",groups.map((g,i)=>({id:String(i),label:i===start?"Groups "+(start+1)+"–"+(start+visible.length)+" of "+groups.length:(i+1)+" · "+g.label})),String(start),v=>move(Number(v)))),
+        nodes:workflow?nodes:asset?[{id:"result",label:"result.json",status:"completed",meta:"out/",x:10,y:8,w:180,h:104}]:[],edges:workflow?edges:[],
+        controls:h(React.Fragment,null,workflow&&calls.length>0&&action(expanded?"Hide calls":"Show calls",()=>expand(!expanded),expanded),
+          run&&tool("logs","Run logs",()=>show("logs")),full&&data?.autodev&&tool("add","Start a run",()=>show("start"))),
+        open:n=>{if(n.calls)expand(true);show(n.id)},selected:drawer,
+        foot:run && h(React.Fragment,null,groups.length+" groups  /  "+calls.length+" agent calls",workflow&&"·  Phase order",
+          workflow && viewerSource && full && action("Full graph",()=>show("full"))),
+        empty:error||(!data||runId&&!run?"Loading…":!run?"No Autodev run recorded here.":view==="Assets"?"No result artifact.":"No knowledge documents recorded."),
+        summary:run && summaryLine(chosen?h(React.Fragment,null,chosen.id,"　",h(Badge,{node:{status:chosen.outcome}})):run.name,
+          chosen?.label || run.description,[chosen && (chosen.phase || "Unassigned"),run.saved?.provider,status,error].filter(Boolean).join("  /  "),
+          workflow && !expanded?"View agent calls":"Run logs",()=>workflow&&!expanded?expand(true):show("logs")),
+        close,caption:group?.label || agent?.id || (drawer==="start"?"Start a run":drawer==="result"?"out/result.json":"Run details"),wide:drawer==="full",
+        drawer:drawer && (drawer==="full"?h(Workspace,{title:"Workflow",back:close,graph:raw,open:show,close}):
+          h("div",{className:"lab-pad"},drawer==="start" ?
+            h(StartCard,{workflow:data.autodev,providers:data.providers??[],provider:data.provider,sessionId,onStarted:id=>{close();select(id);refresh()}}):
+            drawer==="result"?h("pre",null,JSON.stringify(run.value,null,2)):
+            agent||group ? h(React.Fragment,null,
+              h(Badge,{node:{status:agent?.outcome||group?.status}}),
+              h("h3",{style:{marginBlock:16}},agent?.label||group?.meta),
+              agent && h("p",null,"Call group · ",agent.phase||"Unassigned"),
+              group && group.calls.map(a=>h("div",{key:a.id},action(a.id+"  ·  "+a.label,()=>show(a.id)))),
+              task && h("pre",{className:"twf-pre"},[task.started_at&&"Started  "+task.started_at,task.finished_at&&"Finished  "+task.finished_at,task.error?.message].filter(Boolean).join("\n")),
+              h("p",null,run.saved?.provider,"  /  ",journal?.execution,detached?"  /  Board detached":""),
+              action("Run logs",()=>show("logs"))) :
+            run && h(Inspector,{run:{...run,agents:calls},onCancelled:refresh})))});
     }
 
     function AutodevIcon() {
@@ -269,6 +331,7 @@ html.dark .twf, html[data-theme="dark"] .twf { --twf-bg:#121317; --twf-surface:#
     return {
       inject: ["slots", "layout", "sidebarRightTabs"],
       apply(ctx) {
+        if (location.hash === "#autodev") setTimeout(()=>ctx.layout.selectPanel("tack-autodev"),0);
         ctx.effect(() => ctx.sidebarRightTabs.register({ id: "@tack/autodev", kind: "autodev", priority: "extension", title: () => "Autodev" }), "tack-autodev: tab type");
         ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: "@tack/autodev" }, AutodevTab));
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: "tack-autodev", children: { [PANEL_SLOT]: { kind: "single", scope: "session-maybe" } } }, AutodevMain));

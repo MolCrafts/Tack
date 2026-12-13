@@ -14,7 +14,7 @@ import { type AssembleContext, type PromptAssembly, promptVariable, toDshTool } 
 import { MolabClient } from "./molab/client.js";
 import { molabDeleteKnowledge, molabWriteKnowledge } from "./tools/knowledge-tools.js";
 import { molabCancelExecution, molabCreateExperiment, molabCreateRun, molabDryRun, molabStartExecution } from "./tools/molab-tools.js";
-import { molabContext, molabReadOutputs } from "./tools/read-tools.js";
+import { molabContext, molabReadKnowledge, molabReadOutputs, molabTargets, molabExecutionStatus } from "./tools/read-tools.js";
 import type { ResearchDeps, ToolSpec } from "./tools/types.js";
 
 export const name = "tack-research";
@@ -35,6 +35,9 @@ interface ResearchContext {
 export function researchTools(deps: ResearchDeps): ToolSpec<never>[] {
   return [
     molabContext(deps),
+    molabReadKnowledge(deps),
+    molabTargets(deps),
+    molabExecutionStatus(deps),
     molabDryRun(deps),
     molabCreateExperiment(deps),
     molabCreateRun(deps),

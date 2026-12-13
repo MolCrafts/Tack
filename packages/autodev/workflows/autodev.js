@@ -30,11 +30,12 @@ const targetBranch = a.target_branch ?? ""
 const staff = Math.min(Math.max(a.staff ?? 2, 1), 8)
 const maxWaves = Math.min(Math.max(a.max_waves ?? 3, 1), 30)
 const maxAgents = Math.max(a.max_agents ?? 200, 16)
-const maxRatio = a.max_ratio ?? 10
+const oracleSpeedup = a.min_oracle_speedup ?? 1.5
 const requirePerf = a.require_perf ?? true
 const minSpeedup = a.min_speedup ?? 1.05
 const gpuMinSpeedup = a.gpu_min_speedup ?? 1.0
 const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? 2, 0), 6)
+const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 8, optimizeRounds), 12)
 const minRoundGain = a.min_round_gain ?? 1.03
 const stallWaves = a.stall_waves ?? 2
 const maxFailWaves = a.max_fail_waves ?? 3
@@ -80,6 +81,7 @@ const run = async (prompt, opts) => {
 let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `
 law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. "
 if (a.law) law += `PROJECT LAW: ${a.law} `
+if (requirePerf && mode !== "perf") law += `ACCEPTANCE: correct is not enough. A capability item is delivered only if its CPU path runs at least ${oracleSpeedup}x faster than ${oracle} (t_oracle / t_cpu) on the same benchmark, threads and input, and every GPU backend that ran beats the CPU path. Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. `
 if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `
 if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `
 if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `
@@ -200,6 +202,17 @@ const verifySchema = {
     perf_exempt_reason: { type: "string" },
   },
 }
+const simplifySchema = {
+  type: "object",
+  required: ["status", "summary"],
+  properties: {
+    status: { type: "string", enum: ["green", "red", "blocked"] },
+    summary: { type: "string" },
+    test_commands: { type: "string" },
+    t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in this step" },
+    backends: { type: "array", items: backendResultSchema, description: "final timings of the simplified branch" },
+  },
+}
 const optimizeSchema = {
   type: "object",
   required: ["status", "summary", "committed"],
@@ -261,18 +274,21 @@ function accuracyVerdict(required, v) {
   return { ok: missing.length === 0, note: [...missing, ...notes].join("; ") }
 }
 
-/** The speed gate: capability work within max_ratio of the oracle on CPU; perf work beats the target branch; a GPU that ran must not lose to CPU. */
+/** "2.00x faster than X" or "4.00x slower than X" from a speedup (t_reference / t). */
+const pace = (speedup, than) => (speedup >= 1 ? `${speedup.toFixed(2)}x faster than ${than}` : `${(1 / speedup).toFixed(2)}x slower than ${than}`)
+
+/** The speed gate: capability work on CPU at least min_oracle_speedup faster than the oracle; perf work beats the target branch; a GPU that ran must not lose to CPU. */
 function speedVerdict(item, required, v) {
   if (v.perf_exempt === true) return { ok: true, note: `perf exempt: ${v.perf_exempt_reason ?? "no reason given"}` }
   const notes = []
   const cpu = byName(v.backends, "cpu")
-  const ratio = cpu?.t_s && v.t_oracle_s ? cpu.t_s / v.t_oracle_s : undefined
-  if (ratio !== undefined) notes.push(`cpu ${ratio.toFixed(2)}x oracle`)
+  const speedup = cpu?.t_s && v.t_oracle_s ? v.t_oracle_s / cpu.t_s : undefined
+  if (speedup !== undefined) notes.push(`cpu ${pace(speedup, "oracle")}`)
   for (const name of required.filter((n) => n !== "cpu")) {
     const r = byName(v.backends, name)
     if (r?.ran !== true || !r.t_s || !cpu?.t_s) continue
     const gain = cpu.t_s / r.t_s
-    notes.push(`${name} ${gain.toFixed(2)}x cpu`)
+    notes.push(`${name} ${pace(gain, "cpu")}`)
     if (gain < gpuMinSpeedup) return { ok: false, note: `${notes.join(", ")}: ${name} slower than cpu (needs ${gpuMinSpeedup}x)` }
   }
   if (item.kind === "perf") {
@@ -283,8 +299,8 @@ function speedVerdict(item, required, v) {
     return { ok: best >= minSpeedup, note: notes.join(", ") }
   }
   if (!requirePerf || item.kind === "backend") return { ok: true, note: notes.join(", ") || "untimed (not gated)" }
-  if (ratio === undefined) return { ok: false, note: "no CPU timing against the oracle" }
-  return { ok: ratio <= maxRatio, note: `${notes.join(", ")} (limit ${maxRatio}x)` }
+  if (speedup === undefined) return { ok: false, note: "no CPU timing against the oracle" }
+  return { ok: speedup >= oracleSpeedup, note: `${notes.join(", ")} (needs cpu ${oracleSpeedup}x faster than oracle)` }
 }
 
 /** One optimize round counts when it committed, stayed exact and won at least min_round_gain. */
@@ -441,9 +457,16 @@ while (wave < maxWaves) {
       if (bad !== undefined) return { ...s, rounds: [], rejected: `verify ran a forbidden command: ${bad}` }
       const rounds = []
       let misses = 0
-      for (let round = 1; round <= optimizeRounds && budgetLeft() > staff * 3; round += 1) {
+      let cpuT = byName(s.verify.backends, "cpu")?.t_s
+      const tOracle = s.verify.t_oracle_s
+      // Capability work below the oracle target keeps optimizing past optimize_rounds, up to max_optimize_rounds.
+      const behind = () => requirePerf && s.item.kind === "capability" && s.verify.perf_exempt !== true && !(cpuT && tOracle && tOracle / cpuT >= oracleSpeedup)
+      for (let round = 1; (round <= optimizeRounds || (behind() && round <= maxOptimizeRounds)) && budgetLeft() > staff * 3; round += 1) {
+        const target = behind()
+          ? `SPEED TARGET: the CPU path must run at least ${oracleSpeedup}x faster than ${oracle}; it is now ${cpuT && tOracle ? pace(tOracle / cpuT, oracle) : "untimed against it"}. Work on the CPU path until it is. `
+          : ""
         const o = await run(
-          law + `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ` +
+          law + `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ${target}` +
             `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (ideas: ${s.research.optimizations ?? "the oracle's own tricks"}). ` +
             `${remoteNote} Re-run exactly these commands: ${s.verify.test_commands}. Time the benchmark before and after on that backend (best of 3, warm). ` +
             `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, backend, accuracy_ok. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
@@ -454,8 +477,9 @@ while (wave < maxWaves) {
           await run(law + `REVERT in worktree ${s.impl.worktree_path}: git revert --no-edit ${o.commit} (the optimize round did not qualify: ${kept.note}), then rerun ${s.verify.test_commands}. Return status and summary.`, { label: `revert-${s.item.slug}-${round}`, phase: "Optimize", schema: simpleSchema })
         }
         rounds.push({ round, kept: kept.keep, note: kept.note })
+        if (kept.keep && String(o.backend ?? "").toLowerCase() === "cpu" && o.t_after_s) cpuT = o.t_after_s
         misses = kept.keep ? 0 : misses + 1
-        if (misses >= 2) break
+        if (misses >= (behind() ? 3 : 2)) break
       }
       return { ...s, rounds }
     },
@@ -463,10 +487,11 @@ while (wave < maxWaves) {
       if (!green(s.verify) || s.rejected) return { ...s, simplify: null }
       const simp = await run(
         law + `SIMPLIFY ${s.item.slug} in worktree ${s.impl.worktree_path}: only the diff of ${s.impl.branch} against ${branch}. ` +
-          "Remove duplication across backends (shared host code, one interface), pass-through wrappers, dead parameters, debug output and leftover profiling hooks; keep behaviour. Re-run exactly these commands and nothing else, then time the benchmark once more on every backend that runs: " + s.verify.test_commands + "." + remoteNote + " Commit. status=green only if they pass. Report the final timings in summary.",
-        { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: stageSchema },
+          "Remove duplication across backends (shared host code, one interface), pass-through wrappers, dead parameters, debug output and leftover profiling hooks; keep behaviour. Re-run exactly these commands and nothing else, then time the benchmark once more on every backend that runs: " + s.verify.test_commands + "." + remoteNote + " Commit. status=green only if they pass. Then time the benchmark on every backend that runs and the oracle, same threads and input, best of 3 warm: report backends (t_s each) and t_oracle_s. These final timings decide the speed gate.",
+        { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: simplifySchema },
       )
-      const speed = speedVerdict(s.item, s.required, s.verify)
+      const timed = simp?.t_oracle_s && byName(simp.backends, "cpu")?.t_s ? { ...s.verify, t_oracle_s: simp.t_oracle_s, backends: simp.backends } : s.verify
+      const speed = speedVerdict(s.item, s.required, timed)
       return { ...s, simplify: simp, speed }
     },
   )

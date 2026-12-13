@@ -51,6 +51,21 @@ when none is running. It never keeps its own copy of a task.
 workspace in molab's format (`@tack/lab`), so they can be browsed, rerun and
 traced outside Tack.
 
+**Plugin views are views of those records.** Every plugin panel and
+right-sidebar tab draws the same two graphs over what `@tack/lab` wrote:
+- **Knowledge** (the big picture): documents and their real links, which
+  explain why the next run happens.
+- **Workflow** (step by step): one execution's tasks as a left-to-right
+  FlowGram.
+
+Only the main line is drawn until a node is selected. Where you are in the
+workspace (project, experiment, run, attempt) is the breadcrumb in the
+header. `scripts/plugin-viewers/build.mjs` adds the shared viewer to each
+plugin's browser client at build time. With a Molab web checkout beside
+Tack, or at `MOLAB_WEB_ROOT`, it bundles Molab's FlowGram document builder,
+knowledge palette and full-graph viewer. Without one, the views use their
+own layout and offer no full graph.
+
 **Plugins share code, not processes.** `@tack/devkit` holds what the
 development plugins share: the client for `tack web` and opening sessions.
 Each plugin declares its own tools, its `tack` command, its HTTP route
@@ -390,9 +405,13 @@ resubmission after a crash find the same job. Workers never call molq
 directly and hold no credential. CPU numbers compared with a remote GPU come
 from the same job.
 
-**Gates.** Capability work must stay within `max_ratio` × the oracle's CPU time
-(default 10). Performance work must beat the target branch by `min_speedup`
-(default 1.05×). A GPU path that ran must not be slower than the CPU path
+**Gates.** Correct is not enough: a capability item is delivered only if its
+CPU path runs at least `min_oracle_speedup` times faster than the oracle on the
+same benchmark, threads and input (default 1.5×), timed on the final,
+simplified branch. Below that target, Optimize keeps going past
+`optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
+three rounds without a kept gain. Performance work must beat the target branch
+by `min_speedup` (default 1.05×). A GPU path that ran must not be slower than the CPU path
 (`gpu_min_speedup`, default 1.0). Every backend that ran must pass its tests
 and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
@@ -423,7 +442,8 @@ Other arguments:
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
-- `optimize_rounds`: default 2.
+- `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
+  below the oracle target).
 - `allow_build_only`: default true.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
@@ -577,22 +597,60 @@ Harness's own:
 | Need | Tool | Owner |
 | --- | --- | --- |
 | Read what exists (projects, experiments, workflows, recent/failed/running runs, assets, knowledge), each entry with the `molab:` ref the tools take; `query` searches knowledge; `section`, `offset`, `limit` page it | `molab_context` | `@tack/research` |
+| Read a document and its structured fields by path, including long specs | `molab_read_knowledge` | `@tack/research` |
+| List registered compute destinations | `molab_targets` | `@tack/research` |
+| Check the status of one specific attempt | `molab_execution_status` | `@tack/research` |
 | Preview a workflow without executing: waves, branches, declared runs (`source: stored` inspects saved IR and historical inventory) | `molab_dry_run` | `@tack/research` |
 | Create an experiment or a run | `molab_create_experiment`, `molab_create_run` | `@tack/research` |
 | Start one attempt of a run (after its workflow dry-runs cleanly) | `molab_start_execution` | `@tack/research` |
 | Cancel an attempt | `molab_cancel_execution` | `@tack/research` |
 | Read an attempt's results, assets, evidence and logs, paged | `molab_read_outputs` | `@tack/research` |
-| Write a `Note`, `Literature`, `Report`, `Finding`, `Plan`, `Observation` or `Hypothesis` with its sources; the same name under the same host rewrites it in place | `molab_write_knowledge` | `@tack/research` |
+| Write a `Goal`, `Plan`, `Roadmap`, `Todo`, `Milestone`, `Decision` or other knowledge document with its sources; the same name under the same host rewrites it in place | `molab_write_knowledge` | `@tack/research` |
 | Delete a document written in error (molab's history keeps it) | `molab_delete_knowledge` | `@tack/research` |
 | Ask the person a question | `ask_user_question` | DSH |
 | Hand work to a worker | `subagent`, `subagent_claude_code`, `subagent_codex` | DSH, `@tack/codex` |
 | Come back when compute should be done | `schedule_create` | DSH |
 | Look at a chart during the session | `molplot_chart`, `molplot_serve` | `@tack/molplot` |
 
-**Starting compute.** `molab_start_execution` first dry-runs the
-experiment's current workflow source, so a workflow molab cannot compile never
-reaches compute, and then starts the attempt. There is no human approval
-step.
+**From spec to evaluation.** Paste a spec or point Research at a readable
+file. It saves the requirements as a Goal, surveys the workspace and
+available literature, designs the Plan and records the Roadmap, Todo and
+acceptance Milestones. For example, ask it to “Read spec.md, propose a
+baseline and training plan, estimate GPU hours including evaluation and
+retries, and ask me to confirm the budget before submitting jobs.”
+
+**Budget and compute.** Research asks for the plan, target, budget,
+concurrency and deadline together. The lead records your answer in the
+Plan and maintains one Decision with status `open` until confirmed, then
+`made`. Its first line is JSON. This example reserves 15 of 120 GPU-minutes
+for a pilot.
+
+```json
+{"target":"cluster","unit":"GPU-minutes","limit":120,"reservations":[{"key":"pilot-1","run":"molab:experiment/E1/run/R1","amount":15}]}
+```
+
+The Research preset and research-run require `budgetPath`, `requestKey`
+and an explicit registered `target` on `molab_start_execution`. The tool
+checks the Decision status, target, run, unique keys and total reserved
+units before dry-running the workflow and submitting through Molab.
+Reuse the same key on the same run to recover a lost response. Each new
+attempt needs its own reservation. Keep prior reservations in the document.
+
+One lead owns these writes. The Decision is editable by the agent. The
+tool checks the recorded amounts and relies on the agent for user consent,
+resource estimates, concurrency and deadlines. Actual quotas and time
+limits belong to the compute platform. The HTTP API uses target defaults.
+If the requested GPU or time limit cannot be verified, Research should
+pause before submission. Registration and a queued job do not establish
+that resources have been allocated.
+
+**Acceptance.** Research pilots before training and checks the checkpoint
+and held-out results against previously recorded criteria. Numeric checks
+use `molab knowledge evaluate` in the matching workspace with registered
+output assets. Missing evidence leaves the check open. Research updates
+the plan and outstanding work, then reports results against the criteria,
+costs and unresolved issues. The agent drives these steps from session
+instructions. To resume in a fresh session, point it at the saved Goal.
 
 **Each execution belongs to its session.** `@tack/research-jobs` (in the
 research profile) watches each successful `molab_start_execution` and keeps
@@ -629,8 +687,9 @@ another status, `proposed`; a person sets it to `active`. A persona that does
 not write the variable reads nothing.
 
 `tack run --profile research-run` mounts the same tools and persona on the
-headless stack for reading and recording; it cannot start compute (no
-answerer) or schedule a check (no schedule service).
+headless stack. It can submit a budgeted attempt, but has no schedule
+service. It returns questions or attempt references for follow-up.
+Use the web profile for scheduled checks.
 
 `MOLAB_TOKEN` carries a bearer token when molab runs with `--auth`. The
 `tack-research` row config sets `molab.url`, `molab.tokenEnv` and

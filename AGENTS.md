@@ -37,7 +37,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/paper-core/` | `@molcrafts/paper-core`: shared paper tooling, no DSH dependency |
 | `bundles/` | profile compositions as `cordis.patch.yml` layers: `base`, `run`, `research`, `research-run`, `subagents`, `supervise` |
 | `examples/plugin-echo/` | a complete one-tool reference plugin |
-| `scripts/` | `runtime-closure.ts`, `check-no-molab.ts`, `check-taskforge-neutral.ts` |
+| `scripts/` | `runtime-closure.ts`, `check-no-molab.ts`, `check-taskforge-neutral.ts`; `plugin-viewers/`: the shared graph view (Knowledge, FlowGram) each plugin's browser client gets at build time |
 | `tests/` | `unit/`, plus fakes (`fake-molab.ts`, `superagent-fakes.ts`, `research-harness.ts`) |
 | `docs/specs/` | design specs (`paper-plugins.md`, `taskforge.md`, in Chinese) |
 

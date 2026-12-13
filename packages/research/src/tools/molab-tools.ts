@@ -4,6 +4,7 @@
  * Starting an attempt dry-runs the experiment's workflow first, so a workflow
  * molab cannot compile never reaches compute; there is no human approval step.
  */
+import { checkBudget } from "./budget.js";
 import { MolabError } from "../molab/client.js";
 import { assetIdOf, executionRef, runRef } from "../molab/refs.js";
 import type { DryRun, KnowledgeList } from "../molab/schemas.js";
@@ -125,6 +126,8 @@ export function molabCreateRun(deps: ResearchDeps): ToolSpec<{ project: string; 
 }
 
 interface StartArgs {
+  budgetPath?: string;
+  requestKey?: string;
   project: string;
   experiment: string;
   run: string;
@@ -140,15 +143,27 @@ export function molabStartExecution(deps: ResearchDeps): ToolSpec<StartArgs> {
       "Start one attempt of a run through molab: to this machine by default (target local), or to a registered compute target via molq.",
       "mode: initial for a new run; resume continues a failed attempt from its completed nodes; rerun recomputes; reproduce checks a succeeded one.",
       "The experiment's workflow is dry-run first; an attempt starts at once when the dry run succeeds (no approval step).",
+      "In Research always supply budgetPath, requestKey and explicit target. Reserve before submitting. Molab uses target defaults, verify resource limits separately.",
       "Compute takes time: after it starts, schedule a check rather than polling.",
     ].join(" "),
     parameters: {
       ...RUN_PARAMS,
+      budgetPath: { type: "string", description: "Path of the confirmed budget Decision. See molab_write_knowledge for the JSON format." },
+      requestKey: { type: "string", description: "Unique reservation key. Reuse only for a lost response on this same run. New attempts need fresh reservations." },
       mode: { type: "string", enum: ["initial", "rerun", "resume", "reproduce"] },
       basedOnExecutionId: { type: "string", description: "Predecessor attempt for resume / rerun / reproduce." },
       target: { type: "string", description: "Compute target name (default: local, this machine)." },
     },
     async execute(args, exec) {
+      // Other methods mounted over the research bundle have their own compute policies.
+      const required = deps.config.requireResearchBudget && (exec.preset === undefined || exec.preset === "research");
+      if (required || args.budgetPath !== undefined || args.requestKey !== undefined) {
+        if (!args.budgetPath || !args.requestKey) throw new Error("Supply both budgetPath and requestKey.");
+        const decision = await deps.molab.readDoc(args.budgetPath, exec.signal);
+        checkBudget(decision, args, args.target, args.requestKey);
+        const { targets } = await deps.molab.targets(exec.signal);
+        if (!targets.some((target) => target.name === args.target)) throw new Error("Budget target is not registered.");
+      }
       // A workflow molab cannot compile fails here, before anything is submitted.
       const dry = await dryRunOf(deps, args.project, args.experiment, "code", exec.signal);
       const at = { project: args.project, experiment: args.experiment, run: args.run };
@@ -158,12 +173,13 @@ export function molabStartExecution(deps: ResearchDeps): ToolSpec<StartArgs> {
           ...(args.mode !== undefined && { mode: args.mode }),
           ...(args.basedOnExecutionId !== undefined && { basedOnExecutionId: args.basedOnExecutionId }),
           ...(args.target !== undefined && { target: args.target }),
+          ...(args.requestKey !== undefined && { requestKey: args.requestKey }),
           requestedBy: deps.config.createdBy,
         },
         exec.signal,
       );
       const ref = executionRef(dry.experiment.id, args.run, execution.id);
-      return { text: `Started attempt ${execution.id} (${execution.status}), ref ${ref}.`, meta: execution };
+      return { text: `Attempt ${execution.id} (${execution.status}), ref ${ref}.`, meta: execution };
     },
   };
 }

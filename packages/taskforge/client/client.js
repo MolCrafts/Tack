@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require("react");
     const { createElement: h, useCallback, useEffect, useState } = React;
+    /* Plugin viewer */
     const ENDPOINT = "api/tack/taskforge";
     const TAB_ID = "@tack/taskforge";
     const LIVE = new Set(["pending", "running", "waiting-jobs", "idle"]);
@@ -79,31 +80,50 @@ html.dark .ttf, html[data-theme="dark"] .ttf { --ttf-line:#30333a; --ttf-muted:#
             h("button", { className: "ttf-btn", disabled: busy || text.trim() === "", onClick: () => void send() }, "Send"))));
     }
 
-    function TaskforgeTab({ sessionId, useProjection }) {
+    function TaskforgeTab({ sessionId, useProjection, full, back }) {
       const tasks = useProjection ? useProjection("tackTasks") : undefined;
       const [items, setItems] = useState(null);
       const [error, setError] = useState("");
       const load = useCallback(async () => {
-        if (!sessionId) return;
-        try { setItems((await call(`${ENDPOINT}?${new URLSearchParams({ session: sessionId })}`)).items); setError(""); } catch (cause) { setError(cause.message); }
-      }, [sessionId]);
+        if (!full && !sessionId) return;
+        try {
+          const data=await call(full ? ENDPOINT : ENDPOINT+"?"+new URLSearchParams({session:sessionId}));
+          setItems(full?data.batches.flatMap(b=>b.items.map(item=>({batch:b.name,dir:b.dir,running:b.running,item}))):data.items);
+          setError("");
+        } catch (cause) { setError(cause.message); }
+      }, [sessionId,full]);
       useEffect(() => { void load(); }, [load, tasks]);
       const live = (items ?? []).some((entry) => LIVE.has(entry.item.status));
       useEffect(() => {
         const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, live ? 5000 : 30000);
         return () => clearInterval(timer);
       }, [live, load]);
-      return h("div", { className: "ttf" },
-        h("style", null, CSS),
-        h("h2", null, "Taskforge"),
-        error && h("p", { className: "ttf-error", role: "alert" }, error),
-        items && items.length === 0 && h("p", { className: "ttf-meta" }, "No taskforge item belongs to this session. Start a batch with tack taskforge batch run <manifest.json>."),
-        (items ?? []).map((entry) => h(Item, { key: `${entry.dir}/${entry.item.id}`, entry, onChanged: () => void load() })));
+      const [chosen,choose]=useState("");
+      const records=(items||[]).map(e=>({...e,id:JSON.stringify([e.dir,e.item.id]),label:e.batch+"  ›  item="+e.item.id}));
+      const row=records.find(e=>e.id===chosen)||records.find(e=>LIVE.has(e.item.status))||records[0];
+      const request=useJournal(row && ENDPOINT+"?"+new URLSearchParams({journal:"1",dir:row.dir,item:row.item.id}),items);
+      const journal=request.data?.journal;
+      return h("div",{className:"ttf",style:{padding:0,width:"100%"}},h("style",null,CSS),
+        h(WorkflowView,{key:row?.id,title:"Taskforge",back,journal,
+          crumb:picker("Batch item",records,row?.id,choose),meta:journal?.execution || "Batch workflow",
+          empty:error||request.error||(!items?"Loading…":!row?h(React.Fragment,null,h("b",null,"No batch items"),full?"Start a batch with tack taskforge batch run <manifest.json>.":"No item belongs to this session."):"No journal recorded for this item."),
+          actions:tool("refresh","Refresh",load),
+          summary:row && summaryLine(row.item.id,row.item.note||row.item.lastTurn?.error||row.item.signal,[row.item.status,row.item.delivery].join("  /  ")),
+          details:row && h(Item,{entry:row,onChanged:load})}));
     }
 
+    function Panel({back}) { return h(TaskforgeTab,{back,full:true}); }
+    function Icon() {
+      return h("svg",{width:18,height:18,viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.7,strokeLinejoin:"round"},
+        h("path",{d:"M4 4h16v16H4zM8 9l2 2 5-5M8 15h8"}));
+    }
     return {
-      inject: ["slots", "sidebarRightTabs"],
+      inject: ["slots", "layout", "sidebarRightTabs"],
       apply(ctx) {
+        const slot="tack.taskforge.panel",key="tack-taskforge";
+        ctx.slots.inject("main",()=>ctx.slots.register({name:"main",key,children:{[slot]:{kind:"single",scope:"session-maybe"}}},({renderSlot})=>renderSlot(slot,{})));
+        ctx.slots.inject(slot,()=>ctx.slots.register({name:slot,inject:()=>({back:()=>ctx.layout.selectPanel(null)})},Panel));
+        ctx.slots.inject("sidebar.panellist",()=>ctx.slots.register({name:"sidebar.panellist",id:key,label:"Taskforge",order:14},Icon));
         ctx.effect(() => ctx.sidebarRightTabs.register({ id: TAB_ID, kind: "taskforge", priority: "extension", title: () => "Taskforge" }), "tack-taskforge: tab type");
         ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: TAB_ID }, TaskforgeTab));
       },

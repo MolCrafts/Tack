@@ -7,3 +7,4 @@
 export * from "./protocol.js";
 export * from "./workspace.js";
 export { parseDoc, readDoc, renderDoc, writeAtomic, writeDoc, type Doc } from "./files.js";
+export { readRunView } from "./view.js";

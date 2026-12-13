@@ -214,7 +214,7 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
   });
 
   ctx.inject(["connection"], (c) => {
-    c.effect(() => c.connection.fetch.register({ path: "/api/superagent", methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => handle(engine, request, (key) => binder.sessionOf(key)) }), "superagent: management API");
+    c.effect(() => c.connection.fetch.register({ path: "/api/superagent", methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => handle(engine, request, (key) => binder.sessionOf(key), workspaceOf) }), "superagent: management API");
   });
 
   if (config.webhookPath !== "") {

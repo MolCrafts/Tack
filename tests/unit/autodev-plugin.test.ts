@@ -321,6 +321,30 @@ describe("recording runs in the session's workspace", () => {
     expect(JSON.parse(readFileSync(join(execution, "out", "result.json"), "utf8"))).toEqual({ ok: true });
   });
 
+  it("persists call ownership independently of script phase, sequence and completion order", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ownership-"));
+    dirs.push(root);
+    const t = setup(labRecorder(() => [root]));
+    const workflow = loopFile("x");
+    const run = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: root });
+    await Promise.resolve();
+    const info = { id: run.runId, meta: workflow.meta };
+    t.events.emit("workflow/phase", info, "Census");
+    for (const agent of [{ seq: 7, phase: "Verify" }, { seq: 3, phase: "Research" }, { seq: 2 }]) {
+      t.events.emit("workflow/agent-start", info, { ...agent, label: "parallel", childId: String(agent.seq) });
+    }
+    t.events.emit("workflow/agent-end", info, { seq: 3, outcome: "completed" });
+    const response = await autodevRequest({ workflows: { board: t.board } as Workflows, config: { provider: "codex", maxResultChars: 1000, persist: false }, get: () => undefined }, new Request("http://h/api/tack/autodev?run=" + run.runId));
+    expect(await response.json()).toMatchObject({ run: { phase: "Census", journal: { execution: "e01", task_configs: [
+      { task_id: "A" }, { task_id: "Census", status: "running" },
+      { task_id: "agent-7", config: { phase: "Verify" } },
+      { task_id: "agent-3", config: { phase: "Research" }, status: "completed" },
+      { task_id: "agent-2", config: {} },
+    ] } } });
+    t.engine.started[0]!.settle({ value: null, stopReason: "completed", agentsStarted: 3 });
+    await t.jobs.jobs[0]!.outcome;
+  });
+
   it("records nothing for a session outside every workspace", async () => {
     const t = setup(labRecorder(() => []));
     const outside = mkdtempSync(join(tmpdir(), "workflows-outside-"));
