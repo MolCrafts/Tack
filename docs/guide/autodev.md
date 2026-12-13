@@ -1,0 +1,163 @@
+# Autodev
+
+`@tack/autodev`, on every profile except `supervise`, runs **autodev**:
+Tack's autonomous development loop, a script on DeepSeek Harness's own
+workflow engine (`dsh-workflow-ptc`; the model can still write ad-hoc
+scripts with DSH's `workflow` tool). Every `agent()` in it runs on the run's
+provider: `codex` by default (`provider` in the `tack-autodev` row config),
+or `claude-code`, `spawn`, … for one run.
+
+Every run belongs to a session, wherever it starts:
+
+- **From a terminal:** `tack autodev run --args-file args.json --title "…" [--follow]`
+  sends the run to `tack web`, which opens a new session titled after it in
+  the current directory (`--workspace <dir>` for another, `--session <id>` to
+  join one). If no `tack web` answers, the command starts one in the
+  background (`$TACK_HOME/web/web.log`) and logs in with its launch link, as
+  `tack agent login` would; `--no-start` refuses instead. `tack autodev status
+  <run> [--follow]` and `tack autodev cancel <run>` follow and stop it.
+- **From a conversation:** the tool `autodev_run {args, provider}`. Under
+  `tack web` the run is a background job of the calling session
+  (`job_output`, `job_kill`; the session is told when it finishes); under
+  `tack run` the tool waits for it, because a headless run ends with its turn.
+- **From the browser:** the sidebar's **Autodev** panel starts a run in the
+  open conversation with JSON `args` and a worker provider.
+
+The Autodev panel follows every run in this Tack: phase progress, each agent
+with its outcome and time, the narration, the return value or error, and
+**Cancel run**. The run's session shows the same run as DSH's workflow node,
+and receives the return value. The panel's board lives in memory; a
+restarted Tack shows new runs only there.
+
+Each run is also written to the session's workspace in molab's format (the
+molab workspace enclosing the working directory, else the DSH workspace
+containing it), so it outlives the process and molab's workbench shows it:
+`projects/autodev/experiments/autodev/runs/…/executions/eNN/` with its
+status, one journal task per phase and per `agent()` call, the log lines in
+`run.log` and the return value in `out/result.json`.
+
+**`autodev`** develops a code base against a reference implementation
+without supervision, wave by wave:
+
+1. **Bootstrap**: the target branch, the ledger, and the backends. For each of
+   `backends` (default cpu, cuda, hip, metal, sycl) it checks the toolchain and
+   where a device is, inside one smoke job on the molq cluster: there
+   (`remote`) or nowhere (`build-only`). Nothing is built, tested, timed or
+   probed on this host, CPU included, unless `compute.local` is `true`: then a
+   backend with a device here runs here (`local`).
+2. **Census**: capability gaps (the oracle can, this code cannot), backend
+   gaps (works on CPU, missing on a usable backend) and performance gaps,
+   ranked; it takes up to `staff` independent items.
+3. **Research** (read-only): the oracle's algorithm from its source, with
+   citations, its cost, what makes it fast, and a kernel design per backend.
+   The oracle fixes the observable and tolerance, not the method: when a
+   better algorithm exists or the oracle has none, the worker designs its own
+   and documents the derivation.
+4. **Implement**: the CPU path in the item's own worktree, with unit tests and
+   an offline oracle pin.
+5. **Port**: each further backend behind the same interface, with a test
+   against the CPU path.
+6. **Verify**: CPU against the pin, every other backend against CPU and the
+   pin, and timings per backend and for the oracle.
+7. **Optimize**: profile, make one change per round, and keep it only if
+   accuracy holds and it gains `min_round_gain` (default 1.03×). Otherwise it
+   is reverted.
+8. **Simplify**: shrink the diff and rerun the same commands.
+9. **Deliver**: merge `--no-ff` into the target branch, or, with
+   `"deliver": "pr"`, push the branch and open a PR.
+10. **Cleanup**, every wave: worktrees, merged branches, build directories,
+    profiler output, and molq run directories and jobs.
+11. **Ledger**: done, blocked and pending, with the numbers. The next run reads
+    it.
+
+**Compute runs on Lavas.** Every backend is built, tested and timed as Tack
+compute jobs ([Compute](compute.md)), CPU included: workers write a run script and submit it
+with `tack compute submit … -- bash /job/run.sh`, mounting the worktree and the
+run directory read-only and asking for GPUs. The job is recorded in the run's
+session (`$TACK_SESSION_ID`), shows there as a background job, and stages its
+output back to `<run directory>/.molq/jobs/<run>/`. A request key makes a
+resubmission after a crash find the same job. Workers never call molq
+directly and hold no credential. CPU numbers compared with a remote GPU come
+from the same job.
+
+**Gates.** Correct is not enough: a capability item is delivered only if its
+CPU path is fast enough against the oracle on the same benchmark, threads and
+input, timed on the final, simplified branch. `speed_level` sets how fast:
+`low` (at least as fast as the oracle), `medium` (1.2× faster, the default) or
+`high` (1.5× faster); `min_oracle_speedup` overrides it with a number. Speed never fails Implement or Port: an item that builds,
+passes and holds accuracy goes on to Verify and Optimize. Below the target, or
+while a GPU path loses to the CPU path, Optimize keeps going past
+`optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
+three rounds without a kept gain. Performance work must beat the target branch
+by `min_speedup` (default 1.05×). A GPU path that ran must not be slower than the CPU path
+(`gpu_min_speedup`, default 1.0). Every backend that ran must pass its tests
+and stay within tolerance. A backend that could not run anywhere is reported
+`build-only` and stays pending in the ledger.
+
+**Unfinished work keeps iterating.** An item that missed a gate but left a
+kept branch (too slow, a backend off, a failed port or verify) is not blocked:
+the next wave continues it on that branch first, reusing its research, telling
+the worker where the last attempt stopped, and the census fills only the
+remaining slots. The ledger lists it under `## in_progress`. After
+`max_item_attempts` attempts (default 4) it is blocked. Only items with no
+branch (research blocked or failed) are blocked at once.
+
+**Stopping.** The run stops when no gaps remain, the census stalls,
+`max_fail_waves` waves in a row neither land nor carry anything forward, or the
+agent budget runs out. Items still unfinished at the end are returned as
+`unfinished`.
+
+```json
+{
+  "target": "Atomiverse",
+  "goal": "Gaussian HF and post-HF parity with PySCF, at PySCF's speed, on CPU and CUDA",
+  "oracle": "PySCF at /path/to/pyscf, pins from tools/pyscf_oracle",
+  "gap_sources": "docs/roadmap/hartree-fock.md, docs/roadmap/post-hf.md",
+  "backends": ["cpu", "cuda"],
+  "build": "cmake --build build --target <touched targets>",
+  "backend_commands": { "cuda": "cmake -B build-cuda -DATOMIVERSE_CUDA=ON && cmake --build build-cuda --target <touched>" },
+  "test": "ctest -R '^(<changed tests>|<domain>/<case>)$'",
+  "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
+  "compute": { "gpus": 1 },
+  "target_branch": "dev",
+  "staff": 2,
+  "max_waves": 3
+}
+```
+
+Other arguments:
+
+- `mode`: `capability`, `perf` or `both`.
+- `law`: rules added to every prompt. The repository's own CLAUDE.md and
+  AGENTS.md are always read first.
+- `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
+  below the oracle target or a GPU path is slower than CPU).
+- `speed_level`: `low`, `medium` (default) or `high`; `min_oracle_speedup`
+  overrides it.
+- `max_item_attempts`: default 4 (waves one unfinished item may take).
+- `allow_build_only`: default true.
+- `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
+  `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
+  keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
+- `intermediates`: extra cleanup patterns.
+- `deliver`, `handoff_label`, `max_agents`, `require_perf`, `ledger`,
+  `branch_prefix`.
+
+**autodev and the superagent** share the shape of the work (a worktree per
+task, Codex or Claude Code workers, an exact failure report) but not its
+source or its end:
+
+| | autodev | superagent |
+|---|---|---|
+| Work comes from | a census against a reference | GitHub (@mention or label) |
+| Gate | accuracy against the oracle and timings, per backend | CI and review |
+| Delivers | a local merge, or a PR | a PR it keeps green |
+
+They stay two plugins and connect through a PR. The code both need for
+development work lives in `@tack/devkit`, a library: their terminal commands
+reach `tack web` through it, and it opens the session a terminal-started run
+belongs to.
+`"deliver": "pr", "handoff_label": "tack"` opens a PR per landed item with the
+superagent's label. The superagent then treats the labeled PR as a handoff: it
+checks out the PR's own branch, makes CI pass, answers review and resolves
+conflicts, without widening the scope.

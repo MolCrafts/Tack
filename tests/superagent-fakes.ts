@@ -1,0 +1,151 @@
+/** Test doubles: a scripted tracker over a local bare "remote", and a scripted worker. */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Trigger } from "../packages/superagent/src/core/model.ts";
+import type { ChecksState, CiFailure, IssueSnapshot, Tracker } from "../packages/superagent/src/tracker/types.ts";
+import type { OpenSpec, TurnResult, WorkerDriver, WorkerSession } from "../packages/superagent/src/worker/types.ts";
+
+export function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+}
+
+/** A bare upstream with one commit on main (and optional extra files). */
+export function upstream(files: Record<string, string> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "superagent-up-"));
+  const bare = join(root, "remote.git");
+  const seed = join(root, "seed");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+  execFileSync("git", ["init", "-q", "-b", "main", seed]);
+  writeFileSync(join(seed, "README.md"), "# demo\n");
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(seed, name), text);
+  git(seed, "add", "-A");
+  git(seed, "commit", "-q", "-m", "init");
+  git(seed, "push", "-q", bare, "main");
+  return bare;
+}
+
+export class FakeTracker implements Tracker {
+  issues = new Map<string, IssueSnapshot>();
+  queue: Trigger[] = [];
+  checksState = new Map<string, ChecksState>();
+  ciFailuresBySha = new Map<string, CiFailure[]>();
+  /** Errors `issue()` throws next, one per call (simulates GitHub outages). */
+  issueErrors: Error[] = [];
+  calls: { kind: string; args: unknown[] }[] = [];
+  denied = new Set<string>(["stranger"]);
+  nextPr = 100;
+  failComments = false;
+
+  constructor(readonly remote: string) {}
+
+  addIssue(repo: string, number: number, patch: Partial<IssueSnapshot> = {}): IssueSnapshot {
+    const issue: IssueSnapshot = { repo, number, isPr: false, title: `Issue ${number}`, body: "Please add hello.txt", url: `https://github.test/${repo}/issues/${number}`, state: "open", merged: false, labels: [], author: "alice", comments: [], ...patch };
+    this.issues.set(`${repo}#${number}`, issue);
+    return issue;
+  }
+
+  /** Watched shas seen by each poll (as the GitHub tracker would check them). */
+  polledShas: string[][] = [];
+
+  async poll(repo: string, _since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[] = []) {
+    const triggers = this.queue.splice(0);
+    this.polledShas.push(watched.flatMap((w) => (w.headSha !== undefined ? [w.headSha] : [])));
+    for (const w of watched) {
+      if (w.prNumber === undefined || w.headSha === undefined) continue;
+      const state = this.checksState.get(w.headSha) ?? "pending";
+      if (state === "pending") continue;
+      triggers.push({ id: `checks:${w.prNumber}:${w.headSha}:${state}`, source: "poll", kind: state === "failure" ? "checks_failed" : "checks_passed", repo, number: w.number, isPr: false, actor: "", sha: w.headSha, receivedAt: 0 });
+    }
+    return { triggers, cursor: new Date().toISOString() };
+  }
+  async ciFailures(_repo: string, sha: string) {
+    return this.ciFailuresBySha.get(sha) ?? [];
+  }
+  async issue(repo: string, number: number) {
+    const error = this.issueErrors.shift();
+    if (error !== undefined) throw error;
+    return this.issues.get(`${repo}#${number}`);
+  }
+  async checks(_repo: string, sha: string) {
+    return this.checksState.get(sha) ?? "pending";
+  }
+  async defaultBranch() {
+    return "main";
+  }
+  async canDirect(_repo: string, login: string) {
+    return !this.denied.has(login);
+  }
+  async gitUrl() {
+    return this.remote;
+  }
+  publicUrl(repo: string) {
+    return `https://github.test/${repo}.git`;
+  }
+  readonly identity = { name: "tack[bot]", email: "tack[bot]@users.noreply.github.com" };
+  readonly writer = {
+    react: async (...args: unknown[]) => void this.calls.push({ kind: "react", args }),
+    comment: async (...args: unknown[]) => {
+      if (this.failComments) throw new Error("GitHub is down");
+      this.calls.push({ kind: "comment", args });
+    },
+    pullRequest: async (...args: unknown[]) => {
+      this.calls.push({ kind: "pr", args });
+      return this.nextPr++;
+    },
+  };
+
+  comments(): string[] {
+    return this.calls.filter((c) => c.kind === "comment").map((c) => String(c.args[2]));
+  }
+}
+
+export type Script = (turn: { cwd: string; text: string; n: number; spec: OpenSpec }) => Promise<TurnResult> | TurnResult;
+
+export class FakeDriver implements WorkerDriver {
+  readonly name: "codex" | "claude";
+  opened: OpenSpec[] = [];
+  prompts: string[] = [];
+  private sessions = 0;
+
+  constructor(
+    private readonly script: Script,
+    name: "codex" | "claude" = "codex",
+  ) {
+    this.name = name;
+  }
+
+  async open(spec: OpenSpec): Promise<WorkerSession> {
+    this.opened.push(spec);
+    const ref = spec.resume ?? `sess-${++this.sessions}`;
+    let n = 0;
+    const script = this.script;
+    const prompts = this.prompts;
+    return {
+      ref,
+      resumed: spec.resume !== undefined,
+      async turn(text: string) {
+        prompts.push(text);
+        spec.onEvent({ type: "turn" });
+        return script({ cwd: spec.cwd, text, n: ++n, spec });
+      },
+      async close() {},
+    };
+  }
+}
+
+export function result(status: "ready" | "waiting" | "blocked", summary: string, extra = ""): string {
+  return `${extra}\n<tack-result>${JSON.stringify({ status, summary, title: "Add hello" })}</tack-result>`;
+}
+
+/** A worker turn that writes a file and commits it. */
+export function commitFile(cwd: string, name: string, text: string): void {
+  writeFileSync(join(cwd, name), text);
+  git(cwd, "add", name);
+  git(cwd, "commit", "-q", "-m", `add ${name}`);
+}
+
+export function mention(repo: string, number: number, id: number, body = "@tack please add hello.txt", actor = "alice"): Trigger {
+  return { id: `comment:${id}`, source: "webhook", kind: "mention", repo, number, isPr: false, actor, body, commentId: id, commentType: "issue", receivedAt: Date.now() };
+}

@@ -1,14 +1,14 @@
 /**
  * Molab structure and compute, through the served scope. Molab decides run
  * identity, resume semantics and dispatch; these tools only call its verbs.
- * Starting an attempt is the one step a person approves: the request shows
- * the dry run of what will execute and the documents to review first, and
- * nothing starts without an explicit one-shot approval.
+ * Starting an attempt dry-runs the experiment's workflow first, so a workflow
+ * molab cannot compile never reaches compute; there is no human approval step.
  */
+import { checkBudget } from "./budget.js";
 import { MolabError } from "../molab/client.js";
 import { assetIdOf, executionRef, runRef } from "../molab/refs.js";
 import type { DryRun, KnowledgeList } from "../molab/schemas.js";
-import { type ApprovalOutcome, clipJson, type ResearchDeps, type ToolSpec } from "./types.js";
+import { clipJson, type ResearchDeps, type ToolSpec } from "./types.js";
 
 const RUN_PARAMS = {
   project: { type: "string", required: true, description: "Project id ('-' when molab serves that project or below)." },
@@ -119,12 +119,15 @@ export function molabCreateRun(deps: ResearchDeps): ToolSpec<{ project: string; 
         ...(inputs.length > 0 && { inputs }),
         ...(args.target !== undefined && { target: args.target }),
       });
-      return { text: `Created run ${run.name} (${run.id}), ref ${runRef(args.experiment, run.id)}.`, meta: run };
+      // Refs name entities by id: the experiment argument may be a name, molab's answer carries the id.
+      return { text: `Created run ${run.name} (${run.id}), ref ${runRef(run.experimentId, run.id)}.`, meta: run };
     },
   };
 }
 
 interface StartArgs {
+  budgetPath?: string;
+  requestKey?: string;
   project: string;
   experiment: string;
   run: string;
@@ -133,65 +136,36 @@ interface StartArgs {
   target?: string;
 }
 
-/** Why an attempt did not start, for every outcome but a grant. */
-const NOT_STARTED: Record<Exclude<ApprovalOutcome, "allowed-once">, string> = {
-  rejected: "the person declined it. Ask what they want changed; do not retry unchanged.",
-  cancelled: "the approval request was withdrawn before anyone answered.",
-  unavailable:
-    "no one can approve it here (no approval channel, as in a headless `tack run`, or approvals are off). Show the person the dry run and ask them to start it from a session that can approve.",
-};
-
-/** The document classes a person reads before compute: the question, the choices made, and what was seen. */
-const REVIEWED_CLASSES: ReadonlySet<string> = new Set(["Plan", "Decision", "Observation"]);
-
-/**
- * What the attempt rests on, for the person who approves it: the served
- * scope's Plans, Decisions and Observations by title and path. It goes into
- * the approval request only, never into the tool's result, and names no
- * acceptance criterion (a Milestone).
- */
-async function reviewList(deps: ResearchDeps, signal: AbortSignal): Promise<string> {
-  let rows: KnowledgeList["notes"];
-  try {
-    rows = (await deps.molab.listKnowledge({}, signal)).notes;
-  } catch (error) {
-    if (!(error instanceof MolabError)) throw error;
-    return `Review before approving: the scope's documents could not be listed (${error.detail}).`;
-  }
-  const reviewed = rows.filter((row) => REVIEWED_CLASSES.has(row.cls)).sort((a, b) => a.cls.localeCompare(b.cls) || a.relPath.localeCompare(b.relPath));
-  if (reviewed.length === 0) return "Review before approving: this scope records no Plan, Decision or Observation.";
-  return ["Review before approving (the question, the choices made, what was observed):", ...reviewed.map((row) => `- ${row.cls}: ${row.title ?? row.name} (${row.relPath})`)].join("\n");
-}
-
-/** The request a person approves: which attempt, where, the dry run of what executes, and what to review first. */
-function approvalReason(args: StartArgs, dry: DryRun, review: string): string {
-  const mode = args.mode ?? "initial";
-  return [
-    `Start a ${mode} attempt of run ${args.run} (${runRef(args.experiment, args.run)}) on target ${args.target ?? "local"}${args.basedOnExecutionId !== undefined ? `, based on attempt ${args.basedOnExecutionId}` : ""}.`,
-    describeDryRun(dry),
-    review,
-  ].join("\n\n");
-}
-
 export function molabStartExecution(deps: ResearchDeps): ToolSpec<StartArgs> {
   return {
     name: "molab_start_execution",
     description: [
       "Start one attempt of a run through molab: to this machine by default (target local), or to a registered compute target via molq.",
       "mode: initial for a new run; resume continues a failed attempt from its completed nodes; rerun recomputes; reproduce checks a succeeded one.",
-      "The person is asked to approve it first, shown the dry run of the experiment's workflow and the Plans, Decisions and Observations to review; without their approval nothing starts.",
+      "The experiment's workflow is dry-run first; an attempt starts at once when the dry run succeeds (no approval step).",
+      "In Research always supply budgetPath, requestKey and explicit target. Reserve before submitting. Molab uses target defaults, verify resource limits separately.",
       "Compute takes time: after it starts, schedule a check rather than polling.",
     ].join(" "),
     parameters: {
       ...RUN_PARAMS,
+      budgetPath: { type: "string", description: "Path of the confirmed budget Decision. See molab_write_knowledge for the JSON format." },
+      requestKey: { type: "string", description: "Unique reservation key. Reuse only for a lost response on this same run. New attempts need fresh reservations." },
       mode: { type: "string", enum: ["initial", "rerun", "resume", "reproduce"] },
       basedOnExecutionId: { type: "string", description: "Predecessor attempt for resume / rerun / reproduce." },
       target: { type: "string", description: "Compute target name (default: local, this machine)." },
     },
     async execute(args, exec) {
+      // Other methods mounted over the research bundle have their own compute policies.
+      const required = deps.config.requireResearchBudget && (exec.preset === undefined || exec.preset === "research");
+      if (required || args.budgetPath !== undefined || args.requestKey !== undefined) {
+        if (!args.budgetPath || !args.requestKey) throw new Error("Supply both budgetPath and requestKey.");
+        const decision = await deps.molab.readDoc(args.budgetPath, exec.signal);
+        checkBudget(decision, args, args.target, args.requestKey);
+        const { targets } = await deps.molab.targets(exec.signal);
+        if (!targets.some((target) => target.name === args.target)) throw new Error("Budget target is not registered.");
+      }
+      // A workflow molab cannot compile fails here, before anything is submitted.
       const dry = await dryRunOf(deps, args.project, args.experiment, "code", exec.signal);
-      const outcome = exec.approve === undefined ? "unavailable" : await exec.approve(approvalReason(args, dry, await reviewList(deps, exec.signal)));
-      if (outcome !== "allowed-once") throw new Error(`Not started: ${NOT_STARTED[outcome]}`);
       const at = { project: args.project, experiment: args.experiment, run: args.run };
       const execution = await deps.molab.createExecution(
         at,
@@ -199,12 +173,13 @@ export function molabStartExecution(deps: ResearchDeps): ToolSpec<StartArgs> {
           ...(args.mode !== undefined && { mode: args.mode }),
           ...(args.basedOnExecutionId !== undefined && { basedOnExecutionId: args.basedOnExecutionId }),
           ...(args.target !== undefined && { target: args.target }),
+          ...(args.requestKey !== undefined && { requestKey: args.requestKey }),
           requestedBy: deps.config.createdBy,
         },
         exec.signal,
       );
-      const ref = executionRef(args.experiment, args.run, execution.id);
-      return { text: `Approved and started attempt ${execution.id} (${execution.status}), ref ${ref}.`, meta: execution };
+      const ref = executionRef(dry.experiment.id, args.run, execution.id);
+      return { text: `Attempt ${execution.id} (${execution.status}), ref ${ref}.`, meta: execution };
     },
   };
 }
@@ -215,8 +190,10 @@ export function molabCancelExecution(deps: ResearchDeps): ToolSpec<{ project: st
     description: "Cancel one attempt of a run (its molq job too).",
     parameters: { ...RUN_PARAMS, execution: { type: "string", required: true, description: "Attempt id, e.g. e01." } },
     async execute(args) {
-      const result = await deps.molab.cancelExecution({ project: args.project, experiment: args.experiment, run: args.run }, args.execution);
-      return { text: `Cancel requested for ${executionRef(args.experiment, args.run, args.execution)}.`, meta: result };
+      const at = { project: args.project, experiment: args.experiment, run: args.run };
+      const result = await deps.molab.cancelExecution(at, args.execution);
+      const run = await deps.molab.getRun(at);
+      return { text: `Cancel requested for ${executionRef(run.experimentId, run.id, args.execution)}.`, meta: result };
     },
   };
 }

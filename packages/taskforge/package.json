@@ -1,0 +1,64 @@
+{
+  "name": "@tack/taskforge",
+  "version": "0.1.0",
+  "description": "Tack's taskforge plugin: author, blind-solve and grade research questions as Harbor tasks; batches run in tack web, each item in its own session, compute through @tack/compute",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "keywords": [
+    "tack-plugin"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./dsh": {
+      "types": "./src/dsh.ts",
+      "default": "./lib/dsh.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "taskforge": {
+        "description": "author, blind-solve and grade research questions in batches; the flow's stage commands",
+        "module": "./lib/command.js"
+      }
+    }
+  },
+  "files": [
+    "lib",
+    "guidance",
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs taskforge"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "4.0.5",
+    "@tack/compute": "0.1.0",
+    "@tack/devkit": "0.1.0",
+    "@tack/harness": "0.1.0",
+    "@tack/lab": "0.1.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

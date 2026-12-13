@@ -71,7 +71,7 @@ export const KnowledgeList = z.looseObject({
 export type KnowledgeList = z.infer<typeof KnowledgeList>;
 
 /** `GET /api/knowledge/note`: one document with its whole body. */
-export const KnowledgeDoc = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string(), body: z.string() });
+export const KnowledgeDoc = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string(), body: z.string(), fields: z.record(z.string(), z.unknown()).nullish() });
 export type KnowledgeDoc = z.infer<typeof KnowledgeDoc>;
 
 export const SearchHits = z.looseObject({

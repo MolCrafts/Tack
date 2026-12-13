@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "bundle_id": "inverse-synthesis-teacher",
+  "revision": "v1",
+  "question_type": "inverse-synthesis",
+  "entrypoint": "SKILL.md",
+  "common": [
+    "common.md"
+  ],
+  "review": [
+    "review.md"
+  ],
+  "stages": {
+    "brief": {
+      "guidance": [
+        "common.md"
+      ],
+      "questions": "questions/brief.json"
+    },
+    "author": {
+      "guidance": [
+        "stages/author.md"
+      ]
+    }
+  },
+  "provenance": {
+    "basis": "User-confirmed cross-domain target-driven synthesis; independent verification and scientifically meaningful partial credit.",
+    "status": "ready-for-trial",
+    "validation": "Definition confirmed; no real-question or scoring experiments performed."
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "243a767ed783f29c80a7bb99788fd03914f11cf0e450aba8e8db4ec6352db5df"
+    },
+    {
+      "path": "common.md",
+      "sha256": "689213da0f510ccc00e9a82d9e06c5ecaf0268cf517009cdc43907286c848e18"
+    },
+    {
+      "path": "questions/brief.json",
+      "sha256": "7af0c7137694eefcfbb5445268d398cfc9749774abfa131dd469f0b43cc76411"
+    },
+    {
+      "path": "review.md",
+      "sha256": "8fd0599b607fc64006ec9da34aa985fb64a161327f31f540ed123fe973551786"
+    },
+    {
+      "path": "stages/author.md",
+      "sha256": "8aa6e522f2597fdcd71e6c0227fe4c095502d49d322fbceb2f860a5439f164e3"
+    }
+  ]
+}

@@ -127,12 +127,14 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
     const fail = (status: number, detail: string) => send(status, { detail });
     const path = url.pathname;
     let m: RegExpMatchArray | null;
+    // Like molab, an experiment segment may be its id, its name or its slug.
+    const experimentId = (key: string): string => (experiments.has(key) ? key : ([...experiments.values()].find((e) => e.name === key || slug(e.name) === key)?.id ?? key));
 
     if (method === "GET" && path === "/api/workspace/context") return send(200, context());
 
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/workflow\/dry-run$/)) && method === "GET") {
-      if (!experiments.has(m[2]!)) return fail(404, "experiment not found");
-      const answer = dryRuns.get(m[2]!);
+      if (!experiments.has(experimentId(m[2]!))) return fail(404, "experiment not found");
+      const answer = dryRuns.get(experimentId(m[2]!));
       if (answer === undefined) return fail(404, "no workflow.ir.json is stored for this experiment");
       return send(answer.status ?? 200, answer.body);
     }
@@ -140,8 +142,8 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       return send(201, addExperiment(String(body?.name)));
     }
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/runs$/)) && method === "POST") {
-      if (!experiments.has(m[2]!)) return fail(404, "experiment not found");
-      return send(201, addRun(m[2]!, (body?.params as Record<string, unknown>) ?? {}, (body?.inputs as string[]) ?? []));
+      if (!experiments.has(experimentId(m[2]!))) return fail(404, "experiment not found");
+      return send(201, addRun(experimentId(m[2]!), (body?.params as Record<string, unknown>) ?? {}, (body?.inputs as string[]) ?? []));
     }
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/runs\/([^/]+)(\/.*)?$/))) {
       const run = runs.get(m[3]!);
@@ -150,13 +152,17 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const attempts = executions.get(run.id)!;
       if (rest === "" && method === "GET") return send(200, run);
       if (rest === "/executions" && method === "POST") {
+        if (body?.requestKey) {
+          const existing = attempts.find((item) => item.executor.request_key === body.requestKey);
+          if (existing) return send(201, existing);
+        }
         const attempt: FakeExecution = {
           id: `e${String(attempts.length + 1).padStart(2, "0")}`,
           runId: run.id,
           mode: String(body?.mode ?? "initial"),
           status: "queued",
           createdAt: new Date().toISOString(),
-          executor: { backend: "molq", target: body?.target ?? "local", requested_by: body?.requestedBy ?? null },
+          executor: { backend: "molq", request_key: body?.requestKey, target: body?.target ?? "local", requested_by: body?.requestedBy ?? null },
           environment: {},
         };
         attempts.push(attempt);
@@ -166,6 +172,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
         const attempt = attempts.find((item) => item.id === m![1]);
         if (attempt === undefined) return fail(404, "execution not found");
         const tail = m[2] ?? "";
+        if (tail === "" && method === "GET") return send(200, attempt);
         if (tail === "/cancel" && method === "POST") {
           attempt.status = "cancelled";
           return send(200, attempt);
@@ -178,6 +185,9 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       return fail(404, `no route ${method} ${path}`);
     }
 
+    if (method === "GET" && path === "/api/targets") {
+      return send(200, { targets: [{ name: "local", isRemote: false }, { name: "cluster", isRemote: true, clusterId: "gpu" }], total: 2 });
+    }
     if (method === "GET" && path === "/api/knowledge/search") {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       const hits = [...docs.entries()]

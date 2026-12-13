@@ -1,0 +1,63 @@
+{
+  "name": "@tack/compute",
+  "version": "0.1.0",
+  "description": "Tack's one route to compute: every job goes through molq to the one registered cluster (Lavas), into one ledger in tack web, bound to the session that asked; agents follow them as DSH jobs",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "keywords": [
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs compute"
+  },
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "compute": {
+        "description": "register the cluster once; submit, list, follow and cancel compute jobs (molq to Lavas), each bound to a session",
+        "module": "./lib/command.js"
+      }
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "dependencies": {
+    "@tack/devkit": "0.1.0",
+    "zod": "4.6.5"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-agent": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
+  }
+}

@@ -1,0 +1,188 @@
+/**
+ * `tack autodev`: start, follow and cancel autodev runs from a terminal.
+ *
+ * A run never runs in the terminal's process. It goes to `tack web`, which
+ * opens a titled session for it in the workspace (or joins `--session`), so
+ * every run is a conversation the browser lists; the Autodev panel follows
+ * its phases and agents and the return value arrives in that conversation.
+ * Reaching `tack web` (starting it when none answers) is @tack/devkit's.
+ *
+ * Declared in package.json (`tack.commands.autodev`); Tack runs
+ * `run(argv, context)` in its own process.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
+import type { RunView } from "./runs.js";
+
+const API = "/api/tack/autodev";
+
+const USAGE = `Usage: tack autodev <command> [options]
+
+Autodev: find a target's capability, backend and speed gaps against a
+reference, implement and verify them (compute through molq), and merge or
+hand a PR to the superagent. Every run belongs to a session of \`tack web\`
+(started in the background when none is running), so the browser's Autodev
+panel and the session's conversation show it live.
+
+Commands:
+  run [options]                start a run in a new session (or --session)
+  status <run-id> [--follow]   a run's phase, agents and recent lines
+  cancel <run-id>              cancel a run
+
+Options for run:
+  --args <json>                autodev's args (target, goal, oracle, compute, ...), a JSON object
+  --args-file <file>           the same, read from a file
+  --workspace <dir>            where the new session works (default: the current directory)
+  --session <id>               start the run in this existing session instead
+  --title <title>              the new session's title (default: "Autodev")
+  --provider <provider>        subagent provider for agent() (default: the plugin's, normally codex)
+  --follow                     stay and print progress until the run ends
+
+Common options:
+  --url <origin>               the \`tack web\` origin (default: the last login, or TACK_WEB_URL)
+  --no-start                   fail instead of starting \`tack web\` when none answers
+  --json                       print JSON
+
+Examples:
+  tack autodev run --args-file args.json --title "Atomiverse vs QE 7.6" --follow
+  tack autodev status <run-id> --follow
+`;
+
+const time = (iso: string) => iso.slice(11, 19);
+
+/** Lines describing what changed in a run since `seen`, oldest first; marks them seen. */
+export function progressLines(run: RunView, seen: Set<string>): string[] {
+  const events: { at: string; key: string; text: string }[] = [];
+  for (const agent of run.agents) {
+    const name = `agent #${agent.seq} ${agent.label}${agent.phase === undefined ? "" : ` [${agent.phase}]`}`;
+    events.push({ at: agent.startedAt, key: `a${agent.seq}:start`, text: `${name} started` });
+    if (agent.outcome !== "running") events.push({ at: agent.endedAt ?? agent.startedAt, key: `a${agent.seq}:end`, text: `${name} ${agent.outcome}` });
+  }
+  for (const line of run.lines) events.push({ at: line.at, key: `l${line.at}:${line.kind}:${line.text}`, text: line.kind === "phase" ? `phase ${line.text}` : line.text });
+  events.sort((a, b) => a.at.localeCompare(b.at));
+  const out: string[] = [];
+  for (const event of events) {
+    if (seen.has(event.key)) continue;
+    seen.add(event.key);
+    out.push(`${time(event.at)}  ${event.text}`);
+  }
+  return out;
+}
+
+function summary(run: RunView): string {
+  const running = run.agents.filter((agent) => agent.outcome === "running").length;
+  return [
+    `run ${run.id}: ${run.status}${run.phase === undefined ? "" : `, phase ${run.phase}`}`,
+    `  agents: ${run.agents.length} started, ${running} running${run.saved === undefined ? "" : `; session ${run.saved.sessionId}; provider ${run.saved.provider}`}`,
+    ...(run.error === undefined ? [] : [`  error: ${run.error}`]),
+  ].join("\n");
+}
+
+async function follow(deps: WebClientDeps, connection: WebConnection, runId: string, ctx: CommandContext, json: boolean): Promise<number> {
+  const seen = new Set<string>();
+  for (;;) {
+    const run = (await webApi(deps, connection, API, { query: { run: runId } })).run as RunView;
+    if (!json) for (const line of progressLines(run, seen)) ctx.out(`${line}\n`);
+    if (run.status !== "running") {
+      if (json) ctx.out(`${JSON.stringify(run, null, 2)}\n`);
+      else {
+        ctx.out(`${summary(run)}\n`);
+        if (run.value !== undefined && run.value !== null) ctx.out(`${typeof run.value === "string" ? run.value : JSON.stringify(run.value, null, 2)}\n`);
+      }
+      return run.status === "completed" ? 0 : 1;
+    }
+    await deps.sleep(5_000);
+  }
+}
+
+function readArgs(values: { args?: string; "args-file"?: string }, cwd: string): Record<string, unknown> | undefined {
+  if (values.args !== undefined && values["args-file"] !== undefined) throw new CommandError("pass --args or --args-file, not both");
+  const text = values["args-file"] !== undefined ? readFileSync(resolve(cwd, values["args-file"]), "utf8") : values.args;
+  if (text === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new CommandError(`autodev's args are not JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new CommandError("autodev's args must be a JSON object");
+  return parsed as Record<string, unknown>;
+}
+
+export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> = {}): Promise<number> {
+  const deps = { ...defaultWebClientDeps(), ...overrides };
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        args: { type: "string" },
+        "args-file": { type: "string" },
+        workspace: { type: "string" },
+        session: { type: "string" },
+        title: { type: "string" },
+        provider: { type: "string" },
+        follow: { type: "boolean" },
+        url: { type: "string" },
+        "no-start": { type: "boolean" },
+        json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (error) {
+    ctx.err(`tack autodev: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
+    return 2;
+  }
+  const { values, positionals } = parsed;
+  const [command, target] = positionals;
+  if (values.help || command === "help") {
+    ctx.out(USAGE);
+    return 0;
+  }
+  if (command === undefined) {
+    ctx.err(USAGE);
+    return 2;
+  }
+  const workspace = resolve(deps.cwd, values.workspace ?? ".");
+  const json = values.json === true;
+  try {
+    if (!["run", "status", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (command !== "run" && target === undefined) throw new CommandError(`${command} needs a run id`);
+    if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
+    const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
+    if (command === "status") {
+      if (values.follow) return await follow(deps, connection, target!, ctx, json);
+      const run = (await webApi(deps, connection, API, { query: { run: target! } })).run as RunView;
+      ctx.out(json ? `${JSON.stringify(run, null, 2)}\n` : `${summary(run)}\n${progressLines(run, new Set()).slice(-10).join("\n")}\n`);
+      return 0;
+    }
+    if (command === "cancel") {
+      await webApi(deps, connection, API, { body: { action: "cancel", run: target } });
+      ctx.out(json ? `${JSON.stringify({ cancelled: target })}\n` : `cancelled ${target}\n`);
+      return 0;
+    }
+    if (values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
+    const args = readArgs(values, deps.cwd);
+    const started = await webApi(deps, connection, API, {
+      body: {
+        action: "run",
+        ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),
+        ...(args !== undefined && { args }),
+        ...(values.provider !== undefined && { provider: values.provider }),
+      },
+    });
+    if (json && !values.follow) ctx.out(`${JSON.stringify({ ...started, web: connection.origin }, null, 2)}\n`);
+    else if (!json) {
+      ctx.out(`started autodev: run ${String(started.runId)} in session ${String(started.sessionId)}${started.jobId === null ? "" : ` (job ${String(started.jobId)})`}\n`);
+      ctx.out(`  watch it in ${connection.origin}: open the session, or the Autodev panel; or: tack autodev status ${String(started.runId)} --follow\n`);
+    }
+    return values.follow ? await follow(deps, connection, String(started.runId), ctx, json) : 0;
+  } catch (error) {
+    if (!(error instanceof CommandError)) throw error;
+    ctx.err(`tack autodev: ${error.message}\n`);
+    return 1;
+  }
+}

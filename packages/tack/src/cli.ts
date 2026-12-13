@@ -11,17 +11,28 @@
 import { Command, CommanderError, InvalidArgumentError } from "commander";
 import { type AgentInvocation, AgentCommandError, answerBody, parseModel, parseRoute, parseSeconds, parseWait } from "./agent.js";
 import type { ModelInvocation } from "./models.js";
+import { serverFromArgs, type AddOptions, type McpInvocation } from "./mcp.js";
 import type { PluginAction } from "./plugin.js";
 
 export type Invocation =
   | { mode: "help" }
   | { mode: "version" }
   | { mode: "doctor"; profile: string; dumpConfig: boolean; tools: boolean }
+  | { mode: "check"; profile: string; targets: string[]; json: boolean; timeoutMs: number }
   | { mode: "plugin"; action: PluginAction; profile: string; names: string[] }
   | { mode: "run"; profile: string; patches: string[]; args: string[]; model?: string }
   | { mode: "web"; profile: string; patches: string[]; args: string[] }
   | ModelInvocation
-  | AgentInvocation;
+  | McpInvocation
+  | AgentInvocation
+  | { mode: "command"; name: string; args: string[] };
+
+/** A plugin command as the parser sees it (see plugin-commands.ts). */
+export interface CommandEntry {
+  name: string;
+  description: string;
+  packageName: string;
+}
 
 export const DEFAULT_RUN_PROFILE = "default";
 export const DEFAULT_WEB_PROFILE = "web";
@@ -52,7 +63,11 @@ Examples:
   tack doctor                         report runtime, home, and profile state
   tack doctor --dump-config           print the composed default profile
   tack doctor --tools                 list the tools registered in the default profile
-  tack plugin add <package>           install a plugin into the default profile
+  tack check                          ask every agent the web profile runs (its model, each subagent) to answer
+  tack check codex/gpt-6.2-astra claude-code/claude-fable-5-2
+                                      check one model per backend before choosing it
+  tack plugin add <package>           install a plugin into the default profile;
+                                      commands it declares become \`tack <command>\`
   tack plugin list --profile supervise
                                       list the supervisor profile's plugins
   tack run --attach --plan "add tests"
@@ -65,8 +80,8 @@ Examples:
   tack run --model openai/gpt-5 "task"   use another model for one run
 `;
 
-/** Build the commander program. `resolved` receives the parsed invocation. */
-export function buildProgram(resolve: (invocation: Invocation) => void): Command {
+/** Build the commander program. `resolved` receives the parsed invocation; `commands` are the plugins' own. */
+export function buildProgram(resolve: (invocation: Invocation) => void, commands: readonly CommandEntry[] = []): Command {
   const program = new Command()
     .name("tack")
     .description("Tack: a general-purpose agent harness.")
@@ -213,6 +228,46 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
     .argument("[ref...]")
     .action((refs: string[] | undefined) => resolve({ mode: "auth", action: "status", refs: refs ?? [] }));
 
+  const mcp = program
+    .command("mcp")
+    .description("MCP servers every profile connects to ($TACK_HOME/mcp.json); keys come from `tack auth set` or a key file")
+    .addHelpText("after", `
+Examples:
+  tack mcp add github --env-credential GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- npx -y @modelcontextprotocol/server-github
+  tack mcp add docs --url https://example.org/mcp --bearer-credential DOCS_TOKEN
+  printf %s "$TOKEN" | tack auth set GITHUB_TOKEN
+`);
+  mcp
+    .command("list", { isDefault: true })
+    .description("list MCP servers and whether their keys are available")
+    .action(() => resolve({ mode: "mcp", action: "list" }));
+  mcp
+    .command("add")
+    .description("add a server: a command after `--` (stdio) or --url (streamable HTTP)")
+    .argument("<name>", "the server name; its tools become mcp__<name>__<tool>")
+    .argument("[command...]", "the command and its arguments, after `--`")
+    .option("--url <endpoint>", "a streamable HTTP endpoint")
+    .option("--env <NAME=VALUE>", "environment variable for the command (repeatable)", collect)
+    .option("--env-credential <NAME=REF>", "environment variable read from a stored credential (repeatable)", collect)
+    .option("--env-file <NAME=PATH>", "environment variable read from a key file (repeatable)", collect)
+    .option("--header <NAME=VALUE>", "HTTP header (repeatable)", collect)
+    .option("--header-credential <NAME=REF>", "HTTP header read from a stored credential (repeatable)", collect)
+    .option("--header-file <NAME=PATH>", "HTTP header read from a key file (repeatable)", collect)
+    .option("--bearer-credential <REF>", "Authorization: Bearer <stored credential>")
+    .option("--bearer-file <PATH>", "Authorization: Bearer <key file contents>")
+    .option("--cwd <dir>", "working directory of the command (absolute or ~/)")
+    .option("--timeout <ms>", "per tool call timeout in milliseconds")
+    .action((name: string, command: string[], options: AddOptions) => {
+      try {
+        resolve({ mode: "mcp", action: "add", name, server: serverFromArgs(name, command, options) });
+      } catch (error) {
+        throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
+      }
+    });
+  for (const [action, description] of [["remove", "remove a server"], ["enable", "connect a disabled server again"], ["disable", "keep a server but do not connect it"]] as const) {
+    mcp.command(action).description(description).argument("<name>").action((name: string) => resolve({ mode: "mcp", action, name }));
+  }
+
   program
     .command("doctor")
     .description("report runtime, home, and profile state")
@@ -226,6 +281,21 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
         dumpConfig: options.dumpConfig === true,
         tools: options.tools === true,
       });
+    });
+
+  program
+    .command("check")
+    .description("check that each agent answers: main, codex[/<model>], claude-code[/<model>], <provider>/<model>")
+    .argument("[targets...]", "what to check (default: the profile's model and every subagent provider it mounts)")
+    .option("--profile <name>", `profile whose model and subagent rows are checked (default: ${DEFAULT_WEB_PROFILE})`, selectProfile)
+    .option("--json", "machine-readable output")
+    .option("--timeout <seconds>", "per check (default 120)", (value) => {
+      const seconds = Number(value);
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new InvalidArgumentError("--timeout needs a positive number of seconds");
+      return seconds;
+    })
+    .action((targets: string[], options: { profile?: string; json?: boolean; timeout?: number }) => {
+      resolve({ mode: "check", profile: options.profile ?? DEFAULT_WEB_PROFILE, targets, json: options.json === true, timeoutMs: (options.timeout ?? 120) * 1000 });
     });
 
   registerAgentCommands(program, resolve);
@@ -255,7 +325,25 @@ export function buildProgram(resolve: (invocation: Invocation) => void): Command
       resolve({ mode: "plugin", action: "list", profile: options.profile ?? DEFAULT_RUN_PROFILE, names: [] });
     });
 
+  // Plugin commands: everything after the name is the plugin's, help included.
+  for (const entry of commands) {
+    program
+      .command(entry.name)
+      .description(`${entry.description || "plugin command"} [${entry.packageName}]`)
+      .helpOption(false)
+      .allowUnknownOption()
+      .allowExcessArguments()
+      .passThroughOptions()
+      .argument("[args...]", `arguments for ${entry.packageName} (see: tack ${entry.name} --help)`)
+      .action((args: string[]) => resolve({ mode: "command", name: entry.name, args }));
+  }
+
   return program;
+}
+
+/** Tack's own command names; a plugin cannot take one. */
+export function coreCommandNames(): string[] {
+  return [...buildProgram(() => {}).commands.map((command) => command.name()), "help"];
 }
 
 interface RunOptions {
@@ -357,9 +445,9 @@ function registerAgentCommands(program: Command, resolve: (invocation: Invocatio
     .action((sessionId: string) => resolve({ ...base(), action: "stop", sessionId }));
 }
 
-/** Tack's own help text. */
-export function helpText(): string {
-  return buildProgram(() => {}).helpInformation();
+/** Tack's own help text, listing the plugin commands too. */
+export function helpText(commands: readonly CommandEntry[] = []): string {
+  return buildProgram(() => {}, commands).helpInformation();
 }
 
 /**
@@ -369,11 +457,11 @@ export function helpText(): string {
  * @throws {CommanderError} for usage errors, and for `-h`/`--help` at the top level
  * (exit code 0, `code: "commander.helpDisplayed"`) after the help was written.
  */
-export function parseTackArgs(argv: readonly string[]): Invocation {
+export function parseTackArgs(argv: readonly string[], commands: readonly CommandEntry[] = []): Invocation {
   let resolved: Invocation | undefined;
   const program = buildProgram((invocation) => {
     resolved = invocation;
-  });
+  }, commands);
   program.parse([...argv], { from: "user" });
   if (resolved === undefined) throw new CommanderError(1, "tack.unresolved", "tack: no invocation resolved");
   return resolved;

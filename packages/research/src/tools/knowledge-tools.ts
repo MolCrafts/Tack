@@ -23,6 +23,11 @@ export function molabWriteKnowledge(deps: ResearchDeps): ToolSpec<WriteArgs> {
     description: [
       `Write a molab knowledge document: ${KNOWLEDGE_CLASSES.join(", ")}. Writing the same name under the same host rewrites that document in place (molab keeps the history), so keep names stable: no date or version in them.`,
       "The body is Markdown that molab renders; molab: refs in it become links (an asset ref opens the asset, a structure in MolVis). Never link a page served from this machine and never write HTML.",
+      "For a spec budget write a Decision with fields.status open until the user confirms, then made. Cite the Plan. Put the complete budget JSON on the first line, e.g. " +
+        '{"target":"cluster","unit":"GPU-minutes","limit":120,"reservations":[{"key":"pilot-1","run":"molab:experiment/E1/run/R1","amount":15}]}. ' +
+        "Use positive integer units. One lead appends worst-case reservations including evaluation and retries, preserving earlier entries. Record other limits and approval evidence in the Plan.",
+      "Before training, define numeric Milestone checks in fields.checks with id, span (JSON pointer in a registered asset), expected, compare (at_least, at_most, within), tolerance and critical. " +
+        "Use molab knowledge evaluate <workspace-relative Milestone path> --measure <check id>=molab:asset/<id> in the matching workspace, repeating --measure per check. Leave unverified criteria open. Never type measurements or lower thresholds.",
       "A Manuscript is the exception: its body is the whole LaTeX paper, stored as <name>.tex and compiled as it stands; each \\cite{key} names a Literature document (its file name, in the same host or one above), and `molab knowledge bib` writes the bibliography from them.",
       "List what it rests on in sources: molab: refs (asset, run, execution, experiment), URLs or DOIs, workspace files, and other knowledge document paths. A Report or Finding cites at least one asset, run or execution.",
       "molab refuses a document that breaks one of its rules and says which; fix the write from that message.",

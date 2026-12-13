@@ -57,10 +57,20 @@ const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 /** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
-/** Saved workflows on DSH's workflow engine, run on those providers, with the Workflows panel. */
-const TACK_BUNDLE_WORKFLOWS = "@tack/workflows";
-/** One-shot subagent providers, after the app bundles and before Tack policy; then the saved workflows that run on them. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_WORKFLOWS];
+/** Autodev on DSH's workflow engine, run on those providers, with the Autodev panel and `tack autodev`. */
+const TACK_BUNDLE_AUTODEV = "@tack/autodev";
+/** MCP servers from $TACK_HOME/mcp.json, each through DSH's own MCP client; every profile. */
+const TACK_BUNDLE_MCP = "@tack/mcp";
+/** Tack's one route to compute (molq to the registered cluster), its ledger and `tack compute`; long-lived (web) profiles only. */
+const TACK_BUNDLE_COMPUTE = "@tack/compute";
+/** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
+const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
+const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
+const TACK_BUNDLE_RESEARCH_JOBS = "@tack/research-jobs";
+/** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
+const TACK_BUNDLE_MAIN = "@tack/main";
+/** One-shot subagent providers, after the app bundles and before Tack policy; then autodev, which runs on them. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_AUTODEV];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -68,22 +78,22 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
  * list is reconciled to the template, keeping user-added bundles after it.
  */
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
-  default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS],
+  default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_SUPERAGENT, TACK_BUNDLE_TASKFORGE],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
-  supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_SUPERVISE],
+  supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_SUPERVISE],
   /**
    * `tack web --profile research`: Molab-bound research. Web-based because approving compute
    * needs an answerer and waiting on it needs the schedule service, both web-host rows.
    */
-  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH],
+  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_JOBS],
   /** `tack run --profile research-run`: the molab tools on the headless stack, for reading and recording. */
-  "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_RESEARCH_RUN],
+  "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_RESEARCH_RUN],
 };
 
-/** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots. */
-const APP_BUNDLES: readonly string[] = [RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
+/** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots (MCP servers stay on only to list tools). */
+const APP_BUNDLES: readonly string[] = [TACK_BUNDLE_MCP, RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
 
 /** The runtime module behind every agent preset row. */
 const AGENT_PRESET_MODULE = "@deepseek-ai/dsh-agent-preset";
@@ -127,6 +137,40 @@ export interface Readiness {
 
 /** The built-in provider route and the reference its key is read from. */
 const DEFAULT_PROVIDER_KEYS: Readonly<Record<string, string>> = { "deepseek-official": "DEEPSEEK_API_KEY" };
+/** @tack/main's routes: Codex and Claude Code on their own logins. */
+const NATIVE_LOGIN_ROUTES: ReadonlySet<string> = new Set(["codex", "claude-code"]);
+
+/** A subagent provider row: which backend, and the config it runs with. */
+export interface SubagentRow {
+  id: string;
+  kind: "codex" | "claude-code" | "spawn";
+  config: Record<string, unknown>;
+}
+
+const SUBAGENT_PACKAGES: Readonly<Record<string, SubagentRow["kind"]>> = {
+  "@tack/codex": "codex",
+  "@deepseek-ai/dsh-subagent-claude-code": "claude-code",
+  "@deepseek-ai/dsh-subagent-spawn-in-process": "spawn",
+};
+
+/** Walk an entry tree (groups and nested plugin lists) for enabled subagent provider rows. */
+export function findSubagentRows(entries: readonly { id: string; name: string; config?: unknown; disabled?: boolean | null }[]): SubagentRow[] {
+  const rows: SubagentRow[] = [];
+  const visit = (list: readonly unknown[]): void => {
+    for (const item of list) {
+      if (item === null || typeof item !== "object") continue;
+      const entry = item as { id?: unknown; name?: unknown; config?: unknown; disabled?: unknown };
+      if (entry.disabled === true) continue;
+      const kind = typeof entry.name === "string" ? SUBAGENT_PACKAGES[entry.name] : undefined;
+      const config = entry.config !== null && typeof entry.config === "object" && !Array.isArray(entry.config) ? (entry.config as Record<string, unknown>) : {};
+      if (kind !== undefined && typeof entry.id === "string") rows.push({ id: entry.id, kind, config });
+      if (Array.isArray(entry.config)) visit(entry.config);
+      else if (Array.isArray(config.plugins)) visit(config.plugins);
+    }
+  };
+  visit(entries);
+  return rows;
+}
 
 export interface CredentialStatus {
   ref: string;
@@ -184,6 +228,10 @@ export interface Runtime {
   credentialStatus(refs: readonly string[]): Promise<CredentialStatus[]>;
   /** The profile's default model and whether its provider key is configured (one boot). */
   readiness(name: string): Promise<Readiness>;
+  /** The subagent provider rows the composed profile mounts, with their configs. */
+  subagentRows(name: string): SubagentRow[];
+  /** One short request through the profile's LLM router. */
+  probeModel(name: string, selection: ModelSelection, prompt: string, timeoutMs: number): Promise<{ ok: boolean; answer?: string; error?: string }>;
 }
 
 /**
@@ -291,7 +339,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
         for (const entry of patch.insert ?? []) {
           if (typeof entry.id !== "string") continue;
           // A plugin's agent presets wait on the preset service, which only an app mounts.
-          if (entry.name === AGENT_PRESET_MODULE || (app && !(inspectTools && ["tack-molplot", "tack-molvis"].includes(entry.id)))) ids.add(entry.id);
+          if (entry.name === AGENT_PRESET_MODULE || (app && !(inspectTools && ["tack-molplot", "tack-mcp"].includes(entry.id)))) ids.add(entry.id);
         }
       }
     }
@@ -302,7 +350,7 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       if (inspectTools && loaded.layers.some((layer) => [TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN].includes(layer.packageName))) {
         const registry = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;
         const names = new Set(registry?.schemas().map((tool) => tool.name));
-        const missing = ["molplot_chart", "molplot_serve", "molvis_stage", "molvis_sketch"].filter((tool) => !names.has(tool));
+        const missing = ["molplot_chart", "molplot_serve"].filter((tool) => !names.has(tool));
         if (missing.length > 0) throw new Error(`research capabilities did not activate: ${missing.join(", ")}`);
       }
       return await use(ctx as unknown as { get(service: string): unknown });
@@ -458,11 +506,15 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       withHostPlane(name, async (ctx) => {
         const selection = models.currentSelection(ctx);
         const model = `${selection.provider}/${selection.model}`;
+        // The main harness's routes run on the engine's own login: `tack check` is the test.
+        if (NATIVE_LOGIN_ROUTES.has(selection.provider)) return { model, keySet: true, keySource: `${selection.provider} login; verify with \`tack check\`` };
         const keyRef = models.configuredRoutes(ctx)[selection.provider]?.apiKeyEnv ?? DEFAULT_PROVIDER_KEYS[selection.provider];
         if (keyRef === undefined) return { model, keySet: false };
         const info = await credentialsService(ctx).describe(credentials.credentialRef(keyRef));
         return { model, keyRef, keySet: info.configured, ...(info.source !== undefined && { keySource: info.source }) };
       }, true),
+    subagentRows: (name) => findSubagentRows(appBoot.composeEntries(composeLayers(load(name)))),
+    probeModel: (name, selection, prompt, timeoutMs) => withHostPlane(name, (ctx) => models.probeSelection(ctx, selection, prompt, timeoutMs)),
     listTools: (name) =>
       withHostPlane(name, (ctx) => {
         const tools = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;

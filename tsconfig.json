@@ -24,10 +24,19 @@
     "packages/*/rslib.config.ts",
     "packages/research/src",
     "packages/molplot/src",
-    "packages/molvis/src",
     "packages/codex/src",
+    "packages/mcp/src",
     "packages/attach/src",
     "packages/attach/scripts",
-    "packages/workflows/src"
+    "packages/autodev/src",
+    "packages/devkit/src",
+    "packages/compute/src",
+    "packages/research-jobs/src",
+    "packages/ui/src",
+    "packages/harness/src",
+    "packages/lab/src",
+    "packages/main/src",
+    "packages/taskforge/src",
+    "packages/superagent/src"
   ]
 }

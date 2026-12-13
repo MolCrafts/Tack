@@ -1,0 +1,128 @@
+/**
+ * `tack-autodev`: the autodev loop on DeepSeek Harness's own workflow engine.
+ *
+ * DSH ships the engine (`dsh-workflow-ptc`: `agent`, `parallel`, `pipeline`,
+ * `phase`, `log`). This plugin runs the autodev loop this package ships
+ * (`workflows/autodev.js`) on it, on Tack's subagents (Codex by default), as
+ * owned background jobs. Every run belongs to a session: the model's
+ * `autodev_run` call runs in its own; a run started from the Autodev panel
+ * joins the open conversation; `tack autodev run` opens a new session in
+ * its workspace (@tack/devkit). The Autodev panel in Tack's browser UI
+ * follows every run.
+ */
+import { defineTool } from "@deepseek-ai/dsh-tools";
+import type { Agent } from "@deepseek-ai/dsh-agent";
+import { findAutodev } from "./catalog.js";
+import { parseConfig, providers, sessionCwd, type Workflows } from "./host.js";
+import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
+import { RunBoard, type WorkflowEvents } from "./runs.js";
+import { labRecorder } from "./record.js";
+import { fileBoardStore } from "./persist.js";
+import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
+
+export const name = "tack-autodev";
+export const inject = ["tools", "workflowEngine"];
+
+/** Tack's `tack run` command-line service (`@tack/plugins/headless-startup`), present only in a headless run. */
+const HEADLESS_SERVICE = "headlessStartup";
+
+export { AUTODEV, parseWorkflowSource, listWorkflows, findWorkflow, findAutodev, BUNDLED_DIR } from "./catalog.js";
+export { compatScript, PRELUDE } from "./compat.js";
+export { RunBoard } from "./runs.js";
+export { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows, type WorkflowsConfig } from "./host.js";
+
+type Context = WorkflowEvents & Taps & Partial<AutodevWebContext> & {
+  tools: { register(definition: unknown): () => void };
+  workflowEngine: WorkflowEngine;
+  get(name: string): unknown;
+  effect(execute: () => () => void, label?: string): void;
+  logger: { warn(message: string): void };
+};
+
+interface ToolExec {
+  signal: AbortSignal;
+  agent?: Agent;
+  callId?: unknown;
+  rootCallId?: unknown;
+  parent?: unknown;
+}
+
+export function apply(ctx: Context, rawConfig: unknown): void {
+  const config = parseConfig(rawConfig);
+  // Runs started here are also recorded in the session's workspace (molab format); DSH's workspaces are read at each run.
+  const workspaceDirs = (): string[] => {
+    try {
+      return (ctx.get("workspaceRegistry") as { list(): { path: string }[] } | undefined)?.list().map((workspace) => workspace.path) ?? [];
+    } catch {
+      return [];
+    }
+  };
+  const board = new RunBoard(undefined, labRecorder(workspaceDirs), config.persist ? fileBoardStore() : undefined);
+  board.listen(ctx);
+  ctx.effect(() => () => board.flush(), "tack-autodev: keep the board");
+  const followers = new Followers(ctx, ctx.logger);
+  const deps: LaunchDeps = { engine: ctx.workflowEngine, jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
+
+  const workflows: Workflows = {
+    board,
+    run(request) {
+      const cwd = sessionCwd((service) => ctx.get(service), request.parent);
+      const workflow = findAutodev(cwd);
+      const provider = request.provider?.trim() || config.provider;
+      const known = providers((service) => ctx.get(service));
+      if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
+      const launched = launch(deps, followers, {
+        workflow,
+        ...(request.args !== undefined && { args: request.args }),
+        provider,
+        ...(config.maxTotalAgents !== undefined && { maxTotalAgents: config.maxTotalAgents }),
+        parent: request.parent,
+        cwd,
+        ...(request.toolCall !== undefined && { toolCall: request.toolCall }),
+        ...(request.background !== undefined && { background: request.background }),
+        ...(request.signal !== undefined && { signal: request.signal }),
+      });
+      return { ...launched, provider, workflow };
+    },
+  };
+
+  const run = defineTool({
+    name: "autodev_run",
+    description:
+      "Run autodev, Tack's autonomous development loop, on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/superagent, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Autodev panel. Pass autodev's documented `args` (target, goal, oracle, compute, ...).",
+    parameters: {
+      args: { type: "object", additionalProperties: true, description: "autodev's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
+      provider: { type: "string", description: "Subagent provider for agent() calls that name none: codex, claude-code, spawn, ..." },
+      background: { type: "boolean", description: "Run as a background job (default under tack web). A headless `tack run` waits for the run instead, since it exits when the turn ends." },
+    },
+    output: { schema: { type: "json" }, render: (_args: unknown, value: unknown) => [{ type: "text" as const, text: (value as { text: string }).text }] },
+    execute: async (args: { args?: Record<string, unknown>; provider?: string; background?: boolean }, exec: ToolExec) => {
+      if (exec.agent === undefined) throw new Error("autodev_run needs a calling agent");
+      // A headless run (`tack run`) ends with its turn and keeps only subagent children alive, never jobs: wait there.
+      const background = args.background ?? ctx.get(HEADLESS_SERVICE) === undefined;
+      const started = workflows.run({
+        background,
+        signal: exec.signal,
+        ...(args.args !== undefined && { args: args.args }),
+        ...(args.provider !== undefined && { provider: args.provider }),
+        parent: exec.agent,
+        toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
+      });
+      if (started.jobId === undefined) {
+        const result = await started.result;
+        return { text: renderResult(started.workflow.name, result, config.maxResultChars), runId: started.runId } as never;
+      }
+      return {
+        text: `autodev (${started.workflow.path}) started in the background as job ${started.jobId} on provider ${started.provider}. Its return value arrives with the completion notice; check on it with job_output, stop it with job_kill.`,
+        runId: started.runId,
+        jobId: started.jobId,
+      } as never;
+    },
+  } as never);
+
+  const disposers = [ctx.tools.register(run)];
+  ctx.effect(() => () => {
+    for (const dispose of disposers) dispose();
+  }, "tack-autodev: tools");
+  if (ctx.inject !== undefined) mountAutodevWeb(ctx as Context & AutodevWebContext, { workflows, config, get: (service) => ctx.get(service) });
+}

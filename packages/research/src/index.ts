@@ -5,17 +5,16 @@
  * knowledge documents; and the `{{molab_active_notes}}` prompt variable, the
  * served scope's Notes in force, for a persona that writes it. Everything
  * else is DeepSeek Harness's: the session is the decision log, workers are
- * its subagent tools, the person is asked through its ask-user tool and
- * approval seam, and waiting on compute is a reminder its schedule service
+ * its subagent tools, the person is asked through its ask-user tool, and waiting on compute is a reminder its schedule service
  * delivers back to the session.
  */
 import { parseConfig } from "./config.js";
 import { ACTIVE_NOTES_VARIABLE, activeNotes } from "./active-notes.js";
-import { type ApprovalPort, type AssembleContext, type PromptAssembly, promptVariable, toDshTool } from "./dsh/adapter.js";
+import { type AssembleContext, type PromptAssembly, promptVariable, toDshTool } from "./dsh/adapter.js";
 import { MolabClient } from "./molab/client.js";
 import { molabDeleteKnowledge, molabWriteKnowledge } from "./tools/knowledge-tools.js";
 import { molabCancelExecution, molabCreateExperiment, molabCreateRun, molabDryRun, molabStartExecution } from "./tools/molab-tools.js";
-import { molabContext, molabReadOutputs } from "./tools/read-tools.js";
+import { molabContext, molabReadKnowledge, molabReadOutputs, molabTargets, molabExecutionStatus } from "./tools/read-tools.js";
 import type { ResearchDeps, ToolSpec } from "./tools/types.js";
 
 export const name = "tack-research";
@@ -36,6 +35,9 @@ interface ResearchContext {
 export function researchTools(deps: ResearchDeps): ToolSpec<never>[] {
   return [
     molabContext(deps),
+    molabReadKnowledge(deps),
+    molabTargets(deps),
+    molabExecutionStatus(deps),
     molabDryRun(deps),
     molabCreateExperiment(deps),
     molabCreateRun(deps),
@@ -51,7 +53,6 @@ export function apply(ctx: ResearchContext, rawConfig: unknown): void {
   const config = parseConfig(rawConfig);
   const token = process.env[config.molab.tokenEnv];
   const molab = new MolabClient({ url: config.molab.url, ...(token !== undefined && token !== "" && { token }) });
-  const approval = () => ctx.get("approval") as ApprovalPort | undefined;
   ctx.on("system-prompt/assemble", promptVariable(ACTIVE_NOTES_VARIABLE, (signal) => activeNotes(molab, signal)));
   ctx.effect(() => {
     const disposers: (() => void)[] = [];
@@ -59,7 +60,7 @@ export function apply(ctx: ResearchContext, rawConfig: unknown): void {
       for (const dispose of disposers.toReversed()) dispose();
     };
     try {
-      for (const spec of researchTools({ config, molab })) disposers.push(ctx.tools.register(toDshTool(spec, approval)));
+      for (const spec of researchTools({ config, molab })) disposers.push(ctx.tools.register(toDshTool(spec)));
     } catch (error) {
       // A rejected registration leaves none of the tools behind.
       disposeAll();

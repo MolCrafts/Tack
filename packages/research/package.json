@@ -1,7 +1,7 @@
 {
   "name": "@tack/research",
   "version": "0.1.0",
-  "description": "Tack research tools: read, preview, start and record work in a Molab scope; starting compute asks the person through DSH's approval seam",
+  "description": "Tack research tools: read, preview, start and record work in a Molab scope; support budgeted experiments and evidence review",
   "license": "BSD-3-Clause",
   "type": "module",
   "exports": {

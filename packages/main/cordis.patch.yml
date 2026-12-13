@@ -1,0 +1,28 @@
+# Tack's main harness: the session's agent runs on Codex or Claude Code, not
+# on DSH's model router. Each is an LLM route (`codex/<model>`,
+# `claude-code/<model>`); a DSH step runs one native turn, the engine's own
+# tools (shell, files, plan) run natively and show as reasoning, and DSH's
+# tools reach it over a per-session MCP bridge. The model picker switches a
+# session between them; `tack model use` sets the default.
+- insert:
+    - id: tack-main
+      name: '@tack/main'
+      config:
+        stateDir: !!js dshHomePath('tack-main')
+
+- id: agent-default-model
+  config:
+    provider: codex
+    model: default
+
+# DeepSeek's routes and the features that need a DeepSeek key are off.
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: session-title-llm
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+  disabled: true

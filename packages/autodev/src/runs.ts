@@ -1,0 +1,271 @@
+import type { RunRecord, RunRecorder } from "./record.js";
+
+/**
+ * Every workflow run the engine starts in this process, seen through the
+ * engine's observe-only `workflow/*` events: runs started here and runs the
+ * model writes with DSH's own `workflow` tool alike. The Autodev panel
+ * reads this; nothing here can cancel a run it did not start (the engine
+ * hands observers identities, never live runs). Runs started here are also
+ * written to the session's workspace by the recorder (./record.ts).
+ */
+
+export type RunStatus = "running" | "completed" | "cancelled" | "error";
+export type AgentOutcome = "running" | "completed" | "failed" | "cancelled";
+
+export interface RunAgent {
+  seq: number;
+  label: string;
+  phase?: string;
+  childId: string;
+  outcome: AgentOutcome;
+  startedAt: string;
+  endedAt?: string;
+}
+
+export interface RunLine {
+  at: string;
+  kind: "phase" | "log";
+  text: string;
+}
+
+export interface RunView {
+  id: string;
+  name: string;
+  description: string;
+  phases: { title: string; detail?: string }[];
+  /** Set for runs started by this plugin. */
+  saved?: { path: string; origin: string; provider: string; sessionId: string; cwd: string; args?: unknown; jobId?: string };
+  journalLocation?: { root: string; execution: string };
+  status: RunStatus;
+  phase?: string;
+  agents: RunAgent[];
+  lines: RunLine[];
+  startedAt: string;
+  endedAt?: string;
+  agentsStarted?: number;
+  error?: string;
+  /** The return value of a completed run started here. */
+  value?: unknown;
+}
+
+interface Info {
+  id: unknown;
+  meta: { name: string; description: string; phases?: { title: string; detail?: string }[] };
+}
+
+export interface WorkflowEvents {
+  on(event: "workflow/start", listener: (info: Info) => void): () => void;
+  on(event: "workflow/phase", listener: (info: Info, title: string) => void): () => void;
+  on(event: "workflow/log", listener: (info: Info, message: string) => void): () => void;
+  on(event: "workflow/agent-start", listener: (info: Info, agent: { seq: number; label: string; phase?: string; childId: unknown }) => void): () => void;
+  on(event: "workflow/agent-end", listener: (info: Info, agent: { seq: number; outcome: "completed" | "failed" | "cancelled" }) => void): () => void;
+  on(event: "workflow/end", listener: (info: Info, result: { stopReason: "completed" | "cancelled" | "error"; error?: string; agentsStarted: number }) => void): () => void;
+}
+
+/** Where the board keeps its runs across restarts (./persist.ts): one source for the panel, the session tab and `tack autodev status`. */
+export interface BoardStore {
+  load(): RunView[];
+  save(runs: RunView[]): void;
+}
+
+const MAX_LINES = 400;
+const MAX_RUNS = 50;
+
+export class RunBoard {
+  private readonly runs = new Map<string, RunView>();
+  private readonly pending = new Map<string, NonNullable<RunView["saved"]>>();
+  private readonly cancels = new Map<string, (reason?: string) => void>();
+  private readonly records = new Map<string, RunRecord>();
+
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    private readonly now: () => Date = () => new Date(),
+    private readonly recorder?: RunRecorder,
+    private readonly store?: BoardStore,
+  ) {
+    // Runs kept from an earlier process: one still running then was cut off by the restart.
+    for (const run of store?.load() ?? []) {
+      if (run.status === "running") {
+        run.status = "error";
+        run.error ??= "interrupted: tack web stopped while the run was going";
+        run.endedAt ??= this.stamp();
+        for (const agent of run.agents) if (agent.outcome === "running") agent.outcome = "cancelled";
+      }
+      this.runs.set(run.id, run);
+    }
+  }
+
+  /** Write the board soon (coalesced); `flush` writes it now. */
+  private changed(): void {
+    if (this.store === undefined || this.saveTimer !== undefined) return;
+    this.saveTimer = setTimeout(() => this.flush(), 500);
+    (this.saveTimer as { unref?: () => void }).unref?.();
+  }
+
+  flush(): void {
+    if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    try {
+      this.store?.save([...this.runs.values()]);
+    } catch {
+      // The board stays usable in memory.
+    }
+  }
+
+  /** Open the record of a run started here and replay what the board already holds. */
+  private record(run: RunView): void {
+    if (this.recorder === undefined || run.saved === undefined || this.records.has(run.id)) return;
+    let record: RunRecord | undefined;
+    try {
+      record = this.recorder(run);
+    } catch {
+      return;
+    }
+    if (record === undefined) return;
+    this.records.set(run.id, record);
+    for (const line of run.lines) {
+      if (line.kind === "phase") record.phase(line.text);
+      else record.line(line.text);
+    }
+    for (const agent of run.agents) {
+      record.agentStart(agent);
+      if (agent.outcome !== "running") record.agentEnd(agent);
+    }
+  }
+
+  /** Subscribe the engine's events. */
+  listen(ctx: WorkflowEvents): void {
+    ctx.on("workflow/start", (info) => this.ensure(info));
+    ctx.on("workflow/phase", (info, title) => {
+      const run = this.ensure(info);
+      run.phase = title;
+      this.line(run, "phase", title);
+      this.records.get(run.id)?.phase(title);
+      this.changed();
+    });
+    ctx.on("workflow/log", (info, message) => {
+      const run = this.ensure(info);
+      this.line(run, "log", message);
+      this.records.get(run.id)?.line(message);
+      this.changed();
+    });
+    ctx.on("workflow/agent-start", (info, agent) => {
+      const run = this.ensure(info);
+      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() };
+      run.agents.push(entry);
+      this.records.get(run.id)?.agentStart(entry);
+      this.changed();
+    });
+    ctx.on("workflow/agent-end", (info, agent) => {
+      const run = this.ensure(info);
+      const found = run.agents.find((entry) => entry.seq === agent.seq);
+      if (found === undefined) return;
+      found.outcome = agent.outcome;
+      found.endedAt = this.stamp();
+      this.records.get(run.id)?.agentEnd(found);
+      this.changed();
+    });
+    ctx.on("workflow/end", (info, result) => this.settle(String(info.id), result));
+  }
+
+  /** Mark the run the engine is about to announce as started here; called right after `start()` returns. */
+  adopt(runId: string, saved: NonNullable<RunView["saved"]>, cancel: (reason?: string) => void): void {
+    const run = this.runs.get(runId);
+    if (run !== undefined) {
+      run.saved = saved;
+      this.record(run);
+    } else this.pending.set(runId, saved);
+    this.cancels.set(runId, cancel);
+    this.changed();
+  }
+
+  /**
+   * Record a run's settlement: the engine event, then (for a run started
+   * here) the run's own result with its value, `final`, which closes its record.
+   */
+  settle(runId: string, result: { stopReason: RunStatus; error?: string; agentsStarted: number; value?: unknown }, final = false): void {
+    const run = this.runs.get(runId);
+    if (run === undefined) return;
+    if (run.status === "running") {
+      run.status = result.stopReason;
+      run.endedAt = this.stamp();
+    }
+    run.agentsStarted = result.agentsStarted;
+    if (result.error !== undefined) run.error = result.error;
+    if (result.value !== undefined) run.value = result.value;
+    for (const agent of run.agents) {
+      if (agent.outcome === "running" && run.status !== "running") {
+        agent.outcome = "cancelled";
+        agent.endedAt ??= run.endedAt;
+      }
+    }
+    this.cancels.delete(runId);
+    this.flush();
+    const record = this.records.get(runId);
+    if (final && record !== undefined) {
+      this.records.delete(runId);
+      record.end(run);
+    }
+  }
+
+  /** Cancel a run started here. */
+  cancel(runId: string, reason = "cancelled by its owner (Autodev panel or tack autodev cancel)"): boolean {
+    const cancel = this.cancels.get(runId);
+    if (cancel === undefined) return false;
+    cancel(reason);
+    return true;
+  }
+
+  canCancel(runId: string): boolean {
+    return this.cancels.has(runId);
+  }
+
+  get(runId: string): RunView | undefined {
+    return this.runs.get(runId);
+  }
+
+  /** Every run on the board, newest first. */
+  list(): RunView[] {
+    return [...this.runs.values()].reverse();
+  }
+
+  private stamp(): string {
+    return this.now().toISOString();
+  }
+
+  private line(run: RunView, kind: RunLine["kind"], text: string): void {
+    run.lines.push({ at: this.stamp(), kind, text });
+    if (run.lines.length > MAX_LINES) run.lines.splice(0, run.lines.length - MAX_LINES);
+  }
+
+  private ensure(info: Info): RunView {
+    const id = String(info.id);
+    let run = this.runs.get(id);
+    if (run !== undefined) return run;
+    const saved = this.pending.get(id);
+    this.pending.delete(id);
+    run = {
+      id,
+      name: info.meta.name,
+      description: info.meta.description,
+      phases: (info.meta.phases ?? []).map((phase) => ({ title: phase.title, ...(phase.detail !== undefined && { detail: phase.detail }) })),
+      ...(saved !== undefined && { saved }),
+      status: "running",
+      agents: [],
+      lines: [],
+      startedAt: this.stamp(),
+    };
+    this.runs.set(id, run);
+    this.record(run);
+    this.changed();
+    // Forget the oldest settled runs; a live run is never dropped.
+    if (this.runs.size > MAX_RUNS) {
+      for (const [key, entry] of this.runs) {
+        if (this.runs.size <= MAX_RUNS) break;
+        if (entry.status !== "running") this.runs.delete(key);
+      }
+    }
+    return run;
+  }
+}

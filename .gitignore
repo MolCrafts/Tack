@@ -14,3 +14,7 @@ packages/*/.typert/
 .env.*
 !.env.example
 !.env.template
+
+# Python build output.
+__pycache__/
+*.egg-info/

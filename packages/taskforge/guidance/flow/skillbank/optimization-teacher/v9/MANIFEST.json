@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "bundle_id": "optimization-teacher",
+  "revision": "v9",
+  "question_type": "optimization",
+  "entrypoint": "SKILL.md",
+  "common": [
+    "common.md",
+    "scoring.md"
+  ],
+  "review": [
+    "review.md"
+  ],
+  "stages": {
+    "brief": {
+      "guidance": [
+        "stages/brief.md"
+      ],
+      "questions": "questions/brief.json"
+    },
+    "author": {
+      "guidance": [
+        "stages/author.md"
+      ]
+    },
+    "blind": {
+      "guidance": [
+        "stages/blind.md"
+      ]
+    },
+    "experience": {
+      "guidance": [
+        "stages/experience.md"
+      ],
+      "questions": "questions/experience.json"
+    },
+    "reconstruction": {
+      "guidance": [
+        "stages/reconstruction.md"
+      ],
+      "questions": "questions/reconstruction.json"
+    }
+  },
+  "provenance": {
+    "parent": "v8",
+    "change": "Organize optimization design around fixed comparison conditions, scientific calibration, baseline-relative scoring and independent validation across all stages."
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "f7eda24bab0bd5b41d9b12e8327164712f57383755354fc437c3addc75ccff2f"
+    },
+    {
+      "path": "common.md",
+      "sha256": "358cb9087154272163cd4dace4f25452aa4d00dd6bf024d236ff5616931964cd"
+    },
+    {
+      "path": "questions/brief.json",
+      "sha256": "74e0669882c2b9d5b27a71ad3e94475d6f371439ffe451ec86bed1897a52ed84"
+    },
+    {
+      "path": "questions/experience.json",
+      "sha256": "790a3274590d0eabc190a72e2ba0b79ae4019e213c1470825f3e76e928b3fc84"
+    },
+    {
+      "path": "questions/reconstruction.json",
+      "sha256": "43be8705ef803d72b36fb01e432d7a74069ac659c6d99b1780f885e80e99de09"
+    },
+    {
+      "path": "review.md",
+      "sha256": "25e035a3a007707854988ee9d0b6ffb91400e97866f7894c1547b02f02c1a800"
+    },
+    {
+      "path": "scoring.md",
+      "sha256": "c4bf1fa7e90d1cf2a758df9b718b96f8d0bbe01428f7b88c4e909d3ec7a0ba4d"
+    },
+    {
+      "path": "stages/author.md",
+      "sha256": "934cd7f5afc663c357014ca08a5219c1b7136f103bfc2f1db63ac64a2b5fa44d"
+    },
+    {
+      "path": "stages/blind.md",
+      "sha256": "b1f2fea1fbc72836a24f5dfa9956ce34147d02e8a0e71283ad6557b04b9d9df5"
+    },
+    {
+      "path": "stages/brief.md",
+      "sha256": "bb7470fe05162ef750fa985a7744771f94c67af7ae2c02c39735624cb12084fc"
+    },
+    {
+      "path": "stages/experience.md",
+      "sha256": "22d9b1ee270246a9b0c0896c372a4d76f93a8a7dc0591a90345038db69213165"
+    },
+    {
+      "path": "stages/reconstruction.md",
+      "sha256": "ab34278dd1b732e4faf58c27c98fa4a928c2df0fa0d058f237829c8e40cad0e8"
+    }
+  ]
+}

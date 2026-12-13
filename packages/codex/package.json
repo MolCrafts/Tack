@@ -10,7 +10,15 @@
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./check": {
+      "types": "./src/check.ts",
+      "default": "./lib/check.js"
+    },
+    "./binary": {
+      "types": "./src/binary.ts",
+      "default": "./lib/binary.js"
+    }
   },
   "files": [
     "lib",
