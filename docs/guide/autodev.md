@@ -80,11 +80,12 @@ resubmission after a crash find the same job. Workers never call molq
 directly and hold no credential. CPU numbers compared with a remote GPU come
 from the same job.
 
-**Gates.** Correct is not enough: a capability item is delivered only if its
-CPU path is fast enough against the oracle on the same benchmark, threads and
-input, timed on the final, simplified branch. `speed_level` sets how fast:
-`low` (at least as fast as the oracle), `medium` (1.2× faster, the default) or
-`high` (1.5× faster); `min_oracle_speedup` overrides it with a number. Speed never fails Implement or Port: an item that builds,
+**Gates.** Correct is not enough: a capability item is delivered only if
+every backend that ran is fast enough against the oracle on the same
+benchmark, threads and input, timed on the final, simplified branch.
+`min_oracle_speedup` sets how much faster (t_oracle / t_backend): one number
+for every backend, or one per backend, since CPU and GPU paths differ, e.g.
+`{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails a step (Implement, Port, Verify, Simplify): an item that builds,
 passes and holds accuracy goes on to Verify and Optimize. Below the target, or
 while a GPU path loses to the CPU path, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
@@ -132,8 +133,7 @@ Other arguments:
   AGENTS.md are always read first.
 - `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
   below the oracle target or a GPU path is slower than CPU).
-- `speed_level`: `low`, `medium` (default) or `high`; `min_oracle_speedup`
-  overrides it.
+- `min_oracle_speedup`: a number, or numbers per backend; default 1.2.
 - `max_item_attempts`: default 4 (waves one unfinished item may take).
 - `allow_build_only`: default true.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
