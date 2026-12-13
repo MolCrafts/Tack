@@ -187,7 +187,9 @@ describe("autodev workflow", () => {
     expect(first).not.toContain("SPEED TARGET: the CPU path");
     expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("speed does not decide status here");
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("being slower than the CPU path is not a failure here");
-    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("in Implement and Port a speed shortfall is not a failure");
+    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("no step's status depends on speed");
+    expect(run.calls.find((c) => c.label === "verify-df-mp2")!.prompt).toContain("slow timings never make it red");
+    expect(run.calls.find((c) => c.label === "simplify-df-mp2")!.prompt).toContain("slow timings never make it red");
   });
 
   it("applies the speed gates: capability CPU significantly faster than the oracle, GPU not slower than CPU", async () => {
