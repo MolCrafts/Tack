@@ -411,7 +411,9 @@ from the same job.
 **Gates.** Correct is not enough: a capability item is delivered only if its
 CPU path runs at least `min_oracle_speedup` times faster than the oracle on the
 same benchmark, threads and input (default 1.5×), timed on the final,
-simplified branch. Below that target, Optimize keeps going past
+simplified branch. Speed never fails Implement or Port: an item that builds,
+passes and holds accuracy goes on to Verify and Optimize. Below the target, or
+while a GPU path loses to the CPU path, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
 three rounds without a kept gain. Performance work must beat the target branch
 by `min_speedup` (default 1.05×). A GPU path that ran must not be slower than the CPU path
@@ -446,7 +448,7 @@ Other arguments:
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
 - `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
-  below the oracle target).
+  below the oracle target or a GPU path is slower than CPU).
 - `allow_build_only`: default true.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`

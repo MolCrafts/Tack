@@ -137,7 +137,7 @@ describe("autodev workflow", () => {
       status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
       backends: [
         { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2 },
-        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 1 },
+        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.2 },
       ],
     });
     const final = () => ({
@@ -163,6 +163,31 @@ describe("autodev workflow", () => {
     const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
     expect(stuck.labels.filter((l) => l.startsWith("optimize-"))).toHaveLength(3);
     expect((stuck.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 2\.00x slower than oracle/);
+  });
+
+  it("sends a GPU path that loses to CPU into Optimize, and tells Implement and Port that speed does not decide status", async () => {
+    const verify = () => ({
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 8,
+      backends: [
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2 },
+        { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
+      ],
+    });
+    let n = 0;
+    const steps = [4, 2.5, 1];
+    const optimize = () => {
+      const r = { status: "green", summary: "", committed: true, commit: `g${n}`, accuracy_ok: true, t_before_s: steps[n], t_after_s: steps[n + 1], backend: "cuda" };
+      n += 1;
+      return r;
+    };
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize }));
+    expect(run.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
+    const first = run.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt;
+    expect(first).toContain("SPEED TARGET: the cuda path must run at least 1x faster than the CPU path; it is now 2.00x slower than cpu");
+    expect(first).not.toContain("SPEED TARGET: the CPU path");
+    expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("speed does not decide status here");
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("being slower than the CPU path is not a failure here");
+    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("in Implement and Port a speed shortfall is not a failure");
   });
 
   it("applies the speed gates: capability CPU significantly faster than the oracle, GPU not slower than CPU", async () => {
