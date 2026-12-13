@@ -81,7 +81,7 @@ const run = async (prompt, opts) => {
 let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `
 law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. "
 if (a.law) law += `PROJECT LAW: ${a.law} `
-if (requirePerf && mode !== "perf") law += `ACCEPTANCE: correct is not enough. A capability item is delivered only if its CPU path runs at least ${oracleSpeedup}x faster than ${oracle} (t_oracle / t_cpu) on the same benchmark, threads and input, and every GPU backend that ran beats the CPU path. Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. `
+if (requirePerf && mode !== "perf") law += `ACCEPTANCE: correct is not enough. A capability item is delivered only if its CPU path runs at least ${oracleSpeedup}x faster than ${oracle} (t_oracle / t_cpu) on the same benchmark, threads and input, and every GPU backend that ran beats the CPU path. Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. The workflow judges speed after Verify and spends the Optimize rounds on closing any gap: in Implement and Port a speed shortfall is not a failure, so set status from build, tests and accuracy alone and report the timings in the summary. `
 if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `
 if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `
 if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `
@@ -415,7 +415,7 @@ while (wave < maxWaves) {
         law + `IMPLEMENT ${s.item.slug} (${s.item.kind}) — the CPU path — on a new branch ${branchPrefix}${s.item.slug} from ${branch}. ` +
           `Algorithm: ${s.research.algorithm}. Oracle sources: ${s.research.oracle_files}. Plan: ${s.research.plan}. Make it fast from the start: ${s.research.optimizations ?? "follow the oracle's layout"}. ` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${s.item.kind === "perf" ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research.pin_command ?? "offline"}) and its regression case, `}` +
-          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded; put the exact build command in build_command. Return worktree_path, branch and head_sha.",
+          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Return worktree_path, branch and head_sha.",
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: stageSchema, isolation: "worktree" },
       )
       return { ...s, impl }
@@ -430,7 +430,7 @@ while (wave < maxWaves) {
             `Design: ${s.research.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
             `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. ` +
             (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? (localOn ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} ` : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote} `) : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
-            "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + ".",
+            "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + "; being slower than the CPU path is not a failure here (Optimize closes that gap), report the timing in the summary.",
           { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: stageSchema },
         )
         ports.push({ backend: name, result: p })
@@ -460,12 +460,15 @@ while (wave < maxWaves) {
       let misses = 0
       let cpuT = byName(s.verify.backends, "cpu")?.t_s
       const tOracle = s.verify.t_oracle_s
-      // Capability work below the oracle target keeps optimizing past optimize_rounds, up to max_optimize_rounds.
-      const behind = () => requirePerf && s.item.kind === "capability" && s.verify.perf_exempt !== true && !(cpuT && tOracle && tOracle / cpuT >= oracleSpeedup)
+      const gpuT = Object.fromEntries(s.required.filter((n) => n !== "cpu").map((n) => [n, byName(s.verify.backends, n)]).filter(([, r]) => r?.ran === true && r.t_s).map(([n, r]) => [n, r.t_s]))
+      // Below the speed gate (CPU vs oracle, or a GPU losing to CPU) the item keeps optimizing past optimize_rounds, up to max_optimize_rounds.
+      const cpuBehind = () => requirePerf && s.item.kind === "capability" && s.verify.perf_exempt !== true && !(cpuT && tOracle && tOracle / cpuT >= oracleSpeedup)
+      const gpuBehind = () => (s.verify.perf_exempt === true || !cpuT ? [] : Object.entries(gpuT).filter(([, t]) => cpuT / t < gpuMinSpeedup))
+      const behind = () => cpuBehind() || gpuBehind().length > 0
       for (let round = 1; (round <= optimizeRounds || (behind() && round <= maxOptimizeRounds)) && budgetLeft() > staff * 3; round += 1) {
-        const target = behind()
-          ? `SPEED TARGET: the CPU path must run at least ${oracleSpeedup}x faster than ${oracle}; it is now ${cpuT && tOracle ? pace(tOracle / cpuT, oracle) : "untimed against it"}. Work on the CPU path until it is. `
-          : ""
+        const target =
+          (cpuBehind() ? `SPEED TARGET: the CPU path must run at least ${oracleSpeedup}x faster than ${oracle}; it is now ${cpuT && tOracle ? pace(tOracle / cpuT, oracle) : "untimed against it"}. Work on the CPU path until it is. ` : "") +
+          gpuBehind().map(([n, t]) => `SPEED TARGET: the ${n} path must run at least ${gpuMinSpeedup}x faster than the CPU path; it is now ${pace(cpuT / t, "cpu")}. Work on the ${n} path until it is. `).join("")
         const o = await run(
           law + `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ${target}` +
             `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (ideas: ${s.research.optimizations ?? "the oracle's own tricks"}). ` +
@@ -478,7 +481,9 @@ while (wave < maxWaves) {
           await run(law + `REVERT in worktree ${s.impl.worktree_path}: git revert --no-edit ${o.commit} (the optimize round did not qualify: ${kept.note}), then rerun ${s.verify.test_commands}. Return status and summary.`, { label: `revert-${s.item.slug}-${round}`, phase: "Optimize", schema: simpleSchema })
         }
         rounds.push({ round, kept: kept.keep, note: kept.note })
-        if (kept.keep && String(o.backend ?? "").toLowerCase() === "cpu" && o.t_after_s) cpuT = o.t_after_s
+        const tuned = String(o?.backend ?? "").toLowerCase()
+        if (kept.keep && o.t_after_s && tuned === "cpu") cpuT = o.t_after_s
+        else if (kept.keep && o.t_after_s && tuned in gpuT) gpuT[tuned] = o.t_after_s
         misses = kept.keep ? 0 : misses + 1
         if (misses >= (behind() ? 3 : 2)) break
       }
