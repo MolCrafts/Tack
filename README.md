@@ -378,6 +378,9 @@ without supervision, wave by wave:
    ranked; it takes up to `staff` independent items.
 3. **Research** (read-only): the oracle's algorithm from its source, with
    citations, its cost, what makes it fast, and a kernel design per backend.
+   The oracle fixes the observable and tolerance, not the method: when a
+   better algorithm exists or the oracle has none, the worker designs its own
+   and documents the derivation.
 4. **Implement**: the CPU path in the item's own worktree, with unit tests and
    an offline oracle pin.
 5. **Port**: each further backend behind the same interface, with a test

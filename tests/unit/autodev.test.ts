@@ -101,6 +101,8 @@ describe("autodev workflow", () => {
     expect(port.prompt).toContain("--exclude '/build*/'");
     expect(port.prompt).toContain("REMOTE BACKENDS (Tack compute, image harbor.will/x/cuda@sha256:");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("READ-ONLY");
+    expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("design it yourself");
+    expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("fixes the observable and the tolerance, not the method");
     expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("ISOLATION");
     expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("tack compute cancel <id>");
   });

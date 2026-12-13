@@ -5,7 +5,7 @@ export const meta = {
   phases: [
     { title: "Bootstrap", detail: "branch, ledger, backends this machine can build and run" },
     { title: "Census", detail: "capability, backend and speed gaps vs the oracle, ranked" },
-    { title: "Research", detail: "the oracle's algorithm, its cost, how to make it fast per backend" },
+    { title: "Research", detail: "the oracle's algorithm or a better one of our own, its cost, how to make it fast per backend" },
     { title: "Implement", detail: "own worktree: the CPU path first, scoped build" },
     { title: "Port", detail: "each further backend in the same worktree" },
     { title: "Verify", detail: "tests, accuracy vs the oracle, every backend vs CPU, timings" },
@@ -88,7 +88,7 @@ if (a.test) law += `TESTS (scoped to what you changed, plus the one regression c
 if (a.backend_commands) law += `PER-BACKEND BUILD/TEST: ${JSON.stringify(a.backend_commands)}. `
 if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. A green that ran one of these is rejected. `
 law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
-law += "Transplant the oracle's algorithm from its source and cite the files and functions; do not re-derive it. "
+law += "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. "
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
 law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. "
@@ -403,7 +403,8 @@ while (wave < maxWaves) {
         law + `RESEARCH ${item.slug} (${item.kind}): ${item.title}. Acceptance: ${item.acceptance}. Backends to deliver: ${required.join(", ")}. ` +
           `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
           "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
-          "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. Edit nothing. status=blocked if the oracle has no corresponding algorithm.",
+          "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
+          "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle.",
         { label: `research-${item.slug}`, phase: "Research", schema: researchSchema, capability_mode: "read-only" },
       )
       return { item, required, research: found }
