@@ -13,6 +13,8 @@ export interface WorkflowsConfig {
   maxTotalAgents?: number;
   /** Keep the board in `$TACK_HOME/autodev/board.json` across restarts (default on). */
   persist: boolean;
+  /** On start, run again (same args, provider and session) each run the last restart cut off; default off. Needs `persist`. */
+  resumeOnStart: boolean;
 }
 
 export function parseConfig(raw: unknown): WorkflowsConfig {
@@ -21,7 +23,10 @@ export function parseConfig(raw: unknown): WorkflowsConfig {
   const maxResultChars = typeof value.maxResultChars === "number" && value.maxResultChars > 0 ? Math.floor(value.maxResultChars) : 50_000;
   const maxTotalAgents = typeof value.maxTotalAgents === "number" && value.maxTotalAgents > 0 ? Math.floor(value.maxTotalAgents) : undefined;
   const persist = value.persist !== false;
-  return { provider, maxResultChars, persist, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
+  if (value.resumeOnStart !== undefined && typeof value.resumeOnStart !== "boolean") throw new Error("tack-autodev: resumeOnStart must be a boolean");
+  const resumeOnStart = value.resumeOnStart === true;
+  if (resumeOnStart && !persist) throw new Error("tack-autodev: resumeOnStart needs persist (the board is what remembers the runs)");
+  return { provider, maxResultChars, persist, resumeOnStart, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
 }
 
 interface WorkingDirectory {

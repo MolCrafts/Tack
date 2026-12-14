@@ -14,7 +14,7 @@ import { GitHubTracker, mentions, webOrigin } from "../../packages/superagent/sr
 import { toTriggers, verifySignature, webhookHandler } from "../../packages/superagent/src/tracker/github/webhook.ts";
 import { CodexDriver } from "../../packages/superagent/src/worker/codex.ts";
 import { ClaudeDriver } from "../../packages/superagent/src/worker/claude.ts";
-import { DEFAULT_TEMPLATE, parseResult, parseWorkflow, renderPrompt } from "../../packages/superagent/src/workflow.ts";
+import { DEFAULT_TEMPLATE, NO_WATCH, parseResult, parseWorkflow, renderPrompt } from "../../packages/superagent/src/workflow.ts";
 import { Workspaces } from "../../packages/superagent/src/workspace/workspaces.ts";
 import type { WorkerEvent } from "../../packages/superagent/src/worker/types.ts";
 
@@ -90,7 +90,7 @@ describe("GitHub tracker", () => {
 
   const tracker = (routes: Record<string, unknown>) => {
     const api = fakeApi(routes);
-    const t = new GitHubTracker({ apiUrl: "https://api.github.com", auth: { kind: "token", token: async () => "tok" }, trigger: "@tack", label: "tack", botLogin: "tack[bot]", fetchImpl: api.impl, now: () => Date.parse("2026-12-09T12:00:00Z") });
+    const t = new GitHubTracker({ apiUrl: "https://api.github.com", auth: { kind: "token", token: async () => "tok" }, trigger: "@tack", label: "tack", botLogin: "tack[bot]", branchPrefix: "tack", fetchImpl: api.impl, now: () => Date.parse("2026-12-09T12:00:00Z") });
     return { t, seen: api.seen };
   };
 
@@ -110,8 +110,8 @@ describe("GitHub tracker", () => {
       "GET /repos/acme/demo/commits/abc/status": { state: "success", total_count: 0 },
     };
     const { t } = tracker(routes);
-    expect((await t.poll("acme/demo", undefined, [])).triggers).toEqual([]);
-    const { triggers, cursor } = await t.poll("acme/demo", "2026-12-09T11:00:00Z", [{ number: 5, prNumber: 9, headSha: "abc" }]);
+    expect((await t.poll("acme/demo", undefined, [], NO_WATCH)).triggers).toEqual([]);
+    const { triggers, cursor } = await t.poll("acme/demo", "2026-12-09T11:00:00Z", [{ number: 5, prNumber: 9, headSha: "abc" }], NO_WATCH);
     expect(cursor).toBe("2026-12-09T11:59:50.000Z");
     expect(triggers.map((x) => [x.id, x.kind, x.number, x.actor])).toEqual([
       ["comment:1", "mention", 5, "alice"],
@@ -120,6 +120,55 @@ describe("GitHub tracker", () => {
       ["labeled:6", "labeled", 6, "carol"],
       ["checks:9:abc:failure", "checks_failed", 5, ""],
     ]);
+  });
+
+  it("reports what a repository watches: red branches and every open pull request's head from the first poll on, then new issues", async () => {
+    const red = { sha: "bad1234567", html_url: "https://github.com/acme/demo/commit/bad1234567", commit: { message: "Bump tokio\n\nbody", author: { name: "Dana" } } };
+    const { t } = tracker({
+      "GET /repos/acme/demo/commits/master": red,
+      "GET /repos/acme/demo/commits/release": { ...red, sha: "good123" },
+      "GET /repos/acme/demo/commits/bad1234567/check-runs": { check_runs: [{ status: "completed", conclusion: "success" }, { status: "completed", conclusion: "failure" }] },
+      "GET /repos/acme/demo/commits/bad1234567/status": { state: "success", total_count: 0 },
+      "GET /repos/acme/demo/commits/good123/check-runs": { check_runs: [{ status: "completed", conclusion: "success" }] },
+      "GET /repos/acme/demo/commits/good123/status": { state: "success", total_count: 0 },
+      // Comments, review comments and labels are empty here; the issue list answers both the label and the new-issue reads.
+      "GET /repos/acme/demo/issues/comments": [],
+      "GET /repos/acme/demo/pulls/comments": [],
+      "GET /repos/acme/demo/issues": [
+        { number: 20, created_at: "2026-12-09T11:30:00Z", html_url: "i20", title: "Crash", body: "it crashes", user: { login: "erin" } },
+        { number: 21, created_at: "2026-12-09T10:00:00Z", html_url: "i21", title: "Old, just commented", body: "", user: { login: "erin" } },
+        { number: 22, created_at: "2026-12-09T11:40:00Z", html_url: "i22", title: "CI failed", body: "x\n<!-- tack-superagent -->", user: { login: "tack[bot]" } },
+        { number: 23, created_at: "2026-12-09T11:41:00Z", html_url: "p23", title: "A pull request", body: "", user: { login: "erin" }, pull_request: {} },
+      ],
+      "GET /repos/acme/demo/issues/20/events": [],
+      "GET /repos/acme/demo/issues/21/events": [],
+      "GET /repos/acme/demo/issues/22/events": [],
+      "GET /repos/acme/demo/issues/23/events": [],
+      "GET /repos/acme/demo/pulls": [
+        { number: 30, updated_at: "2026-12-09T11:50:00Z", html_url: "p30", user: { login: "frank" }, head: { sha: "h30", ref: "feature", repo: { full_name: "frank/demo" } } },
+        { number: 31, updated_at: "2026-12-09T11:50:00Z", html_url: "p31", draft: true, user: { login: "frank" }, head: { sha: "h31", ref: "wip", repo: { full_name: "acme/demo" } } },
+        { number: 32, updated_at: "2026-12-09T11:50:00Z", html_url: "p32", user: { login: "dana" }, head: { sha: "h32", ref: "tack/7-fix", repo: { full_name: "acme/demo" } } },
+        { number: 33, updated_at: "2026-12-09T09:00:00Z", html_url: "p33", user: { login: "dana" }, head: { sha: "h33", ref: "stale", repo: { full_name: "acme/demo" } } },
+      ],
+    });
+    const watch = { issues: true, pullRequests: true, ci: ["master", "release"] };
+    const first = await t.poll("acme/demo", undefined, [], watch);
+    // Red branches and open heads are state, read from the first poll on.
+    expect(first.triggers.map((x) => [x.id, x.kind, x.number])).toEqual([["branch-failed:master:bad1234567", "branch_failed", 0], ["pushed:30:h30", "pushed", 30], ["pushed:32:h32", "pushed", 32], ["pushed:33:h33", "pushed", 33]]);
+    expect(first.triggers[0]!.body).toContain("Bump tokio");
+    const later = await t.poll("acme/demo", "2026-12-09T11:00:00Z", [], watch);
+    // Issue 21 is old, 22 is the bot's own, 23 is a pull request; 31 is a draft. 32 (the bot's own fix) and 33 (not moved lately) are reviewed too.
+    expect(later.triggers.filter((x) => x.kind !== "labeled").map((x) => [x.id, x.kind, x.number, x.isPr])).toEqual([
+      ["branch-failed:master:bad1234567", "branch_failed", 0, false],
+      ["pushed:30:h30", "pushed", 30, true],
+      ["pushed:32:h32", "pushed", 32, true],
+      ["pushed:33:h33", "pushed", 33, true],
+      ["opened:20", "opened", 20, false],
+    ]);
+    // Nothing watched: none of those reads happen.
+    const quiet = await t.poll("acme/demo", "2026-12-09T11:00:00Z", [], NO_WATCH);
+    expect(quiet.triggers.map((x) => x.kind)).not.toContain("opened");
+    expect(quiet.triggers.map((x) => x.kind)).not.toContain("branch_failed");
   });
 
   it("checks write permission, reads checks and builds credentialed git URLs without leaking them elsewhere", async () => {
@@ -135,7 +184,7 @@ describe("GitHub tracker", () => {
     expect(await t.canDirect("acme/demo", "eve")).toBe(false);
     expect(await t.canDirect("acme/demo", "nobody")).toBe(false); // 404
     expect(await t.checks("acme/demo", "s1")).toBe("success");
-    expect(await t.checks("acme/demo", "s2")).toBe("pending");
+    expect(await t.checks("acme/demo", "s2")).toBe("none"); // no check runs and no statuses: the repository runs no CI on it
     expect(await t.gitUrl("acme/demo")).toBe("https://x-access-token:tok@github.com/acme/demo.git");
     expect(t.publicUrl("acme/demo")).toBe("https://github.com/acme/demo.git");
     expect(webOrigin("https://ghe.corp/api/v3")).toBe("https://ghe.corp");
@@ -196,6 +245,11 @@ describe("WORKFLOW.md", () => {
     expect(w).toMatchObject({ driver: "claude", maxTurns: 4, codex: { networkAccess: true }, hooks: { before_run: "make deps", timeout_ms: 60_000 }, template: "Hello {{ repo }}", source: "repo" });
     expect(parseWorkflow(undefined)).toMatchObject({ template: DEFAULT_TEMPLATE, source: "default" });
     expect(() => parseWorkflow("---\nagent:\n  driver: gpt\n---\n")).toThrow(/driver/);
+    expect(parseWorkflow(undefined).watch).toEqual(NO_WATCH);
+    expect(parseWorkflow("---\nwatch:\n  issues: true\n  pull_requests: false\n  ci: [master, master, release]\n---\n").watch).toEqual({ issues: true, pullRequests: false, ci: ["master", "release"] });
+    expect(parseWorkflow("---\nwatch:\n  ci: master\n---\n").watch).toEqual({ issues: false, pullRequests: false, ci: ["master"] });
+    expect(() => parseWorkflow("---\nwatch:\n  issues: yes please\n---\n")).toThrow(/watch.issues/);
+    expect(() => parseWorkflow("---\nwatch:\n  ci: [1]\n---\n")).toThrow(/watch.ci/);
   });
 
   it("renders the example WORKFLOW.md with every variable the engine passes", () => {

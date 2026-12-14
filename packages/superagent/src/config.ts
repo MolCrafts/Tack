@@ -9,7 +9,11 @@ import type { Driver } from "./core/model.js";
 export interface SuperagentConfig {
   /** Mirrors and checkouts when DSH has no workspace (default `$TACK_HOME/superagent`); otherwise they follow DSH's workspaces. */
   stateDir: string;
-  /** Repositories the bot serves, as owner/name. */
+  /**
+   * Repositories the bot serves, as owner/name. Empty (the default) with an
+   * App: every repository the App is installed on. What it watches in each is
+   * the repository's own WORKFLOW.md (`watch:`).
+   */
   repos: string[];
   /** A comment that contains this word addresses the bot. */
   trigger: string;
@@ -56,6 +60,12 @@ export interface SuperagentConfig {
   claudeCommand: string[];
   /** Start paused (no dispatch, no GitHub writes) on every start, until resumed from the panel or a tool. When false, a pause set from the panel survives restarts. */
   paused: boolean;
+  /**
+   * On start, carry on with the tasks that were running or queued when Tack
+   * stopped (true), or leave them blocked until someone runs them again (false,
+   * the default). Events that arrive meanwhile are handled either way.
+   */
+  resumeOnStart: boolean;
 }
 
 export interface GitHubSecrets {
@@ -92,6 +102,7 @@ export const DEFAULTS: Omit<SuperagentConfig, "stateDir"> = {
   codexSandbox: "workspace-write",
   claudeCommand: ["claude"],
   paused: false,
+  resumeOnStart: false,
 };
 
 function fail(message: string): never {
@@ -162,6 +173,8 @@ export function parseConfig(input: unknown): SuperagentConfig {
   if (codexSandbox !== "workspace-write" && codexSandbox !== "read-only" && codexSandbox !== "danger-full-access") fail("codexSandbox must be workspace-write, read-only or danger-full-access");
   const paused = raw.paused ?? DEFAULTS.paused;
   if (typeof paused !== "boolean") fail("paused must be a boolean");
+  const resumeOnStart = raw.resumeOnStart ?? DEFAULTS.resumeOnStart;
+  if (typeof resumeOnStart !== "boolean") fail("resumeOnStart must be a boolean");
   const trigger = str(raw, "trigger", DEFAULTS.trigger);
   if (trigger.trim() === "") fail("trigger must not be empty");
   return {
@@ -188,5 +201,6 @@ export function parseConfig(input: unknown): SuperagentConfig {
     codexSandbox,
     claudeCommand: argv(raw, "claudeCommand", DEFAULTS.claudeCommand),
     paused,
+    resumeOnStart,
   };
 }

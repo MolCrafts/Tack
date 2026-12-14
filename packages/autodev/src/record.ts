@@ -7,6 +7,9 @@
  *       execution.json      status; executor.dsh_session_id, workflow run id, provider, job
  *       workflow.json       one task per phase and per agent() call
  *       run.log             the run's log lines
+ *       metrics.mlp.jsonl   each phase's progress in the current wave
+ *                           (`tags.task` = the phase, `tags.progress_total`),
+ *                           which molab draws on the phase's node
  *       out/result.json     the return value of a completed run
  *
  * The workspace follows the session: the molab workspace enclosing its
@@ -14,6 +17,7 @@
  */
 import { join } from "node:path";
 import { openWorkspace, resolveWorkspaceRoot, writeAtomic, type Execution, type TaskStatus, type TerminalStatus } from "@tack/lab";
+import { runProgress } from "./progress.js";
 import type { RunAgent, RunView } from "./runs.js";
 
 /** What the board reports for one recorded run. */
@@ -59,9 +63,24 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
     run.journalLocation = { root, execution: execution.id };
     const stop = execution.keepAlive();
     let current: string | undefined;
+    // The last progress written per phase, so a sample is appended only when it moves.
+    const reported = new Map<string, string>();
+    const progress = (view: RunView): void => {
+      for (const phase of runProgress(view).phases) {
+        if (phase.total === 0) continue;
+        const mark = `${phase.wave}:${phase.current}/${phase.total}`;
+        if (reported.get(phase.phase) === mark) continue;
+        reported.set(phase.phase, mark);
+        execution.scalar("progress", phase.current / phase.total, phase.current, { task: phase.phase, progress_total: phase.total, wave: phase.wave, unit: phase.unit });
+      }
+    };
+    // The board hands its live view of the run here, so each event sees everything before it.
     const guard = (work: () => void): void => {
       try {
-        if (!execution.sealed) work();
+        if (!execution.sealed) {
+          work();
+          if (!execution.sealed) progress(run);
+        }
       } catch {
         // a record that cannot be written never stops the run
       }
@@ -85,6 +104,7 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
           if (view.status === "running") return;
           if (current !== undefined) execution.task(current, { status: view.status === "completed" ? "completed" : "failed" });
           for (const agent of view.agents) if (agent.outcome === "running" || agent.outcome === "cancelled") execution.task(`agent-${agent.seq}`, { status: "skipped" });
+          progress(view);
           if (view.value !== undefined) writeAtomic(join(execution.dir, "out", "result.json"), `${JSON.stringify(view.value, null, 2)}\n`);
           execution.seal(SEAL[view.status], view.error);
         });

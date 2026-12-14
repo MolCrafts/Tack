@@ -3,17 +3,75 @@ window.__ModuleLoader__.load({
   id: "@tack/ui",
   factory: (require) => {
     const { createElement: h } = require("react");
+    const palette = {
+      "--tack-paper": { light: "#ffffff", dark: "#1c2432" },
+      "--tack-canvas": { light: "#f5f8fc", dark: "#151d29" },
+      "--tack-ink": { light: "#172137", dark: "#edf2fc" },
+      "--tack-muted": { light: "#52627c", dark: "#acb9ce" },
+      "--tack-edge": { light: "#dbe2ed", dark: "#39475d" },
+      "--tack-accent": { light: "#2959cc", dark: "#a1b9ff" },
+      "--tack-on-accent": { light: "#ffffff", dark: "#101828" },
+      "--tack-selection": { light: "#e8efff", dark: "#243653" },
+      "--tack-success": { light: "#087956", dark: "#73d9b0" },
+      "--tack-warning": { light: "#8a530b", dark: "#f0bf74" },
+      "--tack-danger": { light: "#b22640", dark: "#ff9baa" },
+      "--tack-wire": { light: "#a5b8d0", dark: "#576c89" },
+      "--tack-dot": { light: "#d1dbe9", dark: "#35445b" },
+      "--dsw-specific-sidebar-fill": { light: "#f5f7fb", dark: "#161f2d" },
+      "--dsw-specific-input-major": { light: "#ffffff", dark: "#1c2432" },
+      "--dsw-alias-label-primary": { light: "#172137", dark: "#edf2fc" },
+      "--dsw-alias-label-secondary": { light: "#52627c", dark: "#acb9ce" },
+      "--dsw-alias-interactive-bg-hover": { light: "#e8efff", dark: "#243653" },
+      "--dsw-alias-state-business-primary": { light: "#2959cc", dark: "#a1b9ff" },
+    };
+    const styles = `
+.tack-name { font-size:17px; font-weight:650; letter-spacing:-.025em; }
+.tack-hero { display:flex; align-items:center; gap:12px; }
+.tack-hero .tack-name { font-size:30px; }
+.tack-canvas { background:var(--tack-canvas,#f5f8fc) radial-gradient(var(--tack-dot,#d1dbe9) .8px,transparent 1px) 0 0/19px 19px; }
+.tack-detail {
+  position:absolute; z-index:2; inset:auto 24px 24px auto; width:min(440px,calc(100% - 48px));
+  max-height:calc(100% - 48px); min-width:0; display:flex; flex-direction:column; overflow:hidden;
+  background:var(--tack-paper,#fff); border:1px solid var(--tack-accent,#2959cc); border-radius:14px;
+  box-shadow:0 12px 30px #20376020,0 2px 6px #20376016;
+}
+.tack-detail[data-full] { inset:16px; width:auto; max-height:none; }
+.tack-detail > header {
+  flex:none; display:flex; align-items:center; gap:8px; padding:6px 12px; min-height:44px;
+  border-bottom:1px solid var(--tack-edge,#dbe2ed); background:var(--tack-selection,#e8efff);
+}
+.tack-detail > header b { flex:1; min-width:0; overflow-wrap:anywhere; }
+.tack-detail > .tack-detail-body { min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
+.tack-chat {
+  z-index:3; flex:none; align-self:center; display:flex; flex-direction:column; min-height:0;
+  width:min(880px,calc(100% - 32px)); height:clamp(128px,29%,242px); overflow:hidden; margin:0 16px 12px;
+  border:1px solid var(--tack-edge,#dbe2ed); border-radius:16px; background:var(--tack-paper,#fff);
+  box-shadow:0 8px 26px #20376024;
+}
+.tack-chat > * { flex:1; min-height:0; }
+.tack-chat-content { display:flex; flex-direction:column; min-height:0; }
+.tack-chat-content > * { flex:1; min-height:0; }
+.tack-chat:has(.tack-chat-content[data-blank]) { height:112px; }
+:is(.trs,.twf):has(> .tack-chat) { background:var(--tack-canvas,#f5f8fc); }
+:is(.trs,.twf,.tsa,.lab-view) { caret-color:var(--tack-accent,#2959cc); font-variant-numeric:tabular-nums; }
+:is(.trs,.twf,.tsa,.lab-view) ::selection { background:var(--tack-selection,#e8efff); color:var(--tack-ink,#172137); }
+@container (max-width:540px) {
+  .tack-detail { inset:auto 8px 8px; width:auto; max-height:calc(100% - 24px); }
+  .tack-detail[data-full] { inset:8px; }
+}
+@media (max-width:550px) { .tack-chat { width:calc(100% - 16px); margin-inline:8px; margin-bottom:8px; } }
+`;
     function TackMark({ size = 28, className }) {
       return h("svg", { width: size, height: size, viewBox: "0 0 32 32", fill: "none", className, "aria-hidden": true },
         h("path", { d: "M6 7h20M16 7v19M10 13h12", stroke: "currentColor", strokeWidth: 3, strokeLinecap: "round", strokeLinejoin: "round" }));
     }
     function TackName() {
-      return h("span", { style: { fontSize: 20, fontWeight: 650, letterSpacing: "-0.03em" } }, "Tack");
+      return h("span", { className: "tack-name" }, "Tack");
     }
-    function TackHero({ size, className }) {
-      return h("div", { className, style: { display: "flex", alignItems: "center", gap: 14 } },
+    function TackHero({ size = 40, className }) {
+      return h("div", { className: className ? `tack-hero ${className}` : "tack-hero" },
         h(TackMark, { size: Math.min(size, 52) }),
-        h("span", { style: { fontSize: 36, fontWeight: 600, letterSpacing: "-0.03em" } }, "Tack"));
+        h(TackName));
     }
     /**
      * Open a session's Tack task tabs when it comes on screen (docs/specs/normalization.md):
@@ -57,11 +115,15 @@ window.__ModuleLoader__.load({
     return {
       inject: ["slots"],
       apply(ctx) {
+        ctx.inject(["theme"], (c) => c.effect(() => c.theme.overrideTokens("tack", palette), "tack-ui: palette"));
         ctx.inject(["sidebarRight", "sidebarRightTabs", "sessions"], (c) => c.effect(() => autoOpen(c), "tack-ui: open task tabs"));
         ctx.slots.inject("sidebar.brand.mark", () => ctx.slots.register({ name: "sidebar.brand.mark" }, TackMark));
         ctx.slots.inject("sidebar.brand.name", () => ctx.slots.register({ name: "sidebar.brand.name" }, TackName));
         ctx.slots.inject("conversation.hero.brand.mark", () => ctx.slots.register({ name: "conversation.hero.brand.mark" }, TackHero));
         ctx.effect(() => {
+          const sheet = document.createElement("style");
+          sheet.textContent = styles;
+          document.head.append(sheet);
           const original = document.title;
           const update = () => {
             const title = document.title.replace(/DeepSeek Harness|DeepSeek Local|DSH Local Build|Local Build/gi, "Tack");
@@ -70,7 +132,7 @@ window.__ModuleLoader__.load({
           const observer = new MutationObserver(update);
           observer.observe(document.head, { subtree: true, childList: true, characterData: true });
           update();
-          return () => { observer.disconnect(); document.title = original; };
+          return () => { observer.disconnect(); sheet.remove(); document.title = original; };
         });
       },
     };

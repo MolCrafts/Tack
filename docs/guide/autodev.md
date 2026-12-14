@@ -26,8 +26,13 @@ Every run belongs to a session, wherever it starts:
 The Autodev panel follows every run in this Tack: phase progress, each agent
 with its outcome and time, the narration, the return value or error, and
 **Cancel run**. The run's session shows the same run as DSH's workflow node,
-and receives the return value. The panel's board lives in memory; a
-restarted Tack shows new runs only there.
+and receives the return value. The board is kept in
+`$TACK_HOME/autodev/board.json` (`persist`, on by default). A run that was
+going when Tack stopped shows as interrupted. With `resumeOnStart: true` in
+the `tack-autodev` row config, it is run again on start: same args and
+provider, in the same session. DSH's engine keeps no checkpoint, but the loop
+follows its ledger in the target repository, so the new run continues where
+the ledger stands.
 
 Each run is also written to the session's workspace in molab's format (the
 molab workspace enclosing the working directory, else the DSH workspace
@@ -156,7 +161,10 @@ source or its end:
 They stay two plugins and connect through a PR. The code both need for
 development work lives in `@tack/devkit`, a library: their terminal commands
 reach `tack web` through it, and it opens the session a terminal-started run
-belongs to.
+belongs to. It also carries [Judicious](https://github.com/Roy-Kid/judicious):
+every `agent()` prompt a loop sends ends with its rules and the path of each
+of its skills (`reuse`, `critique`, `polish` and the rest), read-only steps
+included.
 `"deliver": "pr", "handoff_label": "tack"` opens a PR per landed item with the
 superagent's label. The superagent then treats the labeled PR as a handoff: it
 checks out the PR's own branch, makes CI pass, answers review and resolves

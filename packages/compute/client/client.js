@@ -11,10 +11,8 @@ window.__ModuleLoader__.load({
     const TERMINAL = new Set(["completed", "failed", "cancelled", "lost"]);
 
     const CSS = `
-.tcp { --tcp-line:#dcdcd3; --tcp-muted:#666a72; --tcp-soft:#efefe9; --tcp-blue:#1f4fd8; --tcp-green:#17795a; --tcp-amber:#a3620c; --tcp-red:#b3372f;
+.tcp { --tcp-line:var(--tack-edge,#dbe2ed); --tcp-muted:var(--tack-muted,#52627c); --tcp-soft:var(--tack-canvas,#f5f8fc); --tcp-blue:var(--tack-accent,#2959cc); --tcp-green:var(--tack-success,#087956); --tcp-amber:var(--tack-warning,#8a530b); --tcp-red:var(--tack-danger,#b22640);
   --tcp-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace; height:100%; overflow:auto; padding:12px 14px; font:13px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif; }
-@media (prefers-color-scheme: dark) { html:not(.light):not([data-theme="light"]) .tcp { --tcp-line:#30333a; --tcp-muted:#9a9ea7; --tcp-soft:#22252b; --tcp-blue:#7f9cff; --tcp-green:#4cc29a; --tcp-amber:#e0a246; --tcp-red:#ef7d74; } }
-html.dark .tcp, html[data-theme="dark"] .tcp { --tcp-line:#30333a; --tcp-muted:#9a9ea7; --tcp-soft:#22252b; --tcp-blue:#7f9cff; --tcp-green:#4cc29a; --tcp-amber:#e0a246; --tcp-red:#ef7d74; }
 .tcp * { box-sizing:border-box; }
 .tcp-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
 .tcp-head h2 { margin:0; font-size:13px; font-weight:650; }

@@ -7,9 +7,13 @@
  * tab opens with the session. The ledger is a storage domain; after a
  * restart the unfinished executions are carried again.
  */
-import { type ExecutionView, type Locator, type MolabReader, TERMINAL } from "./molab.js";
+import type { MolabClient, RunLocator } from "../molab/client.js";
+import { Execution } from "../molab/schemas.js";
 
-export interface ResearchJob extends Locator {
+/** molab's terminal execution states. */
+export const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
+
+export interface SessionExecution extends RunLocator {
   /** `<project>/<experiment>/<run>/<execution>`. */
   id: string;
   execution: string;
@@ -39,9 +43,9 @@ export interface Jobs {
   start(spec: { kind: string; label: string; owner: string; run(handle: JobHandle): { cancel(): void; done: Promise<{ status: "completed" | "killed" | "failed"; detail?: string; result?: string }> } }): string;
 }
 
-export interface ResearchJobsDeps {
-  table: KvTable<ResearchJob>;
-  molab: Pick<MolabReader, "execution">;
+export interface SessionExecutionsDeps {
+  table: KvTable<SessionExecution>;
+  molab: Pick<MolabClient, "getRun" | "execution">;
   jobs: () => Jobs | undefined;
   ensureSession?: (sessionId: string) => Promise<boolean>;
   logger: { warn(message: string): void };
@@ -51,25 +55,28 @@ export interface ResearchJobsDeps {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The execution a successful `molab_start_execution` returned: in its value's meta, or its result meta. */
-export function startedExecution(result: unknown): ExecutionView | undefined {
+export function startedExecution(result: unknown): Execution | undefined {
   if (!isRecord(result) || result.isError === true) return undefined;
   const candidates = [isRecord(result.value) ? result.value.meta : undefined, result.meta, result.value];
-  for (const candidate of candidates) if (isRecord(candidate) && typeof candidate.id === "string" && typeof candidate.status === "string") return candidate as unknown as ExecutionView;
+  for (const candidate of candidates) {
+    const parsed = Execution.safeParse(candidate);
+    if (parsed.success) return parsed.data;
+  }
   return undefined;
 }
 
-export class ResearchJobs {
-  private readonly carried = new Map<string, { handle?: JobHandle; settle: (job: ResearchJob) => void }>();
+export class SessionExecutions {
+  private readonly carried = new Map<string, { handle?: JobHandle; settle: (job: SessionExecution) => void }>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
 
-  constructor(private readonly deps: ResearchJobsDeps) {}
+  constructor(private readonly deps: SessionExecutionsDeps) {}
 
   private now() {
     return (this.deps.now ?? (() => new Date()))().toISOString();
   }
 
-  list(filter: { sessionId?: string } = {}): ResearchJob[] {
+  list(filter: { sessionId?: string } = {}): SessionExecution[] {
     return [...this.deps.table.entries()]
       .map(([, job]) => job)
       .filter((job) => filter.sessionId === undefined || job.sessionId === filter.sessionId)
@@ -77,12 +84,12 @@ export class ResearchJobs {
   }
 
   /** Record an execution a session started, and carry it there. */
-  async started(sessionId: string, at: Locator, execution: ExecutionView): Promise<ResearchJob> {
+  async started(sessionId: string, at: RunLocator, execution: Execution): Promise<SessionExecution> {
     const id = `${at.project}/${at.experiment}/${at.run}/${execution.id}`;
     const existing = this.deps.table.get(id);
     if (existing !== undefined) return existing;
     const now = this.now();
-    const job: ResearchJob = {
+    const job: SessionExecution = {
       ...at,
       id,
       execution: execution.id,
@@ -98,13 +105,13 @@ export class ResearchJobs {
     return job;
   }
 
-  private async carry(job: ResearchJob): Promise<void> {
+  private async carry(job: SessionExecution): Promise<void> {
     const jobs = this.deps.jobs();
     if (jobs === undefined || this.carried.has(job.id) || TERMINAL.has(job.status)) return;
     if (this.deps.ensureSession !== undefined && !(await this.deps.ensureSession(job.sessionId))) return;
-    let settle!: (job: ResearchJob) => void;
-    const ended = new Promise<ResearchJob>((resolve) => (settle = resolve));
-    const entry: { handle?: JobHandle; settle: (job: ResearchJob) => void } = { settle };
+    let settle!: (job: SessionExecution) => void;
+    const ended = new Promise<SessionExecution>((resolve) => (settle = resolve));
+    const entry: { handle?: JobHandle; settle: (job: SessionExecution) => void } = { settle };
     this.carried.set(job.id, entry);
     try {
       jobs.start({
@@ -130,7 +137,7 @@ export class ResearchJobs {
       });
     } catch (error) {
       this.carried.delete(job.id);
-      this.deps.logger.warn(`tack-research-jobs: cannot carry ${job.id} in session ${job.sessionId}: ${String(error)}`);
+      this.deps.logger.warn(`tack-research: cannot carry ${job.id} in session ${job.sessionId}: ${String(error)}`);
     }
   }
 
@@ -141,25 +148,31 @@ export class ResearchJobs {
     try {
       for (const job of this.list()) {
         if (TERMINAL.has(job.status)) continue;
-        let view: ExecutionView;
+        let view: Execution;
         try {
+          // The run read first: molab reconciles a remote molq job there.
+          await this.deps.molab.getRun(job);
           view = await this.deps.molab.execution(job, job.execution);
         } catch (error) {
-          this.deps.logger.warn(`tack-research-jobs: status of ${job.id}: ${error instanceof Error ? error.message : String(error)}`);
+          this.deps.logger.warn(`tack-research: status of ${job.id}: ${error instanceof Error ? error.message : String(error)}`);
           continue;
         }
         if (view.status === job.status) continue;
-        job.status = view.status;
-        job.updatedAt = this.now();
-        if (view.executor?.backend !== undefined) job.backend = view.executor.backend;
-        if (view.executor?.target !== undefined) job.target = view.executor.target;
-        if (view.error !== undefined && view.error !== null) job.error = typeof view.error === "string" ? view.error : JSON.stringify(view.error).slice(0, 500);
-        if (TERMINAL.has(view.status)) job.finishedAt = view.finishedAt ?? this.now();
-        await this.deps.table.put(job.id, job);
-        const entry = this.carried.get(job.id);
-        entry?.handle?.append(`${job.updatedAt} ${job.status}\n`);
-        entry?.handle?.updateProgress(job.status);
-        if (TERMINAL.has(job.status)) entry?.settle(job);
+        const updatedAt = this.now();
+        const next: SessionExecution = {
+          ...job,
+          status: view.status,
+          updatedAt,
+          ...(view.executor?.backend !== undefined && { backend: view.executor.backend }),
+          ...(view.executor?.target !== undefined && { target: view.executor.target }),
+          ...(view.error !== undefined && view.error !== null && { error: typeof view.error === "string" ? view.error : JSON.stringify(view.error).slice(0, 500) }),
+          ...(TERMINAL.has(view.status) && { finishedAt: view.finishedAt ?? updatedAt }),
+        };
+        await this.deps.table.put(next.id, next);
+        const entry = this.carried.get(next.id);
+        entry?.handle?.append(`${next.updatedAt} ${next.status}\n`);
+        entry?.handle?.updateProgress(next.status);
+        if (TERMINAL.has(next.status)) entry?.settle(next);
       }
     } finally {
       this.polling = false;
@@ -168,7 +181,7 @@ export class ResearchJobs {
 
   async start(pollMs: number): Promise<void> {
     for (const job of this.list()) if (!TERMINAL.has(job.status)) await this.carry(job);
-    const tick = () => void this.poll().catch((error: unknown) => this.deps.logger.warn(`tack-research-jobs: poll failed: ${String(error)}`));
+    const tick = () => void this.poll().catch((error: unknown) => this.deps.logger.warn(`tack-research: poll failed: ${String(error)}`));
     this.timer = setInterval(tick, pollMs);
     this.timer.unref?.();
     tick();

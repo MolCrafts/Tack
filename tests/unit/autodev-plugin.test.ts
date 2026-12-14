@@ -8,12 +8,14 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findAutodev, findWorkflow, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/autodev/src/index.ts";
+import { findAutodev, findWorkflow, JUDICIOUS_NOTE, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/autodev/src/index.ts";
 import type { SavedWorkflow, WorkflowMeta } from "../../packages/autodev/src/catalog.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/autodev/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
 import { autodevRequest } from "../../packages/autodev/src/web.ts";
-import type { Workflows } from "../../packages/autodev/src/host.ts";
+import { parseConfig, type Workflows } from "../../packages/autodev/src/host.ts";
+import { resumeInterrupted } from "../../packages/autodev/src/resume.ts";
+import type { RunView } from "../../packages/autodev/src/runs.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -99,7 +101,12 @@ describe("compat prelude", () => {
     expect(seen[0]!.prompt).toMatch(/^p1\n\nISOLATION: /);
     expect(seen[1]!.opts).toEqual({ schema: { type: "object" }, provider: "codex", model: "m", phase: "P" });
     expect(seen[1]!.prompt).toMatch(/^READ-ONLY: [\s\S]*p2\n\nISOLATION: /);
-    expect(seen[2]).toEqual({ prompt: "p3", opts: undefined });
+    expect(seen[2]).toEqual({ prompt: `p3${JUDICIOUS_NOTE}`, opts: undefined });
+    // Every worker, read-only or not, ends its prompt with Judicious and the skill files it names.
+    for (const call of seen) expect(call.prompt.endsWith(JUDICIOUS_NOTE)).toBe(true);
+    const files = [...JUDICIOUS_NOTE.matchAll(/^- (\w+): (\/\S+SKILL\.md)$/gm)];
+    expect(files.map((m) => m[1])).toEqual(["audit", "consolidate", "critique", "distill", "harden", "init", "judicious", "perf", "placement", "polish", "reuse"]);
+    for (const [, , path] of files) expect(readFileSync(path!, "utf8")).toMatch(/^---\nname: /);
   });
 });
 
@@ -237,7 +244,7 @@ describe("Autodev panel API", () => {
   function api(overrides: Partial<Workflows> = {}, get: (name: string) => unknown = () => undefined) {
     const board = new RunBoard();
     const workflows = { board, run: () => { throw new Error("not here"); }, ...overrides } as Workflows;
-    return (request: Request) => autodevRequest({ workflows, config: { provider: "codex", maxResultChars: 1000, persist: false }, get }, request);
+    return (request: Request) => autodevRequest({ workflows, config: { provider: "codex", maxResultChars: 1000, persist: false, resumeOnStart: false }, get }, request);
   }
 
   it("describes the loop and lists only the runs it started", async () => {
@@ -334,7 +341,7 @@ describe("recording runs in the session's workspace", () => {
       t.events.emit("workflow/agent-start", info, { ...agent, label: "parallel", childId: String(agent.seq) });
     }
     t.events.emit("workflow/agent-end", info, { seq: 3, outcome: "completed" });
-    const response = await autodevRequest({ workflows: { board: t.board } as Workflows, config: { provider: "codex", maxResultChars: 1000, persist: false }, get: () => undefined }, new Request("http://h/api/tack/autodev?run=" + run.runId));
+    const response = await autodevRequest({ workflows: { board: t.board } as Workflows, config: { provider: "codex", maxResultChars: 1000, persist: false, resumeOnStart: false }, get: () => undefined }, new Request("http://h/api/tack/autodev?run=" + run.runId));
     expect(await response.json()).toMatchObject({ run: { phase: "Census", journal: { execution: "e01", task_configs: [
       { task_id: "A" }, { task_id: "Census", status: "running" },
       { task_id: "agent-7", config: { phase: "Verify" } },
@@ -343,6 +350,35 @@ describe("recording runs in the session's workspace", () => {
     ] } } });
     t.engine.started[0]!.settle({ value: null, stopReason: "completed", agentsStarted: 3 });
     await t.jobs.jobs[0]!.outcome;
+  });
+
+  it("writes each phase's progress as molab progress samples on that phase's task, once per change", async () => {
+    const root = mkdtempSync(join(tmpdir(), "progress-"));
+    dirs.push(root);
+    const t = setup(labRecorder(() => [root]));
+    const workflow = { ...loopFile("x"), meta: { name: "x", description: "", phases: [{ title: "Census" }, { title: "Implement" }] } };
+    const run = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: root });
+    await Promise.resolve();
+    const info = { id: run.runId, meta: workflow.meta };
+    t.events.emit("workflow/phase", info, "Census");
+    t.events.emit("workflow/agent-start", info, { seq: 1, label: "census-w1", childId: "1" });
+    t.events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
+    t.events.emit("workflow/log", info, "census w1: two (gaps 4, taking eri, df)");
+    t.events.emit("workflow/phase", info, "Implement");
+    t.events.emit("workflow/agent-start", info, { seq: 2, label: "impl-eri", phase: "Implement", childId: "2" });
+    t.events.emit("workflow/agent-end", info, { seq: 2, outcome: "completed" });
+    t.events.emit("workflow/log", info, "an unrelated line");
+    t.engine.started[0]!.settle({ value: null, stopReason: "completed", agentsStarted: 2 });
+    await t.jobs.jobs[0]!.outcome;
+    const runs = join(root, "projects", "autodev", "experiments", "x", "runs");
+    const records = readFileSync(join(runs, readdirSync(runs)[0]!, "executions", "e01", "metrics.mlp.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    // molab's monitor reads the latest sample per `tags.task`: `s` of `tags.progress_total`.
+    expect(records.map((r) => [r.t, r.tags.task, r.s, r.tags.progress_total])).toEqual([
+      ["scalar", "Census", 0, 1],
+      ["scalar", "Census", 1, 1],
+      ["scalar", "Implement", 0, 2],
+      ["scalar", "Implement", 1, 2],
+    ]);
   });
 
   it("records nothing for a session outside every workspace", async () => {
@@ -354,5 +390,37 @@ describe("recording runs in the session's workspace", () => {
     t.engine.started[0]!.settle({ value: 1, stopReason: "completed", agentsStarted: 0 });
     await t.jobs.jobs[0]!.outcome;
     expect(existsSync(join(outside, "projects"))).toBe(false);
+  });
+});
+
+describe("resumeOnStart", () => {
+  const run = (id: string, status: RunView["status"], saved?: RunView["saved"]): RunView => ({ id, name: "autodev", description: "", phases: [], status, agents: [{ seq: 1, label: "w", childId: "c1", outcome: "running", startedAt: "t" }], lines: [], startedAt: "t", ...(saved !== undefined && { saved }) });
+  const saved = (sessionId: string): NonNullable<RunView["saved"]> => ({ path: "/a.js", origin: "bundled", provider: "claude-code", sessionId, cwd: "/w", args: { target: sessionId } });
+
+  it("runs each run the restart cut off again, same args and provider in the same session, and says so on the old run", async () => {
+    const stored = [run("old-1", "running", saved("s1")), run("old-2", "running", saved("gone")), run("done-1", "completed", saved("s1")), run("foreign", "running")];
+    let kept: RunView[] = [];
+    const board = new RunBoard(undefined, undefined, { load: () => structuredClone(stored), save: (runs) => void (kept = runs) });
+    const started: { args?: unknown; provider?: string; parent: unknown }[] = [];
+    const workflows = { run: (request: (typeof started)[number]) => { started.push(request); return { runId: `new-${started.length}`, result: Promise.resolve() }; } };
+    const agents: Record<string, unknown> = { s1: { id: "agent-s1" } };
+    const logs: string[] = [];
+    await resumeInterrupted(board, workflows as never, async (id) => {
+      if (agents[id] === undefined) throw new Error(`session ${id} cannot be opened`);
+      return agents[id] as never;
+    }, { info: (m) => void logs.push(m), warn: (m) => void logs.push(`warn ${m}`) });
+
+    expect(started).toEqual([{ args: { target: "s1" }, provider: "claude-code", parent: { id: "agent-s1" } }]);
+    board.flush();
+    expect(kept.find((r) => r.id === "old-1")).toMatchObject({ status: "error", error: expect.stringContaining("resumed as new-1") });
+    expect(kept.find((r) => r.id === "old-2")!.error).not.toContain("resumed");
+    expect(logs.some((m) => m.startsWith("warn") && m.includes("old-2") && m.includes("cannot be opened"))).toBe(true);
+  });
+
+  it("is off unless asked, and needs the board to be kept", () => {
+    expect(parseConfig({}).resumeOnStart).toBe(false);
+    expect(parseConfig({ resumeOnStart: true }).resumeOnStart).toBe(true);
+    expect(() => parseConfig({ resumeOnStart: "yes" })).toThrow(/must be a boolean/);
+    expect(() => parseConfig({ resumeOnStart: true, persist: false })).toThrow(/needs persist/);
   });
 });

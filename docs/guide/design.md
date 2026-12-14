@@ -31,6 +31,18 @@ agent is told when it ends. Opening the session opens the task's
 right-sidebar tab, because the `tackTasks` projection reads the job events
 DSH already logs.
 
+**Unfinished work resumes on start only when asked.** A plugin that does work
+itself takes `resumeOnStart` in its row config, a plain DSH loader key set in
+a patch like any other (`- id: tack-superagent` / `config: { resumeOnStart:
+true }`). It is off by default.
+- On: what was running or queued when `tack web` stopped carries on when it
+  starts again: superagent tasks, taskforge batches, autodev runs.
+- Off: that work is left stopped (a superagent task blocked, a batch stopped,
+  a run interrupted) until someone runs it again.
+- Either way, new events are handled.
+- Compute jobs and research executions run outside Tack. They are always
+  followed again after a restart, so they take no flag.
+
 **The backend is the single source of truth.** Plugins run in `tack web`, and
 their state lives there: storage domains, or files only `tack web` writes.
 The browser tabs and panels, the agent's tools and the `tack <plugin>`

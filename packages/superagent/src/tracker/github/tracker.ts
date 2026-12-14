@@ -6,6 +6,7 @@
  */
 import { fromBot, type Trigger } from "../../core/model.js";
 import type { ChecksState, CiFailure, IssueSnapshot, Tracker, TrackerWriter } from "../types.js";
+import type { Watch } from "../../workflow.js";
 import type { GitHubAuth } from "./auth.js";
 
 export interface GitHubTrackerOptions {
@@ -14,6 +15,8 @@ export interface GitHubTrackerOptions {
   trigger: string;
   label: string;
   botLogin: string;
+  /** The bot's own work branches start with `<branchPrefix>/`; pull requests from them are not reviewed. */
+  branchPrefix: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -83,6 +86,16 @@ export class GitHubTracker implements Tracker {
       comment: async (repo, number, body) => {
         await this.request(repo, "POST", `/repos/${repo}/issues/${number}/comments`, { body });
       },
+      openIssue: async (repo, spec) => {
+        const created = (await this.request(repo, "POST", `/repos/${repo}/issues`, spec)) as { number: number };
+        return created.number;
+      },
+      review: async (repo, number, spec) => {
+        await this.request(repo, "POST", `/repos/${repo}/pulls/${number}/reviews`, { body: spec.body, event: "COMMENT", ...(spec.commitId !== undefined && { commit_id: spec.commitId }) });
+      },
+      merge: async (repo, number, spec) => {
+        await this.request(repo, "PUT", `/repos/${repo}/pulls/${number}/merge`, { merge_method: "squash", sha: spec.sha, commit_title: `${spec.title} (#${number})` });
+      },
       pullRequest: async (repo, spec) => {
         const owner = repo.split("/")[0];
         const open = (await this.request(repo, "GET", `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${spec.head}`)}`)) as { number: number }[];
@@ -136,14 +149,18 @@ export class GitHubTracker implements Tracker {
     return login !== undefined && login.toLowerCase() === this.options.botLogin.toLowerCase();
   }
 
-  async poll(repo: string, since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[]): Promise<{ triggers: Trigger[]; cursor: string }> {
+  async poll(repo: string, since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[], watch: Watch): Promise<{ triggers: Trigger[]; cursor: string }> {
     const startedAt = this.now();
     // Overlap the window a little; ids dedupe anything seen twice.
     const cursor = new Date(startedAt - 10_000).toISOString();
-    // First poll: start from now, never replay history.
-    if (since === undefined) return { triggers: [], cursor };
-    const triggers: Trigger[] = [];
     const base = { source: "poll" as const, repo, receivedAt: startedAt };
+    // A watched branch is red now or not: its state is read on every poll, the first one included.
+    const triggers: Trigger[] = await this.redBranches(repo, watch.ci, base);
+    // So is each open pull request's head: every head is reviewed once (ids dedupe), wherever it came from.
+    if (watch.pullRequests) triggers.push(...(await this.heads(repo, base)));
+    // First poll: start from now, never replay history.
+    if (since === undefined) return { triggers, cursor };
+    if (watch.issues) triggers.push(...(await this.newIssues(repo, since, base)));
     const watchedPrs = new Set(watched.flatMap((w) => (w.prNumber !== undefined ? [w.prNumber] : [])));
 
     const comments = await this.pages<RawComment>(repo, `/repos/${repo}/issues/comments?sort=updated&direction=asc&since=${encodeURIComponent(since)}`);
@@ -184,10 +201,67 @@ export class GitHubTracker implements Tracker {
     for (const w of watched) {
       if (w.prNumber === undefined || w.headSha === undefined) continue;
       const state = await this.checks(repo, w.headSha);
-      if (state === "pending") continue;
+      // No CI at all is left to the engine's grace period, like CI still running.
+      if (state === "pending" || state === "none") continue;
       triggers.push({ ...base, id: `checks:${w.prNumber}:${w.headSha}:${state}`, kind: state === "failure" ? "checks_failed" : "checks_passed", number: w.number, isPr: w.number === w.prNumber, actor: "", sha: w.headSha });
     }
     return { triggers, cursor };
+  }
+
+  /** Watched branches whose head commit has failed CI. */
+  private async redBranches(repo: string, branches: readonly string[], base: Pick<Trigger, "source" | "repo" | "receivedAt">): Promise<Trigger[]> {
+    const out: Trigger[] = [];
+    for (const branch of branches) {
+      let head: { sha: string; html_url: string; commit: { message: string; author: { name: string } | null } };
+      try {
+        head = (await this.request(repo, "GET", `/repos/${repo}/commits/${encodeURIComponent(branch)}`)) as typeof head;
+      } catch (error) {
+        if (error instanceof GitHubError && (error.status === 404 || error.status === 422)) continue; // the branch is gone
+        throw error;
+      }
+      if ((await this.checks(repo, head.sha)) !== "failure") continue;
+      const subject = head.commit.message.split("\n")[0] ?? "";
+      out.push({ ...base, id: `branch-failed:${branch}:${head.sha}`, kind: "branch_failed", number: 0, isPr: false, actor: head.commit.author?.name ?? "", branch, sha: head.sha, url: head.html_url, body: `CI failed on \`${branch}\` at ${head.sha.slice(0, 7)} (${subject}).` });
+    }
+    return out;
+  }
+
+  /** Issues opened since the cursor by anyone but the bot. */
+  private async newIssues(repo: string, since: string, base: Pick<Trigger, "source" | "repo" | "receivedAt">): Promise<Trigger[]> {
+    const issues = await this.pages<{ number: number; created_at: string; pull_request?: unknown; html_url: string; title: string; body: string | null; user: { login: string } | null }>(repo, `/repos/${repo}/issues?state=open&sort=created&direction=asc&since=${encodeURIComponent(since)}`, 2);
+    return issues
+      .filter((i) => i.pull_request === undefined && i.created_at >= since && !this.own(i.user?.login) && !fromBot(i.body))
+      .map((i) => ({ ...base, id: `opened:${i.number}`, kind: "opened" as const, number: i.number, isPr: false, actor: i.user?.login ?? "", url: i.html_url }));
+  }
+
+  /** Open pull requests (not drafts, not the bot's own) whose head moved since the cursor; one trigger per head. */
+  /**
+   * The head of every open, non-draft pull request, the bot's own fix
+   * included: a review is a fresh read-only session, a second opinion that
+   * never saw the fix being made.
+   */
+  private async heads(repo: string, base: Pick<Trigger, "source" | "repo" | "receivedAt">): Promise<Trigger[]> {
+    const pulls = (await this.request(repo, "GET", `/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=50`)) as { number: number; draft?: boolean; html_url: string; user: { login: string } | null; head: { sha: string } }[];
+    return pulls
+      .filter((p) => p.draft !== true)
+      .map((p) => ({ ...base, id: `pushed:${p.number}:${p.head.sha}`, kind: "pushed" as const, number: p.number, isPr: true, actor: p.user?.login ?? "", sha: p.head.sha, url: p.html_url }));
+  }
+
+  async workflow(repo: string): Promise<string | undefined> {
+    const branch = await this.defaultBranch(repo);
+    try {
+      const file = (await this.request(repo, "GET", `/repos/${repo}/contents/WORKFLOW.md?ref=${encodeURIComponent(branch)}`)) as { content?: string; encoding?: string };
+      return file.content === undefined ? undefined : Buffer.from(file.content, (file.encoding as BufferEncoding | undefined) ?? "base64").toString("utf8");
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  async repositories(): Promise<string[]> {
+    const auth = this.options.auth as GitHubAuth & { repositories?: () => Promise<string[]> };
+    if (auth.repositories === undefined) throw new Error("only a GitHub App can list the repositories it serves: set repos in the configuration");
+    return auth.repositories();
   }
 
   async issue(repo: string, number: number): Promise<IssueSnapshot | undefined> {
@@ -227,8 +301,7 @@ export class GitHubTracker implements Tracker {
     const status = (await this.request(repo, "GET", `/repos/${repo}/commits/${sha}/status`)) as { state: string; total_count: number };
     if (runs.check_runs.some((r) => r.status === "completed" && r.conclusion !== null && FAILED_CONCLUSIONS.has(r.conclusion)) || (status.total_count > 0 && (status.state === "failure" || status.state === "error"))) return "failure";
     if (runs.check_runs.some((r) => r.status !== "completed") || (status.total_count > 0 && status.state === "pending")) return "pending";
-    // No CI at all reads as pending: the engine moves on after its own grace period.
-    if (runs.check_runs.length === 0 && status.total_count === 0) return "pending";
+    if (runs.check_runs.length === 0 && status.total_count === 0) return "none";
     return "success";
   }
 

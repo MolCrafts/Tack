@@ -46,15 +46,23 @@ describe("tool set", () => {
     ]);
   });
 
-  it("registers every tool in one effect and disposes them all", () => {
+  // What the session binding needs beside the tools: storage, the hook, the HTTP route.
+  const sessionHost = {
+    get: () => undefined,
+    on: () => () => undefined,
+    storageDomain: { open: async () => ({ table: () => new Map(), close: async () => {} }) },
+    inject: () => undefined,
+    logger: { warn: () => {} },
+  };
+
+  it("registers every tool in one effect and disposes them all", async () => {
     const registered: string[] = [];
     const disposed: string[] = [];
     let effect: (() => () => void) | undefined;
-    apply({
+    await apply({
       tools: { register: (tool) => { const name = (tool as { name: string }).name; registered.push(name); return () => disposed.push(name); } },
-      get: () => undefined,
-      on: () => () => undefined,
-      effect: (execute) => { effect = execute; },
+      ...sessionHost,
+      effect: (execute, label) => { if (label === "tack-research: tools") effect = execute as () => () => void; },
     }, {});
     expect(registered).toEqual([]);
     const dispose = effect!();
@@ -63,19 +71,18 @@ describe("tool set", () => {
     expect([...disposed].sort()).toEqual([...registered].sort());
   });
 
-  it("leaves no tool registered when a later registration is refused", () => {
+  it("leaves no tool registered when a later registration is refused", async () => {
     const live = new Set<string>();
     let effect: (() => () => void) | undefined;
-    apply({
+    await apply({
       tools: { register: (tool) => {
         const name = (tool as { name: string }).name;
         if (name === "molab_write_knowledge") throw new Error("registry refused");
         live.add(name);
         return () => live.delete(name);
       } },
-      get: () => undefined,
-      on: () => () => undefined,
-      effect: (execute) => { effect = execute; },
+      ...sessionHost,
+      effect: (execute, label) => { if (label === "tack-research: tools") effect = execute as () => () => void; },
     }, {});
     expect(() => effect!()).toThrow("registry refused");
     expect([...live]).toEqual([]);

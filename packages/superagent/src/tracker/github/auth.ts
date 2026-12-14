@@ -67,6 +67,36 @@ export class AppAuth implements GitHubAuth {
     return response.json();
   }
 
+  /** Every repository of every installation of this App. */
+  async repositories(): Promise<string[]> {
+    const installations = (await this.appRequest("GET", "/app/installations?per_page=100")) as { id: number }[];
+    const out: string[] = [];
+    for (const installation of installations) {
+      const token = await this.installationToken(installation.id);
+      for (let page = 1; page <= 10; page++) {
+        const response = await this.fetchImpl(`${this.apiUrl}/installation/repositories?per_page=100&page=${page}`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "tack-superagent" },
+        });
+        if (!response.ok) throw new Error(`GitHub GET /installation/repositories: ${response.status} ${await response.text()}`);
+        const batch = ((await response.json()) as { repositories: { full_name: string }[] }).repositories;
+        for (const repo of batch) {
+          out.push(repo.full_name);
+          this.installations.set(repo.full_name, installation.id);
+        }
+        if (batch.length < 100) break;
+      }
+    }
+    return out;
+  }
+
+  private async installationToken(installation: number): Promise<string> {
+    const cached = this.tokens.get(installation);
+    if (cached !== undefined && cached.expiresAt - Date.now() > 5 * 60_000) return cached.token;
+    const minted = (await this.appRequest("POST", `/app/installations/${installation}/access_tokens`)) as { token: string; expires_at: string };
+    this.tokens.set(installation, { token: minted.token, expiresAt: Date.parse(minted.expires_at) });
+    return minted.token;
+  }
+
   async token(repo: string): Promise<string> {
     let installation = this.installations.get(repo);
     if (installation === undefined) {
@@ -74,10 +104,6 @@ export class AppAuth implements GitHubAuth {
       installation = found.id;
       this.installations.set(repo, installation);
     }
-    const cached = this.tokens.get(installation);
-    if (cached !== undefined && cached.expiresAt - Date.now() > 5 * 60_000) return cached.token;
-    const minted = (await this.appRequest("POST", `/app/installations/${installation}/access_tokens`)) as { token: string; expires_at: string };
-    this.tokens.set(installation, { token: minted.token, expiresAt: Date.parse(minted.expires_at) });
-    return minted.token;
+    return this.installationToken(installation);
   }
 }

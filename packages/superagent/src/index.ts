@@ -138,7 +138,7 @@ export interface Built {
  */
 export function build(config: SuperagentConfig, store: Store, secrets: SecretResolver, log: Log, workspaceRoot?: (repo: string) => string | undefined, extra?: Recorder): Built {
   const auth = config.auth === "app" ? new AppAuth(config.githubApiUrl, secrets) : new TokenAuth(secrets);
-  const tracker = new GitHubTracker({ apiUrl: config.githubApiUrl, auth, trigger: config.trigger, label: config.label, botLogin: config.botLogin });
+  const tracker = new GitHubTracker({ apiUrl: config.githubApiUrl, auth, trigger: config.trigger, label: config.label, botLogin: config.botLogin, branchPrefix: config.branchPrefix });
   const home = (repo: string): string => {
     const root = workspaceRoot?.(repo);
     return root !== undefined ? repoHome(root, repo) : join(config.stateDir, "work", repo.replace("/", "__"));
@@ -221,14 +221,14 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
     ctx.inject(["webServer"], (c) => {
       const handler = webhookHandler({
         secret: () => secrets("webhookSecret"),
-        options: () => ({ trigger: config.trigger, label: config.label, botLogin: config.botLogin, repos: config.repos }),
+        options: () => ({ trigger: config.trigger, label: config.label, botLogin: config.botLogin, repos: engine.repos() }),
         intake: (triggers: Trigger[]) => void engine.intake(triggers).then(() => engine.tick()).catch((error: unknown) => log("error", `webhook intake: ${String(error)}`)),
         log: (m) => log("warn", m),
       });
       c.effect(() => c.webServer.register({ kind: "exact", path: config.webhookPath, handler }), "superagent: GitHub webhook");
     });
   }
-  log("info", `superagent: serving ${config.repos.join(", ") || "(no repositories)"} with ${config.maxWorkers} worker slot(s); work and records in the matching DSH workspace`);
+  log("info", `superagent: serving ${config.repos.join(", ") || (config.auth === "app" ? "every repository the App is installed on" : "(no repositories)")} with ${config.maxWorkers} worker slot(s); work and records in the matching DSH workspace`);
 }
 
 export { Engine, FileStore, parseConfig };

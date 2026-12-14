@@ -76,6 +76,8 @@ export class RunBoard {
   private readonly pending = new Map<string, NonNullable<RunView["saved"]>>();
   private readonly cancels = new Map<string, (reason?: string) => void>();
   private readonly records = new Map<string, RunRecord>();
+  /** Runs started here that the last restart cut off, oldest first (./resume.ts). */
+  readonly interrupted: RunView[] = [];
 
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -91,6 +93,7 @@ export class RunBoard {
         run.error ??= "interrupted: tack web stopped while the run was going";
         run.endedAt ??= this.stamp();
         for (const agent of run.agents) if (agent.outcome === "running") agent.outcome = "cancelled";
+        if (run.saved !== undefined) this.interrupted.push(run);
       }
       this.runs.set(run.id, run);
     }
@@ -167,6 +170,14 @@ export class RunBoard {
       this.changed();
     });
     ctx.on("workflow/end", (info, result) => this.settle(String(info.id), result));
+  }
+
+  /** Say on an interrupted run which run carries it on. */
+  resumedAs(id: string, runId: string): void {
+    const run = this.runs.get(id);
+    if (run === undefined) return;
+    run.error = `${run.error ?? "interrupted"}; resumed as ${runId}`;
+    this.changed();
   }
 
   /** Mark the run the engine is about to announce as started here; called right after `start()` returns. */

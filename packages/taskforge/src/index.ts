@@ -30,6 +30,8 @@ export interface PluginConfig {
   watch?: boolean;
   /** Inline configuration instead of the config file. */
   settings?: Record<string, unknown>;
+  /** web: on start, carry on with the batches that were running when Tack stopped (default false: they stay stopped until run again). */
+  resumeOnStart?: boolean;
 }
 
 interface TaskforgeContext {
@@ -45,8 +47,9 @@ interface TaskforgeContext {
 type WebHost = Parameters<typeof import("./dsh.js").apply>[0];
 export async function apply(ctx: WebHost & { inject(names: string[], ready: (services: TaskforgeContext) => void): unknown }, raw: PluginConfig = {}): Promise<void> {
   if (raw.web) {
+    if (raw.resumeOnStart !== undefined && typeof raw.resumeOnStart !== "boolean") throw new Error("tack-taskforge: resumeOnStart must be a boolean");
     const web = await import("./dsh.js");
-    web.apply(ctx);
+    web.apply(ctx, { resumeOnStart: raw.resumeOnStart === true });
     return;
   }
   ctx.inject(["tools", "instructions", "roles", "harness"], (services) => registerTools(services, raw));

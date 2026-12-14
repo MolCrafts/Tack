@@ -15,6 +15,8 @@ const ResearchConfig = z
       .prefault({}),
     /** Require reservations for Research sessions and the headless research stack. */
     requireResearchBudget: z.boolean().default(false),
+    /** How often unfinished session executions are asked of molab. */
+    pollMs: z.number().int().min(1000).default(30_000),
     /** Author recorded on every molab write. */
     createdBy: z.string().min(1).default("tack"),
   })

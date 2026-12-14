@@ -40,41 +40,42 @@ it("keeps the session and run query parameters when polling with an abort signal
   expect(urls).toEqual(["api/tack/autodev?session=x%26y", "api/tack/autodev?run=a%2Fb"]);
 });
 
-it("registers the Research panel without a job event", () => {
-  const { slots } = panel("research-jobs");
-  expect(slots.has("Research")).toBe(true);
-  expect(slots.has("main")).toBe(true);
-  expect(slots.has("sidebar.right.pane.tab")).toBe(true);
+it("puts Research beside the chat, and full screen as a main panel that carries the chat, never a nav page", () => {
+  const { slots } = panel("research");
+  expect([...slots.keys()].sort()).toEqual(["main", "sidebar.right.pane.tab", "tack.research.chat", "tack.research.panel", "tack.research.panel.chat"]);
 });
 
 it("registers both the main slot and the session tab for every plugin", () => {
-  for (const name of ["autodev", "research-jobs", "compute", "superagent", "taskforge"]) {
+  for (const name of ["autodev", "compute", "superagent", "taskforge"]) {
     const { slots } = panel(name);
     expect(slots.has("main")).toBe(true);
     expect(slots.has("sidebar.right.pane.tab")).toBe(true);
-    expect(slots.has(name === "research-jobs" ? "Research" : name[0]!.toUpperCase() + name.slice(1))).toBe(true);
+    expect(slots.has(name[0]!.toUpperCase() + name.slice(1))).toBe(true);
   }
 });
 
-it("joins agent calls to explicit phases only and computes group status from those calls", () => {
+it("tallies each item once at its latest wave, marks met and missed speeds, and places items on their steps", () => {
   const source = readFileSync(join(import.meta.dirname, "../../packages/autodev/client/client.js"), "utf8");
-  const groups = runInNewContext(source.slice(source.indexOf("function callGroups"), source.indexOf("function AutodevPanel")) + "\ncallGroups(run)", {
-    run: {
-      phase: "Census", status: "running", phases: [{ title: "Census" }, { title: "Verify" }],
-      agents: [{ seq: 7, phase: "Census", outcome: "running" }, { seq: 2, phase: "Census", outcome: "completed" }, { seq: 3, outcome: "completed" }],
-      journal: { task_configs: [
-        { task_type: "phase", task_id: "Census", status: "running" },
-        { task_type: "phase", task_id: "Verify", status: "pending" },
-        { task_type: "agent", task_id: "agent-2", config: {}, status: "completed" },
-        { task_type: "agent", task_id: "agent-7", config: { phase: "Verify" }, status: "running" },
-      ] },
-    },
-  });
-  expect(groups).toMatchObject([
-    { label: "Census", status: "completed", calls: [{ seq: 2 }] },
-    { label: "Verify", status: "running", calls: [{ seq: 7 }] },
-    { label: "Unassigned", status: "completed", calls: [{ seq: 3 }] },
-  ]);
+  const helpers = source.slice(source.indexOf("// ---- What the pane shows"), source.indexOf("// ---- The pane ----"));
+  const item = (slug: string, wave: number, extra: Record<string, unknown> = {}) => ({ slug, wave, continued: false, speeds: [], needs: {}, through: [], calls: [], ...extra });
+  const progress = {
+    wave: 2, maxWaves: 3,
+    phases: [{ phase: "Census", wave: 2, status: "completed" }, { phase: "Implement", wave: 2, status: "running" }, { phase: "Verify", wave: 2, status: "pending" }, { phase: "Ledger", wave: 2, status: "pending" }],
+    items: [
+      item("mp2-df", 1, { verdict: "continuing" }), item("rhf", 1, { verdict: "green" }), item("eri", 1, { verdict: "blocked" }),
+      item("mp2-df", 2, { continued: true, through: ["Research", "Implement"] }), item("ccsd", 2),
+    ],
+    calls: [{ seq: 22, phase: "Research", wave: 2, item: "ccsd" }, { seq: 9, phase: "Port", wave: 1, item: "ccsd" }],
+  };
+  const agents = [{ seq: 22, outcome: "running" }, { seq: 9, outcome: "running" }];
+  const result = runInNewContext(`${helpers}\n({ tally: tally(progress), meter: waveMeter(progress), trail: trailOf(progress.items[4], progress, agents), through: trailOf(progress.items[3], progress, agents),
+    speeds: speedChips({ speeds: [{ backend: "cpu", ratio: 1.4, than: "oracle" }, { backend: "cuda", ratio: 2.5, than: "oracle" }, { backend: "cuda", ratio: 1.1, than: "cpu" }], needs: { cpu: 1.2, cuda: 3 } }) })`,
+    { progress, agents, duration: () => "" });
+  expect(result.tally).toEqual({ landed: 1, progress: 2, blocked: 1 });
+  expect(result.meter).toEqual([1, 0.25, 0]);
+  expect(result.trail).toEqual(["run", "wait", "wait", "wait", "wait", "wait"]);
+  expect(result.through).toEqual(["done", "done", "wait", "wait", "wait", "wait"]);
+  expect(result.speeds.map((c: { ok: boolean | null }) => c.ok)).toEqual([true, false, null]);
 });
 
 it("omits cycle and cross links from the default trunk and never connects unrelated tasks", () => {

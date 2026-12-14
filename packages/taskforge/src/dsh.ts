@@ -23,7 +23,7 @@ interface Context {
   logger: { warn(message: string): void; info(message: string): void };
 }
 
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, options: { resumeOnStart: boolean }): void {
   const home = process.env.TACK_HOME?.trim() || join(homedir(), ".tack");
   const controller = () => ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
   const host = new TaskforgeHost({
@@ -40,7 +40,7 @@ export function apply(ctx: Context): void {
   ctx.inject(["tackCompute"], (c) => {
     c.effect(() => {
       const release = useCompute(c.tackCompute, async (owner) => host.sessionOfTask(owner.task, owner.harnessSessionId));
-      void host.start().catch((error: unknown) => ctx.logger.warn(`tack-taskforge: resume failed: ${String(error)}`));
+      void host.start(options.resumeOnStart).catch((error: unknown) => ctx.logger.warn(`tack-taskforge: resume failed: ${String(error)}`));
       return async () => {
         await host.stopAll();
         release();

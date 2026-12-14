@@ -13,14 +13,17 @@ import {
   Execution,
   ExecutionOutputs,
   Experiment,
+  Journal,
   type KnowledgeClass,
   KnowledgeDoc,
+  KnowledgeGraph,
   KnowledgeList,
   LogChunk,
   NoteSummary,
   Run,
   SearchHits,
   WorkspaceContext,
+  WorkspaceRuns,
 } from "./schemas.js";
 
 export class MolabError extends Error {
@@ -158,6 +161,16 @@ export class MolabClient {
     return this.#call(Execution, "GET", `${runPath(at)}/executions/${seg(id)}`, undefined, signal);
   }
 
+  /** The served scope's runs with their attempts. */
+  workspaceRuns(signal?: AbortSignal): Promise<WorkspaceRuns> {
+    return this.#call(WorkspaceRuns, "GET", "/api/workspace/runs", undefined, signal);
+  }
+
+  /** One attempt's node journal: each task's status, times and recorded outputs. */
+  journal(at: RunLocator, execution: string, signal?: AbortSignal): Promise<Journal> {
+    return this.#call(Journal, "GET", `${runPath(at)}/executions/${seg(execution)}/workflow`, undefined, signal);
+  }
+
   // ── Attempts ───────────────────────────────────────────────────────────────
   /** Create one attempt; molab submits it. */
   createExecution(at: RunLocator, body: CreateExecution, signal?: AbortSignal): Promise<Execution> {
@@ -195,6 +208,11 @@ export class MolabClient {
     const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined));
     const suffix = params.size > 0 ? `?${params}` : "";
     return this.#call(KnowledgeList, "GET", `/api/knowledge${suffix}`, undefined, signal);
+  }
+
+  /** Every document and the typed edges between documents and to molab refs. */
+  knowledgeGraph(signal?: AbortSignal): Promise<KnowledgeGraph> {
+    return this.#call(KnowledgeGraph, "GET", "/api/knowledge/graph", undefined, signal);
   }
 
   /** One document with its whole body, by its path relative to the served root. */

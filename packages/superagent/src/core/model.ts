@@ -2,7 +2,9 @@
  * The Superagent's durable vocabulary.
  *
  * A Trigger is one external event (a comment that mentions the bot, a label, a
- * review, a CI result, a manual enqueue). A Task is one issue or pull request
+ * review, a CI result, a manual enqueue, or one of the events a repository's
+ * WORKFLOW.md asks the bot to watch: a new issue, new commits on a pull
+ * request, a red branch). A Task is one issue or pull request
  * the bot works on, keyed `owner/repo#number`; triggers attach to it. An
  * Attempt is one worker run on a Task. An Effect is a side effect on GitHub
  * (reaction, comment, push, pull request) that the orchestrator performs on
@@ -19,7 +21,11 @@ export type TriggerKind =
   | "checks_passed" // CI passed on the task's pull request head
   | "closed" // the issue or pull request was closed without merge
   | "merged" // the task's pull request was merged
-  | "enqueue"; // the owner started work from the panel or a tool
+  | "enqueue" // the owner started work from the panel or a tool
+  // Watched, because the repository's WORKFLOW.md asks for it (watch:):
+  | "opened" // a new issue: answer it
+  | "pushed" // new commits on someone's pull request: review them
+  | "branch_failed"; // CI failed on a watched branch: fix it in a pull request
 
 export interface Trigger {
   /** Stable across webhook and polling so both channels dedupe each other. */
@@ -35,10 +41,21 @@ export interface Trigger {
   /** For a mention: the comment to acknowledge with a reaction. */
   commentId?: number;
   commentType?: "issue" | "review";
-  /** For a CI result: the commit it is about. */
+  /** For a CI result: the commit it is about; for `pushed`, the pull request's new head. */
   sha?: string;
+  /** For `branch_failed`: the branch whose CI failed. */
+  branch?: string;
   receivedAt: number;
 }
+
+/**
+ * What a task was started for, which decides how an attempt ends:
+ * `request` (a person asked: commit, push, open or update a pull request),
+ * `reply` (answer a new issue in a comment, read-only), `review` (review a
+ * pull request, read-only, posted as a review) and `ci` (fix a red branch in
+ * a pull request; the task's issue records the failure).
+ */
+export type TaskOrigin = "request" | "reply" | "review" | "ci";
 
 export type TaskStage = "queued" | "running" | "waiting" | "done" | "blocked" | "failed" | "cancelled";
 export type WaitingOn = "ci" | "review" | "human";
@@ -65,6 +82,16 @@ export interface Task {
   url?: string;
   stage: TaskStage;
   waitingOn?: WaitingOn;
+  /** Absent on tasks stored before origins existed: those are requests. */
+  origin?: TaskOrigin;
+  /** ci: the red commit, and the branch it is on (the fix's base). */
+  brokenSha?: string;
+  /** review: the head last reviewed. */
+  reviewedSha?: string;
+  /** A fix's pushed head that an independent review found nothing to change in: merged once its CI allows. */
+  approvedSha?: string;
+  /** The head a merge was asked for (asked once per head). */
+  mergeSha?: string;
   driver: Driver;
   /** Branch the worker commits on and the orchestrator pushes. */
   branch?: string;
@@ -97,7 +124,7 @@ export interface Task {
   updatedAt: number;
 }
 
-export type EffectKind = "react" | "comment" | "push" | "pull_request";
+export type EffectKind = "react" | "comment" | "push" | "pull_request" | "review" | "merge";
 
 export interface Effect {
   id: string;

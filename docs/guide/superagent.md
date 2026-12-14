@@ -13,7 +13,43 @@ or pull request, or labels an issue `tack`. Tack then:
 
 A failed CI run on that push, or review feedback, starts the next attempt on
 the same worker session. A merge or close ends the task and removes the
-checkout. Tack never merges.
+checkout. Tack merges only its own fix pull requests, after an independent
+review found nothing to change (see below); everyone else's are merged by a
+person.
+
+**Engineering discipline.** Every fix and every review follows
+[Judicious](https://github.com/Roy-Kid/judicious), built into
+`@tack/devkit`: the worker's prompt, the repository's own `WORKFLOW.md`
+template included, ends with its rules and the path of each of its skills. A
+fix uses `reuse` before adding code and `polish` before it reports ready; a
+review reads the change through `critique` and `polish`, so duplicated or
+misplaced code, a needless wrapper or a swallowed error is a finding like a
+bug. Replies write no code and go without it.
+
+**What a repository asks it to watch.** Tack is told nothing per repository:
+with an App it serves every repository the App is installed on (`repos: []`).
+Each repository's `WORKFLOW.md`, on its default branch, decides what Tack does
+there unasked:
+
+```yaml
+watch:
+  issues: true            # answer each new issue once, in a comment (read-only)
+  pull_requests: true     # review each open pull request's head once (read-only)
+  ci: [master, dev]       # CI red on these: an issue, then a fix in a pull request
+```
+
+- Reviews and replies run read-only. A review is posted as a comment; Tack
+  never approves or requests changes.
+- Tack's own fix pull requests are reviewed too, each head in a fresh session
+  that never saw the fix. When that review lists any finding (`"changes": true`
+  in its result), the review goes back to the fix as a request; the fix pushes
+  again and the new head is reviewed again. After three such rounds the pull
+  request waits for a person.
+- When the review finds nothing (`"changes": false`), Tack squash-merges the
+  pull request at that head once its CI passed, or at once where the
+  repository runs no CI. A red CI goes back to the fix as usual; a head
+  pushed after the review is reviewed again before anything merges.
+- On someone else's pull request the review is only posted.
 
 **Switching it on.** The row is in the `web` profile and off until a
 deployment patch switches it on. Everything is configured in that patch, and
@@ -85,8 +121,12 @@ workspace.
 - **Failures and recovery.** A failed attempt backs off (`10 s · 2^(n-1)`,
   capped) and is blocked after `maxAttempts`, with a comment saying why.
   GitHub outages and network errors are retried without counting against
-  `maxAttempts`. A silent worker is interrupted after `stallTimeoutMs`. A
-  restart re-queues interrupted work, with a note, on the same session.
+  `maxAttempts`. A silent worker is interrupted after `stallTimeoutMs`.
+  With `resumeOnStart: true`, a restart carries on with the tasks that were
+  running or queued: an interrupted attempt is re-queued with a note, on the
+  same worker session. Without it (the default), those tasks are left blocked
+  until someone runs them again. Issues, pull requests and comments that
+  arrived meanwhile are handled either way.
 - **Panel.** When the row is on, `tack web` shows a **Superagent** entry in
   the sidebar. It lists active and finished tasks with their stage (working,
   waiting for CI, ready for review, waiting for a person, retrying, blocked).

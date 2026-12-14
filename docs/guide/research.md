@@ -71,14 +71,35 @@ the plan and outstanding work, then reports results against the criteria,
 costs and unresolved issues. The agent drives these steps from session
 instructions. To resume in a fresh session, point it at the saved Goal.
 
-**Each execution belongs to its session.** `@tack/research-jobs` (in the
-research profile) watches each successful `molab_start_execution` and keeps
+**Each execution belongs to its session.** `@tack/research` watches each
+successful `molab_start_execution` and keeps
 the execution in a ledger in `tack web`. It carries the execution as a
 `research` background job of the session that started it, and follows it in
 molab until it ends. The Jobs control lists the execution, `job_wait`
 follows it, the session is told when it ends, and opening the session opens
 the **Research** tab. An execution that ran on the molab host (target
-`local`) rather than through molq is flagged there. Research's compute
+`local`) rather than through molq says so in its job output.
+
+**The Research canvas.** Research sits beside the chat: every session of a
+research host opens the **Research** tab in its right sidebar, which is one
+canvas. Zoomed out it is the project's knowledge graph: plans, the
+runs they started, the findings drawn from those runs and the reports that
+cite them, top to bottom, with `@contradicts` edges dashed red. Each run
+carries a strip with one segment per task of its journal. Clicking a node
+moves only the camera: the node unfolds in place into a small card (a run's
+tasks and the documents that cite it; a document's opening and its links),
+its neighbours still in sight. The card's expand button grows it into the full
+view: the run's journal (each task, the selected task's outputs, `run.log`,
+stdout, stderr and assets) or the document's whole text. Esc or the back
+button steps out one level at a time; the breadcrumb, the minimap or the fit
+button returns to the overview. The wheel or a pinch zooms continuously,
+unfolds the nearest node past 150% and walks card ↔ full view when zoomed in. The
+runs of the session, and runs still going, are on the canvas even before a
+document cites them. The full-screen button in Research's header gives the
+canvas the whole window except the session list, with the session's
+conversation at its foot: a few recent turns and the message box. Picking
+another session keeps it full screen; "Back beside the chat" returns it to
+the sidebar. Research's compute
 belongs on the registered cluster: register a molab target that points at
 molq's `lavas` cluster and name it in `target`.
 

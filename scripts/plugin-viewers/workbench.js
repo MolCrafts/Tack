@@ -3,70 +3,72 @@
 // Not run directly: build.mjs splices it into each plugin's lib/client.js.
 // Included inside the owning client's factory. All sizing is relative to the slot.
 const benchStyles = `
-.lab-view{--paper:var(--dsh-bg,#fff);--ink:#20242c;--soft:#fafafa;--muted:#677181;--line:#e6e7eb;--brand:#3157e5;--good:#087659;--bad:#bf3841;--dot:#dde1ea;--wire:#9caabe;
- container:bench / inline-size;isolation:isolate;position:relative;display:flex;flex-direction:column;flex:1;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:var(--paper);color:var(--ink);font-family:var(--font-sans,system-ui,sans-serif);font-size:13px;line-height:1.5}
-:is(html.dark,html[data-theme=dark]) .lab-view{--paper:#1a1c21;--ink:#f0f1f4;--soft:#15171b;--muted:#a2abbe;--line:#313743;--brand:#89a2ff;--good:#63c7a4;--bad:#ff8388;--dot:#303541;--wire:#65748b}
-.lab-view *{box-sizing:border-box}
-.lab-view :is(select,button){font:inherit;cursor:pointer;color:inherit;background:none;border:0;padding:6px 4px;white-space:nowrap}
-.lab-view button:hover,.lab-view button[aria-pressed=true],.lab-view button.lab-link{color:var(--brand)}
-.lab-view button:focus-visible,.lab-view select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-.lab-view select{max-width:min(32cqw,340px);min-width:60px;text-overflow:ellipsis;font-weight:500}
-.lab-view option{background:var(--paper);color:var(--ink)}
-.lab-title,.lab-tools,.lab-foot,.lab-summary,.lab-cap{flex:none;display:flex;align-items:center;gap:16px;padding:0 28px;min-width:0;flex-wrap:wrap}
-.lab-title{min-height:64px;border-bottom:1px solid var(--line);gap:22px}
-.lab-title strong{font-weight:500;font-size:17px;letter-spacing:-.35px;padding-right:25px;border-right:1px solid var(--line)}
-.lab-title nav{display:flex;align-self:stretch;gap:18px;color:var(--muted);margin-left:auto}
-.lab-title nav button{display:flex;align-items:center;gap:7px;border-bottom:2px solid transparent;border-radius:0;font-weight:500}
-.lab-title nav button[aria-pressed=true]{border-color:currentColor}
-.lab-tools,.lab-foot{min-height:62px;color:var(--muted);gap:13px;padding-block:8px}
-.lab-tools b,.lab-tools select{color:var(--ink)}
-.lab-grow{flex:1}
-.lab-foot{font-size:12px}
-.lab-foot button{font-size:16px;min-width:24px}
-.lab-summary{min-height:144px;max-height:28%;overflow:auto;padding-block:20px;border-top:1px solid var(--line)}
-.lab-context{flex:1;min-width:min(100%,210px);overflow-wrap:anywhere}
-.lab-context b{font-size:15px;font-weight:500}
-.lab-context p{margin:10px 0;color:var(--muted);white-space:pre-wrap}
-.lab-context small{font-size:12px;color:var(--muted)}
-.lab-canvas{display:flex;flex-direction:column;min-height:0;flex:1;background:var(--soft) radial-gradient(var(--dot) .82px,transparent .95px) 0 0/20px 20px}
-.lab-canvas.knowledge{background:var(--soft)}
-.lab-viewport{overflow:auto;min-height:0;flex:1;display:flex;padding:16px 26px;overscroll-behavior:contain}
-.lab-empty{margin:auto;text-align:center;color:var(--muted);max-width:360px;overflow-wrap:anywhere}
-.lab-empty b{display:block;color:var(--ink);font-size:16px;font-weight:500;margin-bottom:8px}
-.lab-view .lab-node{position:absolute;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;text-align:left;background:var(--paper);border:1px solid var(--wire);border-radius:7px;padding:10px 14px;white-space:normal;font-size:13px;color:var(--ink)}
-.lab-view .lab-node b{font-weight:500;font-size:15px;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.lab-node small{color:var(--muted);font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
-.lab-node:not(.lab-doc)::before,.lab-node:not(.lab-doc)::after{content:"";position:absolute;top:calc(50% - 5px);width:9px;height:9px;border:2px solid var(--soft);background:var(--wire);border-radius:50%}
-.lab-node::before{left:-7px}.lab-node::after{right:-7px}
-.lab-view .lab-node:is([data-status=running],[data-status=failed],.lab-doc){background:color-mix(in srgb,var(--tone) 6%,var(--paper));border-color:color-mix(in srgb,var(--tone) 35%,var(--paper))}
-.lab-view .lab-node.lab-doc{border-radius:18px;padding-inline:18px}
-.lab-view .lab-node:hover,.lab-view .lab-node[aria-pressed=true]{box-shadow:0 0 0 1.5px var(--brand);color:var(--ink)}
-.lab-status{display:inline-flex;align-items:center;gap:7px;color:var(--tone);font-weight:500;font-size:12px}
-.lab-cap{position:sticky;top:0;min-height:56px;padding-inline:20px;border-bottom:1px solid var(--line);background:var(--paper);z-index:2}
-.lab-detail{position:absolute;inset:0 0 0 auto;width:min(490px,100%);background:var(--paper);box-shadow:-10px 0 38px #17263e0d;border-left:1px solid var(--line);overflow:auto;z-index:5;overflow-wrap:anywhere}
-.lab-detail.wide{width:100%;display:flex;flex-direction:column}
-.lab-detail button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
-.lab-detail details{margin-block:18px;border-top:1px solid var(--line);padding-top:12px}
-.lab-detail summary{cursor:pointer;color:var(--muted)}
-.lab-detail dl{display:grid;grid-template-columns:auto 1fr;gap:7px 18px;margin-block:16px}
-.lab-detail dt{color:var(--muted)}.lab-detail dd{margin:0}
-.lab-detail pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
-.lab-pad{padding:20px}
-.lab-view .lab-detail :is(.tcp-job,.ttf-card,.twf-card,.trj-card){border:0;padding:0}
-.lab-view .lab-detail button{color:var(--brand)}
-.lab-view .lab-detail :is(.is-danger,.twf-error){color:var(--bad)}
-.lab-view .lab-detail button.is-primary{color:white;background:#3157e5;padding:6px 12px}
-@container bench (max-width:760px){
- .lab-title,.lab-tools,.lab-foot,.lab-summary{padding-inline:17px;gap:9px}
- .lab-title{min-height:54px;padding-block:5px}.lab-title strong{font-size:15px;padding-right:12px}
- .lab-title nav{gap:9px}.lab-title nav button{font-size:12px}.lab-title nav svg{display:none}
- .lab-tools,.lab-foot{min-height:46px}.lab-summary{min-height:115px}.lab-viewport{padding:12px 16px}
- .lab-view select{max-width:42cqw}
+.lab-view {
+  --paper:var(--tack-paper,#fff); --ink:var(--tack-ink,#172137); --soft:var(--tack-canvas,#f5f8fc);
+  --muted:var(--tack-muted,#52627c); --line:var(--tack-edge,#dbe2ed); --brand:var(--tack-accent,#2959cc);
+  --good:var(--tack-success,#087956); --bad:var(--tack-danger,#b22640); --wire:var(--tack-wire,#a5b8d0);
+  container:bench / inline-size; display:flex; flex-direction:column; width:100%; height:100%;
+  min-width:0; min-height:0; overflow:hidden; background:var(--paper); color:var(--ink);
+  font:13px/1.5 var(--dsw-font-family,system-ui,sans-serif);
 }
-@container bench (max-width:440px){
- .lab-title nav{width:100%;margin:0;justify-content:space-around}.lab-title{padding-top:12px;padding-bottom:0}
- .lab-tools,.lab-foot{gap:5px;font-size:12px}.lab-context b{font-size:14px}.lab-summary{padding-block:12px}
-}`;
+.lab-view * { box-sizing:border-box; }
+.lab-view :is(select,button) {
+  border:1px solid transparent; border-radius:7px; color:inherit; font:inherit; background:none; cursor:pointer;
+}
+.lab-view button { padding:5px 8px; }
+.lab-view button:disabled { opacity:.5; cursor:default; }
+.lab-view button:hover:not(:disabled), .lab-view button[aria-pressed=true] {
+  background:var(--tack-selection,#e8efff); color:var(--brand);
+}
+.lab-view :focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+.lab-view select { max-width:min(42cqw,310px); padding:5px; background:var(--paper); border-color:var(--line); text-overflow:ellipsis; }
+.lab-title,.lab-tools,.lab-foot,.lab-summary { flex:none; display:flex; align-items:center; gap:9px; padding:8px 16px; flex-wrap:wrap; }
+.lab-title { min-height:52px; border-bottom:1px solid var(--line); }
+.lab-title strong { font-size:15px; font-weight:650; }
+.lab-title nav { display:flex; gap:4px; margin-left:auto; }
+.lab-title nav button { display:flex; align-items:center; gap:6px; color:var(--muted); }
+.lab-grow { flex:1; min-width:0; }
+.lab-tools,.lab-foot { color:var(--muted); font-size:12px; }
+.lab-tools { border-bottom:1px solid var(--line); background:var(--paper); }
+.lab-foot { position:absolute; z-index:1; right:12px; bottom:12px; padding:3px 6px; gap:5px;
+  max-width:calc(100% - 24px); border:1px solid var(--line); border-radius:8px; background:var(--paper); }
+.lab-foot .tk-tool { padding:4px; display:grid; place-items:center; }
+.lab-summary { max-height:28%; overflow:auto; align-items:start; padding-block:12px; border-top:1px solid var(--line); }
+.lab-context { flex:1; min-width:min(100%,210px); overflow-wrap:anywhere; }
+.lab-context b { font-size:14px; font-weight:650; }
+.lab-context p { margin:4px 0; color:var(--muted); white-space:pre-wrap; }
+.lab-context small { font-size:12px; color:var(--muted); }
+.lab-canvas { position:relative; display:flex; flex-direction:column; min-height:0; flex:1; }
+.lab-viewport { overflow:auto; min-height:0; flex:1; display:flex; padding:16px 20px 58px; overscroll-behavior:contain; }
+.lab-empty { margin:auto; padding:24px; text-align:center; color:var(--muted); max-width:360px; overflow-wrap:anywhere; }
+.lab-view .lab-node {
+  position:absolute; display:flex; flex-direction:column; align-items:flex-start; justify-content:center;
+  gap:5px; text-align:left; border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:var(--paper);
+  box-shadow:0 2px 6px #2037600e; white-space:normal;
+}
+.lab-view .lab-node b { font-size:14px; line-height:1.35; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.lab-node small { color:var(--muted); font-size:12px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100%; }
+.lab-view .lab-node:hover,.lab-view .lab-node[aria-pressed=true] { border-color:var(--brand); }
+.lab-status { display:inline-flex; align-items:center; gap:5px; padding:2px 7px; border-radius:999px;
+  background:color-mix(in srgb,var(--tone) 9%,var(--paper)); color:var(--tone); font-weight:600; font-size:11px; }
+.lab-view .tack-detail { bottom:58px; }
+.lab-view .tack-detail[data-full] { bottom:16px; }
+.lab-pad { padding:16px; }
+.lab-pad details { margin-top:12px; }
+.lab-pad dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 14px; }
+.lab-pad dt { color:var(--muted); }
+.lab-pad dd { margin:0; }
+.lab-pad pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+.lab-pad :is(.tcp-job,.ttf-card) { border:0; padding:0; margin-top:14px; }
+.lab-view :is(.is-danger,.tcp-error,.ttf-error) { color:var(--bad); }
+.lab-view :is(.tcp-btn,.ttf-btn) { border-color:var(--line); }
+@container bench (max-width:520px) {
+  .lab-title,.lab-tools,.lab-summary { padding-inline:10px; }
+  .lab-title nav { margin-left:0; }
+  .lab-foot { left:8px; right:8px; bottom:8px; max-width:none; }
+  .lab-view .tack-detail[data-full] { bottom:8px; }
+}
+`;
 
 function action(label,onClick,pressed) {
   return h("button",{type:"button",onClick,"aria-pressed":pressed},label);
@@ -128,10 +130,10 @@ function Diagram({nodes,edges,selected,open,zoom}) {
   const width=Math.max(...nodes.map(n=>n.x+n.w))+20;
   const height=Math.max(...nodes.map(n=>n.y+n.h))+16;
   const scale=Math.max(.78,Math.min(1,size.width/width,size.height/height))*zoom;
-  return h("div",{ref,className:"lab-viewport",tabIndex:0},
+  return h("div",{ref,className:"lab-viewport",tabIndex:0,role:"region","aria-label":"Graph canvas"},
     h("div",{style:{margin:"auto",flex:"none",width:width*scale,height:height*scale}},
       h("div",{style:{position:"relative",width,height,transform:"scale("+scale+")",transformOrigin:"top left"}},
-        h("svg",{width,height,style:{position:"absolute",overflow:"visible"}},edges.map(({from,to,role},i)=>{
+        h("svg",{width,height,"aria-hidden":true,style:{position:"absolute",overflow:"visible"}},edges.map(({from,to,role},i)=>{
           const a=positions.get(from),b=positions.get(to);
           if(!a||!b)return null;
           const x=a.x+a.w,y=a.y+a.h/2,u=b.x,v=b.y+b.h/2;
@@ -150,29 +152,33 @@ function Diagram({nodes,edges,selected,open,zoom}) {
 }
 
 function Bench({title,crumb,views=["Workflow"],view=views[0],change,tools,nodes=[],edges=[],open,selected,empty,
-  summary,caption,drawer,close,wide,foot,controls,back}) {
+  summary,caption,drawer,close,foot,controls,back}) {
   const [zoom,setZoom]=useState(1);
-  useEffect(()=>{
-    if(!drawer)return;
-    const key=e=>{if(e.key==="Escape")close()};
-    window.addEventListener("keydown",key);
-    return ()=>window.removeEventListener("keydown",key);
-  },[!!drawer,close]);
-  const icons={Knowledge:"M10 5L4 16h12L10 5M8 3h4v4H8zM2 14h4v4H2zm12 0h4v4h-4z",Workflow:"M2 7h5v6H2zm11 0h5v6h-5zM7 10h6",Assets:"M2 6l8-4 8 4v8l-8 4-8-4zM2 6l8 4 8-4m-8 4v8"};
-  return h("section",{className:"lab-view","aria-label":title},
+  const [wide,setWide]=useState(false);
+  return h("section",{className:"lab-view","aria-label":title,onKeyDown:event=>{
+    if(event.key!=="Escape" || !drawer || event.target.matches("input,textarea,select,[contenteditable=true]")) return;
+    event.stopPropagation();
+    if(wide) setWide(false);
+    else close();
+  }},
     h("style",null,benchStyles),
-    h("div",{className:"lab-title"},h("strong",null,back?h("button",{onClick:back,title:"Back to conversation"},title):title),crumb,
-      h("nav",null,views.map(v=>h("button",{key:v,"aria-pressed":v===view,onClick:()=>change?.(v)},
-        icons[v]&&h("svg",{width:16,height:16,viewBox:"0 0 20 20",fill:"none",stroke:"currentColor",strokeWidth:1.4},h("path",{d:icons[v]})),v)))),
-    h("div",{className:"lab-canvas"+(view==="Knowledge"?" knowledge":"")},
-      h("div",{className:"lab-tools"},tools,h("span",{className:"lab-grow"}),controls),
+    h("header",{className:"lab-title"},back && tool("back","Back to conversation",back),h("strong",null,title),crumb,
+      views.length>1 && h("nav",{"aria-label":"Views"},views.map(v=>h("button",{key:v,type:"button","aria-pressed":v===view,onClick:()=>{setWide(false);change?.(v)}},v)))),
+    h("div",{className:"lab-tools"},tools,h("span",{className:"lab-grow"}),controls),
+    h("div",{className:"lab-canvas tack-canvas"},
       nodes.length ? h(Diagram,{key:view,nodes,edges,open,selected,zoom}) :
         h("div",{className:"lab-empty",role:"status"},empty),
-      h("div",{className:"lab-foot"},foot,h("span",{className:"lab-grow"}),
-        nodes.length>0 && h(React.Fragment,null,action("−",()=>setZoom(z=>Math.max(.55,z-.1))),h("span",null,Math.round(zoom*100)+"%"),action("+",()=>setZoom(z=>Math.min(2,z+.1))),tool("refresh","Fit view",()=>setZoom(1))))),
-    summary && h("div",{className:"lab-summary"},summary),
-    drawer && h("aside",{className:"lab-detail"+(wide?" wide":""),"aria-label":"Details"},
-      h("div",{className:"lab-cap"},h("b",null,caption),h("span",{className:"lab-grow"}),tool("close","Close",close)),drawer));
+      nodes.length>0 && h("div",{className:"lab-foot"},foot,h("span",{className:"lab-grow"}),
+        h("button",{type:"button","aria-label":"Zoom out",disabled:zoom<=.6,onClick:()=>setZoom(z=>Math.max(.6,z-.1))},"−"),
+        h("output",null,Math.round(zoom*100)+"%"),
+        h("button",{type:"button","aria-label":"Zoom in",disabled:zoom>=2,onClick:()=>setZoom(z=>Math.min(2,z+.1))},"+"),
+        tool("refresh","Reset zoom",()=>setZoom(1))),
+      drawer && h("aside",{className:"tack-detail","data-full":wide||undefined,"aria-label":"Details"},
+        h("header",null,h("b",null,caption),
+          tool(wide?"restore":"expand",wide?"Restore card":"Expand details",()=>setWide(!wide)),
+          tool("close","Close details",()=>{setWide(false); close()})),
+        h("div",{className:"tack-detail-body"},drawer))),
+    summary && h("div",{className:"lab-summary"},summary));
 }
 
 function summaryLine(name,text,meta,label,onClick) {
@@ -224,7 +230,7 @@ function WorkflowView({title,crumb,journal,empty,details,summary,actions,back,me
     controls:h(React.Fragment,null,available.length>tree.length && action(expanded?"Hide links":"Show links",()=>expand(!expanded)),actions,!knowledge&&!artifacts&&details && action("Details",()=>setFocus(true))),
     foot:nodes.length ? nodes.length+" "+(artifacts?"asset":knowledge?"document":title==="Compute"&&!journal?.links?"job":"task")+(nodes.length===1?"":"s")+(edges.length?"  /  "+edges.length+" links":"") : null,
     empty:knowledge?"No knowledge documents recorded for this run.":artifacts?"No package assets recorded for this run.":empty||"No tasks recorded for this execution.",
-    summary:knowledge||artifacts ? active && summaryLine(active.label,active.cls,journal?.run,"Open workflow",()=>{setFocus(null);setLocal("Workflow")}) : summary|| (active && summaryLine(active.label,active.detail,active.status,"Inspect",()=>setFocus(active.id))),
+    summary:knowledge||artifacts ? active && summaryLine(active.label,active.cls,journal?.run,"Open workflow",()=>{setFocus(null);setLocal("Workflow");change?.("Workflow")}) : summary|| (active && summaryLine(active.label,active.detail,active.status,"Inspect",()=>setFocus(active.id))),
     close:()=>setFocus(null),caption:current?.label||title,
     drawer:focus && h("div",{className:"lab-pad"},
       current && h(Badge,{node:current}),

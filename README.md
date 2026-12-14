@@ -214,8 +214,10 @@ it supports and, optionally, commands that become `tack <name>`:
     classes `Note`, `Goal`, `Literature`, `Report`, `Finding`, `Plan`,
     `Roadmap`, `Todo`, `Milestone`, `Observation`, `Hypothesis`, `Decision`
     and `Manuscript`
-  - Research jobs (`@tack/research-jobs`): each started execution carried as
-    a background job of its session until it ends, with a Research tab
+  - Each started execution carried as a background job of its session until
+    it ends
+  - The Research tab beside the chat: the knowledge graph as one zoomable canvas, where a
+    run unfolds into its journal and a document into its text
   - Notes in force: the persona variable `{{molab_active_notes}}`
 - Viewers
   - MolPlot: `molplot_chart`, which also keeps each chart as an asset of the
@@ -297,11 +299,12 @@ it supports and, optionally, commands that become `tack <name>`:
 - [`packages/lab`](packages/lab): `@tack/lab`, records in molab's workspace
   format
 - [`packages/devkit`](packages/devkit): `@tack/devkit`, the code the
-  development plugins share
+  development plugins share, and the Judicious engineering skills every
+  worker follows
 - [`packages/autodev`](packages/autodev), [`packages/superagent`](packages/superagent):
   The autodev loop and the GitHub superagent
-- [`packages/research`](packages/research), [`packages/research-jobs`](packages/research-jobs):
-  The molab tools, and the research jobs that bind executions to sessions
+- [`packages/research`](packages/research): The molab tools, the binding of
+  executions to sessions, and the Research canvas
 - [`packages/molplot`](packages/molplot): The MolPlot viewer tools
 - [`packages/manuscript`](packages/manuscript), [`packages/taskforge`](packages/taskforge):
   The manuscript and taskforge method plugins
