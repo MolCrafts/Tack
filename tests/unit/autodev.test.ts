@@ -272,6 +272,16 @@ describe("autodev workflow", () => {
     expect(JSON.parse(JSON.stringify(never.value))).toEqual(never.value);
   });
 
+  it("continues unfinished work from an earlier run that the census returns with continue_branch", async () => {
+    const census = [{ ...ITEM, continue_branch: "autodev/df-mp2", continue_why: "SiC deck missing" }];
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({}, census));
+    expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("entries under ## in_progress are unfinished work from an earlier run: return them in items first");
+    const impl = run.calls.find((c) => c.label === "impl-df-mp2")!.prompt;
+    expect(impl).toContain("CONTINUE df-mp2 (capability), attempt 1: check out the existing branch autodev/df-mp2");
+    expect(impl).toContain("The last attempt stopped at: SiC deck missing");
+    expect(run.value).toMatchObject({ landed: ["df-mp2"] });
+  });
+
   it("adds the configured read-only mounts to every compute job", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { cluster: "lavas", mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("--mount /mdata/fc:/opt/fc --json");

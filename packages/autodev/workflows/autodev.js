@@ -146,6 +146,8 @@ const itemSchema = {
     backends: { type: "array", items: { type: "string" }, description: "backends this item must deliver (backend items: the missing ones)" },
     acceptance: { type: "string", description: "observable + tolerance, and the benchmark + target speedup" },
     benchmark: { type: "string", description: "the system and command timed against the oracle" },
+    continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
+    continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
   },
 }
 const censusSchema = {
@@ -385,7 +387,7 @@ while (wave < maxWaves) {
   const census = await run(
     law + `GAP CENSUS wave ${wave} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
       (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
-      `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
+      `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
       (continuing.length ? `This wave already continues ${continuing.map((c) => `${c.item.slug} (branch ${c.branch}: ${c.why})`).join("; ")}; keep them at the top of pending as in progress. ` : "") +
       `Pick at most ${staff - continuing.length} independent items (none touching the files those continuations own) (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and commit only that file. ` +
       "gaps_remaining counts every open gap you found, including those you did not pick.",
@@ -436,7 +438,7 @@ while (wave < maxWaves) {
     },
     async (s) => {
       if (s.research === null || s.research.status !== "ok") return { ...s, impl: null }
-      const cont = s.item.continue
+      const cont = s.item.continue ?? (s.item.continue_branch ? { branch: s.item.continue_branch, why: s.item.continue_why ?? "see the ledger's in_progress entry", attempt: 0 } : undefined)
       const impl = await run(
         law + (cont
           ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in this worktree (never a new branch; merge ${branch} into it first if it moved). The last attempt stopped at: ${cont.why}. Fix exactly that first — a speed shortfall is not a failure here, Optimize works on it after Verify. `
@@ -543,7 +545,7 @@ while (wave < maxWaves) {
       !green(r.verify) ? `verify: ${r.verify?.summary ?? "failed"}` :
       r.rejected ?? (!green(r.simplify) || usedForbidden(r.simplify.test_commands) ? `simplify: ${r.simplify?.summary ?? "failed"}` : !r.speed.ok ? `speed gate: ${r.speed.note}` : undefined)
     const acc = r.verify ? accuracyVerdict(r.required, r.verify) : { note: "" }
-    const kept = r.impl?.branch ?? r.item.continue?.branch ?? null
+    const kept = r.impl?.branch ?? r.item.continue?.branch ?? r.item.continue_branch ?? null
     attempts[r.item.slug] = (attempts[r.item.slug] ?? 0) + 1
     // Work left on a kept branch is unfinished, not blocked: iterate on it next wave, up to max_item_attempts.
     const again = why !== undefined && kept !== null && r.research?.status === "ok" && attempts[r.item.slug] < maxItemAttempts
