@@ -419,7 +419,9 @@ while a GPU path loses to the CPU path, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
 three rounds without a kept gain. Performance work must beat the target branch
 by `min_speedup` (default 1.05×). A GPU path that ran must not be slower than the CPU path
-(`gpu_min_speedup`, default 1.0). Every backend that ran must pass its tests
+(`gpu_min_speedup`, default 2.0: at least 2× faster than CPU). A GPU path may
+use its own algorithm designed for the device, but its results must match the
+CPU path within tolerance; the CPU path is the reference. Every backend that ran must pass its tests
 and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
 
