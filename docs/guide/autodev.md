@@ -92,12 +92,13 @@ benchmark, threads and input, timed on the final, simplified branch.
 for every backend, or one per backend, since CPU and GPU paths differ, e.g.
 `{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails a step (Implement, Port, Verify, Simplify): an item that builds,
 passes and holds accuracy goes on to Verify and Optimize. Below the target, or
-while a GPU path loses to the CPU path, Optimize keeps going past
+while a GPU path misses its speed target against CPU, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
 three rounds without a kept gain. Performance work must beat the target branch
-by `min_speedup` (default 1.05×). A GPU path that ran must not be slower than the CPU path
-(`gpu_min_speedup`, default 1.0). Every backend that ran must pass its tests
-and stay within tolerance. A backend that could not run anywhere is reported
+by `min_speedup` (default 1.05×). A GPU path must reach `gpu_min_speedup`
+(default 2.0) against CPU. GPU paths may use device-specific algorithms
+that match the CPU reference within tolerance. Every backend that ran must
+pass its tests and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
 
 **Unfinished work keeps iterating.** An item that missed a gate but left a
@@ -106,7 +107,9 @@ the next wave continues it on that branch first, reusing its research, telling
 the worker where the last attempt stopped, and the census fills only the
 remaining slots. The ledger lists it under `## in_progress`. After
 `max_item_attempts` attempts (default 4) it is blocked. Only items with no
-branch (research blocked or failed) are blocked at once.
+branch (research blocked or failed) are blocked at once. The next run's census
+returns `## in_progress` entries first with `continue_branch` so work can
+continue across runs.
 
 **Stopping.** The run stops when no gaps remain, the census stalls,
 `max_fail_waves` waves in a row neither land nor carry anything forward, or the
@@ -137,8 +140,9 @@ Other arguments:
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
 - `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
-  below the oracle target or a GPU path is slower than CPU).
-- `min_oracle_speedup`: a number, or numbers per backend; default 1.2.
+  below the oracle target or while a GPU path misses its target against CPU).
+- `min_oracle_speedup`: a number, or numbers per backend. Default 1.2.
+- `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0.
 - `max_item_attempts`: default 4 (waves one unfinished item may take).
 - `allow_build_only`: default true.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,

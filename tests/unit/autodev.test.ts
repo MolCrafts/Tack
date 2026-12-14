@@ -183,10 +183,12 @@ describe("autodev workflow", () => {
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize }));
     expect(run.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
     const first = run.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt;
-    expect(first).toContain("SPEED TARGET: the cuda path must run at least 1x faster than the CPU path and 1.2x faster than the reference implementation named in the project's docs; it is now 2.00x slower than cpu and 2.00x faster than");
+    expect(first).toContain("SPEED TARGET: the cuda path must run at least 2x faster than the CPU path and 1.2x faster than the reference implementation named in the project's docs; it is now 2.00x slower than cpu and 2.00x faster than");
     expect(first).not.toContain("SPEED TARGET: the CPU path");
     expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("speed does not decide status here");
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("being slower than the CPU path is not a failure here");
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("design for the device (an algorithm of its own is allowed), aiming at 2x faster than the CPU path");
+    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("the CPU path decides what is right");
     expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("no step's status depends on speed");
     expect(run.calls.find((c) => c.label === "verify-df-mp2")!.prompt).toContain("slow timings never make it red");
     expect(run.calls.find((c) => c.label === "simplify-df-mp2")!.prompt).toContain("slow timings never make it red");
@@ -208,7 +210,7 @@ describe("autodev workflow", () => {
     expect((fast.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(fast.logs.join("\n")).toContain("cpu 2.00x faster than oracle, cuda 2.00x faster than cpu");
     const gpuLoses = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
-    expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda slower than cpu/);
+    expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda below 2x faster than cpu/);
   });
 
   it("takes the oracle speedup as numbers, per backend, 1.2x by default", async () => {
@@ -229,6 +231,8 @@ describe("autodev workflow", () => {
     expect((await gate({ min_oracle_speedup: { cpu: 1.2, cuda: 5 } }, 0.5, 0.25)).blocked[0]!.why).toMatch(/cuda 4\.00x faster than oracle \(needs cpu 1\.2x, cuda 5x faster than oracle\)/);
     expect((await gate({ min_oracle_speedup: { cpu: 1.2, cuda: 5 } }, 0.5, 0.1)).landed).toEqual(["df-mp2"]);
     expect((await gate({ min_oracle_speedup: { default: 2 } }, 0.6, 0.1)).landed).toEqual([]);
+    expect((await gate({}, 0.5, 0.4)).blocked[0]!.why).toMatch(/cuda 1\.25x faster than cpu: cuda below 2x faster than cpu/);
+    expect((await gate({ gpu_min_speedup: 1.2 }, 0.5, 0.4)).landed).toEqual(["df-mp2"]);
     const per = await runAutodev({ min_oracle_speedup: { cpu: 1.2, cuda: 5 }, optimize_rounds: 0, max_waves: 1 }, happy());
     expect(per.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("CPU path runs at least 1.2x faster than");
     expect(per.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("(cuda 5x, others 1.2x)");
@@ -270,6 +274,16 @@ describe("autodev workflow", () => {
     expect(never.labels.filter((l) => l.startsWith("impl-df-mp2"))).toHaveLength(2);
     expect((never.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^accuracy: cuda did not build \(gave up after 2 attempts\)$/);
     expect(JSON.parse(JSON.stringify(never.value))).toEqual(never.value);
+  });
+
+  it("continues unfinished work from an earlier run that the census returns with continue_branch", async () => {
+    const census = [{ ...ITEM, continue_branch: "autodev/df-mp2", continue_why: "SiC deck missing" }];
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({}, census));
+    expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("entries under ## in_progress are unfinished work from an earlier run: return them in items first");
+    const impl = run.calls.find((c) => c.label === "impl-df-mp2")!.prompt;
+    expect(impl).toContain("CONTINUE df-mp2 (capability), attempt 1: check out the existing branch autodev/df-mp2");
+    expect(impl).toContain("The last attempt stopped at: SiC deck missing");
+    expect(run.value).toMatchObject({ landed: ["df-mp2"] });
   });
 
   it("adds the configured read-only mounts to every compute job", async () => {

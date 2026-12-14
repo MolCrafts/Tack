@@ -41,7 +41,7 @@ const gpuTargets = speedArg !== null && typeof speedArg === "object"
 const maxItemAttempts = Math.min(Math.max(a.max_item_attempts ?? 4, 1), 10)
 const requirePerf = a.require_perf ?? true
 const minSpeedup = a.min_speedup ?? 1.05
-const gpuMinSpeedup = a.gpu_min_speedup ?? 1.0
+const gpuMinSpeedup = a.gpu_min_speedup ?? 2.0
 const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? 2, 0), 6)
 const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 8, optimizeRounds), 12)
 const minRoundGain = a.min_round_gain ?? 1.03
@@ -98,6 +98,7 @@ if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. 
 law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
 law += "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. "
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
+law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence. Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path. `
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
 law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. "
 if (remoteOn && !localOn) {
@@ -146,6 +147,8 @@ const itemSchema = {
     backends: { type: "array", items: { type: "string" }, description: "backends this item must deliver (backend items: the missing ones)" },
     acceptance: { type: "string", description: "observable + tolerance, and the benchmark + target speedup" },
     benchmark: { type: "string", description: "the system and command timed against the oracle" },
+    continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
+    continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
   },
 }
 const censusSchema = {
@@ -297,7 +300,7 @@ function speedVerdict(item, required, v) {
     if (r?.ran !== true || !r.t_s || !cpu?.t_s) continue
     const gain = cpu.t_s / r.t_s
     notes.push(`${name} ${pace(gain, "cpu")}`)
-    if (gain < gpuMinSpeedup) return { ok: false, note: `${notes.join(", ")}: ${name} slower than cpu (needs ${gpuMinSpeedup}x)` }
+    if (gain < gpuMinSpeedup) return { ok: false, note: `${notes.join(", ")}: ${name} below ${gpuMinSpeedup}x faster than cpu` }
   }
   if (item.kind === "perf") {
     const gains = required.map((name) => byName(v.backends, name)).filter((r) => r?.ran && r.t_s && r.t_before_s).map((r) => r.t_before_s / r.t_s)
@@ -385,7 +388,7 @@ while (wave < maxWaves) {
   const census = await run(
     law + `GAP CENSUS wave ${wave} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
       (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
-      `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
+      `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
       (continuing.length ? `This wave already continues ${continuing.map((c) => `${c.item.slug} (branch ${c.branch}: ${c.why})`).join("; ")}; keep them at the top of pending as in progress. ` : "") +
       `Pick at most ${staff - continuing.length} independent items (none touching the files those continuations own) (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and commit only that file. ` +
       "gaps_remaining counts every open gap you found, including those you did not pick.",
@@ -436,7 +439,7 @@ while (wave < maxWaves) {
     },
     async (s) => {
       if (s.research === null || s.research.status !== "ok") return { ...s, impl: null }
-      const cont = s.item.continue
+      const cont = s.item.continue ?? (s.item.continue_branch ? { branch: s.item.continue_branch, why: s.item.continue_why ?? "see the ledger's in_progress entry", attempt: 0 } : undefined)
       const impl = await run(
         law + (cont
           ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in this worktree (never a new branch; merge ${branch} into it first if it moved). The last attempt stopped at: ${cont.why}. Fix exactly that first — a speed shortfall is not a failure here, Optimize works on it after Verify. `
@@ -456,7 +459,7 @@ while (wave < maxWaves) {
         const p = await run(
           law + `PORT ${s.item.slug} to ${name} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. ` +
             `Design: ${s.research.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
-            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. ` +
+            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. Do not just transliterate the CPU loops: design for the device (an algorithm of its own is allowed), aiming at ${gpuMinSpeedup}x faster than the CPU path; the CPU path's results are the reference. ` +
             (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? (localOn ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} ` : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote} `) : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
             "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + "; being slower than the CPU path is not a failure here (Optimize closes that gap), report the timing in the summary.",
           { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: stageSchema },
@@ -543,7 +546,7 @@ while (wave < maxWaves) {
       !green(r.verify) ? `verify: ${r.verify?.summary ?? "failed"}` :
       r.rejected ?? (!green(r.simplify) || usedForbidden(r.simplify.test_commands) ? `simplify: ${r.simplify?.summary ?? "failed"}` : !r.speed.ok ? `speed gate: ${r.speed.note}` : undefined)
     const acc = r.verify ? accuracyVerdict(r.required, r.verify) : { note: "" }
-    const kept = r.impl?.branch ?? r.item.continue?.branch ?? null
+    const kept = r.impl?.branch ?? r.item.continue?.branch ?? r.item.continue_branch ?? null
     attempts[r.item.slug] = (attempts[r.item.slug] ?? 0) + 1
     // Work left on a kept branch is unfinished, not blocked: iterate on it next wave, up to max_item_attempts.
     const again = why !== undefined && kept !== null && r.research?.status === "ok" && attempts[r.item.slug] < maxItemAttempts
