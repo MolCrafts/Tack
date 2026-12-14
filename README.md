@@ -429,7 +429,9 @@ the next wave continues it on that branch first, reusing its research, telling
 the worker where the last attempt stopped, and the census fills only the
 remaining slots. The ledger lists it under `## in_progress`. After
 `max_item_attempts` attempts (default 4) it is blocked. Only items with no
-branch (research blocked or failed) are blocked at once.
+branch (research blocked or failed) are blocked at once. The next run's census
+returns `## in_progress` entries first (`continue_branch`), so unfinished work
+carries across runs too.
 
 **Stopping.** The run stops when no gaps remain, the census stalls,
 `max_fail_waves` waves in a row neither land nor carry anything forward, or the
