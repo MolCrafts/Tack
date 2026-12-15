@@ -51,7 +51,8 @@ const requestedBackends = Array.isArray(a.backends) && a.backends.length > 0 ? a
 const allowBuildOnly = a.allow_build_only ?? true
 const deliver = a.deliver === "pr" ? "pr" : "merge"
 const handoffLabel = a.handoff_label ?? ""
-const ledger = a.ledger ?? `.tack/autodev/${String(target).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`
+// The ledger lives outside the repository so no branch or PR ever carries it.
+const ledger = a.ledger ?? `<repo>/../.tack-autodev-ledgers/${String(target).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`
 const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : []
 const branchPrefix = a.branch_prefix ?? "autodev/"
 // Compute: a backend with no device on this host runs as a Tack compute job:
@@ -95,6 +96,7 @@ if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `
 if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `
 if (a.backend_commands) law += `PER-BACKEND BUILD/TEST: ${JSON.stringify(a.backend_commands)}. `
 if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. A green that ran one of these is rejected. `
+law += "Never commit run logs, Tack job ids, host paths, timing tables, speed verdicts or the autodev ledger to the repository: evidence kept in the repo follows the project's own rules for where results, runners and benchmarks live (put timings and job ids in your summary instead). "
 law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
 law += "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. "
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
@@ -336,7 +338,7 @@ function roundKept(o) {
 phase("Bootstrap")
 const boot = await run(
   law + `BOOTSTRAP. Report the repository root and the branch work merges into${targetBranch ? ` (requested: ${targetBranch}; it must exist)` : " (the current branch unless the rules name one)"}. ` +
-    `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked; commit it alone as "chore(autodev): ledger" if new). ` +
+    `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked; it is outside the repository and is never committed; if the repository tracks an older autodev ledger under .tack/autodev/, copy its content there first). ` +
     (localOn
       ? `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. `
       : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE Tack compute smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
@@ -390,7 +392,7 @@ while (wave < maxWaves) {
       (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
       `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); do not repeat: ${skip.length ? skip.join(", ") : "none"}. ` +
       (continuing.length ? `This wave already continues ${continuing.map((c) => `${c.item.slug} (branch ${c.branch}: ${c.why})`).join("; ")}; keep them at the top of pending as in progress. ` : "") +
-      `Pick at most ${staff - continuing.length} independent items (none touching the files those continuations own) (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and commit only that file. ` +
+      `Pick at most ${staff - continuing.length} independent items (none touching the files those continuations own) (different files, buildable in parallel), largest value first; give each the backends it must deliver. Rewrite the ## pending section of ${ledger} with the full ranked list and save it (it is outside the repository: commit nothing in this step). ` +
       "gaps_remaining counts every open gap you found, including those you did not pick.",
     { label: `census-${w}`, schema: censusSchema },
   )
@@ -590,7 +592,7 @@ while (wave < maxWaves) {
       `record ${JSON.stringify(blocked.filter((b) => b.wave === wave))} under ## blocked with the reason and the kept branch; ` +
       (carried.length ? `put ${JSON.stringify(carried.map((c) => ({ slug: c.item.slug, branch: c.branch, attempt: c.attempt, why: c.why })))} under ## in_progress (unfinished, continued next wave on the kept branch, with the numbers so far), never under blocked; ` : "") +
       `a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the compute job id and state; leave the rest of ## pending as the census wrote it minus what moved. ` +
-      `If the project keeps a roadmap row for a merged item, flip it there too. Commit only those files as "chore(autodev): wave ${wave}". Return status and summary.`,
+      `If the project keeps a roadmap row for a merged item, flip it there too and commit only that file as "chore(autodev): wave ${wave}"; ${deliver === "pr" ? "items opened as PRs are not merged yet, so flip nothing for them; " : ""}the ledger itself is outside the repository and is never committed. Return status and summary.`,
     { label: `ledger-${w}`, schema: simpleSchema },
   )
 

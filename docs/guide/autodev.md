@@ -31,8 +31,7 @@ and receives the return value. The board is kept in
 going when Tack stopped shows as interrupted. With `resumeOnStart: true` in
 the `tack-autodev` row config, it is run again on start: same args and
 provider, in the same session. DSH's engine keeps no checkpoint, but the loop
-follows its ledger in the target repository, so the new run continues where
-the ledger stands.
+follows its ledger, so the new run continues where the ledger stands.
 
 Each run is also written to the session's workspace in molab's format (the
 molab workspace enclosing the working directory, else the DSH workspace
@@ -73,7 +72,10 @@ without supervision, wave by wave:
 10. **Cleanup**, every wave: worktrees, merged branches, build directories,
     profiler output, and molq run directories and jobs.
 11. **Ledger**: done, blocked and pending, with the numbers. The next run reads
-    it.
+    it. The ledger lives outside the repository
+    (`<repo>/../.tack-autodev-ledgers/<target>.md`, or the `ledger` argument)
+    and is never committed, so no branch or PR carries it. Workers also never
+    commit run logs, job ids or timing tables; those go in their summaries.
 
 **Compute runs on Lavas.** Every backend is built, tested and timed as Tack
 compute jobs ([Compute](compute.md)), CPU included: workers write a run script and submit it
