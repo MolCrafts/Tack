@@ -5,6 +5,7 @@ import { plainText } from "../../../scripts/plugin-viewers/markdown.js";
 import { marked } from "marked";
 import { Canvas, CanvasRegion, connections } from "../../../scripts/plugin-viewers/canvas.jsx";
 import {
+  Select,
   Pane,
   ContextBar,
   Inspector,
@@ -326,13 +327,13 @@ function Run({ node, revision, journal, children, ...props }) {
           {count === 1 ? (
             attemptLabel
           ) : (
-            <select aria-label="Attempt" value={attempt.execution} onChange={(e) => choose(e.target.value)}>
+            <Select aria-label="Attempt" value={attempt.execution} onChange={(e) => choose(e.target.value)}>
               {node.attempts.map((a, i) => (
                 <option key={a.execution} value={a.execution}>
                   attempt {count - i} of {count} · {a.execution}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           {attempt.backend && " · " + attempt.backend}
           {attempt.startedAt && " · started " + age(attempt.startedAt) + " ago"}
@@ -450,7 +451,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
         }
       >
         {filtering && (
-          <select
+          <Select
             aria-label="Filter by class"
             value={filter}
             onChange={(e) => {
@@ -462,7 +463,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
             {[...new Set(nodes.map((n) => n.cls ?? n.kind))].sort().map((cls) => (
               <option key={cls}>{cls}</option>
             ))}
-          </select>
+          </Select>
         )}
         <IconButton
           icon="filter"
@@ -489,7 +490,6 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
                 selected={node?.id}
                 open={open}
                 full={full}
-                docked={!!chat}
               />
             ) : (
               <EmptyState>

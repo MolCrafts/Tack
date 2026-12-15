@@ -17,9 +17,11 @@
   top: 0;
   left: 0;
 }
-.tv-world[data-easing="true"] {
-  will-change: transform;
-  transition: transform var(--motion);
+@media (prefers-reduced-motion: no-preference) {
+  .tv-world[data-easing="true"] {
+    will-change: transform;
+    transition: transform var(--motion);
+  }
 }
 .tv-world > svg {
   position: absolute;
@@ -161,13 +163,14 @@
   container-type: inline-size;
 }
 .tack-chat {
+  box-sizing: border-box;
   z-index: 3;
   flex: none;
   align-self: center;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  height: clamp(128px, 29%, 242px);
+
   overflow: hidden;
   margin: 0 16px 12px;
   border: var(--edge);
@@ -187,9 +190,43 @@
   flex: 1;
   min-height: 0;
 }
-.tack-chat:has(.tack-chat-content[data-blank]) {
-  height: 112px;
+.tack-chat:has(.tack-chat-content:not([data-expanded])) {
+  height: 156px;
 }
+.tack-chat:has(.tack-chat-content[data-blank]) {
+  height: 116px;
+}
+.tack-chat:has(.tack-chat-content[data-expanded]) {
+  height: min(440px, 65%);
+}
+.tv .tack-chat-content > .tv-reply {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: var(--edge);
+  text-align: left;
+  color: var(--tack-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.tv-reply svg {
+  flex: none;
+}
+.tv-reply[aria-expanded="false"] svg {
+  transform: rotate(180deg);
+}
+.tv-reply span {
+  flex: 1;
+}
+.tv-plane:has(.tack-chat) {
+  background: var(--tack-canvas) radial-gradient(var(--tack-dot) 0.7px, transparent 0.9px);
+  background-size: 20px 20px;
+}
+
 @media (max-width: 550px) {
   .tack-chat {
     width: calc(100% - 16px);
@@ -199,8 +236,6 @@
 }
 
 .tv-plane > .tack-chat {
-  position: absolute;
-  bottom: 0;
   width: min(600px, calc(100% - 32px));
   box-shadow: var(--float);
 }
@@ -228,7 +263,7 @@
   display: grid;
   align-items: center;
   gap: var(--s2);
-  grid-template-columns: minmax(0, 1fr) min(348px, 59%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) calc(6 * var(--step-width)) minmax(0, 1fr);
 }
 .tv .tv-node .tv-lane > :last-child {
   text-align: right;
@@ -245,7 +280,10 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
   text-align: center;
   text-transform: none;
-  letter-spacing: -0.02em;
+}
+.tv .tv-columns > span > span {
+  width: max-content;
+  justify-self: center;
 }
 .tv .tv-task {
   grid-template-columns: minmax(0, 1fr) 30% minmax(0, 1fr);

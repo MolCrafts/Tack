@@ -1,5 +1,5 @@
 import { Workflow } from "../../../scripts/plugin-viewers/workflow.jsx";
-import { Section, Log, ErrorBar, IconButton } from "../../../scripts/plugin-viewers/parts.jsx";
+import { Field, TextArea, Section, Log, ErrorBar, IconButton } from "../../../scripts/plugin-viewers/parts.jsx";
 import { useJson, useAction } from "../../../scripts/plugin-viewers/data.js";
 import { query } from "../../../scripts/plugin-viewers/format.ts";
 const endpoint = "api/tack/taskforge";
@@ -32,15 +32,21 @@ function Item({ entry, refresh }) {
           {item.lastTurn.answer && <Log>{item.lastTurn.answer}</Log>}
         </Section>
       )}
-      <Section label="Controller">
+      <Section label="Message">
         <form className="tv-form" onSubmit={send}>
-          <textarea
-            name="reply"
-            aria-label="Reply"
-            required
-            placeholder={item.status === "needs-user" ? "Your answer to the controller" : "A message to the controller"}
-          />
-          <input name="decision" aria-label="Decision id" placeholder="Decision id (optional)" />
+          <label>
+            Reply
+            <TextArea
+              name="reply"
+              aria-label="Reply"
+              required
+              placeholder={item.status === "needs-user" ? "Your answer to the controller" : "A message to the controller"}
+            />
+          </label>
+          <label>
+            Decision id (optional)
+            <Field name="decision" />
+          </label>
           <div className="tv-row">
             <button className="tv-primary" disabled={busy}>
               Send

@@ -1,4 +1,6 @@
 import {
+  TextArea,
+  Select,
   Pane,
   ContextBar,
   Band,
@@ -49,15 +51,15 @@ function Start({ data, sessionId, close, select, refresh }) {
           <form className="tv-form" onSubmit={submit}>
             <label>
               Args (JSON object)
-              <textarea name="args" defaultValue="{}" spellCheck={false} />
+              <TextArea name="args" defaultValue="{}" spellCheck={false} />
             </label>
             <label>
               Worker provider
-              <select name="provider" defaultValue={data.provider}>
+              <Select name="provider" defaultValue={data.provider}>
                 {[...new Set([data.provider, ...data.providers])].map((p) => (
                   <option key={p}>{p}</option>
                 ))}
-              </select>
+              </Select>
             </label>
             {error && <ErrorBar message={error} />}
             <button className="tv-primary" disabled={busy || !sessionId}>
@@ -262,7 +264,6 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
         <CanvasRegion chat={chat}>
           {items.length ? (
             <Canvas
-              docked={!!chat}
               key={run.id}
               groups={groups}
               full={full}

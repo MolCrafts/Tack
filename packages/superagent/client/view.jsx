@@ -1,4 +1,7 @@
 import {
+  Field,
+  TextArea,
+  Select,
   Pane,
   ContextBar,
   Band,
@@ -60,25 +63,25 @@ function Ask({ config, repo, close, refresh, open }) {
         <form className="tv-form" onSubmit={submit}>
           <label>
             Repository
-            <select name="repo" defaultValue={repo || config.repos[0]}>
+            <Select name="repo" defaultValue={repo || config.repos[0]}>
               {config.repos.map((r) => (
                 <option key={r}>{r}</option>
               ))}
-            </select>
+            </Select>
           </label>
           <label>
-            Issue / PR #<input name="number" type="number" min="1" required />
+            Issue / PR #<Field name="number" type="number" min="1" required />
           </label>
           <label>
             What to do
-            <textarea name="instruction" required />
+            <TextArea name="instruction" required />
           </label>
           <label>
             Worker
-            <select name="driver" defaultValue={config.defaultDriver}>
+            <Select name="driver" defaultValue={config.defaultDriver}>
               <option value="codex">Codex</option>
               <option value="claude">Claude Code</option>
-            </select>
+            </Select>
           </label>
           Same as commenting {config.trigger} on it.
           {error && <ErrorBar message={error} />}
@@ -372,7 +375,7 @@ export default function Superagent({ full, chat, back, revision }) {
               groups={groups}
               key={repo}
               full={full}
-              docked={!!chat}
+
               selected={focus}
               renderRow={(row) => <Row {...row} />}
               open={(id) => (id.startsWith("more:") ? expand([...expanded, id.slice(5)]) : show(id))}

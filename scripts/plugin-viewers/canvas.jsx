@@ -124,7 +124,7 @@ export function CanvasRegion({ chat, children }) {
   );
 }
 
-export function Canvas({ nodes, links = [], groups, header, renderRow, preview, selected, open, full, docked, references }) {
+export function Canvas({ nodes, links = [], groups, header, renderRow, preview, selected, open, full, references }) {
   const stage = useRef(null),
     buttons = useRef(new Map()),
     pointers = useRef(new Map()),
@@ -147,13 +147,24 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
     return ranks(
       nodes.map((n) => ({ ...n, chipWidth: Math.ceil(context.measureText(n.name).width) + 40 })),
       width,
-      height - (docked ? 64 : 0),
+      height,
     );
-  }, [nodes, groups, width, height, docked]);
+  }, [nodes, groups, width, height]);
   const [frameAll, setFrameAll] = useState(false);
   const k = camera?.k ?? (selected && !groups && !frameAll ? 1 : Math.max(0.1, graph.k));
   const overview = k < 0.6,
     level = overview ? "overview" : k > 1.4 ? "card" : "node";
+  const columns = useRef(null);
+  const [stepWidth, setStepWidth] = useState(58);
+  useLayoutEffect(() => {
+    if (!columns.current) return;
+    const labels = Array.from(columns.current.querySelectorAll(".tv-label > span"));
+    const observer = new ResizeObserver(() =>
+      setStepWidth(12 + Math.ceil(Math.max(...labels.map((el) => el.getBoundingClientRect().width)))),
+    );
+    for (const label of labels) observer.observe(label);
+    return () => observer.disconnect();
+  }, [overview, header]);
   const [heights, measure] = useState(new Map());
   useLayoutEffect(() => {
     if (groups || level !== "card") return;
@@ -172,12 +183,13 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
   const positions = new Map(scene.nodes.map((n) => [n.id, n]));
   const focus = positions.get(selected);
   const origin = focus && !frameAll && !groups && !overview ? center(focus) : { x: scene.w / 2, y: scene.h / 2 };
-  const reserve = docked ? 160 : groups ? 0 : 112;
+  const reserve = groups || full ? 0 : 112;
   const centered = (size.h - reserve - scene.h) / 2;
   const top = focus && scene.h + reserve <= size.h ? centered + (full ? 0 : 16) : (size.h - reserve) / 2 - origin.y;
+  const laneTop = header && !overview ? 52 : full ? 54 : 18;
   const offset = camera ?? {
     x: groups || overview ? 16 : size.w / 2 - origin.x,
-    y: groups ? (full ? 60 : 18) + (header && !overview ? 34 : 0) : overview ? 36 : top,
+    y: groups ? laneTop : overview ? 36 : top,
   };
   const related = references ?? connections(scene.nodes, links);
   const active = hover ?? selected;
@@ -230,6 +242,11 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
     const el = stage.current;
     const wheel = (e) => {
       e.preventDefault();
+      if (groups && !e.ctrlKey && !e.metaKey && scene.h + laneTop > size.h) {
+        const y = Math.max(size.h - scene.h, Math.min(laneTop, offset.y - e.deltaY));
+        move({ width, height, k, x: offset.x, y });
+        return;
+      }
       zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), point(e), undefined, false);
     };
     el.addEventListener("wheel", wheel, { passive: false });
@@ -272,9 +289,16 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
         className="tv-world"
         data-easing={easing}
         onTransitionEnd={() => ease(false)}
-        style={{ transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)` }}
+        style={{
+          "--step-width": stepWidth + "px",
+          transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)`,
+        }}
       >
-        {header && !overview && <div style={{ position: "absolute", top: -34, width: scene.w }}>{header}</div>}
+        {header && !overview && (
+          <div ref={columns} style={{ position: "absolute", top: -34, width: scene.w }}>
+            {header}
+          </div>
+        )}
         {!groups && <Edges links={links} positions={positions} overview={overview} active={active} />}
         {scene.labels.map(({ w, y, text }, i) => (
           <span key={i} className="tv-label tv-clip" style={{ width: w, top: y }}>

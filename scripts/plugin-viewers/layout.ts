@@ -105,7 +105,7 @@ export function lanes(groups: Lane[], k: number, width: number) {
   const nodes = [],
     labels = [];
   let y = 0;
-  const w = Math.max(200, (width - 32) * Math.max(1, k));
+  const w = Math.min(1280, Math.max(200, (width - 32) * Math.max(1, k)));
   for (const group of groups) {
     if (group.label) {
       labels.push({ text: group.label, y, w });

@@ -341,7 +341,7 @@
 .tv-inspector:focus {
   outline: none;
 }
-.tv {
+.tv[data-full] {
   container-type: inline-size;
 }
 .tv .tv-picker {
@@ -412,19 +412,51 @@
 .tv .tv-form {
   gap: var(--s4);
 }
-.tv .tv-form :is(input, textarea, select) {
-  border: var(--edge);
-  background: var(--tack-paper);
+
+.tv .tv-field {
+  display: block;
+  appearance: none;
+  border: 0;
+  border-bottom: var(--edge);
+  background: transparent;
   color: var(--tack-ink);
-  padding: var(--s2);
+  padding: 6px 0;
   font: inherit;
-  border-radius: var(--r1);
+  border-radius: 0;
   min-width: 0;
-  max-width: 100%;
+  width: 100%;
+  box-shadow: none;
 }
-.tv .tv-form textarea {
+.tv .tv-field:focus {
+  outline: none;
+  border-bottom: 2px solid var(--tack-accent);
+  padding-bottom: 5px;
+}
+.tv .tv-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.tv .tv-select svg {
+  position: absolute;
+  right: 0;
+  pointer-events: none;
+}
+.tv .tv-select select {
+  padding-right: 22px;
+  text-overflow: ellipsis;
+}
+.tv textarea.tv-field,
+.tv textarea.tv-field:focus {
   resize: vertical;
   min-height: 84px;
+  border: var(--edge);
+  border-radius: var(--r1);
+  padding: var(--s2);
+}
+.tv textarea.tv-field:focus {
+  border-color: var(--tack-accent);
 }
 .tv .tv-form .tv-primary {
   justify-self: start;

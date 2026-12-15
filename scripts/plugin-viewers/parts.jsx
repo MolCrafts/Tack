@@ -382,3 +382,18 @@ export function Reference({ inputActions, text }) {
     )
   );
 }
+
+export function Field(props) {
+  return <input className="tv-field" type="text" {...props} />;
+}
+export function TextArea(props) {
+  return <textarea className="tv-field" {...props} />;
+}
+export function Select(props) {
+  return (
+    <span className="tv-select">
+      <select className="tv-field" {...props} />
+      <Icon name="chevron-down" />
+    </span>
+  );
+}

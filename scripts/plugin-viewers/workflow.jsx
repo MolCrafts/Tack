@@ -5,7 +5,7 @@ import {
   Picker,
   Inspector,
   Section,
-  Log,
+  Table,
   IconButton,
   EmptyState,
   ErrorBar,
@@ -62,6 +62,18 @@ function graph(view, journal, focus, all, job) {
     extra: links.length > tree.length,
   };
 }
+// Keep nested fields readable without nesting tables inside a narrow inspector.
+function journalRows(record, prefix = "") {
+  return Object.entries(record).flatMap(([key, value]) => {
+    if (!prefix && ["task_id", "task_type", "status"].includes(key)) return [];
+    const label = prefix + key;
+    if (value !== null && typeof value === "object") {
+      if (Object.keys(value).length) return journalRows(value, label + ".");
+      return [[label, JSON.stringify(value)]];
+    }
+    return [[label, String(value)]];
+  });
+}
 export function Workflow({
   full,
   back,
@@ -87,6 +99,7 @@ export function Workflow({
   const { nodes, links, extra } = graph(view, journal, focus, all, job);
   const selected = nodes.find((n) => n.id === focus);
   const task = selected?.task;
+  const fields = task ? journalRows(task) : [];
   return (
     <Pane full={full} close={focus && close}>
       <ContextBar
@@ -125,7 +138,7 @@ export function Workflow({
       <div className="tv-body">
         <CanvasRegion chat={chat}>
           {nodes.length ? (
-            <Canvas key={view} nodes={nodes} links={links} selected={focus} open={show} full={full} docked={!!chat} />
+            <Canvas key={view} nodes={nodes} links={links} selected={focus} open={show} full={full} />
           ) : (
             !error && (
               <EmptyState>
@@ -148,11 +161,10 @@ export function Workflow({
             close={close}
             meta={task?.task_type ?? meta}
           >
-            {selected && !job && <Section>{selected.body ?? selected.detail}</Section>}
-            {task && (
+            {selected && !task && !job && <Section>{selected.body ?? selected.detail}</Section>}
+            {fields.length > 0 && (
               <Section label="Journal record">
-                {[task.executor, task.started_at, task.finished_at].filter(Boolean).join(" · ")}
-                <Log>{JSON.stringify(task, null, 2)}</Log>
+                <Table columns={["Field", "Value"]} rows={fields} />
               </Section>
             )}
             {(!selected || task || job) && children}
