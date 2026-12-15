@@ -13,13 +13,20 @@ export function compatStatus(tackVersion: string, range: string | undefined): Co
   return semver.satisfies(tackVersion, range, { includePrerelease: true }) ? "compatible" : "incompatible";
 }
 
-export function formatPluginList(records: readonly PluginRecord[], tackVersion: string): string {
+/** A command a plugin contributes (`tack <name>`). */
+export interface ContributedCommand {
+  name: string;
+  packageName: string;
+}
+
+export function formatPluginList(records: readonly PluginRecord[], tackVersion: string, commands: readonly ContributedCommand[] = []): string {
   if (records.length === 0) return "(no plugins installed)\n";
   const rows = records.map((record) => {
     const state = !record.bundle ? "not a bundle" : record.enabled ? "enabled" : "disabled";
     const compat = compatStatus(tackVersion, record.tackCompat);
     const compatText = compat === "undeclared" ? "" : `  tack ${record.tackCompat} (${compat})`;
-    return `${record.name}@${record.version}  ${state}${compatText}`;
+    const own = commands.filter((command) => command.packageName === record.name).map((command) => `tack ${command.name}`);
+    return `${record.name}@${record.version}  ${state}${compatText}${own.length > 0 ? `  commands: ${own.join(", ")}` : ""}`;
   });
   return rows.join("\n") + "\n";
 }
@@ -46,12 +53,13 @@ export async function runPluginAction(
   invocation: PluginInvocation,
   tackVersion: string,
   io: PluginIo = stdio,
+  commands: readonly ContributedCommand[] = [],
 ): Promise<number> {
   const { action, profile, names } = invocation;
   runtime.ensureProfile(profile);
   switch (action) {
     case "list":
-      io.out(formatPluginList(runtime.listPlugins(profile), tackVersion));
+      io.out(formatPluginList(runtime.listPlugins(profile), tackVersion, commands));
       return 0;
     case "enable":
     case "disable":

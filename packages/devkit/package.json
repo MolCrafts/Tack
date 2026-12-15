@@ -1,0 +1,24 @@
+{
+  "name": "@tack/devkit",
+  "version": "0.1.0",
+  "description": "Code Tack's development plugins (@tack/autodev, @tack/superagent) share: their terminal commands drive tack web, every run belongs to a session it opens there, and every worker follows the Judicious engineering skills",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "skills"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build"
+  }
+}

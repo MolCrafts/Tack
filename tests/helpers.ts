@@ -89,3 +89,14 @@ export function parseDumpRows(text: string): DumpRow[] {
   }
   return rows;
 }
+
+/** Enabled agent presets in a dumped composition, by their preset id. */
+export function agentPresets(rows: readonly DumpRow[]): Map<string, DumpRow> {
+  const found = new Map<string, DumpRow>();
+  for (const row of rows) {
+    if (row.name !== "@deepseek-ai/dsh-agent-preset" || row.disabled !== undefined) continue;
+    const id = row.lines.map((line) => /^ {4}id: (.+)$/.exec(line)?.[1]).find((value) => value !== undefined);
+    if (id !== undefined) found.set(id, row);
+  }
+  return found;
+}

@@ -2,7 +2,7 @@
   "name": "@tack/codex",
   "version": "0.1.0",
   "description": "Codex as a DSH subagent provider over the official app-server protocol, tracking current Codex releases",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {
@@ -10,7 +10,15 @@
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./check": {
+      "types": "./src/check.ts",
+      "default": "./lib/check.js"
+    },
+    "./binary": {
+      "types": "./src/binary.ts",
+      "default": "./lib/binary.js"
+    }
   },
   "files": [
     "lib",
@@ -28,7 +36,7 @@
     }
   },
   "dependencies": {
-    "@openai/codex": "^0.166.0",
+    "@openai/codex": "^0.177.4",
     "zod": "4.6.5"
   },
   "peerDependencies": {

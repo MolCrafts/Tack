@@ -138,6 +138,15 @@ export class CodexAppServer {
     return response;
   }
 
+  /** The models this Codex login is offered (`model/list`), with the default marked. */
+  async listModels(signal: AbortSignal): Promise<{ id: string; isDefault: boolean }[]> {
+    const response = (await this.transport.request("model/list", {}, signal)) as { data?: { id?: string; model?: string; isDefault?: boolean; hidden?: boolean }[] };
+    return (response.data ?? []).flatMap((entry) => {
+      const id = entry.id ?? entry.model;
+      return id === undefined || entry.hidden === true ? [] : [{ id, isDefault: entry.isDefault === true }];
+    });
+  }
+
   /** Create the run's thread. */
   async startThread(options: ThreadOptions, signal: AbortSignal): Promise<void> {
     const params: ThreadStartParams = {

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "bundle_id": "inverse-synthesis-teacher",
+  "revision": "v2",
+  "question_type": "inverse-synthesis",
+  "entrypoint": "SKILL.md",
+  "common": [
+    "common.md",
+    "submission.md"
+  ],
+  "review": [
+    "review.md"
+  ],
+  "stages": {
+    "brief": {
+      "guidance": [
+        "common.md"
+      ],
+      "questions": "questions/brief.json"
+    },
+    "author": {
+      "guidance": [
+        "stages/author.md"
+      ]
+    }
+  },
+  "provenance": {
+    "basis": "User-approved inverse-synthesis-only impossibility submission; collect without adjudicating.",
+    "status": "ready-for-use"
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "c11078ee55a1682e689d36398a4943c9bbbe2d19fd17bed3bcc1d38db80f1e23"
+    },
+    {
+      "path": "common.md",
+      "sha256": "80af5da10d95e8b1c423381071a0c70e89eb20d85000744fbe4439b061792a1d"
+    },
+    {
+      "path": "questions/brief.json",
+      "sha256": "7af0c7137694eefcfbb5445268d398cfc9749774abfa131dd469f0b43cc76411"
+    },
+    {
+      "path": "review.md",
+      "sha256": "b53246d0d5a401334afc5104154d6ff2794c15eb85cc9224824e86e3841a8bf6"
+    },
+    {
+      "path": "stages/author.md",
+      "sha256": "fd7e1cd48fce0687464004b78bc1c89a509e35a41c80f26f24aa18b37e6f6544"
+    },
+    {
+      "path": "submission.md",
+      "sha256": "a66568bb321a863581b2b70e06f59c05512c114f043a27d357af26b39d5fbc5d"
+    }
+  ]
+}

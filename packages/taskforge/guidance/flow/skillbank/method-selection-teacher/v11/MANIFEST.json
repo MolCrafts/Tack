@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "bundle_id": "method-selection-teacher",
+  "revision": "v11",
+  "question_type": "method-selection",
+  "entrypoint": "SKILL.md",
+  "common": [
+    "common.md"
+  ],
+  "review": [
+    "review.md"
+  ],
+  "stages": {
+    "brief": {
+      "guidance": [
+        "stages/brief.md"
+      ],
+      "questions": "questions/brief.json"
+    },
+    "author": {
+      "guidance": [
+        "stages/author.md"
+      ]
+    },
+    "blind": {
+      "guidance": [
+        "stages/blind.md"
+      ]
+    },
+    "experience": {
+      "guidance": [
+        "stages/experience.md"
+      ],
+      "questions": "questions/experience.json"
+    },
+    "reconstruction": {
+      "guidance": [
+        "stages/reconstruction.md"
+      ],
+      "questions": "questions/reconstruction.json"
+    }
+  },
+  "provenance": {
+    "parent": "v10",
+    "change": "Split generic process, type reasoning and task policy; retain authoring research requirements."
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "e7693a1be6ec250af3367a9babc900eb461d46978b7805b6c04c2cd2a95b561c"
+    },
+    {
+      "path": "common.md",
+      "sha256": "e387abf2df0a5c85d686bced91b6cb28fe611f8852def25388718949e9b1aff0"
+    },
+    {
+      "path": "questions/brief.json",
+      "sha256": "02e4e584c271b87f3dee8b1cbfe536aaabe56b6b0afd635c91862b8909f6aee4"
+    },
+    {
+      "path": "questions/experience.json",
+      "sha256": "b02f0a0e417097f25bed98fefbceded1649825970f968a24f375394b85371c01"
+    },
+    {
+      "path": "questions/reconstruction.json",
+      "sha256": "7458c1c7c19fe3dbcef4785aaffd996caaaa682321322ca0908abac276246765"
+    },
+    {
+      "path": "review.md",
+      "sha256": "4d75a63901d55a3c018e015b5c9108d0eb86f61e93fb295f9b8e2440984718e9"
+    },
+    {
+      "path": "stages/author.md",
+      "sha256": "31607c09f78009d177002cf150ec3c2597a6abfd4b375f753bd7a00b4a004feb"
+    },
+    {
+      "path": "stages/blind.md",
+      "sha256": "bef41bd6a3f760ecf9d3b83e6bab11adbedfdc6a5e96e1ab4041a133e2a0d1e5"
+    },
+    {
+      "path": "stages/brief.md",
+      "sha256": "651cb12e114e1c791c283eb13ddec788c90e43c094a2059596f63f6baa72390a"
+    },
+    {
+      "path": "stages/experience.md",
+      "sha256": "9eb4cc8e73df3bb1aa9d62a262d0e971293ea6b193063d88f884e8a6f2677583"
+    },
+    {
+      "path": "stages/reconstruction.md",
+      "sha256": "161c1728b3a7d69e68473592672696cbaded5cfc8f9b325785a32c1ec3634354"
+    }
+  ]
+}

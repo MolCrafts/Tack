@@ -47,6 +47,10 @@
 - id: tool-workflow
   disabled: true
 
+# Autodev (@tack/autodev) runs on the same engine.
+- id: tack-autodev
+  disabled: true
+
 # ── Delegation ───────────────────────────────────────────────────────────────
 - insert:
     - id: tack-tool-mask

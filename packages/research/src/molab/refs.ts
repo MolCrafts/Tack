@@ -14,6 +14,12 @@ const ASSET_REF = /^molab:asset\/[^/\s]+$/;
 /** Whether `ref` names a registered asset (`molab:asset/<id>`): a product a document can cite and molab's viewers can open. */
 export const isAssetRef = (ref: string): boolean => ASSET_REF.test(ref);
 
+/** The asset id an asset ref names; throws on any other ref. */
+export function assetIdOf(ref: string): string {
+  if (!isAssetRef(ref)) throw new Error(`not a molab asset ref: ${ref}. Write it as molab:asset/<asset id> (molab_read_outputs lists an attempt's assets).`);
+  return ref.slice(`${SCHEME}asset/`.length);
+}
+
 export interface ParsedRef {
   project?: string;
   experiment?: string;
@@ -38,15 +44,6 @@ export function parseRef(ref: string): ParsedRef {
     `not a molab project, experiment, run or execution ref: ${ref}. ` +
       "Write it as molab:project/<project id>, molab:experiment/<experiment id>, " +
       "molab:experiment/<experiment id>/run/<run id> or …/run/<run id>/execution/<execution id>; " +
-      "ids, not names or paths (research_context lists them).",
+      "ids, not names or paths (molab_context lists them).",
   );
-}
-
-/** The DocSource kind a scope ref is cited as. */
-export function sourceKindOf(ref: string): "project" | "experiment" | "run" {
-  const parsed = parseRef(ref);
-  if (parsed.run !== undefined) return "run";
-  if (parsed.experiment !== undefined) return "experiment";
-  if (parsed.project !== undefined) return "project";
-  throw new Error(`a source must be a project, experiment or run ref: ${ref}`);
 }

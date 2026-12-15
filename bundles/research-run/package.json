@@ -1,8 +1,8 @@
 {
   "name": "@tack/research-run",
   "version": "0.1.0",
-  "description": "Tack research supervision for `tack run`: the research tools and supervisor persona on the headless stack; workers keep their tools",
-  "license": "MIT",
+  "description": "Tack research for `tack run`: the molab tools and research persona on the headless stack",
+  "license": "BSD-3-Clause",
   "files": [
     "cordis.patch.yml"
   ],

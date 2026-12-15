@@ -1,0 +1,112 @@
+# Using Tack
+
+## Usage
+
+```sh
+tack                     # help
+tack run "task"          # answer one task and exit (`-` reads stdin)
+tack web                 # serve Tack's DSH-based UI (`--port`, `--no-open` are DSH flags)
+tack version             # Tack and runtime versions
+tack doctor              # runtime, home, and profile state
+tack doctor --dump-config
+tack doctor --tools      # tools registered in a profile
+tack check               # does each agent (model, subagents) answer?
+tack run --attach "task" # run it on a running `tack web` instead (see Attach)
+tack agent <action>      # follow, answer and steer those sessions
+
+tack model                               # default model of each profile
+tack model list [--provider <id>]        # providers and their models
+tack model use <provider>/<model>        # switch the default (every profile)
+tack provider add anthropic --api-key-env ANTHROPIC_API_KEY
+tack provider add gw --api openai-completions --base-url https://gw/v1 --model m
+printf %s "$KEY" | tack auth set ANTHROPIC_API_KEY
+tack run --model openai/gpt-5 "task"     # another model for one run
+
+tack plugin add <package|tarball|path>   # install into the default profile
+tack plugin list | enable | disable | remove
+tack plugin add <package> --profile supervise  # plugins for delegated execution
+
+tack compute register --definition lavas.json      # once; see Compute
+tack compute submit --label smoke --gpus 1 -- nvidia-smi -L
+tack autodev run --args-file args.json --follow   # a tack web session; see Autodev
+tack superagent status                           # see Superagent
+```
+
+Tack flags (`--profile`, `--patch`, `--model` for `run`) come first; the first
+unrecognised token starts the app's own arguments, which are forwarded
+verbatim (`tack run --help`, `tack web --port 0 --no-open`).
+
+## Plugins
+
+A Tack plugin is an npm package that declares a bundle layer and, optionally,
+the Tack versions it supports:
+
+```json
+{
+  "keywords": ["tack-plugin"],
+  "tack": { "compat": ">=0.2.0 <1.0.0" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}
+```
+
+`tack plugin add|remove|enable|disable|list` manages them.
+
+A plugin can also add commands to the CLI. Each declared command becomes
+`tack <name>` while the plugin is installed in any profile (Tack's own
+packages declare theirs the same way: `tack taskforge` comes from
+`@tack/taskforge`):
+
+```json
+"tack": {
+  "commands": { "echo": { "description": "print the words given", "module": "./command.js" } }
+}
+```
+
+The module exports `run(argv, context)` and returns an exit code. Tack calls
+it in its own process with everything after the name, including `--help`;
+`context` holds `home` (the Tack home), `tackVersion`, `command`, and
+`out`/`err` writers. Tack finds commands by reading manifests only, so
+listing or parsing them boots nothing. A name must be lowercase words joined
+by hyphens. A command that takes a Tack command's name (`run`, `web`,
+`plugin`, ...), or that two plugins both declare, is not available;
+`tack plugin add` and `tack plugin list` report this.
+
+`examples/plugin-echo` is a complete plugin with one tool and one command.
+Tack bundles its own package manager for plugin installs; nothing else needs
+to be on `PATH`.
+
+## MCP servers
+
+Every profile connects to the MCP servers in `$TACK_HOME/mcp.json`; their
+tools reach the agent as `mcp__<server>__<tool>`. `@tack/mcp` runs each one
+through DSH's own MCP client (`@deepseek-ai/dsh-mcp-client`), which handles
+the connection, reconnects and tool-list changes. A command runs over stdio; a
+URL is a streamable HTTP endpoint.
+
+```bash
+tack mcp add github --env-credential GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN \
+  -- npx -y @modelcontextprotocol/server-github
+printf %s "$TOKEN" | tack auth set GITHUB_TOKEN
+tack mcp add docs --url https://example.org/mcp --bearer-file ~/.keys/docs
+tack mcp list                 # servers and whether their keys are available
+tack mcp disable docs         # keep it, connect nothing; `enable` / `remove`
+```
+
+Keys are references, never values in the file: `--env-credential` /
+`--header-credential` / `--bearer-credential` read Tack's credential store
+(`tack auth set`), `--env-file` / `--header-file` / `--bearer-file` read a key
+file (absolute or `~/`). Plain `--env` / `--header` values are for non-secrets.
+Keys are read when a host boots, so restart a running `tack web` after a change.
+A server whose key is missing is skipped with a warning; a server that cannot
+connect does not hold up the others. `tack doctor --tools` lists the tools a
+profile gets, MCP tools included.
+
+## Environment
+
+| Variable | Meaning |
+| --- | --- |
+| `TACK_HOME` | Tack home; profiles, sessions, and settings live here. Default `~/.tack`. |
+| `DEEPSEEK_API_KEY` | Only for a DeepSeek route added back by hand; the agent runs on Codex or Claude Code logins. `tack auth set` stores keys in `$TACK_HOME`. |
+| `DEEPSEEK_BASE_URL` | Optional provider base URL. |
+
+A `.env` file in the working directory or in `$TACK_HOME` is also read.

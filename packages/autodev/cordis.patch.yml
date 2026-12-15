@@ -1,0 +1,18 @@
+# Autodev over DSH's own workflow engine (workflow-ptc), recorded the way
+# DSH's `workflow` tool records runs. `autodev_run` starts the loop on Tack's
+# subagents; the Autodev panel shows every run. Provider `codex`
+# (@tack/codex) is the default worker; a run's `provider` overrides it.
+#
+# DSH's web app keeps one engine per agent preset (isolated inside each
+# preset's `delegation` group) and switches the root engine row off. Autodev
+# needs one engine the host itself can reach, for the tool and for runs
+# started from the panel or `tack autodev`, so the root row is switched back
+# on here. A profile that turns it off (@tack/supervise) does so after this layer.
+- id: workflow-ptc
+  disabled: false
+
+- insert:
+    - id: tack-autodev
+      name: '@tack/autodev'
+      config:
+        provider: codex

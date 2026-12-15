@@ -1,5 +1,6 @@
 node_modules/
 packages/*/lib/
+packages/*/.typert/
 *.log
 .DS_Store
 
@@ -13,3 +14,7 @@ packages/*/lib/
 .env.*
 !.env.example
 !.env.template
+
+# Python build output.
+__pycache__/
+*.egg-info/

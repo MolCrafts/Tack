@@ -1,4 +1,5 @@
 /** `tack model`, `tack provider`, `tack auth` handlers. Tack-shaped: no runtime imports. */
+import { credentialRefs, readServers } from "@tack/mcp/servers";
 import type { ModelSelection, ProviderRoute, Runtime } from "./runtime/dsh.js";
 
 export type ModelInvocation =
@@ -38,7 +39,7 @@ export function targetProfiles(runtime: Runtime, templates: readonly string[], p
   return [...names];
 }
 
-const stdio: Io = {
+export const stdio: Io = {
   out: (text) => void process.stdout.write(text),
   err: (text) => void process.stderr.write(text),
   readStdin: async () => {
@@ -139,7 +140,8 @@ export async function runModelAction(
       let refs = invocation.refs;
       if (refs.length === 0) {
         const { configured } = await runtime.listRoutes(templates[0]!);
-        refs = [...new Set(["DEEPSEEK_API_KEY", ...Object.values(configured).flatMap((route) => (route.apiKeyEnv ? [route.apiKeyEnv] : []))])];
+        const mcp = Object.values(readServers(runtime.home).servers).flatMap(credentialRefs);
+        refs = [...new Set(["DEEPSEEK_API_KEY", ...Object.values(configured).flatMap((route) => (route.apiKeyEnv ? [route.apiKeyEnv] : [])), ...mcp])];
       }
       for (const status of await runtime.credentialStatus(refs)) {
         io.out(`${status.ref}: ${status.configured ? `set${status.source ? ` (${status.source})` : ""}` : "not set"}\n`);

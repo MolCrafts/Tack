@@ -1,7 +1,7 @@
 {
   "name": "tack-plugin-echo",
   "version": "0.1.0",
-  "description": "Reference Tack plugin: one tool, tack_echo, that returns its input",
+  "description": "Reference Tack plugin: one tool, tack_echo, that returns its input, and one command, tack echo",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -10,13 +10,20 @@
   },
   "files": [
     "index.js",
+    "command.js",
     "cordis.patch.yml"
   ],
   "keywords": [
     "tack-plugin"
   ],
   "tack": {
-    "compat": ">=0.2.0 <1.0.0"
+    "compat": ">=0.2.0 <1.0.0",
+    "commands": {
+      "echo": {
+        "description": "print the words given",
+        "module": "./command.js"
+      }
+    }
   },
   "dsh": {
     "bundle": {

@@ -4,14 +4,17 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommanderError } from "commander";
-import { helpText, parseTackArgs } from "./cli.js";
+import { coreCommandNames, helpText, parseTackArgs } from "./cli.js";
 import { formatVersion, runApp } from "./commands.js";
-import { runModelAction } from "./models.js";
+import { runModelAction, stdio } from "./models.js";
+import { runMcpAction } from "./mcp.js";
 import { runPluginAction } from "./plugin.js";
-import { runResearchAmend, runResearchReplay } from "./research.js";
+import { AgentCommandError, attachRunOutput, runAgentAction } from "./agent.js";
 import { collectDoctorReport, doctorExitCode, formatDoctorReport } from "./doctor.js";
+import { formatCheck, liveProbes, parseTarget, profileTargets, runCheck, type CheckResult, type CheckTarget } from "./check.js";
 import { resolveTackHome } from "./home.js";
-import { PROFILE_TEMPLATES, REQUIRED_ROW_IDS, bindHome, loadRuntime } from "./runtime/dsh.js";
+import { discoverCommands, runPluginCommand } from "./plugin-commands.js";
+import { INSTALL_ANCHOR, PROFILE_TEMPLATES, REQUIRED_ROW_IDS, bindHome, loadRuntime } from "./runtime/dsh.js";
 import { installTerminalAdapter } from "./terminal.js";
 
 function tackVersion(): string {
@@ -32,9 +35,11 @@ async function main(): Promise<void> {
   const tackHome = resolveTackHome();
   bindHome(tackHome);
 
+  // Plugin commands are found from manifests alone; nothing boots to list or parse them.
+  const discovered = discoverCommands(tackHome, INSTALL_ANCHOR, coreCommandNames());
   let invocation;
   try {
-    invocation = parseTackArgs(process.argv.slice(2));
+    invocation = parseTackArgs(process.argv.slice(2), discovered.commands);
   } catch (error) {
     if (error instanceof CommanderError) {
       process.exitCode = error.exitCode;
@@ -44,17 +49,45 @@ async function main(): Promise<void> {
   }
 
   if (invocation.mode === "help") {
-    process.stdout.write(helpText());
+    process.stdout.write(helpText(discovered.commands));
     return;
   }
 
-  if (invocation.mode === "research") {
+  // `tack <plugin command> ...`: the plugin's own module, in this process; it boots what it needs.
+  if (invocation.mode === "command") {
+    const { name, args } = invocation;
+    const command = discovered.commands.find((entry) => entry.name === name)!;
     try {
-      process.exitCode = invocation.action === "replay"
-        ? await runResearchReplay(invocation, (line) => process.stdout.write(line))
-        : await runResearchAmend(invocation, (line) => process.stdout.write(line));
+      process.exitCode = await runPluginCommand(command, args, {
+        home: tackHome,
+        tackVersion: tackVersion(),
+        command: name,
+        out: (text) => void process.stdout.write(text),
+        err: (text) => void process.stderr.write(text),
+      });
     } catch (error) {
-      process.stderr.write(`tack: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.stderr.write(`tack ${name}: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  // `tack agent` and `tack run --attach` talk to a running `tack web` over HTTP; they boot no runtime.
+  if (invocation.mode === "agent") {
+    try {
+      const result = await runAgentAction(invocation, { home: tackHome });
+      if (invocation.action === "run") {
+        const output = attachRunOutput(result, invocation.json);
+        process.stdout.write(output.stdout);
+        process.stderr.write(output.stderr);
+        process.exitCode = output.exitCode;
+      } else {
+        process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      }
+    } catch (error) {
+      if (!(error instanceof AgentCommandError)) throw error;
+      if (invocation.action === "run" && !invocation.json) process.stderr.write(`tack: ${error.message}\n`);
+      else process.stdout.write(JSON.stringify({ error: { code: error.code, message: error.message, ...error.detail } }, null, 2) + "\n");
       process.exitCode = 1;
     }
     return;
@@ -93,9 +126,34 @@ async function main(): Promise<void> {
       process.exitCode = doctorExitCode(report);
       return;
     }
+    case "check": {
+      let targets: CheckTarget[];
+      try {
+        targets = invocation.targets.length > 0 ? invocation.targets.map(parseTarget) : profileTargets(runtime.subagentRows(invocation.profile));
+      } catch (error) {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 2;
+        return;
+      }
+      runtime.ensureProfile(invocation.profile);
+      const probes = liveProbes(runtime, invocation.profile, invocation.timeoutMs);
+      const results: CheckResult[] = [];
+      for (const target of targets) {
+        const result = await runCheck(target, probes);
+        results.push(result);
+        if (!invocation.json) process.stdout.write(formatCheck(result));
+      }
+      if (invocation.json) process.stdout.write(JSON.stringify(results, null, 2) + "\n");
+      process.exitCode = results.every((result) => result.ok) ? 0 : 1;
+      return;
+    }
     case "plugin":
       try {
-        process.exitCode = await runPluginAction(runtime, invocation, tackVersion());
+        process.exitCode = await runPluginAction(runtime, invocation, tackVersion(), undefined, discovered.commands);
+        // Report command declarations that were not admitted (a taken name, a clash between plugins).
+        if (invocation.action !== "remove") {
+          for (const problem of discoverCommands(tackHome, INSTALL_ANCHOR, coreCommandNames()).problems) process.stderr.write(`tack: warning: ${problem}\n`);
+        }
       } catch (error) {
         process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
         process.exitCode = 1;
@@ -106,6 +164,14 @@ async function main(): Promise<void> {
     case "auth":
       try {
         process.exitCode = await runModelAction(runtime, invocation, Object.keys(PROFILE_TEMPLATES));
+      } catch (error) {
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+      }
+      return;
+    case "mcp":
+      try {
+        process.exitCode = await runMcpAction(runtime, invocation, stdio);
       } catch (error) {
         process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
         process.exitCode = 1;

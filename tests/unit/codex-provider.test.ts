@@ -62,7 +62,7 @@ const TURN = "turn-1";
 const signal = () => new AbortController().signal;
 
 function handshake(server: ReturnType<typeof fakeServer>, model = "gpt-6-sol"): void {
-  server.on("initialize", (_params, id) => server.reply(id, { userAgent: "codex/0.166.0", codexHome: "/tmp/codex", platformFamily: "unix", platformOs: "macos" }));
+  server.on("initialize", (_params, id) => server.reply(id, { userAgent: "codex/0.174.0", codexHome: "/tmp/codex", platformFamily: "unix", platformOs: "macos" }));
   server.on("thread/start", (_params, id) => server.reply(id, { thread: { id: THREAD, ephemeral: true }, model }));
 }
 

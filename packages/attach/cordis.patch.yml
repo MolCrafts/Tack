@@ -1,0 +1,7 @@
+# Attach to a running DSH web host: owner-only attach.* Remote methods over
+# DSH's own Session commands, so a coding agent or `tack run --attach` drives
+# the same Sessions the browser shows. Host-neutral: any distribution that
+# mounts the web host can add this bundle.
+- insert:
+    - id: attach
+      name: '@tack/attach'

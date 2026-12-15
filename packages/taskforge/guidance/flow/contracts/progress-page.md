@@ -1,0 +1,17 @@
+# Live authoring page
+
+Scope: render the existing authoring record as a self-contained Chinese HTML page in the task directory. No scientific quality score, public deployment, external assets or unrelated file serving.
+
+New live-inquiry tasks use `inputs/research-process/journal.json` as the authoritative question/investigation/answer/review/follow-up stream. Every committed event regenerates the same page. Handwritten phase summaries or post-hoc Q&A cannot replace it. The current question is visible before its answer; follow-ups retain their parent. See [live inquiry](live-inquiry.md).
+
+Files: 程序 owns rendering and the loopback preview; core._save refreshes the derived page; CLI exposes render recovery, preview serving, and a prose update command. The local HTML path is an artifact path, not a user preview link.
+
+State JSON remains authoritative. HTML is derived, atomically replaced after state commit. A page-write failure is reported explicitly; committed state is preserved and render can retry. Legacy answers have no invented timestamps and are marked historical. Pages show manuscript snapshots and review text, not private evaluator contents.
+
+User override: no regression test scripts, coverage, or test suites. Exercise this feature on the real current task and inspect its actual HTML in the desktop browser if available. Rollback removes the render hook and leaves existing state and historical artifacts intact.
+
+Codex Desktop preview: before starting research, provide the preview entry and request opening it. For an taskforge_research task, after initialize run `taskforge_research action=serve 0` in a persistent process, read the printed loopback URL and share it. When available, use the host browser-opening tool to request opening that URL. Check HTTP status, content type and page title with a bounded request when practical. Report whether the entry was provided, opening was requested, and rendering was actually observed as separate facts. A `queued` result establishes only an opening request. Rendering confirmation is not a prerequisite for research: do not wait for user confirmation or repeatedly poll the browser. If rendering, serving, HTTP checks or the browser tool fail or are unavailable, report the concrete preview limitation and continue research; the saved HTML may be offered as an artifact, never as a verified interactive preview. Keep a working server alive during the session and recover it when practical without blocking scientific work. Direct research without taskforge_research follows the same preview-first, non-blocking policy using the available progress view; do not initialize an interview solely to obtain a preview.
+
+Final delivery: include the preview entry and its observed status, then the local HTML artifact and question package as downloads. If browser rendering cannot be verified, state that limitation and continue delivery without waiting for confirmation. The saved HTML remains recoverable for a later browser session. No regression scripts or suites are required by the original task-specific override.
+
+Commands: `taskforge_research action=render` recovers the derived file; `note JSON_FILE` records a prose update with title/text; `serve [PORT]` provides a loopback-only browser preview of the one HTML file. `serve 0` selects a free port and prints the bound URL. It does not expose the task directory. Direct browser access can auto-reload; downloaded copies and app static file viewers cannot be promised live updates.

@@ -1,0 +1,65 @@
+{
+  "name": "@tack/autodev",
+  "version": "0.1.0",
+  "description": "Autodev: an autonomous development loop on DSH's workflow engine. It finds capability, backend and speed gaps against a reference, implements and verifies them with compute through molq, and merges or hands a PR to @tack/superagent. Runs belong to tack web sessions and an Autodev panel follows them",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "workflows",
+    "cordis.patch.yml"
+  ],
+  "keywords": [
+    "tack-plugin",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs autodev"
+  },
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "autodev": {
+        "description": "start, follow and cancel autodev runs; each run opens (or joins) a tack web session",
+        "module": "./lib/command.js"
+      }
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "dependencies": {
+    "@tack/devkit": "0.1.0",
+    "@tack/lab": "0.1.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-agent": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
+  }
+}
