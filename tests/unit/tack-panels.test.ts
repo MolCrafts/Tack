@@ -40,9 +40,9 @@ it("keeps the session and run query parameters when polling with an abort signal
   expect(urls).toEqual(["api/tack/autodev?session=x%26y", "api/tack/autodev?run=a%2Fb"]);
 });
 
-it("puts Research beside the chat, and full screen as a main panel that carries the chat, never a nav page", () => {
+it("keeps Research and its embedded chat in the same session tab across fullscreen changes", () => {
   const { slots } = panel("research");
-  expect([...slots.keys()].sort()).toEqual(["main", "sidebar.right.pane.tab", "tack.research.chat", "tack.research.panel", "tack.research.panel.chat"]);
+  expect([...slots.keys()].sort()).toEqual(["sidebar.right.pane.tab", "tack.research.chat"]);
 });
 
 it("registers both the main slot and the session tab for every plugin", () => {

@@ -6,6 +6,7 @@
 // bundles the document builder and palette for Compute and Taskforge, or the
 // full FlowGram viewer for Autodev and Superagent. Without a checkout, the
 // panels still show their local graph or step list.
+import {build as bundle} from "esbuild";
 import {existsSync,readFileSync,writeFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
@@ -22,7 +23,13 @@ function install(viewerSource) {
   writeFileSync("lib/client.js", client.replace("/* Plugin chat */", () => chat).replace("/* Plugin viewer */", () => code));
 }
 if (plugin === "research") {
-  writeFileSync("lib/client.js", client.replace("/* Plugin chat */", () => chat));
+  // Run inside the host factory so JSX uses the session's React instance.
+  const viewer = await bundle({
+    entryPoints: ["client/view.jsx"], bundle: true, write: false, format: "iife",
+    globalName: "Viewer", loader: { ".css": "text" }, target: "es2023",
+  });
+  writeFileSync("lib/client.js", client.replace("/* Plugin chat */", () => chat)
+    .replace("/* Plugin viewer */", () => viewer.outputFiles[0].text));
   process.exit(0);
 }
 let model = "const graphModel = {};";
