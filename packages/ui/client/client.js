@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
   id: "@tack/ui",
   factory: (require) => {
     const { createElement: h } = require("react");
+    const brand = {};
     const palette = {
       "--tack-paper": { light: "#ffffff", dark: "#1c2432" },
       "--tack-canvas": { light: "#f5f8fc", dark: "#151d29" },
@@ -26,8 +27,7 @@ window.__ModuleLoader__.load({
     };
     const styles = `
 .tack-name { font-size:17px; font-weight:650; letter-spacing:-.025em; }
-.tack-hero { display:flex; align-items:center; gap:12px; }
-.tack-hero .tack-name { font-size:30px; }
+body[data-ds-dark-theme] .tack-brand { filter:brightness(1.7); }
 .tack-canvas { background:var(--tack-canvas,#f5f8fc) radial-gradient(var(--tack-dot,#d1dbe9) .8px,transparent 1px) 0 0/19px 19px; }
 .tack-detail {
   position:absolute; z-index:2; inset:auto 24px 24px auto; width:min(440px,calc(100% - 48px));
@@ -62,16 +62,15 @@ window.__ModuleLoader__.load({
 @media (max-width:550px) { .tack-chat { width:calc(100% - 16px); margin-inline:8px; margin-bottom:8px; } }
 `;
     function TackMark({ size = 28, className }) {
-      return h("svg", { width: size, height: size, viewBox: "0 0 32 32", fill: "none", className, "aria-hidden": true },
-        h("path", { d: "M6 7h20M16 7v19M10 13h12", stroke: "currentColor", strokeWidth: 3, strokeLinecap: "round", strokeLinejoin: "round" }));
+      return h("img", { src: brand.symbol, width: size, height: size, className: `tack-brand ${className ?? ""}`, alt: "" });
     }
     function TackName() {
       return h("span", { className: "tack-name" }, "Tack");
     }
     function TackHero({ size = 40, className }) {
-      return h("div", { className: className ? `tack-hero ${className}` : "tack-hero" },
-        h(TackMark, { size: Math.min(size, 52) }),
-        h(TackName));
+      const height = Math.min(size, 52);
+      return h("img", { src: brand.wordmark, width: Math.round(height * 408 / 197), height,
+        className: `tack-brand ${className ?? ""}`, alt: "Tack" });
     }
     /**
      * Open a session's Tack task tabs when it comes on screen (docs/specs/normalization.md):
@@ -123,7 +122,11 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const sheet = document.createElement("style");
           sheet.textContent = styles;
-          document.head.append(sheet);
+          const icon = document.createElement("link");
+          icon.rel = "icon";
+          icon.type = "image/svg+xml";
+          icon.href = brand.symbol;
+          document.head.append(sheet, icon);
           const original = document.title;
           const update = () => {
             const title = document.title.replace(/DeepSeek Harness|DeepSeek Local|DSH Local Build|Local Build/gi, "Tack");
@@ -132,7 +135,7 @@ window.__ModuleLoader__.load({
           const observer = new MutationObserver(update);
           observer.observe(document.head, { subtree: true, childList: true, characterData: true });
           update();
-          return () => { observer.disconnect(); sheet.remove(); document.title = original; };
+          return () => { observer.disconnect(); sheet.remove(); icon.remove(); document.title = original; };
         });
       },
     };
