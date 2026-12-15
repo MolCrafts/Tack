@@ -49,3 +49,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:live
+
+  result:
+    name: test / result
+    needs: [test, install, live]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: echo "$RESULTS" | jq -e 'all(.[]; . == "success")'
