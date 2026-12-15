@@ -1,47 +1,98 @@
-// Reduce a workflow to recorded tree edges for the initial view. Bundled by build.mjs.
-export function backbone<T extends { from: string; to: string }>(nodes: { id: string }[], edges: T[]) {
-  const seen = new Set<string>(),
-    tree: T[] = [];
-  const roots = nodes.filter((n) => !edges.some((e) => e.to === n.id));
-  for (const start of [...roots, ...nodes]) {
-    if (seen.has(start.id)) continue;
-    const queue = [start.id];
-    seen.add(start.id);
-    for (const id of queue)
-      for (const edge of edges) {
-        if (edge.from !== id || seen.has(edge.to)) continue;
-        seen.add(edge.to);
-        queue.push(edge.to);
-        tree.push(edge);
-      }
-  }
-  return tree;
+// Graph edges in a citation index point from the citing document to its source. Built by build.mjs.
+import { documentState } from "./state.ts";
+export interface Link {
+  from: string;
+  to: string;
+  role?: string;
 }
-
-// Everything upstream and downstream of a node, following link direction only, so
-// siblings that merely share an ancestor stay out.
-export function lineage<T extends { from: string; to: string }>(links: T[], id: string) {
-  const forward = Map.groupBy(links, (l) => l.from),
-    backward = Map.groupBy(links, (l) => l.to);
-  const walk = (next: Map<string, T[]>, end: "from" | "to") => {
-    const seen = new Set<string>(),
-      stack = [id];
-    while (stack.length)
-      for (const l of next.get(stack.pop()!) ?? [])
-        if (!seen.has(l[end])) {
-          seen.add(l[end]);
-          stack.push(l[end]);
-        }
-    return seen;
-  };
-  const after = walk(forward, "to"),
-    before = walk(backward, "from");
-  const edges = new Set(
-    links.filter(
-      (l) =>
-        ((l.from === id || after.has(l.from)) && after.has(l.to)) ||
-        ((l.to === id || before.has(l.to)) && before.has(l.from)),
-    ),
+export function lineage<T extends Link>(links: T[], id: string) {
+  const outgoing = Map.groupBy(links, (l) => l.from);
+  const nodes = new Set([id]),
+    edges = new Set<T>();
+  for (const node of nodes)
+    for (const edge of outgoing.get(node) ?? []) {
+      edges.add(edge);
+      nodes.add(edge.to);
+    }
+  return { nodes, edges };
+}
+export function citationLayers<T extends Link>(ids: string[], links: T[]) {
+  const outgoing = Map.groupBy(
+    links.toSorted((a, b) => a.to.localeCompare(b.to)),
+    (l) => l.from,
   );
-  return { nodes: new Set([id, ...after, ...before]), edges };
+  const ranks = new Map<string, number>(),
+    active = new Set<string>(),
+    dropped = new Set<T>();
+  function visit(id: string): number {
+    if (ranks.has(id)) return ranks.get(id)!;
+    active.add(id);
+    let depth = 0;
+    for (const edge of outgoing.get(id) ?? []) {
+      if (active.has(edge.to)) {
+        console.warn("Dropped cyclic citation", edge.from, edge.to, edge.role);
+        dropped.add(edge);
+        continue;
+      }
+      depth = Math.max(depth, visit(edge.to) + 1);
+    }
+    active.delete(id);
+    ranks.set(id, depth);
+    return depth;
+  }
+  for (const id of ids.toSorted()) visit(id);
+  return { ranks, links: links.filter((e) => !dropped.has(e)) };
+}
+export function citations<T extends { id: string; cls?: string; status?: string | null }>(nodes: T[], edges: Link[]) {
+  const { ranks, links } = citationLayers(
+    nodes.map((n) => n.id),
+    edges,
+  );
+  const targets = new Map<string, T[]>();
+  for (const m of nodes.filter((n) => n.cls === "Milestone"))
+    for (const id of lineage(links, m.id).nodes) {
+      const list = targets.get(id) ?? [];
+      list.push(m);
+      targets.set(id, list);
+    }
+  return {
+    links,
+    nodes: nodes.map((n, order) => ({
+      ...n,
+      order,
+      rank: ranks.get(n.id),
+      progress: documentState({ ...n, cls: n.cls ?? "" }, targets.get(n.id)),
+    })),
+  };
+}
+export interface Loop {
+  until: string;
+  body: string[];
+  on_exit: string | null;
+  iterations?: unknown[];
+}
+export function workflowGraph<T extends { id: string }>(
+  tasks: T[],
+  edges: Link[],
+  loops: Loop[],
+  parallels: { body: string }[],
+) {
+  const links = edges.filter((e) => !loops.some((l) => l.until === e.from && l.body.includes(e.to)));
+  for (const l of loops)
+    if (l.on_exit && tasks.some((t) => t.id === l.on_exit) && !links.some((e) => e.from === l.until && e.to === l.on_exit))
+      links.push({ from: l.until, to: l.on_exit, role: "exit" });
+  const reversed = links.map((link) => ({ from: link.to, to: link.from, link }));
+  const ranked = citationLayers(
+    tasks.map((t) => t.id),
+    reversed,
+  );
+  return {
+    nodes: tasks.map((n, order) => ({
+      ...n,
+      order,
+      rank: ranked.ranks.get(n.id),
+      parallel: parallels.find((p) => p.body === n.id),
+    })),
+    links: ranked.links.map((e) => e.link),
+  };
 }

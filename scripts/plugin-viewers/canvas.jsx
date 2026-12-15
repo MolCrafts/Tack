@@ -1,11 +1,12 @@
 // Shared layered graph and grouped lanes. Build through scripts/plugin-viewers/build.mjs.
-import { IconButton, Pill, family, tone } from "./parts.jsx";
+import { IconButton, Icon, State, TypeIcon, paint, Legend } from "./parts.jsx";
 import { lineage } from "./graph.ts";
 import { layered, lanes, pitch, ranks, routes } from "./layout.ts";
 import css from "./canvas.css";
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
-function Edges({ links, positions, overview, line }) {
+function Edges({ links, positions, overview, line, flow, frames }) {
+  const arrow = React.useId();
   const context = document.createElement("canvas").getContext("2d");
   context.font = "12px " + getComputedStyle(document.body).getPropertyValue("--dsh-font-family-text-default");
   const paths = routes([...positions.values()], links, (text) => context.measureText(text).width);
@@ -13,25 +14,85 @@ function Edges({ links, positions, overview, line }) {
   const ordered = line ? paths.toSorted((a, b) => line.edges.has(a.link) - line.edges.has(b.link)) : paths;
   return (
     <svg width="1" height="1" aria-hidden="true">
-      {ordered.map(({ link, role, status, d, label }) => {
+      {flow && (
+        <defs>
+          <marker
+            id={arrow}
+            viewBox="0 0 8 8"
+            refX="8"
+            refY="4"
+            markerWidth="8"
+            markerHeight="8"
+            orient="auto"
+            markerUnits="userSpaceOnUse"
+          >
+            <polygon points="0,0 8,4 0,8" fill="context-stroke" />
+          </marker>
+        </defs>
+      )}
+      {frames.map((frame) => {
+        const start = positions.get(frame.until),
+          end = positions.get(frame.body[0]);
+        if (!start || !end) return null;
+        const y1 = start.y + start.h * (start === end ? 0.75 : 0.5),
+          y2 = end.y + end.h * (start === end ? 0.25 : 0.5);
+        return (
+          <g key={frame.until}>
+            <path
+              data-back={frame.until}
+              d={`M${start.x + start.w} ${y1} H${frame.rail} V${y2} H${end.x + end.w}`}
+              fill="none"
+              stroke="var(--tack-accent)"
+              strokeWidth="1.5"
+              markerEnd={`url(#${arrow})`}
+            />
+            <text x={frame.rail + 6} y={(y1 + y2) / 2}>
+              next iteration
+            </text>
+          </g>
+        );
+      })}
+      {ordered.map(({ link, role, d, label }) => {
         const lit = line?.edges.has(link);
-        const danger = role === "contradicts";
-        const own = danger ? "danger" : status && tone(status) !== "neutral" ? tone(status) : "wire";
-        const color = lit ? (danger ? "danger" : "accent") : own;
-        const opacity = line ? (lit ? 1 : overview ? 0.12 : 0.25) : overview ? 0.55 : 1;
+        const color = lit ? "accent" : "wire";
+        const opacity = line ? (lit ? 1 : 0.35) : flow ? 1 : 0.7;
+        const exit = frames.find((f) => f.until === link.from && f.on_exit === link.to);
+        const target = positions.get(link.to);
+        // Leave a clear break for each loop heading, then resume at its first task.
+        const entry = frames
+          .filter((f) => f.body.includes(link.to) && !f.body.includes(link.from) && target.y === f.y + 66)
+          .at(-1);
+        const endX = target.x + target.w / 2;
+        const source = positions.get(link.from);
+        const startX = source.x + source.w / 2;
+        const startY = source.y + source.h;
+        const path = entry
+          ? `M${startX} ${startY} V${entry.y - 10} H${endX} V${entry.y} M${endX} ${entry.y + 54} V${target.y}`
+          : d;
         return (
           <g key={link.from + " " + link.to + " " + role} opacity={opacity}>
             <path
-              d={d}
+              d={path}
               fill="none"
               stroke={`var(--tack-${color})`}
-              strokeWidth={lit ? 1.5 : 1}
-              strokeDasharray={danger ? "5 4" : undefined}
+              data-from={link.from}
+              data-to={link.to}
+              markerEnd={flow ? `url(#${arrow})` : undefined}
+              strokeWidth={lit ? 1.75 : flow ? 1.5 : 1}
             />
-            {!overview && label && (!line || lit) && (
-              <text textAnchor="middle" x={label.x} y={label.y + 4}>
-                @{role}
+            {exit ? (
+              <text x={target.x + target.w / 2 + 9} y={target.y - 10}>
+                {role || "exit"}
               </text>
+            ) : (
+              !entry &&
+              !overview &&
+              label &&
+              (!line || lit) && (
+                <text textAnchor="middle" x={label.x} y={label.y + 4}>
+                  {flow ? role : "@" + role}
+                </text>
+              )
             )}
           </g>
         );
@@ -40,36 +101,31 @@ function Edges({ links, positions, overview, line }) {
   );
 }
 
-function NodeContent({ node, level, related, preview }) {
+function NodeContent({ flow, node, level, related, preview }) {
   const run = node.kind === "run";
   if (level === "overview")
     return (
       <>
-        <i className="tv-dot" />
+        <TypeIcon type={run ? "Run" : node.cls} />
         <span className="tv-clip tv-strong">{node.name}</span>
+        <State value={node.progress} />
       </>
     );
   return (
     <>
       <span className="tv-row">
-        <span className="tv-label">{node.cls ?? node.kind}</span>
+        <TypeIcon type={run ? "Run" : node.cls} />
+        <span className="tv-label tv-clip">{node.cls ?? node.kind}</span>
         <span className="tv-grow" />
-        {(!node.cls || level === "card") && node.status && <Pill status={node.status} />}
+        <State value={node.progress} />
       </span>
       <span className={`tv-clip tv-strong${run ? " tv-mono" : ""}`}>{node.name}</span>
-      {run && (
-        <span className="tv-strip">
-          {node.tasks.map((t, i) => (
-            <i key={i} data-tone={tone(t.status)} />
-          ))}
-        </span>
-      )}
       <span className={level === "card" ? "tv-preview" : "tv-clip tv-meta"}>{preview ? preview(node) : node.detail}</span>
       {level === "card" && (
         <span className="tv-chips">
           {related.slice(0, 2).map(({ node, role }) => (
             <span className="tv-clip tv-meta" title={`@${role} ${node.name}`} key={node.id + role}>
-              @{role} {node.name}
+              {flow ? role : "@" + role} {node.name}
             </span>
           ))}
           {related.length > 2 && <span className="tv-meta">+{related.length - 2}</span>}
@@ -129,7 +185,19 @@ export function CanvasRegion({ chat, children }) {
   );
 }
 
-export function Canvas({ nodes, links = [], groups, header, renderRow, preview, selected, open, full, references }) {
+export function Canvas({
+  nodes,
+  links = [],
+  groups,
+  loops = [],
+  flow = false,
+  renderRow,
+  preview,
+  selected,
+  open,
+  full,
+  references,
+}) {
   const stage = useRef(null),
     buttons = useRef(new Map()),
     pointers = useRef(new Map()),
@@ -149,27 +217,25 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
     if (groups) return { k: 1 };
     const context = document.createElement("canvas").getContext("2d");
     context.font = "500 13px " + getComputedStyle(stage.current ?? document.body).fontFamily;
-    return ranks(
-      nodes.map((n) => ({ ...n, chipWidth: Math.ceil(context.measureText(n.name).width) + 40 })),
+    const result = ranks(
+      nodes.map((n) => ({
+        ...n,
+        chipWidth:
+          Math.ceil(context.measureText(n.name).width + context.measureText(n.progress?.label ?? "").width) +
+          (n.cls || n.kind === "run" ? 46 : 28) +
+          (n.progress?.label ? 30 : 0),
+      })),
       width,
       height,
     );
-  }, [nodes, groups, width, height]);
+    if (loops.length && result.k >= 0.6 && layered(result.rows, result.k, width, new Map(), loops, flow).h + 100 > height)
+      result.k = 0.55;
+    return result;
+  }, [nodes, groups, width, height, loops, flow]);
   const [frameAll, setFrameAll] = useState(false);
-  const k = camera?.k ?? (selected && !groups && !frameAll ? 1 : Math.max(0.1, graph.k));
+  const k = camera?.k ?? (selected && !groups && !flow && !frameAll ? 1 : Math.max(0.1, graph.k));
   const overview = k < 0.6,
     level = overview ? "overview" : k > 1.4 ? "card" : "node";
-  const columns = useRef(null);
-  const [stepWidth, setStepWidth] = useState(58);
-  useLayoutEffect(() => {
-    if (!columns.current) return;
-    const labels = Array.from(columns.current.querySelectorAll(".tv-label > span"));
-    const observer = new ResizeObserver(() =>
-      setStepWidth(12 + Math.ceil(Math.max(...labels.map((el) => el.getBoundingClientRect().width)))),
-    );
-    for (const label of labels) observer.observe(label);
-    return () => observer.disconnect();
-  }, [overview, header]);
   const [heights, measure] = useState(new Map());
   useLayoutEffect(() => {
     if (groups || level !== "card") return;
@@ -183,7 +249,7 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
     for (const button of buttons.current.values()) observer.observe(button);
     return () => observer.disconnect();
   }, [level, groups, nodes]);
-  const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width, heights));
+  const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width, heights, loops, flow));
   const scene = place(k);
   const positions = new Map(scene.nodes.map((n) => [n.id, n]));
   const focus = positions.get(selected);
@@ -191,15 +257,15 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
   const reserve = groups || full ? 0 : 112;
   const centered = (size.h - reserve - scene.h) / 2;
   const top = focus && scene.h + reserve <= size.h ? centered + (full ? 0 : 16) : (size.h - reserve) / 2 - origin.y;
-  const laneTop = header && !overview ? 52 : full ? 54 : 18;
-  const chips = (s) => ({ x: (size.w - s.w) / 2, y: Math.max(36, (size.h - reserve - s.h) / 2) });
+  const laneTop = full ? 54 : 18;
+  const chips = (s) => ({ x: (size.w - s.w) / 2, y: Math.max(8, (size.h - reserve - s.h) / 2) });
   const offset = camera ?? {
     x: groups ? 16 : overview ? chips(scene).x : size.w / 2 - origin.x,
     y: groups ? laneTop : overview ? chips(scene).y : top,
   };
   const related = references ?? connections(scene.nodes, links);
   const active = hover ?? selected;
-  const line = useMemo(() => (active && !groups ? lineage(links, active) : null), [links, active, groups]);
+  const line = useMemo(() => (active && !groups && !flow ? lineage(links, active) : null), [links, active, groups, flow]);
   const fit = () => {
     ease(true);
     setFrameAll(true);
@@ -236,8 +302,7 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
       x: target.x - after.x + ((before.x - local.x) * next) / k,
       y: target.y - after.y + ((before.y - local.y) * next) / k,
     };
-    const framed =
-      next < 0.6 ? chips(nextScene) : { x: (size.w - nextScene.w) / 2, y: (size.h - reserve - nextScene.h) / 2 };
+    const framed = chips(nextScene);
     move({ width, height, k: next, ...(animate && !groups ? framed : anchored) });
   }
   function point(event) {
@@ -282,88 +347,169 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
   const up = (e) => pointers.current.delete(e.pointerId);
   const spacing = pitch(k);
   return (
-    <div
-      className="tv-stage"
-      ref={stage}
-      onPointerDown={down}
-      onPointerMove={pan}
-      onPointerUp={up}
-      onPointerCancel={up}
-      style={{ backgroundSize: `${spacing}px ${spacing}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}
-    >
+    <>
+      {!groups && <Legend />}
       <div
-        className="tv-world"
-        data-easing={easing}
-        onTransitionEnd={() => ease(false)}
-        style={{
-          "--step-width": stepWidth + "px",
-          transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)`,
-        }}
+        className="tv-stage"
+        ref={stage}
+        onPointerDown={down}
+        onPointerMove={pan}
+        onPointerUp={up}
+        onPointerCancel={up}
+        style={{ backgroundSize: `${spacing}px ${spacing}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}
       >
-        {header && !overview && (
-          <div ref={columns} style={{ position: "absolute", top: -34, width: scene.w }}>
-            {header}
-          </div>
-        )}
-        {!groups && <Edges links={links} positions={positions} overview={overview} line={line} />}
-        {scene.labels.map(({ w, y, text }, i) => (
-          <span key={i} className="tv-label tv-clip" style={{ width: w, top: y }}>
-            {text}
-          </span>
-        ))}
-        {scene.nodes.map((n) => (
-          <button
-            key={n.id}
-            ref={(el) => (el ? buttons.current.set(n.id, el) : buttons.current.delete(n.id))}
-            className="tv-node"
-            data-id={n.id}
-            data-lane={!!groups}
-            data-placeholder={!!n.placeholder}
-            disabled={n.disabled}
-            data-doc={n.kind === "doc" && !overview}
-            data-level={level}
-            data-mine={n.mine}
-            data-tone={n.cls ? family(n.cls) : n.kind === "run" && !overview ? "neutral" : tone(n.status)}
-            aria-label={n.name}
-            title={n.name}
-            data-faded={!!line && !line.nodes.has(n.id)}
-            style={{ left: n.x, top: n.y, width: n.w, height: !groups && level === "card" ? "auto" : n.h }}
-            aria-pressed={selected === n.id}
-            onFocus={(event) => {
-              if (!event.currentTarget.matches(":focus-visible")) return;
-              if (n.x + offset.x < 0 || n.y + offset.y < 0 || n.x + offset.x + n.w > size.w || n.y + offset.y + n.h > size.h)
-                move({ width, height, k, x: size.w / 2 - center(n).x, y: size.h / 2 - center(n).y });
-            }}
-            onMouseEnter={() => setHover(n.id)}
-            onMouseLeave={() => setHover(null)}
-            onClick={(e) => {
-              if (!e.detail || !dragged.current) open(n.id);
+        <div
+          className="tv-world"
+          data-easing={easing}
+          onTransitionEnd={() => ease(false)}
+          style={{
+            transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)`,
+          }}
+        >
+          {scene.frames?.map((f) => (
+            <LoopFrame key={f.until} frame={f} open={open} />
+          ))}
+          {!groups && (
+            <Edges links={links} positions={positions} overview={overview} line={line} flow={flow} frames={scene.frames} />
+          )}
+          {scene.nodes
+            .filter((n) => n.parallel)
+            .flatMap((n) =>
+              [8, 4].map((delta) => (
+                <div
+                  key={n.id + delta}
+                  className="tv-sheet"
+                  data-progress={n.progress.tone}
+                  style={{ ...paint(n.progress), left: n.x + delta, top: n.y + delta, width: n.w, height: n.h }}
+                />
+              )),
+            )}
+          {scene.labels.map(({ w, y, text }, i) => (
+            <span key={i} className="tv-label tv-clip" style={{ width: w, top: y }}>
+              {text}
+            </span>
+          ))}
+          {scene.nodes.map((n) => (
+            <button
+              key={n.id}
+              ref={(el) => (el ? buttons.current.set(n.id, el) : buttons.current.delete(n.id))}
+              className="tv-node"
+              data-id={n.id}
+              data-lane={!!groups}
+              data-placeholder={!!n.placeholder}
+              disabled={n.disabled}
+              data-level={level}
+              data-progress={n.progress?.tone}
+              data-rank={n.rank}
+              aria-label={n.name}
+              title={n.name}
+              data-faded={!!line && !line.nodes.has(n.id)}
+              style={{
+                ...paint(n.progress),
+                left: n.x,
+                top: n.y,
+                width: n.w,
+                height: !groups && level === "card" ? "auto" : n.h,
+              }}
+              aria-pressed={selected === n.id}
+              onFocus={(event) => {
+                if (!event.currentTarget.matches(":focus-visible")) return;
+                if (
+                  n.x + offset.x < 0 ||
+                  n.y + offset.y < 0 ||
+                  n.x + offset.x + n.w > size.w ||
+                  n.y + offset.y + n.h > size.h
+                )
+                  move({ width, height, k, x: size.w / 2 - center(n).x, y: size.h / 2 - center(n).y });
+              }}
+              onMouseEnter={() => setHover(n.id)}
+              onMouseLeave={() => setHover(null)}
+              onClick={(e) => {
+                if (!e.detail || !dragged.current) open(n.id);
+              }}
+            >
+              {n.placeholder ? (
+                n.placeholder
+              ) : groups ? (
+                overview ? (
+                  <span className="tv-row" style={{ width: "100%" }}>
+                    <span className="tv-clip tv-grow">{n.name}</span>
+                    <State value={n.progress} />
+                  </span>
+                ) : (
+                  <>
+                    {renderRow(n)}
+                    <State value={n.progress} />
+                  </>
+                )
+              ) : (
+                <NodeContent flow={flow} node={n} level={level} preview={preview} related={related.get(n.id)} />
+              )}
+            </button>
+          ))}
+        </div>
+        {!full && !groups && <Minimap scene={scene} size={size} offset={offset} fit={fit} />}
+        <div className="tv-zoom tv-row">
+          <IconButton icon="minus" label="Zoom out" onClick={() => zoom(0.8)} />
+          <output>{Math.floor(k * 100 + 1e-8)}%</output>
+          <IconButton icon="plus" label="Zoom in" onClick={() => zoom(1.25)} />
+          <IconButton icon="fit" label="Zoom to fit" onClick={fit} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function LoopFrame({ frame, open }) {
+  const { iterations, until, max_iters } = frame;
+  const last = iterations.at(-1),
+    running = last?.status === "running";
+  const summary = last?.forced_exit
+    ? "stopped at max " + max_iters
+    : running
+      ? "iteration " + last.index + " of ≤ " + max_iters
+      : iterations.length + " iterations";
+  return (
+    <section className="tv-loop" data-loop={until} style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}>
+      <svg width="100%" height="100%">
+        <rect
+          x="1"
+          y="1"
+          width={frame.w - 2}
+          height={frame.h - 2}
+          rx="14"
+          stroke="var(--tack-muted)"
+          strokeWidth="1.25"
+          strokeDasharray="5 4"
+          fill="var(--tack-paper)"
+          fillOpacity=".85"
+        />
+      </svg>
+      <button onPointerDown={(e) => e.stopPropagation()} onClick={() => open("loop:" + until)}>
+        <span className="tv-row">
+          <Icon name="repeat" />
+          <b className="tv-clip">Repeat until {until}</b>
+          <span className="tv-grow" />
+          <span
+            style={{
+              color: last?.forced_exit ? "var(--tack-you-text)" : running ? "var(--tack-partial-text)" : "var(--tack-muted)",
             }}
           >
-            {n.placeholder ? (
-              n.placeholder
-            ) : groups ? (
-              overview ? (
-                <span className="tv-row" style={{ width: "100%" }}>
-                  <span className="tv-clip tv-grow">{n.name}</span>
-                  <Pill status={n.status} />
-                </span>
-              ) : (
-                renderRow(n)
-              )
-            ) : (
-              <NodeContent node={n} level={level} preview={preview} related={related.get(n.id)} />
-            )}
-          </button>
-        ))}
-      </div>
-      {!full && !groups && <Minimap scene={scene} size={size} offset={offset} fit={fit} />}
-      <div className="tv-zoom tv-row">
-        <IconButton icon="minus" label="Zoom out" onClick={() => zoom(0.8)} />
-        <output>{Math.floor(k * 100 + 1e-8)}%</output>
-        <IconButton icon="plus" label="Zoom in" onClick={() => zoom(1.25)} />
-        <IconButton icon="fit" label="Zoom to fit" onClick={fit} />
-      </div>
-    </div>
+            {summary}
+          </span>
+        </span>
+        <span className="tv-row">
+          <span className="tv-ticks">
+            {iterations.slice(-30).map((i) => (
+              <i key={i.index} data-status={i.status} />
+            ))}
+          </span>
+          {iterations.length > 30 && "+" + (iterations.length - 30)}
+          <span className="tv-meta">
+            {iterations.filter((i) => i.status === "completed").length} done{running ? " · 1 running" : ""}
+          </span>
+        </span>
+      </button>
+    </section>
   );
 }

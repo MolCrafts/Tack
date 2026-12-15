@@ -19,7 +19,7 @@ it("keeps the screen grid legible throughout the camera range", () => {
   }
 });
 
-it("wraps wide ranks by class and keeps geometry stable on refresh", () => {
+it("wraps wide ranks by citation depth and keeps geometry stable on refresh", () => {
   const plan = ranks(items, 640, 810);
   expect(plan.rows.length).toBeGreaterThan(1);
   expect(plan.rows.flat().map((n) => n.order)).toEqual(items.map((n) => n.order));
@@ -54,7 +54,7 @@ it("places every lane below its header at both row densities", () => {
   }
 });
 
-it("lights the whole chain above and below a node, not its siblings", () => {
+it("lights only the transitive sources of a node", () => {
   // goal <- plan <- h1 <- m1 <- d1, and plan <- h2 (a sibling branch of h1)
   const links = [
     { from: "plan", to: "goal" },
@@ -64,9 +64,9 @@ it("lights the whole chain above and below a node, not its siblings", () => {
     { from: "d1", to: "m1" },
   ];
   const line = lineage(links, "h1");
-  expect([...line.nodes].sort()).toEqual(["d1", "goal", "h1", "m1", "plan"]);
+  expect([...line.nodes].sort()).toEqual(["goal", "h1", "plan"]);
   expect(line.edges.has(links[2]!)).toBe(false);
-  expect(line.edges.size).toBe(4);
+  expect(line.edges.size).toBe(2);
 });
 
 it("centres every overview line on the widest one", () => {

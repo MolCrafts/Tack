@@ -1,3 +1,4 @@
+import { superagentState } from "../../../scripts/plugin-viewers/state.ts";
 import {
   Field,
   TextArea,
@@ -5,7 +6,6 @@ import {
   Pane,
   ContextBar,
   Band,
-  Trail,
   Steps,
   Pill,
   Picker,
@@ -201,9 +201,9 @@ const watches = [
   ["issues", "Reply", "reply"],
 ];
 const enabled = (w, k) => (k === "ci" ? w?.ci?.length : w?.[k]);
-function Row({ name, task, status, trail }) {
+function Row({ name, task, trail }) {
   return (
-    <span className="tv-lane tv-task" style={{ "--intervals": trail.length - 1 }}>
+    <span className="tv-lane tv-task">
       <span>
         <span className="tv-row">
           <span className="tv-label">{KIND[originOf(task)]}</span>
@@ -211,15 +211,8 @@ function Row({ name, task, status, trail }) {
         </span>
         <span className="tv-clip tv-strong">{name}</span>
       </span>
-      <Trail
-        steps={trail.map((s) => s.status)}
-        names={trail.map((s, i) => (i === 0 ? "Trigger" : s.title.endsWith(" posted") ? "Posted" : s.title))}
-      />
-      <span>
-        <Pill status={status} />
-        <span className="tv-wide tv-meta tv-clip">
-          {task.lastError || task.summary || trail.find((s) => s.status === "running")?.elapsed}
-        </span>
+      <span className="tv-wide tv-meta tv-clip">
+        {task.lastError || task.summary || trail.find((s) => s.status === "running")?.elapsed}
       </span>
     </span>
   );
@@ -273,14 +266,17 @@ export default function Superagent({ full, chat, back, revision }) {
       const done = list.filter(today);
       const items = list
         .filter((t) => expanded.includes(r) || !today(t) || t === done[0])
-        .map((task) => ({
-          id: task.key,
-          name: task.title || task.key,
-          task,
-          trail: steps(task, now),
-          status: stage(task, now),
-          height: 64,
-        }));
+        .map((task) => {
+          const trail = steps(task, now);
+          return {
+            id: task.key,
+            name: task.title || task.key,
+            task,
+            trail,
+            progress: superagentState(task, trail),
+            height: 64,
+          };
+        });
       if (done.length > 1 && !expanded.includes(r)) {
         const name = done.length - 1 + " more done today";
         items.push({
@@ -314,11 +310,17 @@ export default function Superagent({ full, chat, back, revision }) {
     })
     .filter((g) => g.items.length);
   const task = visible.find((t) => t.key === focus);
+  const states = visible.map((t) => superagentState(t, steps(t, now)));
   const tallies = [
-    { status: "running", label: "working", count: visible.filter((t) => t.stage === "running").length },
-    { status: "waiting", count: visible.filter((t) => ["waiting", "queued"].includes(t.stage)).length },
-    { status: "done", label: "done today", count: visible.filter(today).length },
-  ];
+    ["partial", "working"],
+    ["you", "needs you"],
+    ["failed", "blocked"],
+    ["done", "done today"],
+  ].map(([status, label]) => ({
+    status,
+    label,
+    count: status === "done" ? visible.filter(today).length : states.filter((s) => s.tone === status).length,
+  }));
   const errors = [
     action.error,
     health.pollError && "GitHub polling failed " + health.pollFailures + "× in a row\n" + health.pollError,

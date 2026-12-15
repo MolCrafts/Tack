@@ -1,6 +1,18 @@
 // Browser entry, bundled with the shared viewer controls by build.mjs.
 import { installShell } from "./shell.jsx";
 const palette = {
+  "--tack-failed-text": { light: "#a31b30", dark: "#ffb3bf" },
+  "--tack-failed-border": { light: "#c4243c", dark: "#f2667a" },
+  "--tack-failed-fill": { light: "#f9ccd3", dark: "#4b1d25" },
+  "--tack-you-text": { light: "#8a4700", dark: "#ffd199" },
+  "--tack-you-border": { light: "#b35c00", dark: "#f0a64b" },
+  "--tack-you-fill": { light: "#fde0b4", dark: "#4a3313" },
+  "--tack-done-text": { light: "#0a6640", dark: "#8fe0b6" },
+  "--tack-done-border": { light: "#0b7a4b", dark: "#4cc38a" },
+  "--tack-done-fill": { light: "#cdeedc", dark: "#163f2e" },
+  "--tack-partial-text": { light: "#2148a8", dark: "#a9c4ff" },
+  "--tack-partial-border": { light: "#2959cc", dark: "#7aa2f7" },
+  "--tack-partial-fill": { light: "#c9dafc", dark: "#1e3a70" },
   "--tack-paper": { light: "#ffffff", dark: "#1c2432" },
   "--tack-canvas": { light: "#f5f8fc", dark: "#151d29" },
   "--tack-ink": { light: "#172137", dark: "#edf2fc" },
@@ -14,12 +26,10 @@ const palette = {
   "--tack-danger": { light: "#b22640", dark: "#ff9baa" },
   "--tack-wire": { light: "#a5b8d0", dark: "#576c89" },
   "--tack-dot": { light: "#d1dbe9", dark: "#35445b" },
-  "--tack-tint-violet": { light: "#eeeafc", dark: "#332b5c" },
   "--tack-tint-danger": { light: "#fbe8eb", dark: "#4a2430" },
   "--tack-tint-warning": { light: "#fbf0df", dark: "#44351c" },
   "--tack-tint-success": { light: "#e3f3ec", dark: "#173d33" },
   "--tack-tint-neutral": { light: "#eef2f7", dark: "#243042" },
-  "--tack-violet": { light: "#6b4fd8", dark: "#b7a6ff" },
 };
 for (const [token, source] of Object.entries({
   "--dsw-alias-bg-base": "paper",

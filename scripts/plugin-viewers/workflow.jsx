@@ -1,6 +1,7 @@
 // Recorded workflows, knowledge and assets. Bundled by build.mjs.
 import {
   Pane,
+  Band,
   ContextBar,
   Picker,
   Inspector,
@@ -11,13 +12,14 @@ import {
   ErrorBar,
   Tabs,
   Pill,
-  family,
 } from "./parts.jsx";
 import { Canvas, CanvasRegion } from "./canvas.jsx";
-import { backbone } from "./graph.ts";
+import { parallelState, state, taskState, runState } from "./state.ts";
+import { citations, workflowGraph } from "./graph.ts";
+import { duration } from "./format.ts";
 import { plainText } from "./markdown.js";
 
-function graph(view, journal, focus, all, job) {
+function graph(view, journal, job) {
   const docs = journal?.docs ?? [];
   const records = job
     ? [job]
@@ -51,15 +53,25 @@ function graph(view, journal, focus, all, job) {
       ? docs.flatMap((d) => d.links.map((l) => ({ from: d.file, to: l.target, role: l.role })))
       : view === "Assets"
         ? []
-        : (journal?.links ?? []).map((l) => ({ from: l.from ?? l.source, to: l.to ?? l.target, role: l.kind ?? l.role }))
+        : (journal?.links ?? []).map((l) => ({ from: l.from, to: l.to, role: l.kind }))
   ).filter((e) => ids.has(e.from) && ids.has(e.to));
-  const tree = backbone(records, links);
-  const ranks = new Map();
-  for (const e of tree) ranks.set(e.to, (ranks.get(e.from) ?? 0) + 1);
+  if (view === "Knowledge") return citations(records, links);
+  if (view === "Assets") return { nodes: records.map((r, order) => ({ ...r, order, rank: 0 })), links };
+  const loops = view === "Workflow" ? (journal?.loops ?? []) : [];
+  const graph = workflowGraph(records, links, loops, journal?.parallels ?? []);
   return {
-    nodes: records.map((r, order) => ({ ...r, order, rank: ranks.get(r.id) ?? 0 })),
-    links: links.filter((e) => all || tree.includes(e) || e.from === focus || e.to === focus),
-    extra: links.length > tree.length,
+    ...graph,
+    loops,
+    nodes: graph.nodes.map((n) => {
+      const iterations = loops.find((l) => l.until === n.id)?.iterations;
+      const count = iterations?.filter((i) => i.route === "continue").length;
+      const progress = n.parallel
+        ? parallelState(n.parallel)
+        : count && iterations.at(-1).route !== "exit"
+          ? state(null, "no ×" + count)
+          : taskState(n.status);
+      return { ...n, progress };
+    }),
   };
 }
 // Keep nested fields readable without nesting tables inside a narrow inspector.
@@ -93,10 +105,10 @@ export function Workflow({
   children,
 }) {
   const [view, change] = React.useState("Workflow"),
-    [focus, show] = React.useState(null),
-    [all, expand] = React.useState(false);
+    [focus, show] = React.useState(null);
   const close = () => show(null);
-  const { nodes, links, extra } = graph(view, journal, focus, all, job);
+  const { nodes, links, loops = [] } = graph(view, journal, job);
+  const loop = loops.find((l) => "loop:" + l.until === focus);
   const selected = nodes.find((n) => n.id === focus);
   const task = selected?.task;
   const fields = task ? journalRows(task) : [];
@@ -106,22 +118,14 @@ export function Workflow({
         back={back}
         picker={current && <Picker mono label={label} items={items} value={current.id} select={choose} />}
         meta={meta}
-        status={status && <Pill status={status} />}
+        status={!tabs && status && <Pill status={status} />}
       >
-        {extra && (
-          <IconButton
-            icon="filter"
-            label={all ? "Hide links" : "Show links"}
-            aria-pressed={all}
-            onClick={() => expand(!all)}
-          />
-        )}
         {current && <IconButton icon="panel-right" label="Details" onClick={() => show(true)} />}
         <IconButton icon="refresh" label="Refresh" onClick={refresh} />
       </ContextBar>
       {error && <ErrorBar message={error} />}
       {current && tabs && (
-        <div className="tv-band tv-row">
+        <Band progress={runState(status, journal?.task_configs ?? [])}>
           <Tabs
             tabs={tabs}
             value={view}
@@ -133,12 +137,21 @@ export function Workflow({
           <span className="tv-meta tv-clip">
             {nodes.length} {view.toLowerCase()} entries · {links.length} links
           </span>
-        </div>
+        </Band>
       )}
       <div className="tv-body">
         <CanvasRegion chat={chat}>
           {nodes.length ? (
-            <Canvas key={view} nodes={nodes} links={links} selected={focus} open={show} full={full} />
+            <Canvas
+              loops={loops}
+              flow={view === "Workflow"}
+              key={view}
+              nodes={nodes}
+              links={links}
+              selected={focus}
+              open={show}
+              full={full}
+            />
           ) : (
             !error && (
               <EmptyState>
@@ -153,10 +166,10 @@ export function Workflow({
         </CanvasRegion>
         {focus && (
           <Inspector
-            label={selected?.cls ?? selected?.kind ?? label}
-            color={family(selected?.cls)}
+            label={loop ? "Loop" : (selected?.cls ?? selected?.kind ?? label)}
+
             status={selected ? selected.status : status}
-            title={selected?.name ?? current.label}
+            title={loop ? "Repeat until " + loop.until : (selected?.name ?? current.label)}
             mono
             close={close}
             meta={task?.task_type ?? meta}
@@ -167,7 +180,28 @@ export function Workflow({
                 <Table columns={["Field", "Value"]} rows={fields} />
               </Section>
             )}
-            {(!selected || task || job) && children}
+            {loop ? (
+              <Section label="Iterations">
+                <Table
+                  columns={["#", "Status", "Route", "Duration", "Tasks"]}
+                  rows={loop.iterations.map((i) => [
+                    i.index,
+                    <Pill status={i.status} />,
+                    i.route,
+                    i.started_at && (i.finished_at || i.status === "running")
+                      ? duration(i.started_at, i.finished_at ?? Date.now())
+                      : null,
+                    Object.entries(i.tasks).map(([id, status]) => (
+                      <div key={id}>
+                        {id} <Pill status={status} />
+                      </div>
+                    )),
+                  ])}
+                />
+              </Section>
+            ) : (
+              (!selected || task || job) && children
+            )}
           </Inspector>
         )}
       </div>
