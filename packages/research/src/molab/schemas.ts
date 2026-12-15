@@ -30,6 +30,10 @@ export const Execution = z.looseObject({
   mode: z.string(),
   status: z.string(),
   createdAt: z.string(),
+  finishedAt: z.string().nullish(),
+  error: z.unknown().optional(),
+  /** Where molab ran it: `local` (the molab host) or a registered molq target. */
+  executor: z.looseObject({ backend: z.string().optional(), target: z.string().optional() }).nullish(),
 });
 export type Execution = z.infer<typeof Execution>;
 
@@ -57,6 +61,31 @@ export const ExecutionOutputs = z.looseObject({
   unregistered: z.array(Row).default([]),
 });
 export type ExecutionOutputs = z.infer<typeof ExecutionOutputs>;
+
+/** `GET /api/knowledge/graph`: every document of the served scope and the typed edges between them and to molab refs. */
+export const KnowledgeGraph = z.looseObject({
+  nodes: z.array(z.looseObject({ relPath: z.string(), name: z.string(), cls: z.string(), title: z.string().nullish(), status: z.string().nullish(), updatedAt: z.string().nullish() })),
+  edges: z.array(z.looseObject({ source: z.string(), target: z.string(), role: z.string(), kind: z.string() })),
+});
+export type KnowledgeGraph = z.infer<typeof KnowledgeGraph>;
+
+/** `GET /api/workspace/runs`: the served scope's runs, each with its attempts. */
+export const WorkspaceRuns = z.looseObject({
+  runs: z.array(z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    projectId: z.string(),
+    projectName: z.string().nullish(),
+    experimentId: z.string(),
+    experimentName: z.string().nullish(),
+    executions: z.array(z.looseObject({ executionId: z.string(), status: z.string(), startedAt: z.string().nullish(), errorMessage: z.string().nullish(), backend: z.string().nullish() })),
+  })),
+});
+export type WorkspaceRuns = z.infer<typeof WorkspaceRuns>;
+
+/** `GET …/executions/{id}/workflow`: one attempt's node journal (`workflow` is null until it exists). */
+export const Journal = z.looseObject({ status: z.string(), workflow: z.looseObject({ task_configs: z.array(z.looseObject({})).default([]) }).nullable() });
+export type Journal = z.infer<typeof Journal>;
 
 export const LogChunk = z.looseObject({ text: z.string(), nextOffset: z.number(), eof: z.boolean() });
 export type LogChunk = z.infer<typeof LogChunk>;
@@ -97,5 +126,5 @@ export const DryRun = z.looseObject({
 export type DryRun = z.infer<typeof DryRun>;
 
 /** The knowledge classes molab writes. */
-export const KNOWLEDGE_CLASSES = ["Goal", "Note", "Literature", "Report", "Finding", "Plan", "Roadmap", "Todo", "Milestone", "Observation", "Hypothesis", "Decision", "Manuscript"] as const;
+export const KNOWLEDGE_CLASSES = ["Note", "Goal", "Literature", "Report", "Finding", "Plan", "Roadmap", "Todo", "Milestone", "Observation", "Hypothesis", "Decision", "Manuscript"] as const;
 export type KnowledgeClass = (typeof KNOWLEDGE_CLASSES)[number];

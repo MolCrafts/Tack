@@ -2,7 +2,7 @@
   "name": "@tack/ui",
   "version": "0.1.0",
   "description": "Tack's brand for the DSH browser shell, the tackTasks session projection, and opening a session's Tack task tabs when it is opened",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {
@@ -29,7 +29,8 @@
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-sidebar-right"
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-theme"
       ]
     }
   },

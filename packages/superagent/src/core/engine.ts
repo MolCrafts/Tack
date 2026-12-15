@@ -5,6 +5,15 @@
  *   tick()            outbox → poll (when due) → reconcile (when due) → stall check → dispatch
  *   attempt(task)     workspace → WORKFLOW.md → hooks → worker turns → outcome → effects
  *
+ * What it serves is told by the repositories, not configured here: with no
+ * `repos` it serves every repository the GitHub App is installed on, and each
+ * repository's WORKFLOW.md (`watch:`, on its default branch) says which events
+ * it wants handled unasked. An attempt then works in one of three ways:
+ * `work` (a request or a red branch: change, then the orchestrator commits, pushes and opens a pull request), `reply` (a
+ * new issue: answer in a comment) or `review` (new commits on a pull request:
+ * submit a review). The last two run read-only and run no repository hook,
+ * since a fork's pull request may have changed them.
+ *
  * Scheduling follows Symphony (bounded slots, failure backoff
  * `min(10 s·2^(n-1), cap)`, continuation turns on one session, stall
  * detection, reconcile against the tracker); state is durable, as in the DSH
@@ -15,12 +24,13 @@ import { randomUUID } from "node:crypto";
 import type { SuperagentConfig } from "../config.js";
 import { isTransient, type ChecksState, type IssueSnapshot, type Tracker } from "../tracker/types.js";
 import type { WorkerDriver, WorkerEvent, WorkerSession } from "../worker/types.js";
-import { loadWorkflow, parseResult, renderPrompt, stripResult, type Workflow, type WorkerResult } from "../workflow.js";
+import { loadWorkflow, NO_WATCH, parseResult, parseWorkflow, renderPrompt, REPLY_TEMPLATE, REVIEW_TEMPLATE, stripResult, type Watch, type Workflow, type WorkerResult } from "../workflow.js";
 import { runHook, slug, type Workspaces } from "../workspace/workspaces.js";
-import { ACTIVE_STAGES, BOT_MARKER, failureBackoffMs, taskKey, type AttemptRecord, type Driver, type Effect, type EffectKind, type Task, type TaskStage, type Trigger, type TriggerKind } from "./model.js";
+import { ACTIVE_STAGES, BOT_MARKER, failureBackoffMs, taskKey, type AttemptRecord, type Driver, type Effect, type EffectKind, type Task, type TaskOrigin, type TaskStage, type Trigger, type TriggerKind } from "./model.js";
 import { ciForPrompt, type CiPromptEntry } from "./ci.js";
 import type { Store } from "./store.js";
 import type { AttemptLog, Recorder } from "../lab.js";
+import { judiciousGuidance } from "@tack/devkit";
 
 export type Disposition = "stored" | "duplicate" | "filtered";
 export type Log = (level: "info" | "warn" | "error", message: string) => void;
@@ -46,7 +56,7 @@ interface Live {
   events: { at: number; type: string; text?: string }[];
 }
 
-const WORK_KINDS: readonly TriggerKind[] = ["mention", "labeled", "review", "checks_failed", "enqueue"];
+const WORK_KINDS: readonly TriggerKind[] = ["mention", "labeled", "review", "checks_failed", "enqueue", "opened", "pushed", "branch_failed"];
 const HUMAN_KINDS: readonly TriggerKind[] = ["mention", "labeled", "review", "enqueue"];
 /** Without any CI result this long after a push, stop waiting on CI. */
 const CI_GRACE_MS = 30 * 60_000;
@@ -56,6 +66,31 @@ const MAX_TRANSIENT_RETRIES = 8;
 const CI_WATCH_MS = 6 * 60 * 60_000;
 const MAX_EFFECT_TRIES = 8;
 const TRIGGER_RETENTION_MS = 30 * 24 * 3600_000;
+/** How often the App's installed repositories are listed again. */
+const DISCOVERY_MS = 10 * 60_000;
+/** Times the bot's own review sends its fix back for changes before the pull request waits for a person. */
+const SELF_REVIEW_ROUNDS = 3;
+
+/** Which Judicious skills each kind of attempt calls for (replies answer, they do not write code). */
+const JUDICIOUS_USE: Record<Exclude<AttemptMode, "reply">, string> = {
+  work: "Use reuse before you add a function, module, option or dependency. Before you report ready, run polish on your change and fix what it finds; reach for distill, consolidate or harden when the request is that kind of work.",
+  review: "Review through critique and polish as well as for correctness: duplicated or misplaced code, a wrapper or option with no reason to exist, a swallowed error or a broken invariant is a finding like any other. Report what they find; their editing steps do not apply here, since you change no files.",
+};
+/** How often each repository's WORKFLOW.md is read again for its `watch:`. */
+const WATCH_MS = 5 * 60_000;
+
+/** How one attempt works: see the header. */
+export type AttemptMode = "work" | "reply" | "review";
+
+const ORIGIN_OF: Partial<Record<TriggerKind, TaskOrigin>> = { opened: "reply", pushed: "review", branch_failed: "ci" };
+
+/** The way an attempt works, from the triggers it answers (or, with none, from what the task was started for). */
+export function attemptMode(kinds: readonly TriggerKind[], origin: TaskOrigin | undefined): AttemptMode {
+  if (kinds.length === 0) return origin === "reply" || origin === "review" ? origin : "work";
+  if (kinds.every((k) => k === "pushed")) return "review";
+  if (kinds.every((k) => k === "opened")) return "reply";
+  return "work";
+}
 
 class Cancelled extends Error {}
 
@@ -76,6 +111,10 @@ export class Engine {
   private lastPollAt = 0;
   private lastReconcileAt = 0;
   private lastPruneAt = 0;
+  /** Repositories found through the App's installations (when `repos` is empty). */
+  private discovered: { repos: string[]; at: number } | undefined;
+  /** Each repository's `watch:`, as its WORKFLOW.md last said. */
+  private readonly watches = new Map<string, { watch: Watch; at: number; error?: string }>();
   private ticking = false;
   private stopped = false;
   readonly health = { pollError: undefined as string | undefined, pollFailures: 0, lastPollAt: 0, tickError: undefined as string | undefined };
@@ -146,25 +185,69 @@ export class Engine {
     return [...this.store.tasks.entries()].map(([, task]) => task);
   }
 
+  /** The repositories served: the configured ones, else every one the App is installed on. */
+  repos(): string[] {
+    return this.config.repos.length > 0 ? [...this.config.repos] : [...(this.discovered?.repos ?? [])];
+  }
+
+  private async discover(): Promise<void> {
+    if (this.config.repos.length > 0 || this.tracker.repositories === undefined) return;
+    if (this.discovered !== undefined && this.now() - this.discovered.at < DISCOVERY_MS) return;
+    try {
+      this.discovered = { repos: await this.tracker.repositories(), at: this.now() };
+    } catch (error) {
+      this.log("warn", `cannot list the repositories to serve: ${String(error)}`);
+    }
+  }
+
+  /** What the repository asks to be watched; a WORKFLOW.md that does not parse keeps the last good answer. */
+  private async watchOf(repo: string): Promise<Watch> {
+    const known = this.watches.get(repo);
+    if (known !== undefined && this.now() - known.at < WATCH_MS) return known.watch;
+    try {
+      const watch = parseWorkflow(await this.tracker.workflow(repo)).watch;
+      this.watches.set(repo, { watch, at: this.now() });
+      return watch;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.log("warn", `${repo}: cannot read what to watch: ${message}`);
+      this.watches.set(repo, { watch: known?.watch ?? NO_WATCH, at: this.now(), error: message });
+      return known?.watch ?? NO_WATCH;
+    }
+  }
+
   get paused(): boolean {
     return this.store.global.get().paused;
   }
 
-  /** Restart recovery: work that was running when the host stopped is queued again, with a note. */
+  /**
+   * Restart recovery. Work that was running when the host stopped, or queued
+   * for it, carries on (resumeOnStart) or is left blocked until someone runs it
+   * again; an interrupted attempt is closed either way.
+   */
   async start(): Promise<void> {
     await this.serial(async () => {
       // `paused: true` in the deployment is a switch that wins on every start; otherwise the last pause/resume stands.
       if (this.config.paused && !this.store.global.get().paused) await this.store.global.set({ ...this.store.global.get(), paused: true });
       for (const [, task] of this.store.tasks.entries()) {
-        if (task.stage !== "running") continue;
+        if (task.stage !== "running" && task.stage !== "queued") continue;
         const copy = structuredClone(task);
-        copy.stage = "queued";
-        copy.nextRunAt = this.now();
-        copy.recoveryNote = "The orchestrator restarted while your previous attempt was running. Check the checkout (git status, git log) and continue from where it stands.";
         const last = copy.history.at(-1);
         if (last && last.endedAt === undefined) Object.assign(last, { endedAt: this.now(), outcome: "interrupted", error: "host restarted" });
+        if (this.config.resumeOnStart) {
+          if (task.stage === "running") {
+            copy.stage = "queued";
+            copy.nextRunAt = this.now();
+            copy.recoveryNote = "The orchestrator restarted while your previous attempt was running. Check the checkout (git status, git log) and continue from where it stands.";
+          }
+          this.log("info", `resumed ${copy.key} after restart`);
+        } else {
+          copy.stage = "blocked";
+          delete copy.nextRunAt;
+          copy.lastError = "Tack restarted and resumeOnStart is off: run it again to continue.";
+          this.log("info", `left ${copy.key} blocked after restart (resumeOnStart is off)`);
+        }
         await this.save(copy);
-        this.log("info", `recovered ${copy.key}: re-queued after restart`);
       }
     });
   }
@@ -177,13 +260,18 @@ export class Engine {
     await this.chain;
   }
 
+  /**
+   * The task an event on `number` belongs to: the task of that number, unless
+   * it only reviews a pull request that an active fix owns (the fix opened it),
+   * where the fix hears of its checks and requests.
+   */
   private findTask(repo: string, number: number): Task | undefined {
     const direct = this.store.tasks.get(taskKey(repo, number));
-    if (direct !== undefined) return direct;
+    if (direct !== undefined && direct.origin !== "review") return direct;
     for (const [, task] of this.store.tasks.entries()) {
-      if (task.repo === repo && task.prNumber === number && ACTIVE_STAGES.includes(task.stage)) return task;
+      if (task.repo === repo && task.prNumber === number && task.number !== number && ACTIVE_STAGES.includes(task.stage)) return task;
     }
-    return undefined;
+    return direct;
   }
 
   async intake(triggers: readonly Trigger[]): Promise<Disposition[]> {
@@ -194,7 +282,7 @@ export class Engine {
 
   private async intakeOne(trigger: Trigger): Promise<Disposition> {
     if (this.store.triggers.get(trigger.id) !== undefined) return "duplicate";
-    if (!this.config.repos.includes(trigger.repo)) return "filtered";
+    if (!this.repos().includes(trigger.repo)) return "filtered";
     // Permission is checked outside the lock (a network call), then rechecked for dedupe inside.
     let allowed = true;
     if (trigger.kind === "mention" || trigger.kind === "labeled") {
@@ -212,7 +300,8 @@ export class Engine {
         this.log("info", `ignored ${trigger.id}: @${trigger.actor} has no write access to ${trigger.repo}`);
         return "filtered";
       }
-      const existing = this.findTask(trigger.repo, trigger.number);
+      // A new head is reviewed in the pull request's own task, apart from any fix that opened it.
+      const existing = trigger.kind === "pushed" ? this.store.tasks.get(taskKey(trigger.repo, trigger.number)) : this.findTask(trigger.repo, trigger.number);
       switch (trigger.kind) {
         case "closed":
         case "merged": {
@@ -226,6 +315,7 @@ export class Engine {
           copy.ciSha = trigger.sha;
           if (copy.waitingOn === "ci") copy.waitingOn = "review";
           await this.save(copy);
+          if (trigger.sha !== undefined && copy.approvedSha === trigger.sha && copy.mergeSha !== trigger.sha) await this.requestMerge(copy, trigger.sha);
           return "stored";
         }
         case "checks_failed":
@@ -234,6 +324,13 @@ export class Engine {
         case "review":
           if (existing === undefined || !ACTIVE_STAGES.includes(existing.stage) && existing.stage !== "blocked") return "filtered";
           break;
+        case "opened":
+          if (existing !== undefined) return "filtered";
+          break;
+        case "pushed":
+          // A head already reviewed, or a pull request the bot is working on at someone's request.
+          if (existing !== undefined && (existing.reviewedSha === trigger.sha || ((existing.origin ?? "request") !== "review" && ACTIVE_STAGES.includes(existing.stage)))) return "filtered";
+          break;
         default:
           break;
       }
@@ -241,7 +338,10 @@ export class Engine {
       const task = existing !== undefined ? structuredClone(existing) : this.newTask(trigger);
       task.notes.push({ triggerId: trigger.id, kind: trigger.kind, actor: trigger.actor, ...(trigger.body !== undefined && { body: trigger.body }), at: trigger.receivedAt });
       task.pending.push(trigger.id);
+      // Asked for work on an issue it only answered, or a pull request it only reviewed: from now on it is that work.
+      if ((task.origin === "reply" || task.origin === "review") && trigger.kind !== "opened" && trigger.kind !== "pushed") task.origin = "request";
       if (trigger.kind === "checks_failed") task.ciSha = trigger.sha;
+      if (trigger.kind === "branch_failed") task.brokenSha = trigger.sha;
       const override = /(^|\s)\/(codex|claude)\b/i.exec(trigger.body ?? "")?.[2]?.toLowerCase();
       if (override === "codex" || override === "claude") task.driver = override;
       if (HUMAN_KINDS.includes(trigger.kind)) {
@@ -262,6 +362,26 @@ export class Engine {
     });
   }
 
+  /**
+   * A red watched branch. A fix already under way for that branch hears of the
+   * newer red commit; otherwise an issue records the failure and becomes the
+   * fix's task (its pull request closes it).
+   */
+  private async intakeRed(trigger: Trigger): Promise<Disposition> {
+    if (this.store.triggers.get(trigger.id) !== undefined) return "duplicate";
+    if (!this.repos().includes(trigger.repo) || trigger.branch === undefined || trigger.sha === undefined) return "filtered";
+    const body = `${trigger.body ?? `CI failed on \`${trigger.branch}\`.`} Find the cause and fix it on this branch; the orchestrator commits the fix and opens a pull request into \`${trigger.branch}\`.`;
+    const under = this.all().find((t) => t.repo === trigger.repo && t.origin === "ci" && t.base === trigger.branch && ACTIVE_STAGES.includes(t.stage));
+    if (under !== undefined) return this.intakeOne({ ...trigger, number: under.number, body });
+    const short = trigger.sha.slice(0, 7);
+    const number = await this.tracker.writer.openIssue(trigger.repo, {
+      title: `CI failed on ${trigger.branch} at ${short}`,
+      body: `${trigger.body ?? ""}\n\n${trigger.url ?? ""}\n\nI am looking into it and will open a pull request with the fix.\n${BOT_MARKER}`,
+    });
+    this.log("info", `${trigger.repo}: ${trigger.branch} is red at ${short}; opened #${number} for the fix`);
+    return this.intakeOne({ ...trigger, number, body });
+  }
+
   private newTask(trigger: Trigger): Task {
     const now = this.now();
     return {
@@ -270,8 +390,10 @@ export class Engine {
       number: trigger.number,
       isPr: trigger.isPr,
       title: "",
-      ...(trigger.url !== undefined && { url: trigger.url }),
+      ...(trigger.url !== undefined && trigger.kind !== "branch_failed" && { url: trigger.url }),
       stage: "queued",
+      origin: ORIGIN_OF[trigger.kind] ?? "request",
+      ...(trigger.kind === "branch_failed" && { base: trigger.branch! }),
       driver: this.config.defaultDriver,
       pending: [],
       notes: [],
@@ -289,9 +411,12 @@ export class Engine {
     await this.serial(async () => this.store.global.set({ ...this.store.global.get(), paused }));
   }
 
+  /** Run again: with nothing pending, the latest request is handled again (so a fix is redone as a fix, not answered as the issue). */
   async retry(key: string): Promise<Task | undefined> {
     return this.update(key, (task) => {
       if (task.stage === "running") return;
+      const latest = task.notes[task.notes.length - 1];
+      if (task.pending.length === 0 && latest !== undefined) task.pending = [latest.triggerId];
       task.stage = "queued";
       task.failures = 0;
       delete task.waitingOn;
@@ -392,14 +517,15 @@ export class Engine {
   }
 
   private async poll(): Promise<void> {
-    for (const repo of this.config.repos) {
+    await this.discover();
+    for (const repo of this.repos()) {
       try {
         const watched = this.all()
           .filter((t) => t.repo === repo && ACTIVE_STAGES.includes(t.stage) && t.prNumber !== undefined)
           .map((t) => ({ number: t.number, prNumber: t.prNumber!, ...(this.awaitsCi(t) && { headSha: t.pushedSha! }) }));
         const since = this.store.global.get().cursors[repo];
-        const { triggers, cursor } = await this.tracker.poll(repo, since, watched);
-        await this.intake(triggers);
+        const { triggers, cursor } = await this.tracker.poll(repo, since, watched, await this.watchOf(repo));
+        for (const trigger of triggers) await (trigger.kind === "branch_failed" ? this.intakeRed(trigger) : this.intakeOne(trigger));
         await this.serial(async () => {
           const global = this.store.global.get();
           global.cursors[repo] = cursor;
@@ -446,6 +572,8 @@ export class Engine {
         if (copy.stage === "waiting" && copy.waitingOn === "ci" && this.now() - (copy.history.at(-1)?.endedAt ?? copy.updatedAt) > CI_GRACE_MS) copy.waitingOn = "review";
         await this.save(copy);
       });
+      // An approved fix in a repository without CI has no checks event to wait for.
+      await this.mergeIfReady(task.key);
     }
   }
 
@@ -523,9 +651,19 @@ export class Engine {
       const issue = await this.tracker.issue(task.repo, task.number);
       checkAbort();
       if (issue === undefined || issue.state === "closed") throw new Cancelled(issue === undefined ? "issue no longer exists" : "issue closed");
+      const mode = attemptMode(task.pending.flatMap((id) => task.notes.find((n) => n.triggerId === id)?.kind ?? []), task.origin);
+      const readOnly = mode !== "work";
       let branch: string;
       let base: string;
-      if (issue.isPr) {
+      if (mode === "review") {
+        if (!issue.isPr) throw new Cancelled("only a pull request can be reviewed");
+        // The pull request's head, wherever it lives (a fork too), on a local branch that is never pushed.
+        branch = `${this.config.branchPrefix}-review/${issue.number}`;
+        base = issue.baseRef!;
+      } else if (mode === "reply") {
+        base = await this.tracker.defaultBranch(task.repo);
+        branch = base;
+      } else if (issue.isPr) {
         if (issue.headPushable === false) return await this.endBlocked(task.key, record, "This pull request's branch lives in a fork I cannot push to. Please open an issue or a branch in this repository instead.");
         branch = issue.headRef!;
         base = issue.baseRef!;
@@ -534,10 +672,11 @@ export class Engine {
         branch = task.branch ?? `${this.config.branchPrefix}/${task.number}-${slug(issue.title)}`;
       }
       const env = this.hookEnv({ ...task, branch });
-      const { path, created } = await this.workspaces.ensure({ repo: task.repo, number: task.number, branch, base, env });
+      const { path, created } = await this.workspaces.ensure({ repo: task.repo, number: task.number, branch, base, env, ...(mode === "review" && { pull: issue.number }) });
       checkAbort();
       rec?.step("checkout", "completed", `${branch} (base ${base})`);
-      const workflow = loadWorkflow(path);
+      // Read-only work trusts nothing in the checkout: no hooks, no worker settings, the built-in prompt.
+      const workflow = readOnly ? parseWorkflow(undefined) : loadWorkflow(path);
       if (created && workflow.hooks.after_create) {
         try {
           await runHook("after_create", workflow.hooks.after_create, path, workflow.hooks.timeout_ms, env, true);
@@ -556,8 +695,10 @@ export class Engine {
         t.title = issue.title;
         t.url = issue.url;
         t.isPr = issue.isPr;
-        t.branch = branch;
-        t.base = base;
+        if (!readOnly) {
+          t.branch = branch;
+          t.base = base;
+        }
         t.workspace = path;
         t.driver = driverName;
         if (issue.isPr) t.prNumber = issue.number;
@@ -573,9 +714,10 @@ export class Engine {
           const note = fresh.notes.find((n) => n.triggerId === id) ?? this.store.tasks.get(task.key)?.notes.find((n) => n.triggerId === id);
           return note === undefined ? [] : [{ kind: note.kind, actor: note.actor, body: note.body ?? describeKind(note.kind, issue.isPr) }];
         });
-      const ci = await this.ciContext(fresh, path);
+      const { entries: ci, sha: ciSha } = readOnly ? { entries: [], sha: "" } : await this.ciContext(fresh, path);
       checkAbort();
-      const prompt = renderPrompt(workflow.template, {
+      const template = mode === "review" ? REVIEW_TEMPLATE : mode === "reply" ? REPLY_TEMPLATE : workflow.template;
+      const prompt = renderPrompt(template, {
         bot: this.config.botLogin,
         repo: task.repo,
         branch,
@@ -585,11 +727,12 @@ export class Engine {
         issue: { number: issue.number, title: issue.title, body: issue.body, url: issue.url, is_pr: issue.isPr, labels: issue.labels, author: issue.author, comments: issue.comments.slice(-15) },
         requests: requestsOf(consumed),
         ci,
-        ci_sha: ci.length > 0 ? fresh.pushedSha! : "",
-      });
+        ci_sha: ciSha,
+      }) + (mode === "reply" ? "" : `\n\n${judiciousGuidance(JUDICIOUS_USE[mode])}`);
 
       rec?.step("worker", "running", driverName);
-      const resume = fresh.session?.driver === driverName ? fresh.session.ref : undefined;
+      // A review starts fresh every time: a session that already reviewed an earlier head repeats itself instead of reading the new one.
+      const resume = mode !== "review" && fresh.session?.driver === driverName ? fresh.session.ref : undefined;
       session = await driver.open({
         cwd: path,
         ...(resume !== undefined && { resume }),
@@ -597,7 +740,7 @@ export class Engine {
         env: { SUPERAGENT_TASK: task.key, SUPERAGENT_REPO: task.repo, SUPERAGENT_NUMBER: String(task.number) },
         signal,
         onEvent,
-        codex: { ...workflow.codex, sandbox: workflow.codex.sandbox ?? this.config.codexSandbox },
+        codex: readOnly ? { sandbox: "read-only", networkAccess: false } : { ...workflow.codex, sandbox: workflow.codex.sandbox ?? this.config.codexSandbox },
       });
       const opened = session;
       await this.update(task.key, (t) => {
@@ -633,7 +776,8 @@ export class Engine {
       if (workflow.hooks.after_run) await runHook("after_run", workflow.hooks.after_run, path, workflow.hooks.timeout_ms, env, false).catch(() => undefined);
       if (result === undefined) throw new Error(`no result block after ${maxTurns} turns`);
       rec?.step("worker", "completed", `${record.turns} turn(s)`);
-      await this.finishAttempt(task.key, record, result, answer, path);
+      if (readOnly) await this.finishReadOnly(task.key, record, result, answer, mode, issue.headSha);
+      else await this.finishAttempt(task.key, record, result, answer, path);
     } catch (error) {
       await this.failAttempt(task.key, record, consumed, error);
     } finally {
@@ -659,7 +803,7 @@ export class Engine {
     let pushed = false;
     if (result.status === "ready") {
       const remoteRef = (await this.workspaces.hasBranch(current.repo, current.branch!)) ? `origin/${current.branch}` : `origin/${current.base}`;
-      const head = await this.workspaces.settle(path, `${current.isPr ? "Address review" : "Resolve"} #${current.number}`);
+      const head = await this.workspaces.settle(path, result.title ?? `${current.isPr ? "Address review" : "Resolve"} #${current.number}`);
       pushed = head !== current.pushedSha && (await this.workspaces.ahead(path, remoteRef)) > 0;
     }
     await this.serial(async () => {
@@ -707,6 +851,102 @@ export class Engine {
     this.endRecord(key, result.status, result.summary);
   }
 
+  /** A reply is posted as a comment, a review as a pull request review; either way the task is done until asked again. */
+  private async finishReadOnly(key: string, record: AttemptRecord, result: WorkerResult, answer: string, mode: AttemptMode, headSha: string | undefined): Promise<void> {
+    record.endedAt = this.now();
+    record.outcome = result.status;
+    record.summary = result.summary;
+    await this.serial(async () => {
+      const task = this.store.tasks.get(key);
+      if (task === undefined || task.stage !== "running") return;
+      const copy = structuredClone(task);
+      Object.assign(copy.history.find((h) => h.n === record.n && h.startedAt === record.startedAt) ?? {}, record);
+      copy.failures = 0;
+      delete copy.transientFailures;
+      delete copy.lastError;
+      copy.summary = result.summary;
+      const body = `${stripResult(answer) || result.summary}\n\n<sub>${this.config.botLogin} · ${record.driver}${mode === "review" && headSha !== undefined ? ` · reviewed ${headSha.slice(0, 7)}` : ""}</sub>`;
+      if (mode === "review") {
+        await this.addEffect(key, "review", { body, ...(headSha !== undefined && { commitId: headSha }) });
+        if (headSha !== undefined) copy.reviewedSha = headSha;
+      } else {
+        await this.addEffect(key, "comment", { body });
+      }
+      copy.stage = "done";
+      if (copy.pending.length > 0) {
+        copy.stage = "queued";
+        copy.nextRunAt = this.now();
+      }
+      await this.save(copy);
+      this.log("info", `${key} attempt ${record.n}: ${mode} ${result.status}`);
+    });
+    this.records.get(key)?.step("result", "completed", `${mode} posted`);
+    this.endRecord(key, result.status, result.summary);
+    if (mode === "review" && headSha !== undefined) {
+      if (result.changes === true) await this.selfReview(key, stripResult(answer) || result.summary, headSha);
+      else if (result.changes === false) await this.approve(key, headSha);
+    }
+  }
+
+  /** A clean independent review of the head a fix pushed: the fix may be merged once its CI allows. */
+  private async approve(reviewKey: string, headSha: string): Promise<void> {
+    const review = this.store.tasks.get(reviewKey);
+    if (review === undefined) return;
+    const owner = this.findTask(review.repo, review.number);
+    if (owner === undefined || owner.key === reviewKey || owner.pushedSha !== headSha) return;
+    await this.update(owner.key, (t) => void (t.approvedSha = headSha));
+    await this.mergeIfReady(owner.key);
+  }
+
+  /**
+   * Merge a fix's pull request when an independent review approved its pushed
+   * head and that head's CI passed, or the repository runs none. A failing or
+   * running CI waits: a failure comes back to the fix as usual.
+   */
+  private async mergeIfReady(key: string): Promise<void> {
+    const task = this.store.tasks.get(key);
+    const sha = task?.pushedSha;
+    if (task === undefined || sha === undefined || task.prNumber === undefined || task.stage !== "waiting" || task.approvedSha !== sha || task.mergeSha === sha) return;
+    const ci = task.ciSha === sha ? "success" : await this.tracker.checks(task.repo, sha);
+    if (ci !== "success" && ci !== "none") return;
+    await this.serial(async () => {
+      const current = this.store.tasks.get(key);
+      if (current === undefined || current.stage !== "waiting" || current.pushedSha !== sha || current.approvedSha !== sha || current.mergeSha === sha) return;
+      await this.requestMerge(current, sha);
+    });
+  }
+
+  /** Ask for the merge of `sha` (inside the lock). */
+  private async requestMerge(task: Task, sha: string): Promise<void> {
+    const copy = structuredClone(task);
+    copy.mergeSha = sha;
+    await this.save(copy);
+    // The squash commit takes the pull request's title (its review task's), not the issue's.
+    const pr = task.prNumber === undefined ? undefined : this.store.tasks.get(taskKey(task.repo, task.prNumber));
+    const title = pr !== undefined && pr.title !== "" ? pr.title : copy.title !== "" ? copy.title : `Resolve #${copy.number}`;
+    await this.addEffect(task.key, "merge", { sha, title });
+    this.log("info", `${task.key}: merging #${task.prNumber} at ${sha.slice(0, 7)} (reviewed, CI clear)`);
+  }
+
+  /**
+   * A review asking for changes on a pull request the bot's own fix opened goes
+   * back to that fix as a request, so nobody has to read it to get it acted
+   * on; the fix's next push is reviewed again. Bounded by SELF_REVIEW_ROUNDS,
+   * after which the pull request waits for a person.
+   */
+  private async selfReview(reviewKey: string, body: string, headSha: string): Promise<void> {
+    const review = this.store.tasks.get(reviewKey);
+    if (review === undefined) return;
+    const owner = this.findTask(review.repo, review.number);
+    if (owner === undefined || owner.key === reviewKey) return;
+    const rounds = owner.notes.filter((n) => n.triggerId.startsWith("self-review:")).length;
+    if (rounds >= SELF_REVIEW_ROUNDS) {
+      this.log("info", `${owner.key}: ${rounds} review rounds done; the pull request waits for a person`);
+      return;
+    }
+    await this.intake([{ id: `self-review:${review.number}:${headSha}`, source: "poll", kind: "review", repo: review.repo, number: review.number, isPr: true, actor: this.config.botLogin, body, receivedAt: this.now() }]);
+  }
+
   private async endBlocked(key: string, record: AttemptRecord, message: string): Promise<void> {
     record.endedAt = this.now();
     record.outcome = "blocked";
@@ -724,14 +964,19 @@ export class Engine {
     this.endRecord(key, "blocked", message);
   }
 
-  /** Failed checks on the commit last pushed for this task, with logs saved in the checkout. */
-  private async ciContext(task: Task, checkout: string): Promise<CiPromptEntry[]> {
-    if (task.pushedSha === undefined || task.prNumber === undefined) return [];
+  /**
+   * Failed checks, with logs saved in the checkout: on the commit last pushed
+   * for this task, else (a red branch not yet fixed) on the red commit.
+   */
+  private async ciContext(task: Task, checkout: string): Promise<{ entries: CiPromptEntry[]; sha: string }> {
+    const sha = task.pushedSha !== undefined && task.prNumber !== undefined ? task.pushedSha : task.brokenSha;
+    if (sha === undefined) return { entries: [], sha: "" };
     try {
-      return ciForPrompt(await this.tracker.ciFailures(task.repo, task.pushedSha), checkout);
+      const entries = ciForPrompt(await this.tracker.ciFailures(task.repo, sha), checkout);
+      return { entries, sha: entries.length > 0 ? sha : "" };
     } catch (error) {
-      this.log("warn", `${task.key}: cannot read CI results for ${task.pushedSha}: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
+      this.log("warn", `${task.key}: cannot read CI results for ${sha}: ${error instanceof Error ? error.message : String(error)}`);
+      return { entries: [], sha: "" };
     }
   }
 
@@ -830,6 +1075,11 @@ export class Engine {
         await this.update(task.key, (t) => void (t.pushedSha = sha));
         return;
       }
+      case "review":
+        return this.tracker.writer.review(task.repo, task.number, { body: `${String(p.body)}\n${BOT_MARKER}`, ...(typeof p.commitId === "string" && { commitId: p.commitId }) });
+      case "merge":
+        if (task.prNumber === undefined) throw new Error("no pull request to merge");
+        return this.tracker.writer.merge(task.repo, task.prNumber, { sha: String(p.sha), title: String(p.title) });
       case "pull_request": {
         if (task.branch === undefined || task.base === undefined) throw new Error("no branch for a pull request");
         const number = await this.tracker.writer.pullRequest(task.repo, { head: task.branch, base: task.base, title: String(p.title), body: `${String(p.body)}\n${BOT_MARKER}` });
@@ -847,6 +1097,8 @@ export class Engine {
     maxWorkers: number;
     /** What the panel shows about this deployment (no secrets). */
     config: { repos: string[]; trigger: string; label: string; botLogin: string; defaultDriver: Driver; maxAttempts: number; pollIntervalMs: number; webhook: boolean };
+    /** What each served repository asks to be watched, as its WORKFLOW.md last said (error: why it could not be read). */
+    watch: Record<string, Watch & { error?: string }>;
     health: Engine["health"];
     tasks: (Task & { live?: { attempt: number; driver: Driver; startedAt: number; lastEventAt: number; events: Live["events"] } })[];
     effects: { pending: number; failed: { id: string; taskKey: string; kind: EffectKind; error?: string }[] };
@@ -857,7 +1109,7 @@ export class Engine {
       running: this.live.size,
       maxWorkers: this.config.maxWorkers,
       config: {
-        repos: [...this.config.repos],
+        repos: this.repos(),
         trigger: this.config.trigger,
         label: this.config.label,
         botLogin: this.config.botLogin,
@@ -866,6 +1118,10 @@ export class Engine {
         pollIntervalMs: this.config.pollIntervalMs,
         webhook: this.config.webhookPath !== "",
       },
+      watch: Object.fromEntries(this.repos().map((repo) => {
+        const known = this.watches.get(repo);
+        return [repo, { ...(known?.watch ?? NO_WATCH), ...(known?.error !== undefined && { error: known.error }) }];
+      })),
       health: { ...this.health },
       tasks: this.all()
         .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -893,9 +1149,13 @@ function describeKind(kind: TriggerKind, isPr = false): string {
         ? "This pull request was handed to you. Keep it mergeable: make its CI pass, answer review feedback, and resolve conflicts with the base branch. Do not widen its scope."
         : "The issue was labeled for you: resolve it.";
     case "checks_failed":
-      return "CI failed on your last push. Find the failing checks (run the test suite locally), fix them, and commit.";
+      return "CI failed on your last push. Find the failing checks (run the test suite locally), and fix them.";
     case "review":
       return "Review feedback arrived on the pull request: address it.";
+    case "opened":
+      return "A new issue was opened: answer it.";
+    case "pushed":
+      return "New commits arrived on this pull request: review them.";
     default:
       return "";
   }

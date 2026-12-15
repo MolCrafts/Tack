@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Trigger } from "../packages/superagent/src/core/model.ts";
 import type { ChecksState, CiFailure, IssueSnapshot, Tracker } from "../packages/superagent/src/tracker/types.ts";
 import type { OpenSpec, TurnResult, WorkerDriver, WorkerSession } from "../packages/superagent/src/worker/types.ts";
+import type { Watch } from "../packages/superagent/src/workflow.ts";
 
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
@@ -36,7 +37,14 @@ export class FakeTracker implements Tracker {
   calls: { kind: string; args: unknown[] }[] = [];
   denied = new Set<string>(["stranger"]);
   nextPr = 100;
+  nextIssue = 500;
   failComments = false;
+  /** WORKFLOW.md on the default branch, per repository. */
+  workflows = new Map<string, string>();
+  /** The `watch` each poll was given. */
+  polledWatch: Watch[] = [];
+  /** What `repositories()` lists (an App's installations); undefined: the tracker cannot list. */
+  installed: string[] | undefined;
 
   constructor(readonly remote: string) {}
 
@@ -49,16 +57,24 @@ export class FakeTracker implements Tracker {
   /** Watched shas seen by each poll (as the GitHub tracker would check them). */
   polledShas: string[][] = [];
 
-  async poll(repo: string, _since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[] = []) {
+  async poll(repo: string, _since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[] = [], watch?: Watch) {
+    if (watch !== undefined) this.polledWatch.push(watch);
     const triggers = this.queue.splice(0);
     this.polledShas.push(watched.flatMap((w) => (w.headSha !== undefined ? [w.headSha] : [])));
     for (const w of watched) {
       if (w.prNumber === undefined || w.headSha === undefined) continue;
       const state = this.checksState.get(w.headSha) ?? "pending";
-      if (state === "pending") continue;
+      if (state === "pending" || state === "none") continue;
       triggers.push({ id: `checks:${w.prNumber}:${w.headSha}:${state}`, source: "poll", kind: state === "failure" ? "checks_failed" : "checks_passed", repo, number: w.number, isPr: false, actor: "", sha: w.headSha, receivedAt: 0 });
     }
     return { triggers, cursor: new Date().toISOString() };
+  }
+  async workflow(repo: string) {
+    return this.workflows.get(repo);
+  }
+  get repositories(): (() => Promise<string[]>) | undefined {
+    const installed = this.installed;
+    return installed === undefined ? undefined : async () => installed;
   }
   async ciFailures(_repo: string, sha: string) {
     return this.ciFailuresBySha.get(sha) ?? [];
@@ -94,6 +110,14 @@ export class FakeTracker implements Tracker {
       this.calls.push({ kind: "pr", args });
       return this.nextPr++;
     },
+    openIssue: async (repo: string, spec: { title: string; body: string }) => {
+      this.calls.push({ kind: "issue", args: [repo, spec] });
+      const number = this.nextIssue++;
+      this.addIssue(repo, number, { title: spec.title, body: spec.body, author: "tack[bot]" });
+      return number;
+    },
+    review: async (...args: unknown[]) => void this.calls.push({ kind: "review", args }),
+    merge: async (...args: unknown[]) => void this.calls.push({ kind: "merge", args }),
   };
 
   comments(): string[] {

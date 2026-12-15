@@ -7,7 +7,7 @@ description: Runs the Tack build, lint, typecheck, test and install gates that C
 
 AGENTS.md `## Build and gates` owns the commands and the CI description
 (`.github/workflows/test.yml`); `## Design preferences` owns the rules the
-guard tests and `lint:c1` enforce.
+guard tests and `lint:taskforge` enforce.
 
 ## Steps
 
@@ -17,8 +17,8 @@ guard tests and `lint:c1` enforce.
    `tsconfig.json` `include` and in the root `build` script of
    `package.json`.
 3. **Build.** `npm run build`.
-4. **Lint.** `npm run lint` runs `rslint --type-check` and then `lint:c1`
-   (no `molab` in `packages/paper-core` or `packages/taskforge`).
+4. **Lint.** `npm run lint` runs `rslint --type-check` and then
+   `lint:taskforge` (`scripts/check-taskforge-neutral.ts`).
 5. **Type-check.** `npm run typecheck`.
 6. **Test.** `npm test`.
 7. **Check the runtime closure.** `node scripts/runtime-closure.ts diff`

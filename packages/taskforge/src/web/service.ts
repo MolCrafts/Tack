@@ -34,7 +34,7 @@ export interface HostDeps {
   exists: (sessionId: string) => Promise<boolean>;
   /** Open a titled session in a workspace directory; undefined when this host cannot. */
   open: (workspace: string, title: string) => Promise<string | undefined>;
-  logger: { warn(message: string): void; info?(message: string): void };
+  logger: { warn(message: string): void; info(message: string): void };
   /** Make a runner (tests replace it). */
   runner?: (manifest: BatchManifest, hooks: BatchHooks) => BatchRunner;
 }
@@ -133,10 +133,17 @@ export class TaskforgeHost {
     return this.list().find((batch) => batch.dir === dir)!;
   }
 
-  /** Resume the batches that were running when this host last stopped. */
-  async start(): Promise<void> {
+  /** The batches that were running when this host last stopped: resumed (`resume`), or marked stopped until run again. */
+  async start(resume: boolean): Promise<void> {
     this.suspending = false;
-    for (const batch of this.known().filter((known) => known.running)) {
+    const interrupted = this.known().filter((known) => known.running);
+    if (!resume) {
+      const dirs = new Set(interrupted.map((batch) => batch.dir));
+      this.remember((batches) => batches.map((batch) => (dirs.has(batch.dir) ? { ...batch, running: false } : batch)));
+      for (const batch of interrupted) this.deps.logger.info(`taskforge: ${batch.manifest.name} was running when Tack stopped; resumeOnStart is off, so it waits to be run again`);
+      return;
+    }
+    for (const batch of interrupted) {
       await this.run(batch.manifest).catch((error: unknown) => this.deps.logger.warn(`taskforge: cannot resume ${batch.dir}: ${String(error)}`));
     }
   }

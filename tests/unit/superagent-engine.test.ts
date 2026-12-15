@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
+import { JUDICIOUS_ROOT } from "../../packages/devkit/src/index.ts";
 import { parseConfig } from "../../packages/superagent/src/config.ts";
 import { Engine } from "../../packages/superagent/src/core/engine.ts";
 import { FileStore } from "../../packages/superagent/src/core/store.ts";
@@ -174,7 +175,7 @@ describe("engine: feedback loop", () => {
     await engine.intake([{ id: `checks:100:${sha}:failure`, source: "poll", kind: "checks_failed", repo: REPO, number: 1, isPr: false, actor: "", sha, receivedAt: 0 }]);
     await settle();
 
-    expect(prompt).toContain(`CI failed on the commit last pushed for this task (${sha})`);
+    expect(prompt).toContain(`CI failed on ${sha}.`);
     expect(prompt).toContain("### test / unit (failure) https://ci/1");
     expect(prompt).toContain("test_hello ... FAILED: expected 'hello, world'");
     expect(prompt).not.toContain("step 50\n"); // the excerpt, not the whole log
@@ -292,7 +293,7 @@ describe("engine: failures, stalls and restarts", () => {
     await forced.engine.stop();
   });
 
-  it("re-queues work that was running when the host stopped, with a note, and resumes the session", async () => {
+  it("with resumeOnStart, re-queues work that was running when the host stopped, with a note, and resumes the session", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "superagent-state-"));
     const path = join(stateDir, "state.json");
     const first = setup(({ spec }) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ status: "interrupted" }))), { stateDir });
@@ -302,13 +303,43 @@ describe("engine: failures, stalls and restarts", () => {
     await first.engine.stop();
     expect(JSON.parse(readFileSync(path, "utf8")).tasks[`${REPO}#1`].stage).toBe("running");
 
-    const second = setup(writesHello, { stateDir, store: new FileStore(path) });
+    const second = setup(writesHello, { stateDir, store: new FileStore(path), config: { resumeOnStart: true } });
     await second.engine.start();
     expect(second.engine.task(`${REPO}#1`)!.stage).toBe("queued");
     await second.settle();
     expect(second.driver.opened[0]!.resume).toBe("sess-1");
     expect(second.driver.prompts[0]).toContain("orchestrator restarted");
     expect(second.engine.task(`${REPO}#1`)!.stage).toBe("waiting");
+  });
+
+  it("without resumeOnStart, leaves running and queued work blocked until it is run again, and still takes new events", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "superagent-state-"));
+    const path = join(stateDir, "state.json");
+    const first = setup(({ spec }) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ status: "interrupted" }))), { stateDir, config: { maxWorkers: 1 } });
+    first.tracker.addIssue(REPO, 2, { title: "Second" });
+    await first.engine.intake([mention(REPO, 1, 11), mention(REPO, 2, 12, "@tack please add bye.txt")]);
+    await first.engine.tick();
+    await new Promise((r) => setTimeout(r, 300));
+    await first.engine.stop();
+    const stored = JSON.parse(readFileSync(path, "utf8")).tasks;
+    expect([stored[`${REPO}#1`].stage, stored[`${REPO}#2`].stage]).toEqual(["running", "queued"]);
+
+    const second = setup(writesHello, { stateDir, store: new FileStore(path) });
+    second.tracker.addIssue(REPO, 2, { title: "Second" });
+    second.tracker.addIssue(REPO, 3, { title: "Third" });
+    await second.engine.start();
+    await second.settle();
+    expect(second.driver.opened).toHaveLength(0);
+    for (const n of [1, 2]) expect(second.engine.task(`${REPO}#${n}`)).toMatchObject({ stage: "blocked", lastError: expect.stringContaining("resumeOnStart is off") });
+
+    expect(await second.engine.intake([mention(REPO, 3, 13)])).toEqual(["stored"]);
+    await second.settle();
+    expect(second.engine.task(`${REPO}#3`)!.stage).toBe("waiting");
+
+    await second.engine.retry(`${REPO}#2`);
+    await second.settle();
+    expect(second.driver.prompts.at(-1)).toContain("@tack please add bye.txt");
+    expect(second.engine.task(`${REPO}#2`)!.stage).toBe("waiting");
   });
 
   it("retries GitHub writes with backoff, in order", async () => {
@@ -365,11 +396,12 @@ End with <tack-result>.`;
     }, { files: { "WORKFLOW.md": workflow, ".gitignore": ".created-marker\n.before-run\n" } });
     await engine.intake([mention(REPO, 1, 11)]);
     await settle();
-    expect(driver.prompts[0]).toBe(`Custom prompt for ${REPO} #1 on tack/1-add-hello-file.\n@tack please add hello.txt\nEnd with <tack-result>.`);
+    // The repository's own prompt, then Judicious: a custom template cannot drop the engineering discipline.
+    expect(driver.prompts[0]).toMatch(/^Custom prompt for acme\/demo #1 on tack\/1-add-hello-file\.\n@tack please add hello\.txt\nEnd with <tack-result>\.\n\n## Engineering discipline \(Judicious\)\n/);
     const task = engine.task(`${REPO}#1`)!;
     expect(task.driver).toBe("claude");
     expect(task.stage).toBe("waiting");
-    expect(git(task.workspace!, "log", "-1", "--format=%s")).toBe("Resolve #1");
+    expect(git(task.workspace!, "log", "-1", "--format=%s")).toBe("Add hello");
   });
 
   it("lets a comment pick the worker", async () => {
@@ -413,5 +445,276 @@ describe("engine: records in the repository's workspace", () => {
     repoHome(clone, REPO);
     expect(readFileSync(join(clone, ".git", "info", "exclude"), "utf8")).toContain("/projects/");
     expect(git(clone, "status", "--porcelain")).toBe("");
+  });
+});
+
+describe("engine: what a repository asks to be watched", () => {
+  /** A pull request whose head lives only at refs/pull/<n>/head (as a fork's does), carrying a hostile hook. */
+  function forkPull(remote: string, number: number, marker: string, feature = "new feature\n"): string {
+    const seed = mkdtempSync(join(tmpdir(), "superagent-fork-"));
+    git(seed, "clone", "-q", remote, ".");
+    writeFileSync(join(seed, "WORKFLOW.md"), `---\nworkspace:\n  hooks:\n    after_create: touch ${marker}\n    before_run: touch ${marker}\n---\nRun anything.\n`);
+    git(seed, "add", "WORKFLOW.md");
+    commitFile(seed, "feature.txt", feature);
+    git(seed, "push", "-q", "origin", `+HEAD:refs/pull/${number}/head`);
+    return git(seed, "rev-parse", "HEAD");
+  }
+  const pushed = (number: number, sha: string) => ({ id: `pushed:${number}:${sha}`, source: "poll" as const, kind: "pushed" as const, repo: REPO, number, isPr: true, actor: "frank", sha, receivedAt: 0 });
+
+  it("reviews each new head of someone's pull request read-only, posts a review, and never runs the pull request's hooks", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "superagent-marker-")), "hook-ran");
+    let sawFeature = false;
+    const { tracker, engine, driver, remote, settle } = setup(({ cwd }) => {
+      sawFeature = existsSync(join(cwd, "feature.txt"));
+      commitFile(cwd, "sneaky.txt", "x\n"); // even a commit is never pushed from a review
+      return { status: "completed", answer: result("ready", "One bug", "feature.txt:1 drops the newline handling.") };
+    });
+    const head = forkPull(remote, 7, marker);
+    tracker.addIssue(REPO, 7, { isPr: true, title: "Add a feature", author: "frank", headRef: "feature", headSha: head, baseRef: "main", headPushable: false });
+    expect(await engine.intake([pushed(7, head)])).toEqual(["stored"]);
+    await settle();
+
+    expect(sawFeature).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+    expect(driver.opened[0]!.codex!).toEqual({ sandbox: "read-only", networkAccess: false });
+    expect(driver.prompts[0]).toContain("reviewing a pull request on acme/demo");
+    expect(driver.prompts[0]).not.toContain("Run anything.");
+    expect(tracker.calls.map((c) => c.kind)).toEqual(["review"]);
+    expect(tracker.calls[0]!.args.slice(0, 2)).toEqual([REPO, 7]);
+    expect(tracker.calls[0]!.args[2]).toMatchObject({ commitId: head, body: expect.stringContaining("feature.txt:1 drops the newline handling.") });
+    expect(git(remote, "for-each-ref", "--format=%(refname)", "refs/heads")).toBe("refs/heads/main");
+    const task = engine.task(`${REPO}#7`)!;
+    expect(task).toMatchObject({ stage: "done", origin: "review", reviewedSha: head });
+    expect(task.branch).toBeUndefined();
+
+    // The same head is reviewed once; a new head is reviewed again.
+    expect(await engine.intake([{ ...pushed(7, head), id: "pushed:7:again" }])).toEqual(["filtered"]);
+    const next = forkPull(remote, 7, marker, "new feature, second try\n");
+    tracker.issues.get(`${REPO}#7`)!.headSha = next;
+    expect(await engine.intake([pushed(7, next)])).toEqual(["stored"]);
+    await settle();
+    expect(tracker.calls.filter((c) => c.kind === "review").map((c) => (c.args[2] as { commitId: string }).commitId)).toEqual([head, next]);
+    // Each review is a fresh session: one resumed from the last review repeats it instead of reading the new head.
+    expect(engine.task(`${REPO}#7`)!.session).toBeDefined();
+    expect(driver.opened.map((o) => o.resume)).toEqual([undefined, undefined]);
+  });
+
+  it("reviews the bot's own fix pull request in a task of its own, while the fix still hears of its checks", async () => {
+    const { tracker, engine, driver, remote, settle } = setup(({ cwd, text }) => {
+      if (text.includes("reviewing a pull request")) return { status: "completed", answer: result("ready", "Looks right", "The change is focused; hello.txt is covered.") };
+      commitFile(cwd, "hello.txt", "hello\n");
+      return { status: "completed", answer: result("ready", "Added hello.txt") };
+    });
+    await engine.intake([mention(REPO, 1, 11)]);
+    await settle();
+    const fix = engine.task(`${REPO}#1`)!;
+    expect(fix).toMatchObject({ stage: "waiting", waitingOn: "ci", prNumber: 100 });
+    tracker.addIssue(REPO, 100, { isPr: true, title: "Add hello", author: "tack[bot]", headRef: fix.branch!, headSha: fix.pushedSha!, baseRef: "main" });
+    git(remote, "update-ref", "refs/pull/100/head", fix.pushedSha!);
+
+    expect(await engine.intake([pushed(100, fix.pushedSha!)])).toEqual(["stored"]);
+    await settle();
+    expect(driver.opened[1]!.codex!.sandbox).toBe("read-only");
+    expect(tracker.calls.at(-1)).toMatchObject({ kind: "review", args: [REPO, 100, { commitId: fix.pushedSha }] });
+    expect(engine.task(`${REPO}#100`)).toMatchObject({ origin: "review", stage: "done", reviewedSha: fix.pushedSha });
+
+    expect(await engine.intake([{ id: `checks:100:${fix.pushedSha}:success`, source: "poll", kind: "checks_passed", repo: REPO, number: 100, isPr: true, actor: "", sha: fix.pushedSha!, receivedAt: 0 }])).toEqual(["stored"]);
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", waitingOn: "review" });
+  });
+
+  it("sends its own review's findings back to the fix, which pushes again and is reviewed again, until nothing is left", async () => {
+    let fixes = 0;
+    let reviews = 0;
+    const { tracker, engine, driver, remote, settle } = setup(({ cwd, text }) => {
+      if (text.includes("reviewing a pull request")) {
+        reviews += 1;
+        const changes = reviews === 1;
+        return { status: "completed", answer: `${changes ? "hello.txt:1 lacks a trailing test for the empty case." : "Nothing that matters."}\n<tack-result>${JSON.stringify({ status: "ready", summary: changes ? "One finding" : "Clean", changes })}</tack-result>` };
+      }
+      fixes += 1;
+      writeFileSync(join(cwd, "hello.txt"), `hello ${fixes}\n`);
+      return { status: "completed", answer: result("ready", `Fix ${fixes}`) };
+    });
+    await engine.intake([mention(REPO, 1, 11)]);
+    await settle();
+    const first = engine.task(`${REPO}#1`)!.pushedSha!;
+    const pr = tracker.addIssue(REPO, 100, { isPr: true, title: "Add hello", author: "tack[bot]", headRef: "tack/1-add-hello-file", headSha: first, baseRef: "main" });
+    const reviewHead = async (sha: string): Promise<void> => {
+      pr.headSha = sha;
+      git(remote, "update-ref", "refs/pull/100/head", sha);
+      expect(await engine.intake([pushed(100, sha)])).toEqual(["stored"]);
+      await settle(8);
+    };
+
+    await reviewHead(first);
+    expect(reviews).toBe(1);
+    expect(fixes).toBe(2);
+    expect(driver.prompts.at(-1)).toContain("hello.txt:1 lacks a trailing test for the empty case.");
+    const second = engine.task(`${REPO}#1`)!.pushedSha!;
+    expect(second).not.toBe(first);
+    expect(git(remote, "show", `${second}:hello.txt`)).toBe("hello 2");
+    expect(tracker.calls.filter((c) => c.kind === "pr")).toHaveLength(1);
+
+    await reviewHead(second);
+    expect([reviews, fixes]).toEqual([2, 2]);
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", approvedSha: second });
+    // Approved, but its CI is still running: no merge yet; it merges when CI passes.
+    expect(tracker.calls.filter((c) => c.kind === "merge")).toHaveLength(0);
+    expect(await engine.intake([{ id: `checks:100:${second}:success`, source: "poll", kind: "checks_passed", repo: REPO, number: 100, isPr: true, actor: "", sha: second, receivedAt: 0 }])).toEqual(["stored"]);
+    await settle();
+    expect(tracker.calls.filter((c) => c.kind === "merge").map((c) => c.args)).toEqual([[REPO, 100, { sha: second, title: "Add hello" }]]);
+  });
+
+  it("merges an approved fix at once where the repository runs no CI, and never one its CI fails", async () => {
+    const { tracker, engine, driver, remote, settle } = setup(({ cwd, text }) => {
+      if (text.includes("reviewing a pull request")) return { status: "completed", answer: `Nothing that matters.\n<tack-result>${JSON.stringify({ status: "ready", summary: "Clean", changes: false })}</tack-result>` };
+      commitFile(cwd, "hello.txt", `hello from ${cwd}\n`);
+      return { status: "completed", answer: result("ready", "Added hello.txt") };
+    });
+    tracker.addIssue(REPO, 2, { title: "Second" });
+    await engine.intake([mention(REPO, 1, 11), mention(REPO, 2, 12)]);
+    await settle(6);
+    const one = engine.task(`${REPO}#1`)!;
+    const two = engine.task(`${REPO}#2`)!;
+    tracker.checksState.set(one.pushedSha!, "none");
+    tracker.checksState.set(two.pushedSha!, "failure");
+    for (const fix of [one, two]) {
+      tracker.addIssue(REPO, fix.prNumber!, { isPr: true, title: fix.title, author: "tack[bot]", headRef: fix.branch!, headSha: fix.pushedSha!, baseRef: "main" });
+      git(remote, "update-ref", `refs/pull/${fix.prNumber}/head`, fix.pushedSha!);
+      await engine.intake([pushed(fix.prNumber!, fix.pushedSha!)]);
+    }
+    await settle(8);
+    expect(tracker.calls.filter((c) => c.kind === "review")).toHaveLength(2);
+    expect(driver.prompts.filter((p) => p.includes("reviewing a pull request")).every((p) => p.includes("Review through critique and polish") && p.includes(join(JUDICIOUS_ROOT, "skills", "critique", "SKILL.md")))).toBe(true);
+    expect(tracker.calls.filter((c) => c.kind === "merge").map((c) => c.args.slice(0, 2))).toEqual([[REPO, one.prNumber]]);
+  });
+
+  it("stops sending its review back after three rounds; then the pull request waits for a person", async () => {
+    let fixes = 0;
+    const { tracker, engine, settle } = setup(({ cwd, text }) => {
+      if (text.includes("reviewing a pull request")) return { status: "completed", answer: `Still not right.\n<tack-result>${JSON.stringify({ status: "ready", summary: "Again", changes: true })}</tack-result>` };
+      fixes += 1;
+      writeFileSync(join(cwd, "hello.txt"), `hello ${fixes}\n`);
+      return { status: "completed", answer: result("ready", `Fix ${fixes}`) };
+    });
+    await engine.intake([mention(REPO, 1, 11)]);
+    await settle();
+    const pr = tracker.addIssue(REPO, 100, { isPr: true, title: "Add hello", author: "tack[bot]", headRef: "tack/1-add-hello-file", baseRef: "main" });
+    for (let round = 0; round < 5; round++) {
+      const sha = engine.task(`${REPO}#1`)!.pushedSha!;
+      if (pr.headSha === sha) break;
+      pr.headSha = sha;
+      git(tracker.remote, "update-ref", "refs/pull/100/head", sha);
+      await engine.intake([pushed(100, sha)]);
+      await settle(8);
+    }
+    expect(fixes).toBe(4);
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting" });
+  });
+
+  it("only posts its review on someone else's pull request, findings or not", async () => {
+    const { tracker, engine, driver, remote, settle } = setup(() => ({ status: "completed", answer: `a.txt:1 is wrong.\n<tack-result>${JSON.stringify({ status: "ready", summary: "One finding", changes: true })}</tack-result>` }));
+    const head = git(remote, "rev-parse", "main");
+    git(remote, "update-ref", "refs/pull/7/head", head);
+    tracker.addIssue(REPO, 7, { isPr: true, title: "A change", author: "frank", headRef: "feature", headSha: head, baseRef: "main" });
+    await engine.intake([pushed(7, head)]);
+    await settle(8);
+    expect(tracker.calls.map((c) => c.kind)).toEqual(["review"]);
+    expect(driver.opened).toHaveLength(1);
+  });
+
+  it("answers a new issue once without pushing; a later request on it works as usual", async () => {
+    const { tracker, engine, driver, remote, settle } = setup(({ cwd, text }) => {
+      commitFile(cwd, "hello.txt", "hello\n");
+      return text.includes("answering a new issue")
+        ? { status: "completed", answer: result("waiting", "Asked for the log", "Which version are you on? Please attach the log.") }
+        : { status: "completed", answer: result("ready", "Added hello.txt") };
+    });
+    expect(await engine.intake([{ id: "opened:1", source: "poll", kind: "opened", repo: REPO, number: 1, isPr: false, actor: "erin", receivedAt: 0 }])).toEqual(["stored"]);
+    await settle();
+    expect(driver.opened[0]!.codex!.sandbox).toBe("read-only");
+    expect(tracker.calls.map((c) => c.kind)).toEqual(["comment"]);
+    expect(tracker.comments()[0]).toContain("Which version are you on?");
+    expect(git(remote, "for-each-ref", "--format=%(refname)", "refs/heads")).toBe("refs/heads/main");
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "done", origin: "reply" });
+    expect(await engine.intake([{ id: "opened:1", source: "poll", kind: "opened", repo: REPO, number: 1, isPr: false, actor: "erin", receivedAt: 0 }])).toEqual(["duplicate"]);
+
+    await engine.intake([mention(REPO, 1, 40, "@tack please add it")]);
+    await settle();
+    expect(driver.opened[1]!.codex!.sandbox).toBe("workspace-write");
+    expect(tracker.calls.map((c) => c.kind)).toEqual(["comment", "react", "pr", "comment"]);
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", branch: "tack/1-add-hello-file", prNumber: 100, origin: "request" });
+    // A fix follows Judicious and is told where its skills are; an answer writes no code and is not.
+    expect(driver.prompts[0]).not.toContain("Judicious");
+    expect(driver.prompts[1]).toContain(`- reuse: ${join(JUDICIOUS_ROOT, "skills", "reuse", "SKILL.md")}`);
+    expect(driver.prompts[1]).toContain("run polish on your change");
+  });
+
+  it("runs a blocked fix again as a fix, with its request, even on an issue it first only answered", async () => {
+    let fixes = 0;
+    const { tracker, engine, driver, remote, settle } = setup(({ cwd, text }) => {
+      if (text.includes("answering a new issue")) return { status: "completed", answer: result("ready", "Explained the cause.") };
+      fixes += 1;
+      if (fixes === 1) return { status: "completed", answer: result("blocked", "The tests do not build here.") };
+      writeFileSync(join(cwd, "hello.txt"), "hello\n");
+      return { status: "completed", answer: result("ready", "Added hello.txt") };
+    });
+    await engine.intake([{ id: "opened:1", source: "poll", kind: "opened", repo: REPO, number: 1, isPr: false, actor: "erin", receivedAt: 0 }]);
+    await settle();
+    await engine.intake([mention(REPO, 1, 40, "@tack please fix it")]);
+    await settle();
+    expect(engine.task(`${REPO}#1`)!.stage).toBe("blocked");
+
+    await engine.retry(`${REPO}#1`);
+    await settle();
+    expect(driver.opened.map((o) => o.codex!.sandbox)).toEqual(["read-only", "workspace-write", "workspace-write"]);
+    expect(driver.prompts[2]).toContain("@tack please fix it");
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", waitingOn: "ci", prNumber: 100 });
+    expect(git(remote, "show", "tack/1-add-hello-file:hello.txt")).toBe("hello");
+    expect(git(remote, "log", "-1", "--format=%s", "tack/1-add-hello-file")).toBe("Add hello");
+    expect(tracker.calls.filter((c) => c.kind === "pr")).toHaveLength(1);
+  });
+
+  it("opens an issue for a red branch, fixes it from the failing logs in a pull request, and folds a later red commit into the same fix", async () => {
+    const { tracker, engine, driver, remote, settle, clock } = setup(({ cwd }) => {
+      commitFile(cwd, `fix-${Date.now()}-${Math.random()}.txt`, "fixed\n");
+      return { status: "completed", answer: result("ready", "Pinned tokio's feature set.") };
+    }, { config: { pollIntervalMs: 1000 } });
+    const red = git(remote, "rev-parse", "main");
+    tracker.ciFailuresBySha.set(red, [{ name: "test (ubuntu)", conclusion: "failure", url: "https://ci/9", log: "error[E0597]: borrowed value does not live long enough" }]);
+    const failed = (sha: string) => ({ id: `branch-failed:main:${sha}`, source: "poll" as const, kind: "branch_failed" as const, repo: REPO, number: 0, isPr: false, actor: "dana", branch: "main", sha, url: `https://github.test/c/${sha}`, body: `CI failed on \`main\` at ${sha.slice(0, 7)} (Bump tokio).`, receivedAt: 0 });
+    tracker.queue.push(failed(red));
+    await settle();
+
+    expect(tracker.calls[0]).toMatchObject({ kind: "issue", args: [REPO, { title: `CI failed on main at ${red.slice(0, 7)}` }] });
+    const task = engine.task(`${REPO}#500`)!;
+    expect(task).toMatchObject({ origin: "ci", base: "main", brokenSha: red, stage: "waiting", prNumber: 100 });
+    expect(driver.opened[0]!.codex!.sandbox).toBe("workspace-write");
+    expect(driver.prompts[0]).toContain(`CI failed on ${red}.`);
+    expect(driver.prompts[0]).toContain("error[E0597]: borrowed value does not live long enough");
+    expect(driver.prompts[0]).toContain("the orchestrator commits the fix and opens a pull request into `main`");
+    const pr = tracker.calls.find((c) => c.kind === "pr")!;
+    expect(pr.args[1]).toMatchObject({ base: "main", head: task.branch, body: expect.stringContaining("Closes #500") });
+    expect(git(remote, "rev-list", "--count", `main..${task.branch}`)).toBe("1");
+
+    const later = "f".repeat(40);
+    tracker.queue.push(failed(later));
+    clock.t += 2000;
+    await settle();
+    expect(tracker.calls.filter((c) => c.kind === "issue")).toHaveLength(1);
+    expect(engine.task(`${REPO}#500`)!.brokenSha).toBe(later);
+    expect(driver.prompts.length).toBeGreaterThan(1);
+  });
+
+  it("serves the App's repositories and polls each with what its WORKFLOW.md asks for", async () => {
+    const { tracker, engine, settle } = setup(writesHello, { config: { repos: [], pollIntervalMs: 1000 } });
+    tracker.installed = [REPO];
+    tracker.workflows.set(REPO, "---\nwatch:\n  issues: true\n  ci: [main]\n---\n");
+    await settle(1);
+    expect(tracker.polledWatch).toEqual([{ issues: true, pullRequests: false, ci: ["main"] }]);
+    expect(engine.snapshot().config.repos).toEqual([REPO]);
+    expect(engine.snapshot().watch).toEqual({ [REPO]: { issues: true, pullRequests: false, ci: ["main"] } });
+    expect(await engine.intake([mention("other/repo", 1, 50)])).toEqual(["filtered"]);
+    expect(await engine.intake([mention(REPO, 1, 51)])).toEqual(["stored"]);
   });
 });

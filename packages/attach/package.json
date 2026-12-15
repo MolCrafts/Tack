@@ -2,7 +2,7 @@
   "name": "@tack/attach",
   "version": "0.1.0",
   "description": "Attach to a running DSH web host: a DSH plugin with owner-only attach.* Remote methods to start tasks in a chosen mode or plan mode, answer plan reviews, questions and tool approvals, follow up and stop, on any DSH web host",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

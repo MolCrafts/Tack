@@ -2,7 +2,7 @@
   "name": "@tack/mcp",
   "version": "0.1.0",
   "description": "MCP servers for Tack: the servers in $TACK_HOME/mcp.json, with keys read from Tack's credential store or a key file, each run by DSH's own MCP client",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

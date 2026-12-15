@@ -66,7 +66,6 @@ const TACK_BUNDLE_COMPUTE = "@tack/compute";
 /** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
 const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
 const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
-const TACK_BUNDLE_RESEARCH_JOBS = "@tack/research-jobs";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
 /** One-shot subagent providers, after the app bundles and before Tack policy; then autodev, which runs on them. */
@@ -87,13 +86,16 @@ export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
    * `tack web --profile research`: Molab-bound research. Web-based because approving compute
    * needs an answerer and waiting on it needs the schedule service, both web-host rows.
    */
-  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_JOBS],
+  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH],
   /** `tack run --profile research-run`: the molab tools on the headless stack, for reading and recording. */
   "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_RESEARCH_RUN],
 };
 
 /** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots (MCP servers stay on only to list tools). */
 const APP_BUNDLES: readonly string[] = [TACK_BUNDLE_MCP, RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
+
+/** The runtime module behind every agent preset row. */
+const AGENT_PRESET_MODULE = "@deepseek-ai/dsh-agent-preset";
 
 /** Credentials are shared by every profile; this profile's host plane serves the store. */
 const CREDENTIAL_PROFILE = "default";
@@ -331,10 +333,12 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
     const loaded = load(name);
     const ids = new Set<string>(["hmr"]);
     for (const layer of loaded.layers) {
-      if (!APP_BUNDLES.includes(layer.packageName)) continue;
-      for (const patch of layer.patches as { insert?: { id?: string }[] }[]) {
+      const app = APP_BUNDLES.includes(layer.packageName);
+      for (const patch of layer.patches as { insert?: { id?: string; name?: string }[] }[]) {
         for (const entry of patch.insert ?? []) {
-          if (typeof entry.id === "string" && !(inspectTools && ["tack-molplot", "tack-mcp"].includes(entry.id))) ids.add(entry.id);
+          if (typeof entry.id !== "string") continue;
+          // A plugin's agent presets wait on the preset service, which only an app mounts.
+          if (entry.name === AGENT_PRESET_MODULE || (app && !(inspectTools && ["tack-molplot", "tack-mcp"].includes(entry.id)))) ids.add(entry.id);
         }
       }
     }

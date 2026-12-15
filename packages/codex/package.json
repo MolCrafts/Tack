@@ -2,7 +2,7 @@
   "name": "@tack/codex",
   "version": "0.1.0",
   "description": "Codex as a DSH subagent provider over the official app-server protocol, tracking current Codex releases",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

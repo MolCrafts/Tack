@@ -12,15 +12,16 @@ documentation rules exist, and there is no site build.
 
 ## Steps
 
-1. **Find the README section.** `README.md` has one section per topic:
-   Install, First test, Usage, Plugins, Subagents, Workflows, Research
-   (Molab), Attach, Runtime updates, Environment.
+1. **Find the page.** `README.md` is the reference page (building,
+   environment, example, capabilities, directory organization); the
+   per-topic detail is in `docs/guide/` (design, usage, subagents, compute,
+   autodev, superagent, research, attach, runtime updates).
 2. **Edit it to match the code.** Commands and environment variables must
-   be ones the code accepts; keep `## Runtime updates` in step with
-   AGENTS.md `## Runtime updates`.
-3. **Update the spec when the design changes.** `docs/specs/paper-plugins.md`
-   (in Chinese) is the paper-plugin design; keep its constraints (C1-C7)
-   consistent with the code.
+   be ones the code accepts; keep `docs/guide/runtime-updates.md` in step
+   with AGENTS.md `## Runtime updates`.
+3. **Update the spec when the design changes.** `docs/specs/` (in Chinese)
+   holds the taskforge and normalization designs; keep them consistent with
+   the code.
 4. **Keep script headers current.** A changed or new file in `scripts/`
    gets a header comment with its purpose and run command, like
    `scripts/runtime-closure.ts`.

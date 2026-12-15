@@ -3,7 +3,9 @@
  *
  * Reading the workspace, previewing and starting compute, and writing
  * knowledge documents; and the `{{molab_active_notes}}` prompt variable, the
- * served scope's Notes in force, for a persona that writes it. Everything
+ * served scope's Notes in force, for a persona that writes it. Every
+ * execution a session starts belongs to that session (`session/`), and the
+ * Research canvas reads the scope through {@link RESEARCH_API}. Everything
  * else is DeepSeek Harness's: the session is the decision log, workers are
  * its subagent tools, the person is asked through its ask-user tool, and waiting on compute is a reminder its schedule service
  * delivers back to the session.
@@ -16,19 +18,22 @@ import { molabDeleteKnowledge, molabWriteKnowledge } from "./tools/knowledge-too
 import { molabCancelExecution, molabCreateExperiment, molabCreateRun, molabDryRun, molabStartExecution } from "./tools/molab-tools.js";
 import { molabContext, molabReadKnowledge, molabReadOutputs, molabTargets, molabExecutionStatus } from "./tools/read-tools.js";
 import type { ResearchDeps, ToolSpec } from "./tools/types.js";
+import { bindSessions, type SessionContext } from "./session/api.js";
+
+export { RESEARCH_API, researchRequest, locatorOf, domainSpec } from "./session/api.js";
+export { SessionExecutions, startedExecution, TERMINAL, type SessionExecution } from "./session/executions.js";
 
 export const name = "tack-research";
-export const inject = ["tools"];
+export const inject = ["tools", "storageDomain"];
 
 /** The parts of the plugin context `tack-research` uses. */
-interface ResearchContext {
+interface ResearchContext extends SessionContext {
   tools: { register(definition: unknown): () => void };
-  get(service: string): unknown;
   on(
     event: "system-prompt/assemble",
     listener: (assembly: PromptAssembly, context: AssembleContext, next: () => Promise<PromptAssembly>) => Promise<PromptAssembly>,
   ): () => void;
-  effect(execute: () => () => void, label?: string): void;
+  on(event: "tools/post-execute", listener: Parameters<SessionContext["on"]>[1]): unknown;
 }
 
 /** Every research tool, in the order a session meets them. */
@@ -49,7 +54,7 @@ export function researchTools(deps: ResearchDeps): ToolSpec<never>[] {
   ] as ToolSpec<never>[];
 }
 
-export function apply(ctx: ResearchContext, rawConfig: unknown): void {
+export async function apply(ctx: ResearchContext, rawConfig: unknown): Promise<void> {
   const config = parseConfig(rawConfig);
   const token = process.env[config.molab.tokenEnv];
   const molab = new MolabClient({ url: config.molab.url, ...(token !== undefined && token !== "" && { token }) });
@@ -68,4 +73,5 @@ export function apply(ctx: ResearchContext, rawConfig: unknown): void {
     }
     return disposeAll;
   }, "tack-research: tools");
+  await bindSessions(ctx, molab, config.pollMs);
 }

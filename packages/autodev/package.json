@@ -2,7 +2,7 @@
   "name": "@tack/autodev",
   "version": "0.1.0",
   "description": "Autodev: an autonomous development loop on DSH's workflow engine. It finds capability, backend and speed gaps against a reference, implements and verifies them with compute through molq, and merges or hands a PR to @tack/superagent. Runs belong to tack web sessions and an Autodev panel follows them",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

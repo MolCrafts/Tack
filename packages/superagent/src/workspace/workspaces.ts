@@ -83,7 +83,8 @@ export class Workspaces {
         await run(["git", "init", "--bare", "-q", mirror], { cwd: this.home(repo) });
       }
       const url = await this.source.gitUrl(repo);
-      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*"], { cwd: this.home(repo), timeoutMs: 10 * 60_000, redact: [url] });
+      // Pull request heads too, so a review can check out one that lives in a fork.
+      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*", "+refs/pull/*/head:refs/pull/*/head"], { cwd: this.home(repo), timeoutMs: 10 * 60_000, redact: [url] });
     });
   }
 
@@ -96,16 +97,27 @@ export class Workspaces {
    * Make sure the task's checkout exists, is on `branch`, and has the mirror's
    * latest refs. A new checkout starts from the remote branch when it exists,
    * else from `base`. An existing one keeps its local commits and fast-forwards
-   * to the remote branch when it can. The caller runs `after_create` once it
-   * has read WORKFLOW.md from the new checkout.
+   * to the remote branch when it can. With `pull`, `branch` is a local branch
+   * reset to that pull request's head on every call (a review's: never pushed).
+   * The caller runs `after_create` once it has read WORKFLOW.md from the new
+   * checkout.
    */
-  async ensure(spec: { repo: string; number: number; branch: string; base: string; env: Record<string, string> }): Promise<{ path: string; created: boolean }> {
+  async ensure(spec: { repo: string; number: number; branch: string; base: string; env: Record<string, string>; pull?: number }): Promise<{ path: string; created: boolean }> {
     await this.syncMirror(spec.repo);
     const path = this.path(spec.repo, spec.number);
     const mirror = this.mirror(spec.repo);
-    const remoteBranch = (await this.hasBranch(spec.repo, spec.branch)) ? `origin/${spec.branch}` : `origin/${spec.base}`;
+    const pullRef = spec.pull === undefined ? undefined : `origin/pull/${spec.pull}`;
+    const fetchPull = async (): Promise<void> => {
+      if (spec.pull !== undefined) await run(["git", "fetch", "--quiet", "origin", `+refs/pull/${spec.pull}/head:refs/remotes/origin/pull/${spec.pull}`], { cwd: path });
+    };
+    const remoteBranch = pullRef ?? ((await this.hasBranch(spec.repo, spec.branch)) ? `origin/${spec.branch}` : `origin/${spec.base}`);
     if (existsSync(join(path, ".git"))) {
       await run(["git", "fetch", "--quiet", "origin"], { cwd: path });
+      await fetchPull();
+      if (pullRef !== undefined) {
+        await run(["git", "checkout", "-q", "-f", "-B", spec.branch, pullRef], { cwd: path });
+        return { path, created: false };
+      }
       const current = (await run(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd: path })).trim();
       if (current !== spec.branch) await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
       else if (remoteBranch === `origin/${spec.branch}`) await exec(["git", "merge", "--ff-only", "-q", remoteBranch], { cwd: path });
@@ -115,6 +127,7 @@ export class Workspaces {
     mkdirSync(path, { recursive: true });
     try {
       await run(["git", "clone", "-q", "--no-checkout", mirror, path], { cwd: this.home(spec.repo), timeoutMs: 10 * 60_000 });
+      await fetchPull();
       await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
       await run(["git", "config", "user.name", this.source.identity.name], { cwd: path });
       await run(["git", "config", "user.email", this.source.identity.email], { cwd: path });
@@ -125,7 +138,10 @@ export class Workspaces {
     return { path, created: true };
   }
 
-  /** Commit anything the worker left uncommitted; returns HEAD. */
+  /**
+   * Commit the worker's change (workers leave it uncommitted: Codex's
+   * workspace-write sandbox keeps `.git` read-only); returns HEAD.
+   */
   async settle(path: string, message: string): Promise<string> {
     const status = await run(["git", "status", "--porcelain"], { cwd: path });
     if (status.trim() !== "") {

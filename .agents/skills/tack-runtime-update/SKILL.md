@@ -32,11 +32,11 @@ Node >= 22.18 runs the TypeScript scripts directly.
    A changed Remote surface shows up in `@tack/attach`'s regenerated Typert
    contracts; review that diff.
 6. **Record the new pin.** Update the version named in AGENTS.md and
-   `README.md` `## Runtime updates`.
+   `docs/guide/runtime-updates.md`.
 
 ## Done when
 
 - Every `@deepseek-ai/*` pin is the same exact version
-  (`tests/unit/isolation.test.ts` passes).
+  (`tests/unit/runtime-pins.test.ts` passes).
 - `node scripts/runtime-closure.ts diff` exits 0.
 - `npm run lint`, `npm run typecheck` and `npm test` pass.

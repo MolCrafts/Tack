@@ -2,7 +2,7 @@
   "name": "@tack/research-profile",
   "version": "0.1.0",
   "description": "Tack research composition over the web app: a Research session preset with the molab tools, subagent workers, approval before compute, and scheduled checks",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "files": [
     "cordis.patch.yml"
   ],

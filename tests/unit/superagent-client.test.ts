@@ -101,7 +101,7 @@ const snapshot = { paused: false, running: 1, maxWorkers: 2, config, health: { p
 describe("Superagent panel", () => {
   it("registers a sidebar entry, a main panel and the session tab", () => {
     const plugin = load();
-    expect(plugin.inject).toEqual(["slots", "layout", "sidebarRightTabs"]);
+    expect(plugin.inject).toEqual(["slots", "layout", "sidebarRight", "sidebarRightTabs"]);
     const registered: { name: string; id?: string; label?: string; key?: string }[] = [];
     const tabs: { id: string; kind: string }[] = [];
     plugin.apply({
@@ -111,68 +111,91 @@ describe("Superagent panel", () => {
       layout: { selectPanel: () => {} },
     });
     expect(tabs).toMatchObject([{ id: "@tack/superagent", kind: "superagent" }]);
-    expect(registered.map((r) => r.name)).toEqual(["sidebar.right.pane.tab", "main", "tack.superagent.panel", "sidebar.panellist"]);
-    expect(registered[3]).toMatchObject({ id: "tack-superagent", label: "Superagent" });
+    expect(registered.map((r) => r.name)).toEqual(["sidebar.right.pane.tab", "tack.superagent.chat", "main", "tack.superagent.panel", "sidebar.panellist"]);
+    expect(registered[0]).toMatchObject({ children: { "tack.superagent.chat": { kind: "single", scope: "session" } } });
+    expect(registered[4]).toMatchObject({ id: "tack-superagent", label: "Superagent" });
   });
+
+  const view = (props: Record<string, unknown>) => resolve(React.createElement(views().SuperagentView, { now: NOW, error: null, selected: null, onSelect: () => {}, act: async () => {}, adding: false, setAdding: () => {}, repo: "", setRepo: () => {}, ...props } as never));
+  const views = () => load().views;
 
   it("shows how to switch the Superagent on when its API is not mounted", () => {
-    const { views } = load();
-    const out = text(resolve(React.createElement(views.SuperagentView, { data: null, error: Object.assign(new Error("no route"), { status: 404 }), now: NOW, adding: false, setAdding: () => {} } as never)));
+    const out = text(view({ data: null, error: Object.assign(new Error("no route"), { status: 404 }) }));
     expect(out).toContain("switched off in this Tack");
-    expect(out).toContain("tack web --patch enable.yml");
+    expect(out).toContain("tack web --patch superagent.patch.yml");
   });
 
-  it("lists active tasks with their stage and shows the selected one in full", () => {
-    const { views } = load();
+  it("lists tasks by repository with their stage and shows the selected one in full", () => {
     const calls: unknown[] = [];
-    const tree = resolve(React.createElement(views.SuperagentView, { data: snapshot, error: null, now: NOW, selected: null, onSelect: () => {}, act: async (b: unknown) => calls.push(b), showConversation: () => {}, adding: false, setAdding: () => {} } as never));
+    const tree = view({ data: snapshot, act: async (b: unknown) => calls.push(b) });
     const out = text(tree);
-    expect(out).toContain("1/2 working · polled 4s ago");
-    expect(out).toContain("Active · 5");
-    expect(out).toContain("Finished · 2");
-    for (const label of ["Working · codex · attempt 3", "Retrying in 1m 30s", "Waiting for CI", "Ready for review", "Waiting for a person"]) expect(out).toContain(label);
+    expect(out).toContain("Watching");
+    expect(out).toContain("checked 4s ago · tack[bot]");
+    for (const label of ["Working · codex · attempt 3", "Retrying in 1m 30s", "PR #40 · waiting for CI", "PR #41 · ready for review", "Waiting for a person"]) expect(out).toContain(label);
     // Detail of the first active task.
-    expect(out).toContain("MolCrafts/Atomiverse#26");
-    expect(out).toContain("#27");
-    expect(out).toContain("59a0cd9f53");
+    expect(out).toContain("MolCrafts/Atomiverse");
     expect(out).toContain("1 GitHub/network retries");
     expect(out).toContain("I'll inspect the macOS log");
     expect(out).not.toContain(ESC);
     expect(out).toContain("CI failed");
-    expect(out).toContain("pushed");
     expect(out).toContain("Fixed thread limits");
     const links = findAll(tree, (h) => h.tag === "a").map((a) => a.props.href);
     expect(links).toContain("https://github.com/MolCrafts/Atomiverse/pull/27");
     expect(links).toContain("https://github.com/MolCrafts/Atomiverse/commit/59a0cd9f53777e8b16cd87c376acfb30ddaaeb97");
 
-    (button(tree, "Pause").props.onClick as () => void)();
+    (findAll(tree, (h) => h.tag === "button" && h.props["aria-label"] === "Pause")[0]!.props.onClick as () => void)();
     expect(calls).toEqual([{ action: "pause" }]);
   });
 
   it("shows finished and blocked tasks, poll trouble and failed GitHub writes", () => {
-    const { views } = load();
     const data = { ...snapshot, paused: true, health: { pollFailures: 2, pollError: "MolCrafts/Atomiverse: fetch failed", lastPollAt: NOW - 40_000 }, tasks: tasks.filter((t) => t.stage === "blocked" || t.stage === "done"), effects: { pending: 1, failed: [{ id: "e1", taskKey: "MolCrafts/Atomiverse#35", kind: "comment", error: "403 forbidden" }] } };
     const calls: unknown[] = [];
-    const tree = resolve(React.createElement(views.SuperagentView, { data, error: null, now: NOW, selected: "MolCrafts/Atomiverse#35", onSelect: () => {}, act: async (b: unknown) => calls.push(b), showConversation: () => {}, adding: false, setAdding: () => {} } as never));
+    const tree = view({ data, selected: "MolCrafts/Atomiverse#35", act: async (b: unknown) => calls.push(b) });
     const out = text(tree);
     expect(out).toContain("Paused");
     expect(out).toContain("GitHub polling failed 2× in a row");
     expect(out).toContain("1 GitHub write gave up: comment on MolCrafts/Atomiverse#35 (403 forbidden)");
-    expect(out).toContain("Nothing in progress.");
     expect(out).toContain("Blocked");
     expect(out).toContain("could not build");
     expect(findAll(tree, (h) => h.tag === "button" && text(h.children) === "Cancel")).toHaveLength(0);
     (button(tree, "Run again").props.onClick as () => void)();
-    (button(tree, "Resume").props.onClick as () => void)();
+    (findAll(tree, (h) => h.tag === "button" && h.props["aria-label"] === "Resume")[0]!.props.onClick as () => void)();
     expect(calls).toEqual([{ action: "retry", task: "MolCrafts/Atomiverse#35" }, { action: "resume" }]);
   });
 
-  it("offers a new-task form over the configured repositories", () => {
-    const { views } = load();
-    const tree = resolve(React.createElement(views.SuperagentView, { data: { ...snapshot, tasks: [] }, error: null, now: NOW, selected: null, onSelect: () => {}, act: async () => {}, showConversation: () => {}, adding: true, setAdding: () => {} } as never));
+  it("says what each repository's WORKFLOW.md asks for and counts the open work of each kind", () => {
+    const watch = { "MolCrafts/Atomiverse": { issues: true, pullRequests: false, ci: ["master"] }, "MolCrafts/Other": { issues: false, pullRequests: false, ci: [], error: "front matter does not parse" } };
+    const work = [
+      { ...base, key: "MolCrafts/Atomiverse#90", number: 90, title: "CI failed on master at abcdef0", stage: "running", origin: "ci", base: "master", brokenSha: "abcdef0123456789" },
+      { ...base, key: "MolCrafts/Atomiverse#91", number: 91, title: "How do I build?", stage: "queued", origin: "reply" },
+    ];
+    const out = text(view({ data: { ...snapshot, config: { ...config, repos: ["MolCrafts/Atomiverse", "MolCrafts/Other"] }, watch, tasks: work } }));
+    expect(out).toContain("Fix CI1");
+    expect(out).toContain("Reply to issues1");
+    expect(out).toContain("Review PRsoff");
+    expect(out).toContain("master · abcdef0");
+    expect(out).toContain("MolCrafts/Other: WORKFLOW.md cannot be read (front matter does not parse)");
+  });
+
+  it("walks a CI fix, a review and a reply through their own steps", () => {
+    const { steps } = views() as unknown as { steps: (t: unknown, now: number) => { title: string; status: string; elapsed: string }[] };
+    const sha = "1111111222222";
+    const fix = steps({ ...base, origin: "ci", stage: "waiting", waitingOn: "ci", base: "master", brokenSha: "abcdef0123", prNumber: 7, pushedSha: sha, history: [{ n: 1, driver: "codex", startedAt: NOW - 9_000, endedAt: NOW - 8_000, turns: 2, outcome: "ready" }] }, NOW);
+    expect(fix.map((s) => [s.title, s.status])).toEqual([["CI failed", "completed"], ["Fix", "completed"], ["Pull request", "completed"], ["Checks", "running"], ["Merge", "pending"]]);
+    expect(fix[0]!.elapsed).toBe("master · abcdef0");
+    const passed = steps({ ...base, origin: "ci", stage: "waiting", waitingOn: "review", prNumber: 7, pushedSha: sha, ciSha: sha, history: [{ n: 1, driver: "codex", startedAt: 0, endedAt: 1, turns: 1, outcome: "ready" }] }, NOW);
+    expect(passed.map((s) => s.status)).toEqual(["completed", "completed", "completed", "completed", "running"]);
+    const review = steps({ ...base, origin: "review", isPr: true, stage: "done", reviewedSha: sha, history: [{ n: 1, driver: "codex", startedAt: 0, endedAt: 1, turns: 1, outcome: "ready" }] }, NOW);
+    expect(review.map((s) => [s.title, s.status, s.elapsed])).toEqual([["New commits", "completed", ""], ["Review", "completed", "1 attempt · 1 turn"], ["Review posted", "completed", "on 1111111"]]);
+    const reply = steps({ ...base, origin: "reply", stage: "blocked", history: [{ n: 1, driver: "codex", startedAt: 0, endedAt: 1, turns: 0, outcome: "failed" }] }, NOW);
+    expect(reply.map((s) => s.status)).toEqual(["completed", "failed", "pending"]);
+  });
+
+  it("offers an ask form over the repositories in view", () => {
+    const tree = view({ data: { ...snapshot, tasks: [] }, adding: true });
     const form = findAll(tree, (h) => h.tag === "form");
     expect(form).toHaveLength(1);
     expect(findAll(form, (h) => h.tag === "option").map((o) => o.props.value)).toEqual(["MolCrafts/Atomiverse", "codex", "claude"]);
-    expect(text(form)).toContain("Same as commenting @tack on the issue.");
+    expect(text(form)).toContain("Same as commenting @tack on it.");
   });
 });

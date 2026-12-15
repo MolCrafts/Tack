@@ -465,6 +465,18 @@ export class Execution {
     appendText(join(this.dir, "run.log"), text.endsWith("\n") ? text : `${text}\n`);
   }
 
+  /**
+   * Append one scalar sample to the attempt's `metrics.mlp.jsonl`, in molab's
+   * record format. `tags.task` names the journal task it belongs to; with
+   * `tags.progress_total`, `step` counts that task's completed units and molab
+   * draws the task node's progress bar from it.
+   */
+  scalar(key: string, value: number, step: number, tags: Record<string, JsonValue> = {}): void {
+    this.assertOpen();
+    if (!Number.isFinite(value) || !Number.isFinite(step)) throw new Error(`metric ${key}: value and step must be finite numbers`);
+    appendText(join(this.dir, "metrics.mlp.jsonl"), `${JSON.stringify({ t: "scalar", k: key, s: step, w: now(), v: value, tags })}\n`);
+  }
+
   /** Touch `alive`, molab's liveness signal for an attempt owned elsewhere. */
   heartbeat(): void {
     if (this.sealed) return;

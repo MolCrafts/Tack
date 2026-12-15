@@ -2,7 +2,7 @@
   "name": "@tack/compute",
   "version": "0.1.0",
   "description": "Tack's one route to compute: every job goes through molq to the one registered cluster (Lavas), into one ledger in tack web, bound to the session that asked; agents follow them as DSH jobs",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {
@@ -17,7 +17,6 @@
     "cordis.patch.yml"
   ],
   "keywords": [
-    "tack-plugin",
     "dsh-plugin"
   ],
   "engines": {

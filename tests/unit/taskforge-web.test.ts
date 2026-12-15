@@ -86,7 +86,7 @@ function setup() {
       opened.push({ workspace, title });
       return `session-${opened.length}`;
     },
-    logger: { warn: () => {} },
+    logger: { warn: () => {}, info: () => {} },
     runner: (manifest: BatchManifest, hooks: BatchHooks) => {
       const runner = fakeRunner(manifest, hooks);
       runners.push(runner);
@@ -122,7 +122,7 @@ describe("taskforge batches in tack web", () => {
     await host.stopAll();
   });
 
-  it("remembers running batches, resumes them in the same sessions, and takes replies", async () => {
+  it("with resumeOnStart, remembers running batches, resumes them in the same sessions, and takes replies", async () => {
     const t = setup();
     const first = new TaskforgeHost(t.deps);
     await first.run(t.manifest);
@@ -130,7 +130,7 @@ describe("taskforge batches in tack web", () => {
     await first.stopAll();
     await tick();
     const second = new TaskforgeHost(t.deps);
-    await second.start();
+    await second.start(true);
     await tick();
     // No new session: the items' sessions still exist.
     expect(t.opened).toHaveLength(2);
@@ -140,6 +140,27 @@ describe("taskforge batches in tack web", () => {
     expect(() => second.reply(t.manifest.dir, "nope", "x")).toThrow(/no item/);
     expect(await second.stop(t.manifest.dir)).toBe(true);
     expect(second.list()[0]).toMatchObject({ name: "b1", running: false });
+  });
+
+  it("without resumeOnStart, leaves a batch that was running stopped until it is run again", async () => {
+    const t = setup();
+    const first = new TaskforgeHost(t.deps);
+    await first.run(t.manifest);
+    await tick();
+    await first.stopAll();
+    const second = new TaskforgeHost(t.deps);
+    await second.start(false);
+    await tick();
+    expect(t.runners).toHaveLength(1);
+    expect(second.list()[0]).toMatchObject({ name: "b1", running: false });
+    // Nor on the start after that: it is no longer remembered as running.
+    await new TaskforgeHost(t.deps).start(true);
+    await tick();
+    expect(t.runners).toHaveLength(1);
+    await second.run(t.manifest);
+    await tick();
+    expect(t.runners).toHaveLength(2);
+    await second.stopAll();
   });
 
   it("serves the batches and the items of a session", async () => {

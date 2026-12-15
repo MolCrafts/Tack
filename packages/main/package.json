@@ -2,7 +2,7 @@
   "name": "@tack/main",
   "version": "0.1.0",
   "description": "Tack's main harness: the session's agent runs on Codex or Claude Code (model routes codex/<model>, claude-code/<model>), with DSH's tools served to it over MCP",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

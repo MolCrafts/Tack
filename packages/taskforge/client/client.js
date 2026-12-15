@@ -11,10 +11,8 @@ window.__ModuleLoader__.load({
     const LABEL = { pending: "pending", running: "working", "waiting-jobs": "waiting for jobs", "needs-user": "needs you", idle: "idle", stalled: "stalled", failed: "failed", done: "done" };
 
     const CSS = `
-.ttf { --ttf-line:#dcdcd3; --ttf-muted:#666a72; --ttf-soft:#efefe9; --ttf-blue:#1f4fd8; --ttf-green:#17795a; --ttf-amber:#a3620c; --ttf-red:#b3372f;
+.ttf { --ttf-line:var(--tack-edge,#dbe2ed); --ttf-muted:var(--tack-muted,#52627c); --ttf-soft:var(--tack-canvas,#f5f8fc); --ttf-blue:var(--tack-accent,#2959cc); --ttf-green:var(--tack-success,#087956); --ttf-amber:var(--tack-warning,#8a530b); --ttf-red:var(--tack-danger,#b22640);
   --ttf-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace; height:100%; overflow:auto; padding:12px 14px; font:13px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif; }
-@media (prefers-color-scheme: dark) { html:not(.light):not([data-theme="light"]) .ttf { --ttf-line:#30333a; --ttf-muted:#9a9ea7; --ttf-soft:#22252b; --ttf-blue:#7f9cff; --ttf-green:#4cc29a; --ttf-amber:#e0a246; --ttf-red:#ef7d74; } }
-html.dark .ttf, html[data-theme="dark"] .ttf { --ttf-line:#30333a; --ttf-muted:#9a9ea7; --ttf-soft:#22252b; --ttf-blue:#7f9cff; --ttf-green:#4cc29a; --ttf-amber:#e0a246; --ttf-red:#ef7d74; }
 .ttf * { box-sizing:border-box; }
 .ttf h2 { margin:0 0 10px; font-size:13px; font-weight:650; }
 .ttf-meta { color:var(--ttf-muted); font-size:12px; }

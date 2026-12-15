@@ -9,6 +9,7 @@
  * browser lists it and its conversation receives the return value.
  */
 import { findWorkspaceRoot, readRunView } from "@tack/lab";
+import { runProgress } from "./progress.js";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
 import { BUNDLED_DIR, findAutodev } from "./catalog.js";
@@ -50,11 +51,11 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
         const journal = root && await readRunView(root, "autodev", run.name, {
           workflowRun: run.id, execution: run.journalLocation?.execution,
         }).catch(() => undefined);
-        return Response.json({ run: { ...run, journal, cancellable: board.canCancel(run.id) } }, { headers: HEADERS });
+        return Response.json({ run: { ...run, journal, progress: runProgress(run), cancellable: board.canCancel(run.id) } }, { headers: HEADERS });
       }
       // Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
       const sessionId = url.searchParams.get("session");
-      const runs = board.list().filter((run) => run.saved !== undefined && (sessionId === null || run.saved.sessionId === sessionId)).map((run) => ({ ...run, lines: run.lines.slice(-3), cancellable: board.canCancel(run.id) }));
+      const runs = board.list().filter((run) => run.saved !== undefined && (sessionId === null || run.saved.sessionId === sessionId)).map((run) => ({ ...run, lines: run.lines.slice(-3), progress: runProgress(run), cancellable: board.canCancel(run.id) }));
       return Response.json({
         autodev: describeWorkflow(findAutodev(BUNDLED_DIR)),
         provider: deps.config.provider,

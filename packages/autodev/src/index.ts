@@ -18,6 +18,8 @@ import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps,
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { labRecorder } from "./record.js";
 import { fileBoardStore } from "./persist.js";
+import { resumeInterrupted } from "./resume.js";
+import { agentOf } from "@tack/devkit";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
 
 export const name = "tack-autodev";
@@ -27,7 +29,7 @@ export const inject = ["tools", "workflowEngine"];
 const HEADLESS_SERVICE = "headlessStartup";
 
 export { AUTODEV, parseWorkflowSource, listWorkflows, findWorkflow, findAutodev, BUNDLED_DIR } from "./catalog.js";
-export { compatScript, PRELUDE } from "./compat.js";
+export { compatScript, JUDICIOUS_NOTE, PRELUDE } from "./compat.js";
 export { RunBoard } from "./runs.js";
 export { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows, type WorkflowsConfig } from "./host.js";
 
@@ -36,7 +38,7 @@ type Context = WorkflowEvents & Taps & Partial<AutodevWebContext> & {
   workflowEngine: WorkflowEngine;
   get(name: string): unknown;
   effect(execute: () => () => void, label?: string): void;
-  logger: { warn(message: string): void };
+  logger: { warn(message: string): void; info(message: string): void };
 };
 
 interface ToolExec {
@@ -85,6 +87,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       return { ...launched, provider, workflow };
     },
   };
+  if (config.resumeOnStart) {
+    ctx.effect(() => {
+      void resumeInterrupted(board, workflows, (sessionId) => agentOf<Agent>((service) => ctx.get(service), sessionId), ctx.logger);
+      return () => undefined;
+    }, "tack-autodev: resume interrupted runs");
+  }
 
   const run = defineTool({
     name: "autodev_run",

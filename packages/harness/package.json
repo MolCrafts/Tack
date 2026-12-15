@@ -2,7 +2,7 @@
   "name": "@tack/harness",
   "version": "0.1.0",
   "description": "Tack's harness layer: run a plugin-equipped agent session on Codex or Claude Code, and describe headless official-CLI runs for compute jobs",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {

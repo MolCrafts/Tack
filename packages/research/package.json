@@ -1,14 +1,15 @@
 {
   "name": "@tack/research",
   "version": "0.1.0",
-  "description": "Tack research tools: read, preview, start and record work in a Molab scope; support budgeted experiments and evidence review",
-  "license": "MIT",
+  "description": "Tack research: molab tools to read, preview, start and record work in a Molab scope; every execution a session starts carried as a job there; the Research canvas",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "default": "./lib/index.js"
     },
+    "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -18,7 +19,19 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "rslib build"
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs research"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
   },
   "dependencies": {
     "zod": "4.6.5"

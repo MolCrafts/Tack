@@ -2,7 +2,7 @@
   "name": "@tack/taskforge",
   "version": "0.1.0",
   "description": "Tack's taskforge plugin: author, blind-solve and grade research questions as Harbor tasks; batches run in tack web, each item in its own session, compute through @tack/compute",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "keywords": [
     "tack-plugin"

@@ -26,3 +26,4 @@
     maxWorkers: 2
     pollIntervalMs: 30000
     webhookPath: ""            # poll only; "/superagent/github" with webhookSecretFile for webhooks
+    resumeOnStart: true        # carry on with unfinished tasks when tack web starts again

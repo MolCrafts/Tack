@@ -2,7 +2,7 @@
   "name": "@tack/lab",
   "version": "0.1.0",
   "description": "Write plugin runs, documents and files in molab's on-disk workspace format (workspace, workflow, knowledge) without depending on molab",
-  "license": "MIT",
+  "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
     ".": {
