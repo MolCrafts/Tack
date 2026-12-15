@@ -2,6 +2,7 @@
 interface Item {
   id: string;
   kind: string;
+  status?: string;
   cls?: string;
   rank: number;
   order: number;
@@ -32,6 +33,7 @@ function wrap(group: Item[], columns: number) {
   return rows;
 }
 
+const nodeHeight = (node: Item) => (node.kind === "run" ? 100 : !node.cls && node.status ? 84 : 78);
 export function ranks(nodes: Item[], width: number, height: number) {
   const groups = Object.values(
     Object.groupBy(
@@ -44,7 +46,7 @@ export function ranks(nodes: Item[], width: number, height: number) {
   for (let columns = 1; columns <= widest; columns++) {
     const rows = groups.flatMap((group) => wrap(group, columns));
     const w = Math.max(...rows.map((row) => row.length)) * 252 - 36;
-    const h = rows.reduce((sum, row) => sum + (row.some((n) => n.kind === "run") ? 100 : 78) + 60, -60);
+    const h = rows.reduce((sum, row) => sum + Math.max(...row.map(nodeHeight)) + 60, -60);
     // Titles and labels never shrink. Fit the fixed content first, then scale the gaps.
     const count = Math.max(...rows.map((row) => row.length));
     const dx = count === 1 ? (width - 32) / w : (width - 32 - count * 216) / ((count - 1) * 36);
@@ -89,7 +91,7 @@ export function layered(rows: Item[][], k: number, width: number, heights = new 
     for (const row of rows) {
       let x = ((count - row.length) * (w + gap)) / 2;
       for (const node of row) {
-        const h = card ? (heights.get(node.id) ?? 170) : node.kind === "run" ? 100 : 78;
+        const h = card ? (heights.get(node.id) ?? 170) : nodeHeight(node);
         nodes.push({ ...node, x, y, w, h });
         x += w + gap;
       }
@@ -105,8 +107,10 @@ export function lanes(groups: Lane[], k: number, width: number) {
   let y = 0;
   const w = Math.max(200, (width - 32) * Math.max(1, k));
   for (const group of groups) {
-    labels.push({ text: group.label, y, w });
-    y += 28;
+    if (group.label) {
+      labels.push({ text: group.label, y, w });
+      y += 28;
+    }
     for (const node of group.items) {
       const h = k < 0.6 ? 40 : (node.height ?? 64);
       nodes.push({ ...node, x: 0, y, w, h });

@@ -1,5 +1,8 @@
 // Shared viewer controls. Bundled by node scripts/plugin-viewers/build.mjs from each package.
 import {
+  Cpu,
+  ListChecks,
+  ArrowLeft,
   Plus,
   Minus,
   Search,
@@ -39,6 +42,9 @@ import {
 import style from "./parts.css";
 
 const icons = {
+  back: ArrowLeft,
+  compute: Cpu,
+  taskforge: ListChecks,
   plus: Plus,
   minus: Minus,
   search: Search,
@@ -93,9 +99,17 @@ export function Icon({ name }) {
     </svg>
   );
 }
-export function IconButton({ icon, label, ...props }) {
+export function IconButton({ icon, label, disabled, onClick, ...props }) {
   return (
-    <button type="button" className="tv-icon" title={label} aria-label={label} {...props}>
+    <button
+      type="button"
+      className="tv-icon"
+      title={label}
+      aria-label={label}
+      aria-disabled={disabled}
+      onClick={disabled ? undefined : onClick}
+      {...props}
+    >
       <Icon name={icon} />
     </button>
   );
@@ -110,10 +124,23 @@ const families = {
 export const family = (cls) => Object.keys(families).find((t) => families[t].includes(cls)) ?? "neutral";
 export function tone(status = "") {
   const key = String(status).toLowerCase().replace(/[-_]/g, " ");
-  if (["running", "in progress", "finalizing", "watching", "reviewing", "working"].includes(key)) return "accent";
-  if (["done", "completed", "succeeded", "landed", "met"].includes(key)) return "success";
-  if (["failed", "blocked", "interrupted", "cancelled with error", "below target"].includes(key)) return "danger";
-  if (key.startsWith("waiting") || ["paused", "open", "draft"].includes(key)) return "warning";
+  if (["running", "in progress", "finalizing", "reviewing", "working"].includes(key)) return "accent";
+  if (["done", "completed", "succeeded", "landed", "met", "ready", "watching"].includes(key)) return "success";
+  if (
+    [
+      "failed",
+      "error",
+      "lost",
+      "polling failed",
+      "stalled",
+      "blocked",
+      "interrupted",
+      "cancelled with error",
+      "below target",
+    ].includes(key)
+  )
+    return "danger";
+  if (key.startsWith("waiting") || ["paused", "needs user", "open", "draft"].includes(key)) return "warning";
   return "neutral";
 }
 export function Pill({ status, color = tone(status), dot = true, children }) {
@@ -140,14 +167,23 @@ export function Step({ status }) {
     </span>
   );
 }
-export function Trail({ steps }) {
+export function Trail({ steps, names, onPick }) {
   const last = steps.findLastIndex((s) => tone(s) === "success");
   return (
     <span className="tv-trail">
       {steps.map((s, i) => (
         <React.Fragment key={i}>
           {i > 0 && <span data-done={i <= last} />}
-          <Step status={s} />
+          {onPick ? (
+            <button aria-label={names[i]} title={names[i]} onClick={() => onPick(i)}>
+              <Step status={s} />
+            </button>
+          ) : (
+            <span className="tv-mark">
+              <Step status={s} />
+              {names && <span className="tv-meta">{names[i]}</span>}
+            </span>
+          )}
         </React.Fragment>
       ))}
     </span>
@@ -170,9 +206,10 @@ export function Pane({ full, close, children }) {
     </div>
   );
 }
-export function ContextBar({ name, picker, status, meta, children }) {
+export function ContextBar({ name, picker, status, meta, children, back }) {
   return (
     <header className="tv-head">
+      {back && <IconButton icon="back" label="Back to conversation" onClick={back} />}
       {picker ??
         (name && (
           <span className="tv-row tv-strong">
@@ -187,16 +224,16 @@ export function ContextBar({ name, picker, status, meta, children }) {
     </header>
   );
 }
-export function Band({ children, tallies }) {
+export function Band({ children, tallies = [] }) {
   return (
     <div className="tv-band tv-row">
       {children}
       <span className="tv-grow" />
-      {tallies.map(({ status, count }) => (
+      {tallies.map(({ status, count, label }) => (
         <span className="tv-row tv-meta" key={status} data-tone={tone(status)}>
           <i className="tv-dot" />
           <span className="tv-strong">{count}</span>
-          {status}
+          {label ?? status}
         </span>
       ))}
     </div>
@@ -291,12 +328,57 @@ export function ErrorBar({ message, details }) {
     <div role="alert" className="tv-error" data-tone="danger">
       <div className="tv-row">
         <i className="tv-dot" />
-        <span className="tv-grow tv-clip">{message}</span>
+        <span className="tv-grow tv-clip">{message.split("\n", 1)[0]}</span>
         <button aria-expanded={open} onClick={() => set(!open)}>
           Details
         </button>
       </div>
       {open && <div>{details ?? message}</div>}
     </div>
+  );
+}
+export function Picker({ label, items, value, select, mono }) {
+  return (
+    <label className="tv-picker tv-row">
+      <select
+        aria-label={label}
+        value={value}
+        className={mono ? "tv-mono tv-strong" : "tv-strong"}
+        onChange={(e) => select(e.target.value)}
+      >
+        {items.map(({ id, label }) => (
+          <option key={id} value={id}>
+            {label ?? id}
+          </option>
+        ))}
+      </select>
+      <Icon name="chevron-down" />
+    </label>
+  );
+}
+export function Steps({ steps }) {
+  return (
+    <Section label="Steps">
+      {steps.map(({ status, title, elapsed }) => (
+        <div key={title} className="tv-line" data-current={status === "running"}>
+          <Step status={status} />
+          <span className="tv-strong tv-step-name">{title}</span>
+          <span className="tv-meta tv-clip" title={elapsed}>
+            {elapsed}
+          </span>
+        </div>
+      ))}
+    </Section>
+  );
+}
+export function Reference({ inputActions, text }) {
+  return (
+    inputActions && (
+      <IconButton
+        icon="chat"
+        label="Reference in chat"
+        onClick={() => inputActions.insertText(text + " ", inputActions.captureInsertion())}
+      />
+    )
   );
 }

@@ -1,0 +1,61 @@
+// Register a session tab and optional main panel. Bundled by build.mjs.
+import { Icon } from "./parts.jsx";
+import { ChatDock, togglePluginFullscreen } from "./chat.js";
+
+export function plugin(kind, title, View, { order, description, activate } = {}) {
+  const id = "@tack/" + kind,
+    key = "tack-" + kind,
+    chat = "tack." + kind + ".chat",
+    panel = "tack." + kind + ".panel";
+  const mark = () => <Icon name={kind} />;
+  function Tab({ sessionId, useProjection, inputActions, useTabInfo, renderSlot, toggle }) {
+    const tasks = useProjection("tackTasks");
+    const full = useTabInfo().sidebar.fullscreen;
+    return (
+      <View
+        key={sessionId}
+        sessionId={sessionId}
+        inputActions={inputActions}
+        revision={tasks}
+        full={full}
+        toggle={toggle}
+        chat={full && renderSlot(chat, {})}
+      />
+    );
+  }
+  function Main({ useSessions, inputActions, back }) {
+    const sessionId = useSessions((list) => Object.values(list.byId).find((s) => s.retainedBy?.mainView > 0)?.id);
+    return <View key={sessionId} sessionId={sessionId} inputActions={inputActions} full back={back} />;
+  }
+  return {
+    inject: ["slots", "layout", "sidebarRight", "sidebarRightTabs"],
+    apply(ctx) {
+      const slot = (spec, component) => ctx.slots.inject(spec.name, () => ctx.slots.register(spec, component));
+      const guide = description
+        ? [{ id: kind, order: order + 28, title: () => title, description: () => description, icon: mark }]
+        : [];
+      ctx.effect(
+        () => ctx.sidebarRightTabs.register({ id, kind, priority: "extension", title: () => title, guide }),
+        key + ": tab type",
+      );
+      slot(
+        {
+          name: "sidebar.right.pane.tab",
+          key: id,
+          children: { [chat]: { kind: "single", scope: "session" } },
+          inject: () => ({ toggle: (e) => togglePluginFullscreen(ctx.sidebarRight, e) }),
+        },
+        Tab,
+      );
+      slot({ name: chat }, ChatDock);
+      if (order) {
+        slot({ name: "main", key, children: { [panel]: { kind: "single", scope: "session-maybe" } } }, ({ renderSlot }) =>
+          renderSlot(panel, {}),
+        );
+        slot({ name: panel, inject: () => ({ back: () => ctx.layout.selectPanel(null) }) }, Main);
+        slot({ name: "sidebar.panellist", id: key, label: title, order }, mark);
+      }
+      activate?.(ctx);
+    },
+  };
+}

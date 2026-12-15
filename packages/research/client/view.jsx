@@ -1,4 +1,7 @@
 // Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
+import { read, useJson } from "../../../scripts/plugin-viewers/data.js";
+import { query as requestUrl, duration } from "../../../scripts/plugin-viewers/format.ts";
+import { plainText } from "../../../scripts/plugin-viewers/markdown.js";
 import { marked } from "marked";
 import { Canvas, CanvasRegion, connections } from "../../../scripts/plugin-viewers/canvas.jsx";
 import {
@@ -13,6 +16,7 @@ import {
   EmptyState,
   ErrorBar,
   IconButton,
+  Reference,
   Pill,
   Step,
   family,
@@ -43,45 +47,12 @@ function position(cls) {
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
-async function read(url, signal) {
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Research service returned ${response.status}`);
-  return data;
-}
-function useJson(url, revision) {
-  const [state, set] = useState({});
-  useEffect(() => {
-    if (!url) return undefined;
-    const controller = new AbortController();
-    read(url, controller.signal).then(
-      (data) => {
-        if (!controller.signal.aborted) set({ url, data });
-      },
-      (error) => {
-        if (!controller.signal.aborted) set({ url, error: error.message });
-      },
-    );
-    return () => controller.abort();
-  }, [url, revision]);
-  return state.url === url ? state : {};
-}
-const query = (params) => `${ENDPOINT}?${new URLSearchParams(params)}`;
+const query = (params) => requestUrl(ENDPOINT, params);
 function age(at) {
   const ms = Date.now() - Date.parse(at ?? "");
   if (!Number.isFinite(ms)) return "";
   const m = Math.round(ms / 60000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
-}
-function span(from, to) {
-  const ms = Date.parse(to ?? "") - Date.parse(from ?? "");
-  if (!Number.isFinite(ms) || ms < 0) return "";
-  const s = Math.round(ms / 1000);
-  return s < 60
-    ? `${s}s`
-    : s < 3600
-      ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`
-      : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`;
 }
 const taskName = (task) => task.label || task.task_id || task.id || task.name || "task";
 const tasksOf = (journal) => journal?.workflow?.task_configs ?? [];
@@ -223,26 +194,6 @@ function markdown(tokens, follow) {
   });
 }
 
-function plainText(body) {
-  const text = (tokens) =>
-    tokens
-      .map((t) => {
-        if (t.type === "list") return text(t.items);
-        if (t.type === "table")
-          return [t.header, ...t.rows]
-            .flat()
-            .map((c) => text(c.tokens))
-            .join(" ");
-        if (t.type === "html") return "";
-        return (
-          (t.tokens ? text(t.tokens) : (t.text ?? "")) +
-          (t.type === "heading" || t.type === "paragraph" || t.type === "list_item" || t.type === "br" ? " " : "")
-        );
-      })
-      .join("");
-  return text(marked.lexer(body)).replace(/\s+/g, " ").trim();
-}
-
 function Preview({ node, revision }) {
   const { data } = useJson(query({ note: node.id }), revision);
   return useMemo(() => plainText(data?.body || node.detail), [data, node.detail]);
@@ -341,7 +292,7 @@ function Task({ task }) {
         <Step status={task.status} />
         <span className="tv-mono tv-grow tv-clip">{taskName(task)}</span>
         <span className="tv-meta">
-          {span(task.started_at, task.finished_at || (running ? new Date().toISOString() : undefined))}
+          {task.started_at && (running || task.finished_at) && duration(task.started_at, task.finished_at)}
         </span>
       </button>
       {expanded && <Table columns={["Field", "Value"]} rows={rows} />}
@@ -409,14 +360,17 @@ function Run({ node, revision, journal, children, ...props }) {
   );
 }
 
-export function Research({ sessionId, sessionRevision, screen, inputActions, chat }) {
+export function Research({ sessionId, revision: sessionRevision, full, toggle: toggleScreen, inputActions, chat }) {
   const [revision, refresh] = useState(0);
   const [selected, select] = useState("");
   const [filter, setFilter] = useState("");
   const [filtering, toggle] = useState(false);
   const documents = useJson(query({ graph: "1" }), revision);
   const runs = useJson(query({ runs: "1" }), revision);
-  const session = useJson(sessionId ? query({ session: sessionId }) : null, `${revision}/${sessionRevision}`);
+  const session = useJson(
+    sessionId ? query({ session: sessionId }) : null,
+    useMemo(() => [revision, sessionRevision], [revision, sessionRevision]),
+  );
   const graph = useMemo(
     () =>
       buildGraph(
@@ -473,19 +427,15 @@ export function Research({ sessionId, sessionRevision, screen, inputActions, cha
   const error = documents.error || runs.error || session.error;
   const run = node?.kind === "run";
   const Detail = run ? Run : Document;
-  function reference() {
-    const ref = run ? `molab:experiment/${node.latest.experiment}/run/${node.latest.run}` : node.id;
-    inputActions.insertText(ref + " ", inputActions.captureInsertion());
-  }
   const screenButton = (
     <IconButton
-      icon={screen.full ? "minimize" : "maximize"}
-      label={screen.full ? "Back beside the chat" : "Full screen"}
-      onClick={screen.toggle}
+      icon={full ? "minimize" : "maximize"}
+      label={full ? "Back beside the chat" : "Full screen"}
+      onClick={toggleScreen}
     />
   );
   return (
-    <Pane full={screen.full} close={node && close}>
+    <Pane full={full} close={node && close}>
       <ContextBar
         name={project}
         meta={`${docs} docs · ${count} ${count === 1 ? "run" : "runs"}`}
@@ -524,7 +474,7 @@ export function Research({ sessionId, sessionRevision, screen, inputActions, cha
           }}
         />
         <IconButton icon="refresh" label="Refresh" onClick={() => refresh((n) => n + 1)} />
-        {!node && screen.full && screenButton}
+        {!node && full && screenButton}
       </ContextBar>
       {error && <ErrorBar message="Cannot read the Molab project." details={error} />}
       <div className="tv-body">
@@ -538,7 +488,7 @@ export function Research({ sessionId, sessionRevision, screen, inputActions, cha
                 links={links}
                 selected={node?.id}
                 open={open}
-                full={screen.full}
+                full={full}
                 docked={!!chat}
               />
             ) : (
@@ -563,7 +513,10 @@ export function Research({ sessionId, sessionRevision, screen, inputActions, cha
             journal={journals[node.id]}
             actions={
               <>
-                {inputActions && <IconButton icon="chat" label="Reference in chat" onClick={reference} />}
+                <Reference
+                  inputActions={inputActions}
+                  text={run ? `molab:experiment/${node.latest.experiment}/run/${node.latest.run}` : node.id}
+                />
                 {screenButton}
               </>
             }

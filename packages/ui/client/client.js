@@ -34,38 +34,6 @@ window.__ModuleLoader__.load({
     const styles = `
 .tack-name { font-size:17px; font-weight:650; letter-spacing:-.025em; }
 body[data-ds-dark-theme] .tack-brand { filter:brightness(1.7); }
-.tack-canvas { background:var(--tack-canvas,#f5f8fc) radial-gradient(var(--tack-dot,#d1dbe9) .8px,transparent 1px) 0 0/19px 19px; }
-.tack-detail {
-  position:absolute; z-index:2; inset:auto 24px 24px auto; width:min(440px,calc(100% - 48px));
-  max-height:calc(100% - 48px); min-width:0; display:flex; flex-direction:column; overflow:hidden;
-  background:var(--tack-paper,#fff); border:1px solid var(--tack-accent,#2959cc); border-radius:14px;
-  box-shadow:0 12px 30px #20376020,0 2px 6px #20376016;
-}
-.tack-detail[data-full] { inset:16px; width:auto; max-height:none; }
-.tack-detail > header {
-  flex:none; display:flex; align-items:center; gap:8px; padding:6px 12px; min-height:44px;
-  border-bottom:1px solid var(--tack-edge,#dbe2ed); background:var(--tack-selection,#e8efff);
-}
-.tack-detail > header b { flex:1; min-width:0; overflow-wrap:anywhere; }
-.tack-detail > .tack-detail-body { min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
-.tack-chat {
-  z-index:3; flex:none; align-self:center; display:flex; flex-direction:column; min-height:0;
-  width:min(880px,calc(100% - 32px)); height:clamp(128px,29%,242px); overflow:hidden; margin:0 16px 12px;
-  border:1px solid var(--tack-edge,#dbe2ed); border-radius:16px; background:var(--tack-paper,#fff);
-  box-shadow:0 8px 26px #20376024;
-}
-.tack-chat > * { flex:1; min-height:0; }
-.tack-chat-content { display:flex; flex-direction:column; min-height:0; }
-.tack-chat-content > * { flex:1; min-height:0; }
-.tack-chat:has(.tack-chat-content[data-blank]) { height:112px; }
-.twf:has(> .tack-chat) { background:var(--tack-canvas,#f5f8fc); }
-:is(.twf,.tsa,.lab-view) { caret-color:var(--tack-accent,#2959cc); font-variant-numeric:tabular-nums; }
-:is(.twf,.tsa,.lab-view) ::selection { background:var(--tack-selection,#e8efff); color:var(--tack-ink,#172137); }
-@container (max-width:540px) {
-  .tack-detail { inset:auto 8px 8px; width:auto; max-height:calc(100% - 24px); }
-  .tack-detail[data-full] { inset:8px; }
-}
-@media (max-width:550px) { .tack-chat { width:calc(100% - 16px); margin-inline:8px; margin-bottom:8px; } }
 `;
     function TackMark({ size = 28, className }) {
       return h("img", { src: brand.symbol, width: size, height: size, className: `tack-brand ${className ?? ""}`, alt: "" });

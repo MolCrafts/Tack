@@ -49,7 +49,7 @@ function NodeContent({ node, level, related, preview }) {
       <span className="tv-row">
         <span className="tv-label">{node.cls ?? node.kind}</span>
         <span className="tv-grow" />
-        {(run || level === "card") && node.status && <Pill status={node.status} />}
+        {(!node.cls || level === "card") && node.status && <Pill status={node.status} />}
       </span>
       <span className={`tv-clip tv-strong${run ? " tv-mono" : ""}`}>{node.name}</span>
       {run && (
@@ -124,7 +124,7 @@ export function CanvasRegion({ chat, children }) {
   );
 }
 
-export function Canvas({ nodes, links = [], groups, renderRow, preview, selected, open, full, docked, references }) {
+export function Canvas({ nodes, links = [], groups, header, renderRow, preview, selected, open, full, docked, references }) {
   const stage = useRef(null),
     buttons = useRef(new Map()),
     pointers = useRef(new Map()),
@@ -175,7 +175,10 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
   const reserve = docked ? 160 : groups ? 0 : 112;
   const centered = (size.h - reserve - scene.h) / 2;
   const top = focus && scene.h + reserve <= size.h ? centered + (full ? 0 : 16) : (size.h - reserve) / 2 - origin.y;
-  const offset = camera ?? { x: groups || overview ? 16 : size.w / 2 - origin.x, y: groups || overview ? 36 : top };
+  const offset = camera ?? {
+    x: groups || overview ? 16 : size.w / 2 - origin.x,
+    y: groups ? (full ? 60 : 18) + (header && !overview ? 34 : 0) : overview ? 36 : top,
+  };
   const related = references ?? connections(scene.nodes, links);
   const active = hover ?? selected;
   const near = new Set(related.get(active)?.map((r) => r.node.id));
@@ -271,6 +274,7 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
         onTransitionEnd={() => ease(false)}
         style={{ transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)` }}
       >
+        {header && !overview && <div style={{ position: "absolute", top: -34, width: scene.w }}>{header}</div>}
         {!groups && <Edges links={links} positions={positions} overview={overview} active={active} />}
         {scene.labels.map(({ w, y, text }, i) => (
           <span key={i} className="tv-label tv-clip" style={{ width: w, top: y }}>
@@ -283,10 +287,13 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
             ref={(el) => (el ? buttons.current.set(n.id, el) : buttons.current.delete(n.id))}
             className="tv-node"
             data-id={n.id}
+            data-lane={!!groups}
+            data-placeholder={!!n.placeholder}
+            disabled={n.disabled}
             data-doc={n.kind === "doc" && !overview}
             data-level={level}
             data-mine={n.mine}
-            data-tone={n.cls ? family(n.cls) : overview ? tone(n.status) : "neutral"}
+            data-tone={n.cls ? family(n.cls) : n.kind === "run" && !overview ? "neutral" : tone(n.status)}
             aria-label={n.name}
             title={n.name}
             data-faded={!groups && overview && !!active && n.id !== active && !near.has(n.id)}
@@ -303,9 +310,11 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
               if (!e.detail || !dragged.current) open(n.id);
             }}
           >
-            {groups ? (
+            {n.placeholder ? (
+              n.placeholder
+            ) : groups ? (
               overview ? (
-                <span className="tv-row">
+                <span className="tv-row" style={{ width: "100%" }}>
                   <span className="tv-clip tv-grow">{n.name}</span>
                   <Pill status={n.status} />
                 </span>
