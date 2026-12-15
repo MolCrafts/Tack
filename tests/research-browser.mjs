@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
 import { seedDocuments, seedRun } from "./research-fixture.mjs";
 async function research({ page, pane, button, node, capture, geometry, fake, width, height }) {
-  await button("Research").click();
+  // During workspace creation the agent preset picker is also named Research.
+  await page.locator(".tack-presets").getByRole("button", { name: "Research", exact: true }).click();
   await node("goal").waitFor();
   if (await button("Back beside the chat").isVisible()) await button("Back beside the chat").click();
   await page.getByText(/Unable to create default workspace/).waitFor({ state: "hidden" });
