@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "rslint --type-check && npm run lint:taskforge",
     "test": "npm run build && rstest run",
+    "test:browser": "node tests/research-browser.mjs && node tests/plugin-browser.mjs",
     "setup": "npm ci && npm run build && npm link -w tack && node packages/tack/lib/bin.js doctor",
     "lint:taskforge": "node scripts/check-taskforge-neutral.ts"
   },

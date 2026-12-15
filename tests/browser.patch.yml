@@ -1,0 +1,7 @@
+- id: tack-superagent
+  disabled: false
+  config:
+    auth: token
+    pollIntervalMs: 0
+    webhookPath: ""
+    repos: [example/demo]
