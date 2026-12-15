@@ -1,8 +1,5 @@
 <h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/tack-wordmark-on-dark.svg">
-    <img src="docs/assets/brand/tack-wordmark.svg" alt="Tack" width="180">
-  </picture>
+  <img src="docs/assets/brand/tack-wordmark.svg" alt="Tack" width="180">
 </h1>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/MolCrafts/Tack/ci.yml?label=CI)](https://github.com/MolCrafts/Tack/actions/workflows/ci.yml)
