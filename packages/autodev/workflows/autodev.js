@@ -91,6 +91,9 @@ let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `
 law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. "
 if (a.law) law += `PROJECT LAW: ${a.law} `
 if (requirePerf && mode !== "perf") law += `ACCEPTANCE: correct is not enough. A capability item is delivered only if, on the same benchmark, threads and input, its CPU path runs at least ${oracleSpeedup("cpu")}x faster than ${oracle} (t_oracle / t_cpu), and every GPU backend that ran beats the CPU path and runs at least its own target faster than ${oracle} (${gpuTargets}). Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. The workflow judges speed after Verify and spends the Optimize rounds on closing any gap: no step's status depends on speed (Implement, Port, Verify, Optimize and Simplify alike): set status from build, tests and accuracy alone and report the timings in the summary; only the workflow's own speed gate judges speed. `
+// Speed is judged on a representative system; small correctness decks only prove accuracy.
+const benchmarkRule = a.benchmark_rule ?? "a system of the size and shape real users run (not the small decks that pin correctness), exercising the item's feature"
+if (requirePerf) law += `BENCHMARK: every speed number comes from a representative benchmark: ${benchmarkRule}. Correctness decks may be tiny; speed decks may not. No fast path, dispatch gate or tuning may apply only to the benchmark's size, shape or component count (e.g. "at most 128 plane waves", "exactly 5 components", "Γ only with one k-point"): every optimization must hold on the general path the feature runs on, or it is rejected. `
 if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `
 if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `
 if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `
@@ -148,7 +151,7 @@ const itemSchema = {
     files: { type: "string", description: "files in this repo likely to change" },
     backends: { type: "array", items: { type: "string" }, description: "backends this item must deliver (backend items: the missing ones)" },
     acceptance: { type: "string", description: "observable + tolerance, and the benchmark + target speedup" },
-    benchmark: { type: "string", description: "the system and command timed against the oracle" },
+    benchmark: { type: "string", description: "the representative system (per BENCHMARK, not a correctness deck) and command timed against the oracle" },
     continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
     continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
   },

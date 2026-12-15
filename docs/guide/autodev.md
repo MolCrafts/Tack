@@ -103,6 +103,12 @@ that match the CPU reference within tolerance. Every backend that ran must
 pass its tests and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
 
+**Representative benchmarks.** Speed is measured on a system of the size and
+shape real users run, never on the small decks that pin correctness
+(`benchmark_rule` describes it for the target). A fast path, dispatch gate or
+tuning that only applies to the benchmark's size, shape or component count is
+rejected: every optimization must hold on the general path.
+
 **Unfinished work keeps iterating.** An item that missed a gate but left a
 kept branch (too slow, a backend off, a failed port or verify) is not blocked:
 the next wave continues it on that branch first, reusing its research, telling
@@ -151,6 +157,7 @@ Other arguments:
   `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
 - `intermediates`: extra cleanup patterns.
+- `benchmark_rule`: what a representative speed benchmark is for this target.
 - `deliver`, `handoff_label`, `max_agents`, `require_perf`, `ledger`,
   `branch_prefix`.
 
