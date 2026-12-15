@@ -211,6 +211,7 @@ export function superagentSnapshot(now = Date.now()) {
   }
   const tasks = [
     task(41, "Restore the build after the compiler update", "ci", "waiting", {
+      attempts: 3,
       brokenSha: "a6e981241",
       pushedSha: "57a7301bb",
       prNumber: 63,

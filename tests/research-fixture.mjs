@@ -30,9 +30,20 @@ export function seedDocuments(fake) {
             ["m-p5-transport", "gates"],
             ["m-p1-benchmark", "gates"],
           ]
-        : cls !== "Plan"
-          ? [["segment-kmc-plan", "derived_from"]]
-          : [];
+        : cls === "Goal"
+          ? []
+          : [
+              [
+                cls === "Roadmap"
+                  ? "goal"
+                  : cls === "Plan"
+                    ? "roadmap"
+                    : name === "research-spec"
+                      ? "d-transport-conventions"
+                      : "segment-kmc-plan",
+                "derived_from",
+              ],
+            ];
     const body =
       name === "d-transport-conventions"
         ? "Report transport in one convention so the [KMC model](segment-kmc-plan.md), Atomiverse and the 400 ns references agree.\n\n**Options**\n\n- A — barycentric frame, formal charges. Matches the NPT results.\n- B — PEO frame, formal charges. What the segment model predicts.\n- C — both, with the full Onsager matrix in each frame."
@@ -44,7 +55,20 @@ export function seedDocuments(fake) {
       hostPath: "",
       createdBy: "research",
       sources: [],
-      fields: { title, status: cls === "Decision" ? "open" : "draft", updatedAt: new Date().toISOString() },
+      fields: {
+        title,
+        ...{
+          Decision: { status: name === "d-analysis-in-molrs" ? "made" : "open" },
+          Milestone: { status: name.startsWith("m-p1") ? "met" : name.startsWith("m-p6") ? "missed" : "open" },
+          Hypothesis: {
+            verdict:
+              { "h-env-dependence": "refuted", "h-locality": "supported", "h-markov-tau": "unsettled" }[name] ?? "open",
+          },
+          Todo: { items: { open: 5, done: 4, blocked: 0 } },
+          Note: { status: "active" },
+        }[cls],
+        updatedAt: new Date().toISOString(),
+      },
       edges: targets.map(([to, role]) => ({ target: path(to), role })),
     });
   }
@@ -71,12 +95,14 @@ export function seedRun(fake) {
       createdAt: time(i ? 840 : 1800),
       executor: { backend: "molq" },
       environment: {},
-      workflow: { task_configs },
+      workflow: { task_configs, loops: [], parallels: [] },
       log: "14:21:07  onsager_matrix   80000 frames loaded\n14:22:31    Li++   0.61 ± 0.08\n14:24:55    Li--   0.88 ± 0.11\n14:27:40    block 6 of 10\n",
     })),
   );
   for (const [key, doc] of fake.docs) {
-    const role = { "m-p1-benchmark": "measures", "h-locality": "tests", "md-datasets-inventory": "derived_from" }[doc.name];
+    const role = { "m-p1-benchmark": "measures", "h-locality": "launches", "md-datasets-inventory": "derived_from" }[
+      doc.name
+    ];
     if (!role) fake.docs.delete(key);
     else doc.edges = [{ target: `molab:experiment/${experiment}/run/${run}`, role }];
   }

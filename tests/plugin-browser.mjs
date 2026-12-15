@@ -1,3 +1,4 @@
+import { workflowFixture } from "./workflow-fixture.ts";
 // Exercise public DSH slots with intercepted plugin APIs. Run npm run test:browser.
 import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
@@ -40,21 +41,9 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     },
   ];
   const journal = {
-    execution: "e01",
-    task_configs: ["Prepare", "Solve", "Verify"].map((task_id, i) => ({
-      task_id,
-      task_type: "Controller",
-      executor: "local",
-      resources: { cores: 4 },
-      attempts: 1,
-      status: ["completed", "running", "pending"][i],
-    })),
-    links: [
-      { from: "Prepare", to: "Solve", kind: "input" },
-      { from: "Solve", to: "Verify", kind: "result" },
-    ],
+    ...workflowFixture(),
     docs: [{ file: "report.md", cls: "Report", body: "# Evidence", links: [] }],
-    assets: [{ id: "bundle", title: "Result package", execution: "e01", task: "Solve" }],
+    assets: [{ id: "bundle", title: "Result package", execution: "e01", task: "sample" }],
   };
   let off = false;
   const actions = [];
@@ -182,28 +171,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     );
   assert.ok(rows.length && rows.every(Boolean));
   console.log("PASS", width, "sidebar, chat and context headers, session rows and search");
-  const headersClear = await pane.locator(".tv-columns .tv-label > span").evaluateAll((labels) => {
-    const boxes = labels.map((l) => l.getBoundingClientRect());
-    return boxes.every((b, i) => !i || b.left - boxes[i - 1].right >= 11);
-  });
-  assert.ok(headersClear);
-  const shifts = await pane.evaluate((root) => {
-    const centers = [...root.querySelector(".tv-node").querySelectorAll(".tv-step")].map((e) => {
-      const box = e.getBoundingClientRect();
-      return box.x + box.width / 2;
-    });
-    return [...root.querySelectorAll(".tv-columns .tv-label > span")].map((e, i) => {
-      const range = document.createRange();
-      range.selectNodeContents(e);
-      const box = range.getBoundingClientRect();
-      return Math.abs(box.x + box.width / 2 - centers[i]);
-    });
-  });
-  assert.equal(shifts.length, 6);
-  assert.ok(
-    shifts.every((n) => n < 1),
-    JSON.stringify(shifts),
-  );
+  assert.equal(await pane.locator(".tv-node .tv-trail,.tv-columns").count(), 0);
   for (let i = 0; i < 3; i++) await button("Zoom out").click();
   await geometry("compact lanes");
   assert.equal(await pane.locator(".tv-node .tv-trail").count(), 0);
@@ -270,7 +238,9 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   console.log("PASS", width, "tab names fit and clear the close control");
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
+  assert.match(await node(ci).innerText(), /×3/);
   await check("09-superagent");
+  assert.equal(await pane.locator(".tv-node .tv-trail").count(), 0);
   await sizes("superagent", ci);
   await button("Exit fullscreen").click();
   await node(ci).click();
@@ -332,7 +302,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
 
   for (const [name, list, title] of [
     ["Compute", jobs, jobs[0].label],
-    ["Taskforge", batches, "Solve"],
+    ["Taskforge", batches, "sample"],
   ]) {
     await button("New tab").click();
     await page.getByRole("menuitem", { name: new RegExp(name) }).click();
@@ -341,6 +311,42 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     await button("Fullscreen").click();
     await button("Exit fullscreen").waitFor();
     await sizes(name, title);
+    if (name === "Taskforge") {
+      const frame = pane.locator(".tv-loop");
+      await frame.getByText("iteration 7 of ≤ 50").waitFor();
+      // Compare all boxes in one frame, even when the viewport has just changed.
+      const bounds = await frame.evaluate((loop) => {
+        const box = loop.getBoundingClientRect();
+        return ["sample", "converged"].map((id) => {
+          const b = loop.parentElement.querySelector('[data-id="' + id + '"]').getBoundingClientRect();
+          return [b.left - box.left, b.top - box.top, box.right - b.right, box.bottom - b.bottom];
+        });
+      });
+      assert.ok(
+        bounds.flat().every((margin) => margin > 0),
+        JSON.stringify(bounds),
+      );
+      assert.equal(await pane.locator("path[data-back=converged]").count(), 1);
+      assert.equal(await pane.locator(".tv-world > svg path:not([marker-end])").count(), 0);
+      assert.equal(await pane.locator(".tv-sheet").count(), 2);
+      await check("flowgram-running");
+      await frame.locator("button").click();
+      await pane.getByText("Iterations", { exact: true }).waitFor();
+      assert.equal(await pane.locator("aside tbody tr").count(), 7);
+      await check("flowgram-history");
+      await close();
+      for (const [mode, label] of [
+        ["finished", "7 iterations"],
+        ["forced", "stopped at max 50"],
+        ["running", "iteration 7 of ≤ 50"],
+      ]) {
+        Object.assign(journal, workflowFixture(mode));
+        await button("Refresh").click();
+        await frame.getByText(label).waitFor();
+        assert.equal(await frame.locator(".tv-ticks i").count(), mode === "forced" ? 30 : 7);
+        if (mode !== "running") await check("flowgram-" + mode);
+      }
+    }
     await node(title).click();
     await pane.locator("aside").waitFor();
     if (name === "Taskforge") {
