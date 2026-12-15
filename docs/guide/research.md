@@ -80,8 +80,8 @@ follows it, the session is told when it ends, and opening the session opens
 the **Research** tab. An execution that ran on the molab host (target
 `local`) rather than through molq says so in its job output.
 
-**The Research canvas.** Each session on a research host opens the
-**Research** tab beside the conversation. The canvas includes knowledge
+**The Research canvas.** Choose **Research** under the new session composer or
+in the pane’s **New tab** menu to open it beside the conversation. The canvas includes knowledge
 documents, the runs they cite, live runs and runs started in the session.
 Use the filter to narrow the view by class. Drag to pan, use the wheel or
 pinch to zoom, and use Fit or the minimap to frame the graph again.

@@ -35,7 +35,7 @@ it("encodes session and run identifiers independently", () => {
 
 it("keeps Research and its embedded chat in the same session tab across fullscreen changes", () => {
   const { slots } = panel("research");
-  expect([...slots.keys()].sort()).toEqual(["sidebar.right.pane.tab", "tack.research.chat"]);
+  expect([...slots.keys()].sort()).toEqual(["sidebar.right.pane.tab", "sidebar.right.pane.tab.title", "tack.research.chat"]);
 });
 
 it("registers both the main slot and the session tab for every plugin", () => {
@@ -43,7 +43,8 @@ it("registers both the main slot and the session tab for every plugin", () => {
     const { slots } = panel(name);
     expect(slots.has("main")).toBe(true);
     expect(slots.has("sidebar.right.pane.tab")).toBe(true);
-    expect(slots.has(name[0]!.toUpperCase() + name.slice(1))).toBe(true);
+    expect(slots.has("sidebar.right.pane.tab.title")).toBe(true);
+    expect(slots.has("sidebar.panellist")).toBe(false);
   }
 });
 

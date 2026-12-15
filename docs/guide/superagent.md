@@ -127,8 +127,8 @@ workspace.
   same worker session. Without it (the default), those tasks are left blocked
   until someone runs them again. Issues, pull requests and comments that
   arrived meanwhile are handled either way.
-- **Panel.** When the row is on, `tack web` shows a **Superagent** entry in
-  the sidebar. The watch counts follow the repository picker. Each repository
+- **Panel.** When the row is on, open **Superagent** from the pane’s
+  **New tab** menu. The watch counts follow the repository picker. Each repository
   groups its active tasks and the last seven days of activity. Expand the
   dashed row to see the rest of today's completed tasks.
   For each task it shows the pull request, branch, last push, the worker's

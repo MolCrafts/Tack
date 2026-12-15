@@ -11,7 +11,7 @@ await build({
   format: "iife",
   globalName: "Viewer",
   bundle: true,
-  loader: { ".css": "text" },
+  loader: { ".css": "text", ".svg": "dataurl" },
   target: "es2023",
   banner: {
     js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(name)}, factory(require) { const React = require("react");`,

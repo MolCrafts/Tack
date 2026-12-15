@@ -20,8 +20,8 @@ Every run belongs to a session, wherever it starts:
   `tack web` the run is a background job of the calling session
   (`job_output`, `job_kill`; the session is told when it finishes); under
   `tack run` the tool waits for it, because a headless run ends with its turn.
-- **From the browser:** the sidebar's **Autodev** panel starts a run in the
-  open conversation with JSON `args` and a worker provider.
+- **From the browser:** choose **Autodev** under the composer or in the pane's
+  **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
 The Autodev panel groups items by wave. Pick a run, select a phase to see
 its calls, or open an item for its speed gates, steps and outstanding needs.

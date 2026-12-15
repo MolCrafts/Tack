@@ -31,9 +31,9 @@ export function plugin(kind, title, View, { order, description, activate } = {})
     inject: ["slots", "layout", "sidebarRight", "sidebarRightTabs"],
     apply(ctx) {
       const slot = (spec, component) => ctx.slots.inject(spec.name, () => ctx.slots.register(spec, component));
-      const guide = description
-        ? [{ id: kind, order: order + 28, title: () => title, description: () => description, icon: mark }]
-        : [];
+      const guide = [
+        { id: kind, order: (order ?? 11) + 28, title: () => title, description: () => description, icon: mark },
+      ];
       ctx.effect(
         () => ctx.sidebarRightTabs.register({ id, kind, priority: "extension", title: () => title, guide }),
         key + ": tab type",
@@ -47,13 +47,32 @@ export function plugin(kind, title, View, { order, description, activate } = {})
         },
         Tab,
       );
+      slot({ name: "sidebar.right.pane.tab.title", key: id }, () => (
+        <span className="tack-tab">
+          <Icon name={kind} />
+          {title}
+        </span>
+      ));
       slot({ name: chat }, ChatDock);
       if (order) {
+        slot({ name: "sidebar.right.tab.menu.item", id: key, order }, ({ tab, dismiss }) =>
+          tab.kind === kind ? (
+            <button
+              type="button"
+              className="tack-all"
+              onClick={() => {
+                dismiss();
+                ctx.layout.selectPanel(key);
+              }}
+            >
+              All {title} sessions
+            </button>
+          ) : null,
+        );
         slot({ name: "main", key, children: { [panel]: { kind: "single", scope: "session-maybe" } } }, ({ renderSlot }) =>
           renderSlot(panel, {}),
         );
         slot({ name: panel, inject: () => ({ back: () => ctx.layout.selectPanel(null) }) }, Main);
-        slot({ name: "sidebar.panellist", id: key, label: title, order }, mark);
       }
       activate?.(ctx);
     },
