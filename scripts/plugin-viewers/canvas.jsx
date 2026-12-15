@@ -1,0 +1,329 @@
+// Shared layered graph and grouped lanes. Build through scripts/plugin-viewers/build.mjs.
+import { IconButton, Pill, family, tone } from "./parts.jsx";
+import { layered, lanes, pitch, ranks } from "./layout.ts";
+import css from "./canvas.css";
+const { useLayoutEffect, useMemo, useRef, useState } = React;
+
+function Edges({ links, positions, overview, active }) {
+  const occupied = [];
+  return (
+    <svg width="1" height="1" aria-hidden="true">
+      {links.map(({ from, to, role, status }, i) => {
+        if (overview && from !== active && to !== active) return null;
+        const a = positions.get(from),
+          b = positions.get(to);
+        const horizontal = a.y === b.y;
+        const [u, v] = (horizontal ? a.x < b.x : a.y < b.y) ? [a, b] : [b, a];
+        const x = u.x + (horizontal ? u.w : u.w / 2),
+          y = u.y + (horizontal ? u.h / 2 : u.h);
+        const X = v.x + (horizontal ? 0 : v.w / 2),
+          Y = v.y + (horizontal ? v.h / 2 : 0);
+        const cx = (x + X) / 2,
+          cy = (y + Y) / 2;
+        const d = horizontal ? `M${x},${y} C${cx},${y} ${cx},${Y} ${X},${Y}` : `M${x},${y} C${x},${cy} ${X},${cy} ${X},${Y}`;
+        const danger = role === "contradicts";
+        const color = overview ? "accent" : danger ? "danger" : status && tone(status) !== "neutral" ? tone(status) : "wire";
+        const show = !overview && role && !occupied.some(([px, py]) => Math.abs(px - cx) < 95 && Math.abs(py - cy) < 17);
+        if (show) occupied.push([cx, cy]);
+        return (
+          <g key={i}>
+            <path
+              d={d}
+              fill="none"
+              stroke={`var(--tack-${color})`}
+              opacity={overview ? 0.55 : 1}
+              strokeDasharray={danger ? "5 4" : undefined}
+            />
+            {show && (
+              <text x={cx + 6} y={cy + 4}>
+                @{role}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function NodeContent({ node, level, related, preview }) {
+  const run = node.kind === "run";
+  if (level === "overview")
+    return (
+      <>
+        <i className="tv-dot" />
+        <span className="tv-clip tv-strong">{node.name}</span>
+      </>
+    );
+  return (
+    <>
+      <span className="tv-row">
+        <span className="tv-label">{node.cls ?? node.kind}</span>
+        <span className="tv-grow" />
+        {(run || level === "card") && node.status && <Pill status={node.status} />}
+      </span>
+      <span className={`tv-clip tv-strong${run ? " tv-mono" : ""}`}>{node.name}</span>
+      {run && (
+        <span className="tv-strip">
+          {node.tasks.map((t, i) => (
+            <i key={i} data-tone={tone(t.status)} />
+          ))}
+        </span>
+      )}
+      <span className={level === "card" ? "tv-preview" : "tv-clip tv-meta"}>
+        {level === "card" && preview ? preview(node) : node.detail}
+      </span>
+      {level === "card" && (
+        <span className="tv-chips">
+          {related.slice(0, 2).map(({ node, role }) => (
+            <span className="tv-clip tv-meta" title={`@${role} ${node.name}`} key={node.id + role}>
+              @{role} {node.name}
+            </span>
+          ))}
+          {related.length > 2 && <span className="tv-meta">+{related.length - 2}</span>}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Minimap({ scene, offset, size, fit }) {
+  const scale = Math.min(116 / Math.max(scene.w, size.w), 72 / Math.max(scene.h, size.h));
+  return (
+    <button className="tv-map" aria-label="Fit graph from minimap" onClick={fit}>
+      <svg width="118" height="74">
+        <g transform={`translate(${59 - (scene.w * scale) / 2} ${37 - (scene.h * scale) / 2}) scale(${scale})`}>
+          {scene.nodes.map((n) => (
+            <rect key={n.id} x={n.x} y={n.y} width={n.w} height={n.h} fill="var(--tack-wire)" />
+          ))}
+          <rect
+            x={-offset.x}
+            y={-offset.y}
+            width={size.w}
+            height={size.h}
+            fill="var(--tack-accent)"
+            fillOpacity=".06"
+            stroke="var(--tack-accent)"
+            vectorEffect="non-scaling-stroke"
+          />
+        </g>
+      </svg>
+    </button>
+  );
+}
+
+const center = (n) => ({ x: n.x + n.w / 2, y: n.y + n.h / 2 });
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+export function connections(nodes, links) {
+  const index = new Map(nodes.map((n) => [n.id, n]));
+  const related = new Map(nodes.map((n) => [n.id, []]));
+  for (const link of links) {
+    const { from, to, role } = link;
+    related.get(from).push({ node: index.get(to), role, link });
+    related.get(to).push({ node: index.get(from), role, link });
+  }
+  return related;
+}
+
+export function CanvasRegion({ chat, children }) {
+  return (
+    <div className="tv-plane">
+      <style>{css}</style>
+      {children}
+      {chat && <div className="tack-chat">{chat}</div>}
+    </div>
+  );
+}
+
+export function Canvas({ nodes, links = [], groups, renderRow, preview, selected, open, full, docked, references }) {
+  const stage = useRef(null),
+    buttons = useRef(new Map()),
+    pointers = useRef(new Map()),
+    dragged = useRef(false);
+  const [size, resize] = useState({ w: 1, h: 1 });
+  const [camera, move] = useState(null),
+    [hover, setHover] = useState(null),
+    [easing, ease] = useState(false);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => resize({ w: entry.contentRect.width, h: entry.contentRect.height }));
+    observer.observe(stage.current);
+    return () => observer.disconnect();
+  }, []);
+  const width = camera?.width ?? size.w,
+    height = camera?.height ?? size.h;
+  const graph = useMemo(() => {
+    if (groups) return { k: 1 };
+    const context = document.createElement("canvas").getContext("2d");
+    context.font = "500 13px " + getComputedStyle(stage.current ?? document.body).fontFamily;
+    return ranks(
+      nodes.map((n) => ({ ...n, chipWidth: Math.ceil(context.measureText(n.name).width) + 40 })),
+      width,
+      height - (docked ? 64 : 0),
+    );
+  }, [nodes, groups, width, height, docked]);
+  const [frameAll, setFrameAll] = useState(false);
+  const k = camera?.k ?? (selected && !groups && !frameAll ? 1 : Math.max(0.1, graph.k));
+  const overview = k < 0.6,
+    level = overview ? "overview" : k > 1.4 ? "card" : "node";
+  const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width));
+  const scene = place(k);
+  const positions = new Map(scene.nodes.map((n) => [n.id, n]));
+  const focus = positions.get(selected);
+  const origin = focus && !frameAll && !groups && !overview ? center(focus) : { x: scene.w / 2, y: scene.h / 2 };
+  const reserve = docked ? 160 : groups ? 0 : 112;
+  const centered = (size.h - reserve - scene.h) / 2;
+  const top = focus && scene.h + reserve <= size.h ? centered + (full ? 0 : 16) : (size.h - reserve) / 2 - origin.y;
+  const offset = camera ?? { x: groups || overview ? 16 : size.w / 2 - origin.x, y: groups || overview ? 36 : top };
+  const related = references ?? connections(scene.nodes, links);
+  const active = hover ?? selected;
+  const near = new Set(related.get(active)?.map((r) => r.node.id));
+  const fit = () => {
+    ease(true);
+    setFrameAll(true);
+    move(null);
+  };
+  useLayoutEffect(() => {
+    if (!easing) return;
+    const frame = requestAnimationFrame(() => {
+      if (!stage.current.querySelector(".tv-world").getAnimations().length) ease(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [easing, camera]);
+  const previous = useRef(selected);
+  useLayoutEffect(() => {
+    if (selected === previous.current) return;
+    if (!selected) buttons.current.get(previous.current)?.focus({ preventScroll: true });
+    previous.current = selected;
+    setHover(null);
+    setFrameAll(false);
+    ease(true);
+    move(null);
+  }, [selected]);
+
+  // Anchor the nearest node through semantic changes, including repacking into chips.
+  function zoom(factor, point = { x: size.w / 2, y: size.h / 2 }, target = point, animate = true) {
+    const next = Math.max(0.1, Math.min(3, k * factor));
+    const local = { x: point.x - offset.x, y: point.y - offset.y };
+    const nearest = scene.nodes.reduce((a, b) => (distance(local, center(a)) < distance(local, center(b)) ? a : b));
+    const nextScene = place(next);
+    const before = center(nearest),
+      after = center(nextScene.nodes.find((n) => n.id === nearest.id));
+    ease(animate);
+    const anchored = {
+      x: target.x - after.x + ((before.x - local.x) * next) / k,
+      y: target.y - after.y + ((before.y - local.y) * next) / k,
+    };
+    const framed =
+      next < 0.6 ? { x: 16, y: 36 } : { x: (size.w - nextScene.w) / 2, y: (size.h - reserve - nextScene.h) / 2 };
+    move({ width, height, k: next, ...(animate && !groups ? framed : anchored) });
+  }
+  function point(event) {
+    const rect = stage.current.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+  useLayoutEffect(() => {
+    const el = stage.current;
+    const wheel = (e) => {
+      e.preventDefault();
+      zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), point(e), undefined, false);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
+  function down(e) {
+    if (e.button !== 0 || e.target.closest(".tv-map,.tv-zoom")) return;
+    if (!pointers.current.size) dragged.current = false;
+    pointers.current.set(e.pointerId, point(e));
+    e.target.setPointerCapture(e.pointerId);
+  }
+  function pan(e) {
+    const last = pointers.current.get(e.pointerId);
+    if (!last) return;
+    const now = point(e);
+    if (!dragged.current && distance(now, last) < 3) return;
+    dragged.current = true;
+    pointers.current.set(e.pointerId, now);
+    const other = [...pointers.current].find(([id]) => id !== e.pointerId)?.[1];
+    if (other)
+      zoom(distance(other, now) / Math.max(1, distance(other, last)), midpoint(other, last), midpoint(other, now), false);
+    else {
+      ease(false);
+      move({ width, height, k, x: offset.x + now.x - last.x, y: offset.y + now.y - last.y });
+    }
+  }
+  const up = (e) => pointers.current.delete(e.pointerId);
+  const spacing = pitch(k);
+  return (
+    <div
+      className="tv-stage"
+      ref={stage}
+      onPointerDown={down}
+      onPointerMove={pan}
+      onPointerUp={up}
+      onPointerCancel={up}
+      style={{ backgroundSize: `${spacing}px ${spacing}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}
+    >
+      <div
+        className="tv-world"
+        data-easing={easing}
+        onTransitionEnd={() => ease(false)}
+        style={{ transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)` }}
+      >
+        {!groups && <Edges links={links} positions={positions} overview={overview} active={active} />}
+        {scene.labels.map(({ w, y, text }, i) => (
+          <span key={i} className="tv-label tv-clip" style={{ width: w, top: y }}>
+            {text}
+          </span>
+        ))}
+        {scene.nodes.map((n) => (
+          <button
+            key={n.id}
+            ref={(el) => (el ? buttons.current.set(n.id, el) : buttons.current.delete(n.id))}
+            className="tv-node"
+            data-doc={n.kind === "doc" && !overview}
+            data-level={level}
+            data-mine={n.mine}
+            data-tone={n.cls ? family(n.cls) : overview ? tone(n.status) : "neutral"}
+            aria-label={n.name}
+            title={n.name}
+            data-faded={!groups && overview && !!active && n.id !== active && !near.has(n.id)}
+            style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
+            aria-pressed={selected === n.id}
+            onFocus={(event) => {
+              if (!event.currentTarget.matches(":focus-visible")) return;
+              if (n.x + offset.x < 0 || n.y + offset.y < 0 || n.x + offset.x + n.w > size.w || n.y + offset.y + n.h > size.h)
+                move({ width, height, k, x: size.w / 2 - center(n).x, y: size.h / 2 - center(n).y });
+            }}
+            onMouseEnter={() => setHover(n.id)}
+            onMouseLeave={() => setHover(null)}
+            onClick={(e) => {
+              if (!e.detail || !dragged.current) open(n.id);
+            }}
+          >
+            {groups ? (
+              overview ? (
+                <span className="tv-row">
+                  <span className="tv-clip tv-grow">{n.name}</span>
+                  <Pill status={n.status} />
+                </span>
+              ) : (
+                renderRow(n)
+              )
+            ) : (
+              <NodeContent node={n} level={level} preview={preview} related={related.get(n.id)} />
+            )}
+          </button>
+        ))}
+      </div>
+      {!full && !groups && <Minimap scene={scene} size={size} offset={offset} fit={fit} />}
+      <div className="tv-zoom tv-row">
+        <IconButton icon="minus" label="Zoom out" onClick={() => zoom(0.8)} />
+        <output>{Math.floor(k * 100 + 1e-8)}%</output>
+        <IconButton icon="plus" label="Zoom in" onClick={() => zoom(1.25)} />
+        <IconButton icon="fit" label="Zoom to fit" onClick={fit} />
+      </div>
+    </div>
+  );
+}

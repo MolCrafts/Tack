@@ -1,0 +1,176 @@
+/* Screen-sized labels stay sharp while the camera changes spacing. Built by build.mjs. */
+.tv-stage {
+  flex: 1;
+  position: relative;
+  overflow: clip;
+  min-height: 0;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  background: var(--tack-canvas) radial-gradient(var(--tack-dot) 0.7px, transparent 0.9px);
+}
+.tv-stage:active {
+  cursor: grabbing;
+}
+.tv-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.tv-world[data-easing="true"] {
+  will-change: transform;
+  transition: transform var(--motion);
+}
+.tv-world > svg {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+.tv-world text {
+  font: 400 12px/16px var(--text);
+  fill: var(--tack-muted);
+  paint-order: stroke;
+  stroke: var(--tack-canvas);
+  stroke-width: 4px;
+}
+.tv-world > .tv-label {
+  position: absolute;
+  left: 0;
+}
+.tv .tv-node {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: var(--s1);
+  position: absolute;
+  border: var(--edge);
+  border-radius: var(--r2);
+  background: var(--tack-paper);
+  box-shadow: var(--rest);
+  padding: var(--s2) var(--s3);
+  text-align: left;
+}
+.tv .tv-node[data-doc="true"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 3px;
+  height: 50%;
+  background: var(--tone);
+  border-radius: var(--r1);
+}
+.tv .tv-node[data-level="overview"] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: start;
+  padding: 5px 10px;
+  gap: 6px;
+  border-radius: var(--r3);
+}
+.tv .tv-node[data-level="overview"] i {
+  width: 8px;
+  height: 8px;
+}
+.tv .tv-node:hover {
+  border-color: var(--tack-accent);
+}
+.tv .tv-node[aria-pressed="true"] {
+  border: 1.5px solid var(--tack-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tack-accent) 18%, transparent);
+}
+.tv .tv-node[data-faded="true"] {
+  opacity: 0.45;
+}
+.tv .tv-node[data-mine="true"] {
+  border-color: var(--tack-accent);
+}
+.tv-strip {
+  display: flex;
+  gap: 3px;
+  height: 4px;
+}
+.tv-strip > i {
+  flex: 1;
+  background: var(--tone);
+  border-radius: var(--r1);
+}
+.tv-strip > i[data-tone="neutral"] {
+  background: var(--tack-edge);
+}
+.tv-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--tack-muted);
+}
+.tv-chips {
+  display: flex;
+  gap: var(--s1);
+}
+.tv-chips > span {
+  background: var(--tack-tint-neutral);
+  border-radius: var(--r1);
+  padding: 2px var(--s1);
+}
+.tv .tv-zoom,
+.tv .tv-map {
+  position: absolute;
+  bottom: var(--s3);
+  border: var(--edge);
+  border-radius: var(--r2);
+  background: var(--tack-paper);
+  box-shadow: var(--rest);
+}
+.tv .tv-zoom {
+  right: var(--s3);
+  gap: 0;
+  padding: 2px;
+  cursor: default;
+}
+.tv-zoom output {
+  text-align: center;
+  width: 40px;
+}
+.tv-zoom output + button {
+  border-right: var(--edge);
+  border-radius: 0;
+}
+.tv[data-full="true"] .tv-zoom {
+  top: var(--s3);
+  bottom: auto;
+}
+.tv .tv-map {
+  left: var(--s3);
+  width: 120px;
+  height: 76px;
+  overflow: hidden;
+}
+.tv-map svg {
+  display: block;
+}
+.tv-plane {
+  flex: 1;
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.tv-plane > .tack-chat {
+  position: absolute;
+  bottom: 0;
+  width: min(600px, calc(100% - 32px));
+  box-shadow: var(--float);
+}
+@container (max-width:290px) {
+  .tv .tv-map {
+    bottom: 56px;
+  }
+}
+.tv-chips > .tv-meta:not(.tv-clip) {
+  flex: none;
+}
