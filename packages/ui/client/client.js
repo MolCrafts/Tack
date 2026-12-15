@@ -18,6 +18,12 @@ window.__ModuleLoader__.load({
       "--tack-danger": { light: "#b22640", dark: "#ff9baa" },
       "--tack-wire": { light: "#a5b8d0", dark: "#576c89" },
       "--tack-dot": { light: "#d1dbe9", dark: "#35445b" },
+      "--tack-tint-violet": { light: "#eeeafc", dark: "#332b5c" },
+      "--tack-tint-danger": { light: "#fbe8eb", dark: "#4a2430" },
+      "--tack-tint-warning": { light: "#fbf0df", dark: "#44351c" },
+      "--tack-tint-success": { light: "#e3f3ec", dark: "#173d33" },
+      "--tack-tint-neutral": { light: "#eef2f7", dark: "#243042" },
+      "--tack-violet": { light: "#6b4fd8", dark: "#b7a6ff" },
       "--dsw-specific-sidebar-fill": { light: "#f5f7fb", dark: "#161f2d" },
       "--dsw-specific-input-major": { light: "#ffffff", dark: "#1c2432" },
       "--dsw-alias-label-primary": { light: "#172137", dark: "#edf2fc" },
@@ -52,9 +58,9 @@ body[data-ds-dark-theme] .tack-brand { filter:brightness(1.7); }
 .tack-chat-content { display:flex; flex-direction:column; min-height:0; }
 .tack-chat-content > * { flex:1; min-height:0; }
 .tack-chat:has(.tack-chat-content[data-blank]) { height:112px; }
-:is(.trs,.twf):has(> .tack-chat) { background:var(--tack-canvas,#f5f8fc); }
-:is(.trs,.twf,.tsa,.lab-view) { caret-color:var(--tack-accent,#2959cc); font-variant-numeric:tabular-nums; }
-:is(.trs,.twf,.tsa,.lab-view) ::selection { background:var(--tack-selection,#e8efff); color:var(--tack-ink,#172137); }
+.twf:has(> .tack-chat) { background:var(--tack-canvas,#f5f8fc); }
+:is(.twf,.tsa,.lab-view) { caret-color:var(--tack-accent,#2959cc); font-variant-numeric:tabular-nums; }
+:is(.twf,.tsa,.lab-view) ::selection { background:var(--tack-selection,#e8efff); color:var(--tack-ink,#172137); }
 @container (max-width:540px) {
   .tack-detail { inset:auto 8px 8px; width:auto; max-height:calc(100% - 24px); }
   .tack-detail[data-full] { inset:8px; }
