@@ -312,7 +312,6 @@ export function Band({ children, tallies = [], progress }) {
           {label ?? status}
         </span>
       ))}
-      <State value={progress} />
     </div>
   );
 }

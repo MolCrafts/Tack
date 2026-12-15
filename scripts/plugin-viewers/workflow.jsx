@@ -14,7 +14,7 @@ import {
   Pill,
 } from "./parts.jsx";
 import { Canvas, CanvasRegion } from "./canvas.jsx";
-import { parallelState, state, taskState, runState } from "./state.ts";
+import { parallelState, state, taskState } from "./state.ts";
 import { citations, workflowGraph } from "./graph.ts";
 import { duration } from "./format.ts";
 import { plainText } from "./markdown.js";
@@ -118,14 +118,14 @@ export function Workflow({
         back={back}
         picker={current && <Picker mono label={label} items={items} value={current.id} select={choose} />}
         meta={meta}
-        status={!tabs && status && <Pill status={status} />}
+        status={status && <Pill status={status} />}
       >
         {current && <IconButton icon="panel-right" label="Details" onClick={() => show(true)} />}
         <IconButton icon="refresh" label="Refresh" onClick={refresh} />
       </ContextBar>
       {error && <ErrorBar message={error} />}
       {current && tabs && (
-        <Band progress={runState(status, journal?.task_configs ?? [])}>
+        <Band>
           <Tabs
             tabs={tabs}
             value={view}
