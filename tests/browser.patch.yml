@@ -5,3 +5,10 @@
     pollIntervalMs: 0
     webhookPath: ""
     repos: [example/demo]
+- insert:
+    - id: tack-research
+      name: '@tack/research'
+      config:
+        molab:
+          url: !!js "process.env.MOLAB_URL"
+          tokenEnv: MOLAB_TOKEN

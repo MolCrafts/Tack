@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
 import { seedDocuments, seedRun } from "./research-fixture.mjs";
 async function research({ page, pane, button, node, capture, geometry, fake, width, height }) {
+  await button("Research").click();
   await node("goal").waitFor();
   if (await button("Back beside the chat").isVisible()) await button("Back beside the chat").click();
   await page.getByText(/Unable to create default workspace/).waitFor({ state: "hidden" });
@@ -114,7 +115,7 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   for (const w of [1200, 640]) {
     // The public fullscreen sidebar has a one-pixel divider.
     await page.setViewportSize({ width: w + 1, height: 900 });
-    await page.waitForFunction((w) => document.querySelector(".tv")?.clientWidth === w, w);
+    await page.waitForFunction((w) => document.querySelector(".tv[data-full]")?.clientWidth === w, w);
     await geometry("fit " + w, w);
     await node("transport=onsager").click();
     await geometry("inspector " + w, w);
@@ -123,7 +124,7 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await button("Zoom in").click();
   const moved = await zoom();
   await page.setViewportSize({ width, height });
-  await page.waitForFunction((w) => document.querySelector(".tv")?.clientWidth === w, width - 1);
+  await page.waitForFunction((w) => document.querySelector(".tv[data-full]")?.clientWidth === w, width - 1);
   assert.equal(await zoom(), moved);
   await button("Back beside the chat").click();
   fake.docs.clear();

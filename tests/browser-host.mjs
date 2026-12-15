@@ -50,6 +50,9 @@ export async function browserTests(profile, run) {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme });
       page.setDefaultTimeout(10000);
+      page.on("console", (message) => {
+        if (message.text().includes("slot entry crashed")) errors.push(message.text());
+      });
       page.on("pageerror", (e) => {
         errors.push(e.message);
         console.error(e);
@@ -64,7 +67,7 @@ export async function browserTests(profile, run) {
       await button("Continue").click();
       await page
         .getByText("Choose workspace", { exact: true })
-        .or(page.locator(".tv:visible"))
+        .or(page.locator(".tv[data-full]:visible"))
         .or(button("Open right sidebar"))
         .first()
         .waitFor();
@@ -72,7 +75,7 @@ export async function browserTests(profile, run) {
         await button("Choose workspace").click();
         await button("Open").click();
       }
-      const pane = page.locator(".tv:visible");
+      const pane = page.locator(".tv[data-full]:visible");
       async function geometry(label, expectedWidth) {
         const issues = await pane.evaluate(
           (root, { expectedWidth, colorScheme }) => {
@@ -101,6 +104,7 @@ export async function browserTests(profile, run) {
             inspect(parseInt(paper.slice(1, 3), 16) < 128 === (colorScheme === "dark"), "theme");
             for (const [i, n] of nodes.entries()) {
               const box = n.getBoundingClientRect();
+              if (n.dataset.lane === "true") inspect(box.width <= 1280, "lane too wide");
               if (n.dataset.placeholder !== "true")
                 inspect(getComputedStyle(n).backgroundColor === rgb(paper), "paper token");
               for (const other of nodes.slice(i + 1)) {
