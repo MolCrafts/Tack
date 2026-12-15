@@ -1,5 +1,21 @@
 // Shared viewer controls. Bundled by node scripts/plugin-viewers/build.mjs from each package.
 import {
+  Target,
+  Map as MapIcon,
+  ClipboardList,
+  Flag,
+  Lightbulb,
+  Split,
+  Eye,
+  SearchCheck,
+  BookOpen,
+  StickyNote,
+  ScrollText,
+  Repeat,
+  LoaderCircle,
+  CircleCheck,
+  UserRoundClock,
+  CircleX,
   Cpu,
   ListChecks,
   ArrowLeft,
@@ -41,7 +57,29 @@ import {
 } from "lucide";
 import style from "./parts.css";
 
+const types = {
+  Goal: Target,
+  Roadmap: MapIcon,
+  Plan: ClipboardList,
+  Milestone: Flag,
+  Todo: ListChecks,
+  Hypothesis: Lightbulb,
+  Decision: Split,
+  Observation: Eye,
+  Finding: SearchCheck,
+  Literature: BookOpen,
+  Note: StickyNote,
+  Report: FileText,
+  Manuscript: ScrollText,
+  Run: Play,
+};
 const icons = {
+  ...types,
+  repeat: Repeat,
+  loader: LoaderCircle,
+  "check-circle": CircleCheck,
+  human: UserRoundClock,
+  failure: CircleX,
   back: ArrowLeft,
   compute: Cpu,
   taskforge: ListChecks,
@@ -82,17 +120,17 @@ const icons = {
   filter: Funnel,
 };
 
-export function Icon({ name }) {
+export function Icon({ name, size = 16, stroke = 1.75 }) {
   return (
     <svg
-      width="16"
-      height="16"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
       strokeLinejoin="round"
-      strokeWidth="1.75"
+      strokeWidth={stroke}
       aria-hidden="true"
     >
       {icons[name].map(([tag, props], key) => React.createElement(tag, { ...props, key }))}
@@ -115,13 +153,58 @@ export function IconButton({ icon, label, disabled, onClick, ...props }) {
   );
 }
 
-const families = {
-  accent: ["Goal", "Roadmap", "Plan", "Milestone", "Todo"],
-  violet: ["Hypothesis", "Decision"],
-  success: ["Observation", "Finding", "Literature"],
-  neutral: ["Note", "Report", "Manuscript"],
-};
-export const family = (cls) => Object.keys(families).find((t) => families[t].includes(cls)) ?? "neutral";
+export function TypeIcon({ type }) {
+  return types[type] ? (
+    <span className="tv-type">
+      <Icon name={type} size={14} />
+    </span>
+  ) : null;
+}
+export function paint(progress) {
+  const tone = progress?.tone;
+  if (!tone) return {};
+  return {
+    "--fill": "var(--tack-" + tone + "-fill)",
+    "--outline": "var(--tack-" + tone + "-border)",
+    "--ink": "var(--tack-" + tone + "-text)",
+    "--fraction": (progress.fraction ?? 0) * 100 + "%",
+  };
+}
+export function State({ value }) {
+  if (!value?.label) return null;
+  return (
+    <span className="tv-state">
+      {value.icon && <Icon name={value.icon} size={13} stroke={2.25} />}
+      {value.repeats > 1 && (
+        <>
+          <Icon name="repeat" size={11} stroke={2.25} />×{value.repeats}
+        </>
+      )}
+      <span className="tv-clip">{value.label}</span>
+    </span>
+  );
+}
+function Swatch({ tone }) {
+  return <i className="tv-swatch" data-progress={tone} style={paint({ tone, fraction: tone === "partial" ? 0.5 : 1 })} />;
+}
+export function Legend() {
+  return (
+    <div className="tv-legend">
+      {[
+        [null, "Not started"],
+        ["partial", "In progress"],
+        ["done", "Done"],
+        ["you", "Needs you"],
+        ["failed", "Failed"],
+      ].map(([tone, label]) => (
+        <span key={label}>
+          <Swatch tone={tone} />
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
 export function tone(status = "") {
   const key = String(status).toLowerCase().replace(/[-_]/g, " ");
   if (["running", "in progress", "finalizing", "reviewing", "working"].includes(key)) return "accent";
@@ -174,16 +257,9 @@ export function Trail({ steps, names, onPick }) {
       {steps.map((s, i) => (
         <React.Fragment key={i}>
           {i > 0 && <span data-done={i <= last} />}
-          {onPick ? (
-            <button aria-label={names[i]} title={names[i]} onClick={() => onPick(i)}>
-              <Step status={s} />
-            </button>
-          ) : (
-            <span className="tv-mark">
-              <Step status={s} />
-              {names && <span className="tv-meta">{names[i]}</span>}
-            </span>
-          )}
+          <button aria-label={names[i]} title={names[i]} onClick={() => onPick(i)}>
+            <Step status={s} />
+          </button>
         </React.Fragment>
       ))}
     </span>
@@ -224,30 +300,29 @@ export function ContextBar({ name, picker, status, meta, children, back }) {
     </header>
   );
 }
-export function Band({ children, tallies = [] }) {
+export function Band({ children, tallies = [], progress }) {
   return (
-    <div className="tv-band tv-row">
+    <div className="tv-band tv-row" data-progress={progress?.tone} style={paint(progress)}>
       {children}
       <span className="tv-grow" />
       {tallies.map(({ status, count, label }) => (
-        <span className="tv-row tv-meta" key={status} data-tone={tone(status)}>
-          <i className="tv-dot" />
-          <span className="tv-strong">{count}</span>
+        <span className="tv-row tv-meta" key={status} data-tally={status}>
+          <Swatch tone={status} />
+          <b>{count}</b>
           {label ?? status}
         </span>
       ))}
     </div>
   );
 }
-export function Inspector({ label, color = "neutral", status, actions, title, mono, meta, close, children }) {
+export function Inspector({ label, status, actions, title, mono, meta, close, children }) {
   const panel = React.useRef(null);
   React.useLayoutEffect(() => panel.current.focus({ preventScroll: true }), []);
   return (
     <aside ref={panel} tabIndex={-1} className="tv-inspector" aria-label={title}>
       <header className="tv-head">
-        <span className="tv-label" data-tone={color}>
-          {label}
-        </span>
+        <TypeIcon type={label} />
+        <span className="tv-label">{label}</span>
         {status && <Pill status={status} />}
         <span className="tv-grow" />
         {actions}
@@ -274,7 +349,7 @@ export function Section({ label, children }) {
 export function LinkRow({ icon = "document", name, role, onClick }) {
   return (
     <button className="tv-line" onClick={onClick}>
-      <Icon name={icon} />
+      {types[icon] ? <TypeIcon type={icon} /> : <Icon name={icon} />}
       <span className="tv-clip tv-mono">{name}</span>
       {role && <span className="tv-meta tv-clip">@{role}</span>}
       <span className="tv-grow" />

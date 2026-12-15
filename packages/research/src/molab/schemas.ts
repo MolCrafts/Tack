@@ -63,8 +63,15 @@ export const ExecutionOutputs = z.looseObject({
 export type ExecutionOutputs = z.infer<typeof ExecutionOutputs>;
 
 /** `GET /api/knowledge/graph`: every document of the served scope and the typed edges between them and to molab refs. */
+export const NoteSummary = z.looseObject({
+  name: z.string(), relPath: z.string(), cls: z.string(), title: z.string().nullish(), updatedAt: z.string().nullish(),
+  status: z.string().nullish(), verdict: z.string().nullish(),
+  items: z.object({ open: z.number(), done: z.number(), blocked: z.number() }).nullish(),
+});
+export type NoteSummary = z.infer<typeof NoteSummary>;
+
 export const KnowledgeGraph = z.looseObject({
-  nodes: z.array(z.looseObject({ relPath: z.string(), name: z.string(), cls: z.string(), title: z.string().nullish(), status: z.string().nullish(), updatedAt: z.string().nullish() })),
+  nodes: z.array(NoteSummary),
   edges: z.array(z.looseObject({ source: z.string(), target: z.string(), role: z.string(), kind: z.string() })),
 });
 export type KnowledgeGraph = z.infer<typeof KnowledgeGraph>;
@@ -84,18 +91,29 @@ export const WorkspaceRuns = z.looseObject({
 export type WorkspaceRuns = z.infer<typeof WorkspaceRuns>;
 
 /** `GET …/executions/{id}/workflow`: one attempt's node journal (`workflow` is null until it exists). */
-export const Journal = z.looseObject({ status: z.string(), workflow: z.looseObject({ task_configs: z.array(z.looseObject({})).default([]) }).nullable() });
+const LoopIteration = z.object({
+  index: z.number(), status: z.enum(["pending", "running", "completed", "failed"]), route: z.string().nullable(),
+  forced_exit: z.boolean(), started_at: z.string().nullable(), finished_at: z.string().nullable(), tasks: z.record(z.string(), z.string()),
+});
+const Workflow = z.looseObject({
+  task_configs: z.array(z.looseObject({})).default([]),
+  loops: z.array(z.object({
+    until: z.string(), body: z.array(z.string()), max_iters: z.number(), on_exit: z.string().nullable(), iterations: z.array(LoopIteration),
+  })).optional(),
+  parallels: z.array(z.object({
+    body: z.string(), map_over: z.string(), join: z.string(), max_concurrency: z.number().nullable(), width: z.number().nullable(),
+    elements: z.object({ pending: z.number(), running: z.number(), completed: z.number(), failed: z.number() }),
+  })).optional(),
+});
+export const Journal = z.looseObject({ status: z.string(), workflow: Workflow.nullable() });
 export type Journal = z.infer<typeof Journal>;
 
 export const LogChunk = z.looseObject({ text: z.string(), nextOffset: z.number(), eof: z.boolean() });
 export type LogChunk = z.infer<typeof LogChunk>;
 
-export const NoteSummary = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string() });
-export type NoteSummary = z.infer<typeof NoteSummary>;
-
-/** `GET /api/knowledge`: every document of the served scope (a Note carries its lifecycle status). */
+/** `GET /api/knowledge`: the same document summaries as the graph. */
 export const KnowledgeList = z.looseObject({
-  notes: z.array(z.looseObject({ name: z.string(), title: z.string().nullish(), relPath: z.string(), cls: z.string(), status: z.string().nullish() })),
+  notes: z.array(NoteSummary),
 });
 export type KnowledgeList = z.infer<typeof KnowledgeList>;
 

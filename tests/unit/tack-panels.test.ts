@@ -6,7 +6,6 @@ import { expect, it } from "@rstest/core";
 
 import { autodevBoard } from "../autodev-board.ts";
 import { board, speeds } from "../../packages/autodev/client/model.ts";
-import { backbone } from "../../scripts/plugin-viewers/graph.ts";
 import { query } from "../../scripts/plugin-viewers/format.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
@@ -61,18 +60,4 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
       ?.trail.slice(4)
       .map((s) => s.status),
   ).toEqual(["failed", "pending"]);
-});
-it("omits cycle and cross links from the default trunk and never connects unrelated tasks", () => {
-  const edges = [
-    { from: "a", to: "b" },
-    { from: "a", to: "c" },
-    { from: "c", to: "b" },
-    { from: "b", to: "a" },
-  ];
-  expect(
-    backbone(
-      ["a", "b", "c", "d"].map((id) => ({ id })),
-      edges,
-    ),
-  ).toEqual(edges.slice(0, 2));
 });

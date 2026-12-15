@@ -67,7 +67,7 @@ export async function readRunView(root: string, project: string, experiment: str
         try {
           const record = JSON.parse(await readFile(join(path, "execution.json"), "utf8")) as { run_id: string; executor: { plugin: string; workflow_run?: string }; status: string };
           if (record.executor.plugin !== `@tack/${project}` || (match.workflowRun && record.executor.workflow_run !== match.workflowRun)) continue;
-          const journal = JSON.parse(await readFile(join(path, "workflow.json"), "utf8")) as { task_configs: Task[]; links: unknown[] };
+          const journal = JSON.parse(await readFile(join(path, "workflow.json"), "utf8")) as { task_configs: Task[]; links: unknown[]; loops?: unknown[]; parallels?: unknown[] };
           if (!Array.isArray(journal.task_configs)) continue;
           const docs = [];
           const notes = join(dir, "knowledges");
@@ -81,7 +81,7 @@ export async function readRunView(root: string, project: string, experiment: str
           const assets = project === "taskforge" ? await runAssets(experimentDir, record.run_id) : [];
           return {
             workspace: basename(root), experiment: name, run, execution: id, status: record.status,
-            task_configs: journal.task_configs, links: journal.links, docs, assets,
+            task_configs: journal.task_configs, links: journal.links, loops: journal.loops, parallels: journal.parallels, docs, assets,
           };
         } catch {
           // A missing or incomplete attempt cannot stand in for this one.

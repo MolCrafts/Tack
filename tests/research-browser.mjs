@@ -16,17 +16,54 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   };
   await button("Zoom to fit").click();
   while ((await zoom()) < 60) await button("Zoom in").click();
-  assert.ok((await pane.locator(".tv-world path").count()) >= 9);
+  assert.ok((await pane.locator(".tv-world > svg path").count()) >= 9);
   assert.ok(await pane.locator(".tv-world text").count());
   await geometry("multi-rank edges");
   await capture("research-multi-rank");
   await overview();
   await page.mouse.move(0, 0);
-  assert.equal(await pane.locator(".tv-world path").count(), 0);
-  await node("segment-kmc-plan").hover();
-  assert.ok((await pane.locator(".tv-world path").count()) > 0);
-  await geometry("overview");
+  // At rest every link is a faint line; hovering lights the node's whole lineage.
+  const paths = await pane.locator(".tv-world > svg path").count();
+  assert.ok(paths >= 9);
+  assert.equal(await pane.locator('.tv-world > svg path[stroke-width="1.75"]').count(), 0);
   await capture("03-overview");
+  assert.deepEqual(
+    await pane
+      .locator(".tv-node[data-progress]")
+      .evaluateAll((ns) => [...new Set(ns.map((n) => n.dataset.progress))].sort()),
+    ["done", "failed", "partial", "you"],
+  );
+  assert.ok(
+    await pane.evaluate((root) =>
+      [...root.querySelectorAll("path[data-from]")].every((e) => {
+        const box = (id) => [...root.querySelectorAll(".tv-node")].find((n) => n.dataset.id === id).getBoundingClientRect();
+        return box(e.dataset.to).bottom < box(e.dataset.from).top;
+      }),
+    ),
+  );
+  await node("d-transport-conventions").hover();
+  assert.deepEqual(await pane.locator('.tv-node[data-faded="false"]').evaluateAll((ns) => ns.map((n) => n.title).sort()), [
+    "d-transport-conventions",
+    "goal",
+    "m-p1-benchmark",
+    "m-p5-transport",
+    "roadmap",
+    "segment-kmc-plan",
+  ]);
+  assert.equal(await pane.locator('.tv-world > svg path[stroke-width="1.75"]').count(), 7);
+  assert.ok(
+    await pane.evaluate((root) =>
+      [...root.querySelectorAll("path[data-from]")].every((e) => {
+        const lit = (id) =>
+          [...root.querySelectorAll(".tv-node")].some((n) => n.dataset.id === id && n.dataset.faded === "false");
+        return (lit(e.dataset.from) && lit(e.dataset.to)) === (e.getAttribute("stroke-width") === "1.75");
+      }),
+    ),
+  );
+  await capture("decision-hover");
+  assert.equal(await pane.locator(".tv-world > svg path").count(), paths);
+  assert.ok((await pane.locator('.tv-world > svg path[stroke-width="1.75"]').count()) > 0);
+  await geometry("overview");
   await page.mouse.move(0, 0);
   const before = await node("goal").boundingBox();
   const stage = await pane.locator(".tv-stage").boundingBox();
@@ -85,11 +122,23 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await geometry("card");
   await page.mouse.move(0, 0);
   await capture("06-card");
+  await pane.locator("select").selectOption("Hypothesis");
+  await pane
+    .locator(".tv-preview")
+    .filter({ hasText: /Ion transport/ })
+    .first()
+    .waitFor();
+  await geometry("zoomed hypotheses");
+  await capture("research-cards");
   await button("Filter").click();
   seedRun(fake);
   await button("Refresh").click();
   await node("transport=onsager").waitFor();
   await button("Zoom to fit").click();
+  assert.equal(
+    Number(await node("transport=onsager").getAttribute("data-rank")),
+    Number(await node("h-locality").getAttribute("data-rank")) + 1,
+  );
   await node("transport=onsager").click();
   await button("Full screen").click();
   await page.locator(".tv-log").getByText(/80000/).waitFor();

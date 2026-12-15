@@ -38,7 +38,7 @@ async function documents(molab: ResearchReads) {
   const project = projects.length === 1 ? projects[0] : projects.find((p) => p.id === focus.projectId);
   return {
     scope: typeof project?.name === "string" ? project.name : workspace.name,
-    notes: nodes.map(({ relPath, title, name, cls, status, updatedAt }) => ({ relPath, title, name, cls, status, updatedAt })),
+    notes: nodes.map(({ relPath, title, name, cls, status, verdict, items, updatedAt }) => ({ relPath, title, name, cls, status, verdict, items, updatedAt })),
     edges: edges.map(({ source, target, role, kind }) => ({ source, target, role, kind })),
   };
 }

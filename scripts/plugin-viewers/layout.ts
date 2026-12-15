@@ -1,4 +1,5 @@
 // Screen-space geometry for the shared canvas. Bundled by build.mjs.
+import type { Loop } from "./graph.ts";
 interface Item {
   id: string;
   kind: string;
@@ -6,7 +7,7 @@ interface Item {
   cls?: string;
   rank: number;
   order: number;
-  group?: string;
+  parallel?: unknown;
   chipWidth: number;
 }
 interface Lane {
@@ -20,87 +21,102 @@ export function pitch(k: number) {
   return spacing;
 }
 
-// A class stays together unless it cannot fit on a single row.
-function wrap(group: Item[], columns: number) {
-  const rows: Item[][] = [];
-  for (const members of Object.values(Object.groupBy(group, (n) => n.cls ?? n.kind)) as Item[][]) {
-    for (let i = 0; i < members.length; i += columns) {
-      const chunk = members.slice(i, i + columns);
-      if (rows.length && rows.at(-1)!.length + chunk.length <= columns) rows.at(-1)!.push(...chunk);
-      else rows.push(chunk);
-    }
-  }
-  return rows;
-}
-
-const nodeHeight = (node: Item) => (node.kind === "run" ? 100 : !node.cls && node.status ? 84 : 78);
+const nodeHeight = (node: Item) => (node.kind === "run" ? 100 : node.kind === "Task" ? 84 : 78);
 export function ranks(nodes: Item[], width: number, height: number) {
-  const groups = Object.values(
-    Object.groupBy(
+  const groups = Array.from(
+    Map.groupBy(
       nodes.toSorted((a, b) => a.rank - b.rank || a.order - b.order || a.id.localeCompare(b.id)),
       (n) => n.rank,
-    ),
-  ) as Item[][];
-  let best = { k: -Infinity, rows: [] as Item[][] };
-  const widest = Math.max(...groups.map((g) => g.length));
-  for (let columns = 1; columns <= widest; columns++) {
-    const rows = groups.flatMap((group) => wrap(group, columns));
-    const w = Math.max(...rows.map((row) => row.length)) * 252 - 36;
-    const h = rows.reduce((sum, row) => sum + Math.max(...row.map(nodeHeight)) + 60, -60);
-    // Titles and labels never shrink. Fit the fixed content first, then scale the gaps.
-    const count = Math.max(...rows.map((row) => row.length));
-    const dx = count === 1 ? (width - 32) / w : (width - 32 - count * 216) / ((count - 1) * 36);
-    const dy =
-      rows.length === 1 ? (height - 112) / h : (height - 112 - h + (rows.length - 1) * 60) / ((rows.length - 1) * 60);
-    const scale = Math.min(1, dx, dy);
-    const k = scale >= 0.6 ? scale : Math.min(0.59, (width - 32) / w, (height - 112) / h);
-    if (k >= best.k) best = { k, rows };
-  }
-  return best;
+    ).values(),
+  );
+  const columns = Math.max(1, Math.floor((width - 32 + 36) / 252));
+  const rows: Item[][] = [];
+  for (const layer of groups) for (let i = 0; i < layer.length; i += columns) rows.push(layer.slice(i, i + columns));
+  const h = rows.reduce((sum, row) => sum + Math.max(...row.map(nodeHeight)) + 60, -60);
+  const k = h + 112 <= height && width >= 248 ? 1 : Math.max(0.15, Math.min(0.59, (height - 112) / h, (width - 32) / 216));
+  return { k, rows };
 }
-
-export function layered(rows: Item[][], k: number, width: number, heights = new Map<string, number>()) {
+export function layered(
+  rows: Item[][],
+  k: number,
+  width: number,
+  heights = new Map<string, number>(),
+  loops: Loop[] = [],
+  flow = false,
+) {
   const overview = k < 0.6,
     card = k > 1.4;
-  const nodes: (Item & { x: number; y: number; w: number; h: number })[] = [],
-    labels = [];
+  const nodes: (Item & Box & { trunk?: number })[] = [];
+  const layers = Map.groupBy(rows.flat(), (n) => n.rank);
+  const space = Math.max(100, width - 40);
+  const gap = overview ? 8 : Math.max(20, 36 * k);
+  const lines: (typeof nodes)[] = [];
   let y = 0;
-  if (overview) {
-    // Chip text never scales. Repack in screen pixels, reserving a gutter for class labels.
-    const gutter = Math.min(132, width * 0.29);
-    const space = Math.max(100, width - gutter - 32);
-    const groups = Object.values(Object.groupBy(rows.flat(), (n) => n.rank)) as Item[][];
-    for (const group of groups) {
-      let x = gutter;
-      labels.push({ text: group[0]!.group ?? group[0]!.cls ?? group[0]!.kind, y: y + 8, w: gutter - 8 });
-      for (const node of group) {
-        const w = Math.min(space, node.chipWidth);
-        if (x > gutter && x + w > gutter + space) {
-          x = gutter;
-          y += 40;
-        }
-        nodes.push({ ...node, x, y, w, h: 32 });
-        x += w + 8;
+  for (const layer of layers.values()) {
+    let x = 0;
+    const block: (typeof nodes)[] = [[]];
+    for (const item of layer) {
+      const w = overview ? Math.min(space, item.chipWidth) : card ? 320 : 216;
+      if (!flow && x && x + w > space) {
+        block.push([]);
+        x = 0;
       }
-      y += 44 + 32 * k;
+      block
+        .at(-1)!
+        .push({ ...item, x, y: 0, w, h: overview ? 32 : card ? (heights.get(item.id) ?? 170) : nodeHeight(item) });
+      x += w + gap;
     }
-  } else {
-    const w = card ? 320 : 216;
-    const gap = Math.max(20, 36 * k);
-    const count = Math.max(...rows.map((row) => row.length));
-    for (const row of rows) {
-      let x = ((count - row.length) * (w + gap)) / 2;
+    const widest = Math.max(...block.map((row) => row.at(-1)!.x + row.at(-1)!.w));
+    for (const [index, row] of block.entries()) {
+      const shift = (widest - row.at(-1)!.x - row.at(-1)!.w) / 2;
       for (const node of row) {
-        const h = card ? (heights.get(node.id) ?? 170) : nodeHeight(node);
-        nodes.push({ ...node, x, y, w, h });
-        x += w + gap;
+        node.y = y;
+        node.x += shift;
+        if (index) node.trunk = -12;
       }
-      y += Math.max(...nodes.slice(-row.length).map((n) => n.h)) + Math.max(32, 60 * k);
+      lines.push(row);
+      y += Math.max(...row.map((n) => n.h)) + (overview ? 16 : Math.max(32, 60 * k));
+    }
+    if (overview) y += flow ? 12 : 22;
+  }
+  const extent = (line: typeof nodes) => line.at(-1)!.x + line.at(-1)!.w + line[0]!.x;
+  const widest = Math.max(...lines.map(extent));
+  for (const line of lines) {
+    const shift = (widest - extent(line)) / 2;
+    for (const n of line) {
+      n.x += shift;
+      if (n.trunk !== undefined) n.trunk += shift;
+      nodes.push(n);
     }
   }
-  return { nodes, labels, w: Math.max(...nodes.map((n) => n.x + n.w)), h: Math.max(...nodes.map((n) => n.y + n.h)) };
+  // Insert the header and bottom gutter around each interval, innermost first.
+  const frames: (Loop & Box & { rail: number })[] = [];
+  for (const loop of loops.toSorted((a, b) => a.body.length - b.body.length)) {
+    const body = nodes.filter((n) => loop.body.includes(n.id));
+    if (!body.length) continue;
+    const contents = [...body, ...frames.filter((f) => loop.body.includes(f.until))];
+    const top = Math.min(...contents.map((n) => n.y)),
+      end = Math.max(...contents.map(bottom));
+    const rail = Math.max(...contents.map((n) => n.x + n.w)) + 36;
+    const left = Math.min(...contents.map((n) => n.x)) - 12;
+    const w = Math.max(408, Math.min(30, loop.iterations?.length ?? 0) * 19 + 175, rail + 108 - left);
+    const x = left - (w - (rail + 108 - left)) / 2;
+    for (const n of [...nodes, ...frames]) if (n.y >= top) n.y += n.y >= end ? 86 : 66;
+    frames.push({ ...loop, x, y: top, w, h: end - top + 76, rail });
+  }
+  const all = [...nodes, ...frames];
+  const shift = -Math.min(...all.map((n) => n.x));
+  for (const n of all) n.x += shift;
+  for (const frame of frames) frame.rail += shift;
+  for (const n of nodes) if (n.trunk !== undefined) n.trunk += shift;
+  return {
+    nodes,
+    frames: frames.reverse(),
+    labels: [],
+    w: Math.max(...all.map((n) => n.x + n.w)),
+    h: Math.max(...all.map(bottom)),
+  };
 }
-
 export function lanes(groups: Lane[], k: number, width: number) {
   const nodes = [],
     labels = [];
@@ -130,7 +146,7 @@ const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < 
 // Each intervening row gets a virtual vertex in the nearest free gutter.
 // Horizontal movement is confined to the open bands above and below that row.
 export function routes(
-  nodes: (Box & { id: string })[],
+  nodes: (Box & { id: string; trunk?: number; rank?: number })[],
   links: { from: string; to: string; role?: string; status?: string }[],
   measure: (text: string) => number,
 ) {
@@ -171,7 +187,12 @@ export function routes(
         const gaps = row.items.map((n, j) => (j ? (n.x + row.items[j - 1]!.x + row.items[j - 1]!.w) / 2 : n.x - 12));
         const last = row.items.at(-1)!;
         gaps.push(last.x + last.w + 12);
-        const next = i === end ? middle(v) : gaps.reduce((p, q) => (Math.abs(p - ideal) < Math.abs(q - ideal) ? p : q));
+        const next =
+          i === end
+            ? middle(v)
+            : v.trunk !== undefined && row.items[0]?.rank === v.rank
+              ? v.trunk
+              : gaps.reduce((p, q) => (Math.abs(p - ideal) < Math.abs(q - ideal) ? p : q));
         add(x, y);
         add(next, y);
         candidates.push({ x: (x + next) / 2, y });
@@ -201,6 +222,6 @@ export function routes(
         occupied.push(box);
         return true;
       });
-    return { ...link, d, label };
+    return { ...link, link, d, label };
   });
 }

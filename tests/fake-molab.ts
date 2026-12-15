@@ -13,7 +13,7 @@ export interface FakeExecution {
   mode: string;
   status: string;
   createdAt: string;
-  workflow?: { task_configs: Record<string, unknown>[] };
+  workflow?: NonNullable<import("../packages/research/src/molab/schemas.ts").Journal["workflow"]>;
   log?: string;
   finishedAt?: string | null;
   executor: Record<string, unknown>;
@@ -51,6 +51,11 @@ export interface FakeMolab {
   /** What `GET .../executions/{id}/outputs` answers for an attempt (default: results only). */
   outputs(execution: string, body: Record<string, unknown>): void;
   close(): Promise<void>;
+}
+
+function declaredState(doc: FakeDoc) {
+  const { status, verdict, items } = doc.fields;
+  return { status: doc.cls === "Note" ? String(status ?? "active") : status, verdict, items };
 }
 
 const PROJECT = "P1";
@@ -135,7 +140,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
     if (method === "GET" && path === "/api/knowledge/graph") {
       return send(200, {
         nodes: [...docs].map(([relPath, doc]) => ({ relPath, cls: doc.cls, name: doc.name,
-          title: doc.fields.title, status: doc.fields.status, updatedAt: doc.fields.updatedAt })),
+          title: doc.fields.title, ...declaredState(doc), updatedAt: doc.fields.updatedAt })),
         edges: [...docs].flatMap(([source, doc]) => doc.edges.map(({ target, role }) =>
           ({ source, target, role, kind: target.startsWith("molab:") ? "ref" : "document" }))),
       });
@@ -217,7 +222,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       return send(200, { hits, truncated: false });
     }
     if (method === "GET" && path === "/api/knowledge") {
-      // As molab's list: only a Note has a lifecycle status (`active` unless set), and `status` filters on it.
+      // List and graph expose the declared document state.
       const status = url.searchParams.get("status");
       const notes = [...docs.entries()]
         .map(([relPath, doc]) => ({
@@ -227,7 +232,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
           hostPath: doc.hostPath,
           excerpt: doc.body.slice(0, 320),
           tags: [],
-          status: doc.cls === "Note" ? String(doc.fields.status ?? "active") : null,
+          ...declaredState(doc),
           cls: doc.cls,
         }))
         .filter((row) => status === null || row.status === status)

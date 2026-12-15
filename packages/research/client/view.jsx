@@ -1,3 +1,5 @@
+import { citations } from "../../../scripts/plugin-viewers/graph.ts";
+import { runState } from "../../../scripts/plugin-viewers/state.ts";
 // Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
 import { read, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { query as requestUrl, duration } from "../../../scripts/plugin-viewers/format.ts";
@@ -20,31 +22,10 @@ import {
   Reference,
   Pill,
   Step,
-  family,
   tone,
 } from "../../../scripts/plugin-viewers/parts.jsx";
 
 const { useState, useEffect, useRef, useMemo } = React;
-const rows = [
-  ["Goal", "Roadmap"],
-  ["Plan"],
-  ["Hypothesis"],
-  ["Todo", "Milestone"],
-  ["Decision"],
-  ["run"],
-  ["Observation", "Finding", "Literature", "Note"],
-  ["Report"],
-  ["Manuscript"],
-];
-const order = rows.flat();
-function position(cls) {
-  const rank = rows.findIndex((row) => row.includes(cls));
-  return {
-    rank: rank < 0 ? rows.length : rank,
-    order: order.indexOf(cls),
-    group: rank === 6 ? "Evidence · Notes" : (rows[rank]?.join(" · ") ?? cls),
-  };
-}
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
@@ -74,18 +55,23 @@ function buildGraph(notes, edges, executions, mine) {
   const links = [];
   const cited = new Set();
   for (const e of edges) {
-    if (!docs.has(e.source) || e.source === e.target) continue;
+    if (!docs.has(e.source)) continue;
     if (e.kind === "document" && docs.has(e.target)) links.push({ from: e.source, to: e.target, role: e.role });
     const run = e.kind === "ref" ? runOfRef(e.target) : undefined;
     if (run !== undefined && byRun.has(run)) {
       cited.add(run);
-      links.push({ from: e.source, to: runId(run), role: e.role });
+      links.push(
+        e.role === "launches"
+          ? { from: runId(run), to: e.source, role: e.role }
+          : { from: e.source, to: runId(run), role: e.role },
+      );
     }
   }
   const nodes = notes.map((n) => ({
     id: n.relPath,
     kind: "doc",
-    ...position(n.cls),
+    verdict: n.verdict,
+    items: n.items,
     name: n.name,
     detail: n.title || n.relPath,
     cls: n.cls || "Note",
@@ -100,7 +86,7 @@ function buildGraph(notes, edges, executions, mine) {
     nodes.push({
       id: runId(run),
       kind: "run",
-      ...position("run"),
+
       name: latest.runName || run,
       status: latest.status,
       attempts,
@@ -110,12 +96,12 @@ function buildGraph(notes, edges, executions, mine) {
   }
   const seen = new Set();
   const unique = links.filter((l) => {
-    const key = [l.from, l.to].sort().join("\n") + l.role;
+    const key = [l.from, l.to].join("\n") + l.role;
     return seen.has(key) ? false : (seen.add(key), true);
   });
-  return { nodes, links: unique };
+  return citations(nodes, unique);
 }
-/** Journals of the run nodes, for their strips; a live run's is read again each poll. */
+/** Journals of the run nodes, for their task counts; a live run's is read again each poll. */
 function useJournals(nodes, revision) {
   const [journals, setJournals] = useState({});
   const runs = nodes.filter((n) => n.kind === "run");
@@ -220,8 +206,8 @@ function Document({ node, revision, open, nodes, children, ...props }) {
       {...props}
       title={node.name}
       label={node.cls}
-      color={family(node.cls)}
-      status={node.status}
+
+      status={node.note.verdict ?? node.status}
       meta={[node.id, age(node.note.updatedAt)].filter(Boolean).join(" · ")}
     >
       <Section>
@@ -390,6 +376,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
     return {
       ...n,
       tasks,
+      progress: runState(n.status, tasks),
       detail: [tasks.length && `${done} of ${tasks.length} tasks`, age(n.latest.startedAt)].filter(Boolean).join(" · "),
     };
   });
@@ -411,10 +398,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
   // Place the selected document between its sources and the work it informs.
   const links = node ? related.map((r) => r.link) : graph.links.filter((l) => byId.has(l.from) && byId.has(l.to));
   const neighbors = new Map(
-    related.map(({ node: neighbor, role }) => [
-      neighbor.id,
-      { ...neighbor, rank: role === "gates" || neighbor.rank > node.rank ? 2 : 0 },
-    ]),
+    related.map(({ node: neighbor, link }) => [neighbor.id, { ...neighbor, rank: link.to === node.id ? 2 : 0 }]),
   );
   const displayed = node ? [{ ...node, rank: 1 }, ...neighbors.values()] : visible;
   const open = (id) => {
@@ -529,7 +513,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
                     key={target.id + role}
                     name={target.name}
                     role={role}
-                    icon={target.kind === "run" ? "terminal" : "document"}
+                    icon={target.kind === "run" ? "Run" : target.cls}
                     onClick={() => open(target.id)}
                   />
                 );

@@ -86,10 +86,12 @@ documents, the runs they cite, live runs and runs started in the session.
 Use the filter to narrow the view by class. Drag to pan, use the wheel or
 pinch to zoom, and use Fit or the minimap to frame the graph again.
 
-Below 60%, hover over a chip to see its connections. From 60% through
-140%, document nodes show a short description and runs show a segment
-per task. Dashed red edges mark contradictions. Above 140%, cards show
-a longer preview and link labels.
+Sources appear above the documents that cite them. Hover over a chip to
+trace its sources through the graph. The fill shows progress, including
+milestones met for a goal, roadmap or plan, and tasks completed for a run.
+The legend explains the colours. Below 60% the canvas shows compact chips.
+From 60% through 140% nodes include a short description. Above 140% cards
+show a longer preview and link labels.
 
 Click a node or use Tab and Enter to inspect it alongside its links.
 Follow a document link to read the next document. In a run, choose an

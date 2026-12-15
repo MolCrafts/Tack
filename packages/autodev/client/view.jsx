@@ -1,3 +1,4 @@
+import { runState } from "../../../scripts/plugin-viewers/state.ts";
 import {
   TextArea,
   Select,
@@ -21,7 +22,7 @@ import {
 import { Canvas, CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx";
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
-import { board, steps, speeds } from "./model.ts";
+import { board, speeds } from "./model.ts";
 
 const endpoint = "api/tack/autodev";
 function Start({ data, sessionId, close, select, refresh }) {
@@ -244,7 +245,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
         {current && list.data.autodev && <IconButton icon="plus" label="Start a run" onClick={() => show("start")} />}
       </ContextBar>
       {phases.length > 0 && (
-        <Band tallies={tallies}>
+        <Band tallies={tallies} progress={runState(run.status, phases)}>
           <Trail
             steps={phases.map((p) => p.status)}
             names={phases.map((p) => p.phase)}
@@ -269,24 +270,11 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
               full={full}
               selected={item?.id}
               open={show}
-              header={
-                <div className="tv-lane tv-columns">
-                  <span className="tv-label">
-                    {steps.map((s) => (
-                      <span key={s}>{s}</span>
-                    ))}
-                  </span>
-                </div>
-              }
               renderRow={(row) => (
                 <span className="tv-lane">
                   <span>
                     <span className="tv-clip tv-mono tv-strong">{row.name}</span>
                     <span className="tv-meta tv-clip">{row.meta}</span>
-                  </span>
-                  <Trail steps={row.trail.map((s) => s.status)} />
-                  <span>
-                    <Pill status={row.status}>{row.label}</Pill>
                   </span>
                 </span>
               )}

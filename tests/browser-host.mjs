@@ -105,7 +105,25 @@ export async function browserTests(profile, run) {
             for (const [i, n] of nodes.entries()) {
               const box = n.getBoundingClientRect();
               if (n.dataset.lane === "true") inspect(box.width <= 1280, "lane too wide");
-              if (n.dataset.placeholder !== "true")
+              if (n.dataset.progress) {
+                const lum = (rgb) =>
+                  rgb.match(/[0-9]+/g).reduce((sum, c, j) => {
+                    const x = Number(c) / 255;
+                    return sum + [0.2126, 0.7152, 0.0722][j] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+                  }, 0) + 0.05;
+                const text = lum(getComputedStyle(n.querySelector(".tv-state")).color);
+                const colors = getComputedStyle(n).backgroundImage.match(/rgb\([^)]+\)/g);
+                inspect(
+                  colors?.length >= 2 && colors.every((c) => Math.max(text, lum(c)) / Math.min(text, lum(c)) >= 4.5),
+                  "contrast " + n.dataset.progress,
+                );
+              }
+              if (n.dataset.lane === "false") {
+                const legend = root.querySelector(".tv-legend").getBoundingClientRect();
+                const stage = root.querySelector(".tv-stage").getBoundingClientRect();
+                inspect(Math.max(stage.top, box.top) >= legend.bottom, "legend overlaps " + n.title);
+              }
+              if (!n.dataset.progress && n.dataset.placeholder !== "true")
                 inspect(getComputedStyle(n).backgroundColor === rgb(paper), "paper token");
               for (const other of nodes.slice(i + 1)) {
                 const b = other.getBoundingClientRect();

@@ -1,7 +1,8 @@
+import { autodevState } from "../../../scripts/plugin-viewers/state.ts";
 import type { RunProgress, ItemProgress } from "../src/progress.ts";
 import type { RunAgent } from "../src/runs.ts";
 
-export const steps = ["Research", "Implement", "Port", "Verify", "Optimize", "Simplify"];
+const steps = ["Research", "Implement", "Port", "Verify", "Optimize", "Simplify"];
 export function speeds(item: ItemProgress) {
   return item.speeds.map((speed) => {
     const target = speed.than === "oracle" ? item.needs[speed.backend] : undefined;
@@ -30,29 +31,37 @@ export function board(progress: RunProgress, agents: RunAgent[]) {
       };
     });
     const status =
-      result === "landed" || result === "blocked"
+      result === "landed" || result === "blocked" || result === "continuing" || result === "unfinished"
         ? result
         : trail.some((s) => s.status === "running")
           ? "running"
           : "pending";
     const best = Math.max(...item.speeds.map((s) => s.ratio));
-    const label =
-      status === "landed"
-        ? "Landed" + (best > 0 ? " " + best.toFixed(2) + "×" : "")
-        : status === "blocked"
-          ? "Blocked"
-          : (trail.find((s) => s.status === "running")?.title ?? result ?? "Pending");
     const attempts = item.attempt ?? 1;
     const meta = [
       item.continued ? "continued" : attempts + " attempt" + (attempts === 1 ? "" : "s"),
       calls.length + " call" + (calls.length === 1 ? "" : "s"),
     ].join(" · ");
-    return { id: JSON.stringify([item.wave, item.slug]), name: item.slug, item, status, label, meta, trail, height: 52 };
+    return {
+      id: JSON.stringify([item.wave, item.slug]),
+      name: item.slug,
+      item,
+      status,
+      progress: autodevState(status, trail, best),
+      meta,
+      trail,
+      height: 52,
+    };
   });
   const latest = new Map(items.toSorted((a, b) => a.item.wave - b.item.wave).map((i) => [i.name, i]));
-  const tallies = ["landed", "running", "blocked"].map((status) => ({
+  const tallies = [
+    ["landed", "done"],
+    ["running", "partial"],
+    ["blocked", "failed"],
+  ].map(([label, status]) => ({
+    label,
     status,
-    count: [...latest.values()].filter((i) => i.status === status).length,
+    count: [...latest.values()].filter((i) => i.progress.tone === status).length,
   }));
   return { items, tallies };
 }

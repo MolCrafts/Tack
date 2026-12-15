@@ -74,10 +74,7 @@
   --tone: var(--tack-danger);
   --tint: var(--tack-tint-danger);
 }
-.tv [data-tone="violet"] {
-  --tone: var(--tack-violet);
-  --tint: var(--tack-tint-violet);
-}
+
 .tv .tv-heading {
   font: 600 20px/28px var(--text);
 }
@@ -367,20 +364,9 @@
 .tv .tv-band {
   gap: var(--s3);
 }
-.tv .tv-band > [data-tone] {
+.tv .tv-band > [data-tally] {
   gap: var(--s1);
   flex: none;
-}
-.tv .tv-mark {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-.tv-mark > .tv-meta {
-  display: none;
-  position: absolute;
-  top: 18px;
-  white-space: nowrap;
 }
 .tv .tv-trail button {
   border-radius: 50%;
@@ -488,7 +474,7 @@
 .tv .tv-band .tv-strong {
   white-space: nowrap;
 }
-@container (max-width:600px) {
+@container (max-width:900px) {
   .tv .tv-band {
     flex-wrap: wrap;
   }
@@ -513,4 +499,62 @@
 }
 .tv-pill .tv-clip::first-letter {
   text-transform: uppercase;
+}
+
+.tv :is(.tv-node, .tv-band, .tv-swatch, .tv-sheet)[data-progress] {
+  background: linear-gradient(to right, var(--fill) 0 var(--fraction), var(--tack-paper) var(--fraction) 100%);
+  border: 1.25px solid var(--outline);
+}
+.tv .tv-state,
+.tv-type,
+.tv-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tack-muted);
+  font: 400 12px/16px var(--text);
+  white-space: nowrap;
+}
+.tv .tv-state {
+  margin-left: auto;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+.tv [data-progress] .tv-state {
+  color: var(--ink);
+  font-weight: 700;
+}
+.tv .tv-type,
+.tv-state svg {
+  flex: none;
+}
+.tv .tv-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.tv .tv-swatch:not([data-progress]) {
+  border: var(--edge);
+  background: var(--tack-paper);
+}
+.tv .tv-band b {
+  color: var(--tack-ink);
+}
+.tv .tv-band[data-progress] {
+  flex-wrap: wrap;
+}
+.tv .tv-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-self: flex-end;
+  background: var(--tack-paper);
+  border: var(--edge);
+  border-radius: var(--r2);
+  padding: 6px 10px;
+  margin: 12px 12px 0;
+  max-width: calc(100% - 24px);
 }
