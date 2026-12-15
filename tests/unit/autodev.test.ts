@@ -266,6 +266,8 @@ describe("autodev workflow", () => {
     expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("<repo>/../.tack-autodev-ledgers/");
     expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("commit nothing in this step");
     expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("Never commit run logs, Tack job ids");
+    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("BENCHMARK: every speed number comes from a representative benchmark");
+    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("every optimization must hold on the general path");
     expect(run.labels).not.toContain("research-gw");
     expect(run.calls.find((c) => c.label === "deliver-w2")!.prompt).toContain('"slug":"df-mp2"');
     expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).not.toContain('"slug":"df-mp2"');
