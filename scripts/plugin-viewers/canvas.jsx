@@ -1,30 +1,19 @@
 // Shared layered graph and grouped lanes. Build through scripts/plugin-viewers/build.mjs.
 import { IconButton, Pill, family, tone } from "./parts.jsx";
-import { layered, lanes, pitch, ranks } from "./layout.ts";
+import { layered, lanes, pitch, ranks, routes } from "./layout.ts";
 import css from "./canvas.css";
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
 function Edges({ links, positions, overview, active }) {
-  const occupied = [];
+  const context = document.createElement("canvas").getContext("2d");
+  context.font = "12px " + getComputedStyle(document.body).getPropertyValue("--dsh-font-family-text-default");
+  const visible = overview ? links.filter((l) => l.from === active || l.to === active) : links;
+  const paths = routes([...positions.values()], visible, (text) => context.measureText(text).width);
   return (
     <svg width="1" height="1" aria-hidden="true">
-      {links.map(({ from, to, role, status }, i) => {
-        if (overview && from !== active && to !== active) return null;
-        const a = positions.get(from),
-          b = positions.get(to);
-        const horizontal = a.y === b.y;
-        const [u, v] = (horizontal ? a.x < b.x : a.y < b.y) ? [a, b] : [b, a];
-        const x = u.x + (horizontal ? u.w : u.w / 2),
-          y = u.y + (horizontal ? u.h / 2 : u.h);
-        const X = v.x + (horizontal ? 0 : v.w / 2),
-          Y = v.y + (horizontal ? v.h / 2 : 0);
-        const cx = (x + X) / 2,
-          cy = (y + Y) / 2;
-        const d = horizontal ? `M${x},${y} C${cx},${y} ${cx},${Y} ${X},${Y}` : `M${x},${y} C${x},${cy} ${X},${cy} ${X},${Y}`;
+      {paths.map(({ role, status, d, label }, i) => {
         const danger = role === "contradicts";
         const color = overview ? "accent" : danger ? "danger" : status && tone(status) !== "neutral" ? tone(status) : "wire";
-        const show = !overview && role && !occupied.some(([px, py]) => Math.abs(px - cx) < 95 && Math.abs(py - cy) < 17);
-        if (show) occupied.push([cx, cy]);
         return (
           <g key={i}>
             <path
@@ -34,8 +23,8 @@ function Edges({ links, positions, overview, active }) {
               opacity={overview ? 0.55 : 1}
               strokeDasharray={danger ? "5 4" : undefined}
             />
-            {show && (
-              <text x={cx + 6} y={cy + 4}>
+            {!overview && label && (
+              <text textAnchor="middle" x={label.x} y={label.y + 4}>
                 @{role}
               </text>
             )}
@@ -70,9 +59,7 @@ function NodeContent({ node, level, related, preview }) {
           ))}
         </span>
       )}
-      <span className={level === "card" ? "tv-preview" : "tv-clip tv-meta"}>
-        {level === "card" && preview ? preview(node) : node.detail}
-      </span>
+      <span className={level === "card" ? "tv-preview" : "tv-clip tv-meta"}>{preview ? preview(node) : node.detail}</span>
       {level === "card" && (
         <span className="tv-chips">
           {related.slice(0, 2).map(({ node, role }) => (
@@ -167,7 +154,20 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
   const k = camera?.k ?? (selected && !groups && !frameAll ? 1 : Math.max(0.1, graph.k));
   const overview = k < 0.6,
     level = overview ? "overview" : k > 1.4 ? "card" : "node";
-  const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width));
+  const [heights, measure] = useState(new Map());
+  useLayoutEffect(() => {
+    if (groups || level !== "card") return;
+    const observer = new ResizeObserver((entries) => {
+      measure((previous) => {
+        const next = new Map(previous);
+        for (const entry of entries) next.set(entry.target.dataset.id, entry.borderBoxSize[0].blockSize);
+        return next;
+      });
+    });
+    for (const button of buttons.current.values()) observer.observe(button);
+    return () => observer.disconnect();
+  }, [level, groups, nodes]);
+  const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width, heights));
   const scene = place(k);
   const positions = new Map(scene.nodes.map((n) => [n.id, n]));
   const focus = positions.get(selected);
@@ -282,6 +282,7 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
             key={n.id}
             ref={(el) => (el ? buttons.current.set(n.id, el) : buttons.current.delete(n.id))}
             className="tv-node"
+            data-id={n.id}
             data-doc={n.kind === "doc" && !overview}
             data-level={level}
             data-mine={n.mine}
@@ -289,7 +290,7 @@ export function Canvas({ nodes, links = [], groups, renderRow, preview, selected
             aria-label={n.name}
             title={n.name}
             data-faded={!groups && overview && !!active && n.id !== active && !near.has(n.id)}
-            style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
+            style={{ left: n.x, top: n.y, width: n.w, height: !groups && level === "card" ? "auto" : n.h }}
             aria-pressed={selected === n.id}
             onFocus={(event) => {
               if (!event.currentTarget.matches(":focus-visible")) return;

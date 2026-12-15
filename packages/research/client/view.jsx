@@ -223,9 +223,29 @@ function markdown(tokens, follow) {
   });
 }
 
+function plainText(body) {
+  const text = (tokens) =>
+    tokens
+      .map((t) => {
+        if (t.type === "list") return text(t.items);
+        if (t.type === "table")
+          return [t.header, ...t.rows]
+            .flat()
+            .map((c) => text(c.tokens))
+            .join(" ");
+        if (t.type === "html") return "";
+        return (
+          (t.tokens ? text(t.tokens) : (t.text ?? "")) +
+          (t.type === "heading" || t.type === "paragraph" || t.type === "list_item" || t.type === "br" ? " " : "")
+        );
+      })
+      .join("");
+  return text(marked.lexer(body)).replace(/\s+/g, " ").trim();
+}
+
 function Preview({ node, revision }) {
   const { data } = useJson(query({ note: node.id }), revision);
-  return data?.body || node.detail;
+  return useMemo(() => plainText(data?.body || node.detail), [data, node.detail]);
 }
 
 function Document({ node, revision, open, nodes, children, ...props }) {
@@ -449,7 +469,7 @@ export function Research({ sessionId, sessionRevision, screen, inputActions, cha
   const close = () => select("");
   const docs = nodes.filter((n) => n.kind === "doc").length;
   const count = nodes.length - docs;
-  const project = documents.data?.scope ?? "Research";
+  const project = documents.data?.scope;
   const error = documents.error || runs.error || session.error;
   const run = node?.kind === "run";
   const Detail = run ? Run : Document;
@@ -508,31 +528,31 @@ export function Research({ sessionId, sessionRevision, screen, inputActions, cha
       </ContextBar>
       {error && <ErrorBar message="Cannot read the Molab project." details={error} />}
       <div className="tv-body">
-        <CanvasRegion chat={chat}>
-          {visible.length ? (
-            <Canvas
-              references={references}
-              preview={(n) => (n.kind === "doc" ? <Preview node={n} revision={revision} /> : n.detail)}
-              nodes={displayed}
-              links={links}
-              selected={node?.id}
-              open={open}
-              full={screen.full}
-              docked={!!chat}
-            />
-          ) : (
-            <EmptyState>
-              {error
-                ? "Research unavailable."
-                : !documents.data
+        {!error && (
+          <CanvasRegion chat={chat}>
+            {visible.length ? (
+              <Canvas
+                references={references}
+                preview={(n) => (n.kind === "doc" ? <Preview node={n} revision={revision} /> : n.detail)}
+                nodes={displayed}
+                links={links}
+                selected={node?.id}
+                open={open}
+                full={screen.full}
+                docked={!!chat}
+              />
+            ) : (
+              <EmptyState>
+                {!documents.data
                   ? "Loading…"
                   : filter
                     ? "No matching documents or runs."
                     : "No knowledge documents or runs in this project."}
-            </EmptyState>
-          )}
-        </CanvasRegion>
-        {node && (
+              </EmptyState>
+            )}
+          </CanvasRegion>
+        )}
+        {!error && node && (
           <Detail
             key={node.id}
             node={node}

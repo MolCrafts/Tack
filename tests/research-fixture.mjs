@@ -30,13 +30,13 @@ export function seedDocuments(fake) {
             ["m-p5-transport", "gates"],
             ["m-p1-benchmark", "gates"],
           ]
-        : ["Goal", "Roadmap", "Hypothesis", "Observation", "Note"].includes(cls)
-          ? [["segment-kmc-plan", "references"]]
+        : cls !== "Plan"
+          ? [["segment-kmc-plan", "derived_from"]]
           : [];
     const body =
       name === "d-transport-conventions"
         ? "Report transport in one convention so the [KMC model](segment-kmc-plan.md), Atomiverse and the 400 ns references agree.\n\n**Options**\n\n- A — barycentric frame, formal charges. Matches the NPT results.\n- B — PEO frame, formal charges. What the segment model predicts.\n- C — both, with the full Onsager matrix in each frame."
-        : title;
+        : "# **" + title + "**\n\nRead the [study](goal.md) and `results`. ";
     fake.docs.set(path(name), {
       name,
       cls,

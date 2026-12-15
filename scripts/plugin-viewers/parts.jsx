@@ -173,12 +173,13 @@ export function Pane({ full, close, children }) {
 export function ContextBar({ name, picker, status, meta, children }) {
   return (
     <header className="tv-head">
-      {picker ?? (
-        <span className="tv-row tv-strong">
-          <span className="tv-clip">{name}</span>
-          <Icon name="chevron-down" />
-        </span>
-      )}
+      {picker ??
+        (name && (
+          <span className="tv-row tv-strong">
+            <span className="tv-clip">{name}</span>
+            <Icon name="chevron-down" />
+          </span>
+        ))}
       {status}
       <span className="tv-clip tv-meta">{meta}</span>
       <span className="tv-grow" />

@@ -57,7 +57,7 @@ export function ranks(nodes: Item[], width: number, height: number) {
   return best;
 }
 
-export function layered(rows: Item[][], k: number, width: number) {
+export function layered(rows: Item[][], k: number, width: number, heights = new Map<string, number>()) {
   const overview = k < 0.6,
     card = k > 1.4;
   const nodes: (Item & { x: number; y: number; w: number; h: number })[] = [],
@@ -89,7 +89,7 @@ export function layered(rows: Item[][], k: number, width: number) {
     for (const row of rows) {
       let x = ((count - row.length) * (w + gap)) / 2;
       for (const node of row) {
-        const h = (node.kind === "run" ? 100 : 78) + (card ? 100 : 0);
+        const h = card ? (heights.get(node.id) ?? 170) : node.kind === "run" ? 100 : 78;
         nodes.push({ ...node, x, y, w, h });
         x += w + gap;
       }
@@ -115,4 +115,88 @@ export function lanes(groups: Lane[], k: number, width: number) {
     y += 16;
   }
   return { nodes, labels, w, h: y };
+}
+
+type Box = { x: number; y: number; w: number; h: number };
+type Point = { x: number; y: number };
+const middle = (n: Box) => n.x + n.w / 2;
+const bottom = (n: Box) => n.y + n.h;
+const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < bottom(b) && b.y < bottom(a);
+
+// Each intervening row gets a virtual vertex in the nearest free gutter.
+// Horizontal movement is confined to the open bands above and below that row.
+export function routes(
+  nodes: (Box & { id: string })[],
+  links: { from: string; to: string; role?: string; status?: string }[],
+  measure: (text: string) => number,
+) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const rows = Array.from(
+    Map.groupBy(nodes, (n) => n.y),
+    ([y, items]) => ({
+      y,
+      items: items.toSorted((a, b) => a.x - b.x),
+      end: Math.max(...items.map(bottom)),
+    }),
+  ).sort((a, b) => a.y - b.y);
+  const occupied: Box[] = [...nodes];
+  return links.map((link) => {
+    const a = byId.get(link.from)!,
+      b = byId.get(link.to)!;
+    const [u, v] = a.y <= b.y ? [a, b] : [b, a];
+    const start = rows.findIndex((row) => row.y === u.y),
+      end = rows.findIndex((row) => row.y === v.y);
+    const candidates: Point[] = [];
+    const points: Point[] = [];
+    const add = (x: number, y: number) => points.push({ x, y });
+    if (start === end) {
+      const y = u.y - 14;
+      add(middle(u), u.y);
+      add(middle(u), y);
+      add(middle(v), y);
+      add(middle(v), v.y);
+      candidates.push({ x: (middle(u) + middle(v)) / 2, y });
+    } else {
+      let x = middle(u);
+      add(x, bottom(u));
+      for (let i = start + 1; i <= end; i++) {
+        const row = rows[i]!,
+          prev = rows[i - 1]!;
+        const y = (prev.end + row.y) / 2;
+        const ideal = middle(u) + ((middle(v) - middle(u)) * (i - start)) / (end - start);
+        const gaps = row.items.map((n, j) => (j ? (n.x + row.items[j - 1]!.x + row.items[j - 1]!.w) / 2 : n.x - 12));
+        const last = row.items.at(-1)!;
+        gaps.push(last.x + last.w + 12);
+        const next = i === end ? middle(v) : gaps.reduce((p, q) => (Math.abs(p - ideal) < Math.abs(q - ideal) ? p : q));
+        add(x, y);
+        add(next, y);
+        candidates.push({ x: (x + next) / 2, y });
+        x = next;
+      }
+      add(x, v.y);
+    }
+    const clean = points.filter((p, i) => !i || p.x !== points[i - 1]!.x || p.y !== points[i - 1]!.y);
+    let d = `M${clean[0]!.x} ${clean[0]!.y}`;
+    for (let i = 1; i < clean.length - 1; i++) {
+      const p = clean[i]!;
+      const near = (q: Point) => ({
+        x: p.x + Math.sign(q.x - p.x) * Math.min(7, Math.abs(q.x - p.x) / 2),
+        y: p.y + Math.sign(q.y - p.y) * Math.min(7, Math.abs(q.y - p.y) / 2),
+      });
+      const before = near(clean[i - 1]!),
+        after = near(clean[i + 1]!);
+      d += ` L${before.x} ${before.y} Q${p.x} ${p.y} ${after.x} ${after.y}`;
+    }
+    d += ` L${clean.at(-1)!.x} ${clean.at(-1)!.y}`;
+    const w = measure("@" + link.role) + 12;
+    const label =
+      link.role &&
+      candidates.find(({ x, y }) => {
+        const box = { x: x - w / 2, y: y - 12, w, h: 24 };
+        if (occupied.some((n) => overlap(box, n))) return false;
+        occupied.push(box);
+        return true;
+      });
+    return { ...link, d, label };
+  });
 }

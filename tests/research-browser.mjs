@@ -114,6 +114,26 @@ try {
               inspect(css.textOverflow === "ellipsis", "missing ellipsis " + el.className + " " + el.textContent);
             if (!el.matches(":focus-visible")) inspect(css.outlineStyle === "none", "focus outline " + el.className);
           }
+          const boxes = nodes.map((n) => n.getBoundingClientRect());
+          for (const path of root.querySelectorAll(".tv-world path")) {
+            const matrix = path.getScreenCTM(),
+              length = path.getTotalLength();
+            for (let s = 0.5; s < length; s += 0.5) {
+              const { x, y } = path.getPointAtLength(s).matrixTransform(matrix);
+              if (boxes.some((b) => x > b.left + 0.1 && x < b.right - 0.1 && y > b.top + 0.1 && y < b.bottom - 0.1)) {
+                failures.push("edge crosses node " + path.getAttribute("d"));
+                break;
+              }
+            }
+          }
+          for (const label of root.querySelectorAll(".tv-world text")) {
+            const b = label.getBoundingClientRect();
+            inspect(
+              boxes.every((a) => a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom),
+              "overlapping " + label.textContent,
+            );
+            boxes.push(b);
+          }
           if (colorScheme === "dark") {
             for (const sheet of root.querySelectorAll("style")) {
               inspect(!/#([a-f0-9]{3,8})\b|\b(?:rgb|hsl)a?\(/i.test(sheet.textContent), "literal color");
@@ -131,6 +151,10 @@ try {
       await button("Zoom to fit").click();
       while ((await zoom()) >= 60) await button("Zoom out").click();
     };
+    await button("Zoom to fit").click();
+    while ((await zoom()) < 60) await button("Zoom in").click();
+    assert.ok((await pane.locator(".tv-world path").count()) >= 9);
+    await geometry("multi-rank edges");
     await overview();
     await page.mouse.move(0, 0);
     assert.equal(await pane.locator(".tv-world path").count(), 0);
@@ -188,6 +212,11 @@ try {
     await capture("06-node");
     while ((await zoom()) <= 140) await button("Zoom in").click();
     await pane.locator(".tv-chips").waitFor();
+    await pane
+      .locator(".tv-preview")
+      .filter({ hasText: /Read the study and results/ })
+      .waitFor();
+    assert.doesNotMatch(await pane.locator(".tv-preview").innerText(), /[#*`\[]/);
     await geometry("card");
     await page.mouse.move(0, 0);
     await capture("06-card");
@@ -247,6 +276,7 @@ try {
     );
     await button("Refresh").click();
     await pane.getByRole("alert").waitFor();
+    assert.equal(await pane.locator(".tv-empty,.tv-head .tv-strong").count(), 0);
     await capture("error");
     await button("Details").click();
     await page.getByText("Molab workspace is unavailable.").waitFor();
