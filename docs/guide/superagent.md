@@ -127,9 +127,10 @@ workspace.
   same worker session. Without it (the default), those tasks are left blocked
   until someone runs them again. Issues, pull requests and comments that
   arrived meanwhile are handled either way.
-- **Panel.** When the row is on, `tack web` shows a **Superagent** entry in
-  the sidebar. It lists active and finished tasks with their stage (working,
-  waiting for CI, ready for review, waiting for a person, retrying, blocked).
+- **Panel.** When the row is on, open **Superagent** from the pane’s
+  **New tab** menu. The watch counts follow the repository picker. Each repository
+  groups its active tasks and the last seven days of activity. Expand the
+  dashed row to see the rest of today's completed tasks.
   For each task it shows the pull request, branch, last push, the worker's
   live activity, the requests it received and every attempt. From the panel
   you can pause or resume the whole agent, run a task again, cancel it, or

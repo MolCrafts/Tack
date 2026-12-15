@@ -1,0 +1,148 @@
+// After npm run build, run npm run test:browser. Set TACK_SCREENSHOTS to save PNGs.
+import assert from "node:assert/strict";
+import { browserTests } from "./browser-host.mjs";
+import { seedDocuments, seedRun } from "./research-fixture.mjs";
+async function research({ page, pane, button, node, capture, geometry, fake, width, height }) {
+  // During workspace creation the agent preset picker is also named Research.
+  await page.locator(".tack-presets").getByRole("button", { name: "Research", exact: true }).click();
+  await node("goal").waitFor();
+  if (await button("Back beside the chat").isVisible()) await button("Back beside the chat").click();
+  await page.getByText(/Unable to create default workspace/).waitFor({ state: "hidden" });
+  await pane.getByText("Polymer", { exact: true }).waitFor();
+  const zoom = () => page.locator(".tv-zoom output").evaluate((el) => parseInt(el.textContent));
+  const overview = async () => {
+    await button("Zoom to fit").click();
+    while ((await zoom()) >= 60) await button("Zoom out").click();
+  };
+  await button("Zoom to fit").click();
+  while ((await zoom()) < 60) await button("Zoom in").click();
+  assert.ok((await pane.locator(".tv-world path").count()) >= 9);
+  assert.ok(await pane.locator(".tv-world text").count());
+  await geometry("multi-rank edges");
+  await capture("research-multi-rank");
+  await overview();
+  await page.mouse.move(0, 0);
+  assert.equal(await pane.locator(".tv-world path").count(), 0);
+  await node("segment-kmc-plan").hover();
+  assert.ok((await pane.locator(".tv-world path").count()) > 0);
+  await geometry("overview");
+  await capture("03-overview");
+  await page.mouse.move(0, 0);
+  const before = await node("goal").boundingBox();
+  const stage = await pane.locator(".tv-stage").boundingBox();
+  await page.mouse.move(stage.x + 30, stage.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + 50, stage.y + 50);
+  await page.mouse.up();
+  await page.waitForFunction((x) => document.querySelector(".tv-node").getBoundingClientRect().x === x, before.x + 20);
+  const position = await node("goal").boundingBox();
+  await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
+  const oldZoom = await zoom();
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction((old) => parseInt(document.querySelector(".tv-zoom output").textContent) < old, oldZoom);
+  const anchored = await node("goal").boundingBox();
+  assert.ok(Math.abs(anchored.x - position.x) < 2 && Math.abs(anchored.y - position.y) < 2);
+  await pane.locator(".tv-map").click();
+  await overview();
+  await node("goal").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await node("roadmap").evaluate((el) => el.matches(":focus-visible")));
+  await node("d-transport-conventions").click();
+  await page.getByText("Options", { exact: true }).waitFor();
+  await page.mouse.move(0, 0);
+  await geometry("document");
+  await capture("04-document");
+  const composer = page.locator('[contenteditable="true"]').first();
+  await composer.fill("Look at ");
+  await button("Reference in chat").click();
+  assert.match(await composer.innerText(), /Look at[\s\S]*knowledges\/d-transport-conventions.md/);
+  await composer.press("ControlOrMeta+a");
+  await composer.press("Backspace");
+  await page.getByText("KMC model", { exact: true }).click();
+  await pane.locator('aside[aria-label="segment-kmc-plan"]').waitFor();
+  await page.keyboard.press("Escape");
+  await pane.locator("aside").waitFor({ state: "detached" });
+  assert.equal(await node("segment-kmc-plan").evaluate((e) => e === document.activeElement), true);
+  await page.keyboard.press("Enter");
+  await pane.locator("aside").waitFor();
+  await page.keyboard.press("Escape");
+  await overview();
+  await page.mouse.move(0, 0);
+  await capture("06-overview");
+  assert.equal(await pane.locator(".tv-world").evaluate((el) => getComputedStyle(el).willChange), "auto");
+  await button("Filter").click();
+  await pane.locator("select").selectOption("Plan");
+  await button("Zoom to fit").click();
+  await geometry("node");
+  await capture("06-node");
+  while ((await zoom()) <= 140) await button("Zoom in").click();
+  await pane.locator(".tv-chips").waitFor();
+  await pane
+    .locator(".tv-preview")
+    .filter({ hasText: /Read the study and results/ })
+    .waitFor();
+  assert.doesNotMatch(await pane.locator(".tv-preview").innerText(), /[#*`[]/);
+  await geometry("card");
+  await page.mouse.move(0, 0);
+  await capture("06-card");
+  await button("Filter").click();
+  seedRun(fake);
+  await button("Refresh").click();
+  await node("transport=onsager").waitFor();
+  await button("Zoom to fit").click();
+  await node("transport=onsager").click();
+  await button("Full screen").click();
+  await page.locator(".tv-log").getByText(/80000/).waitFor();
+  await page.mouse.move(0, 0);
+  await geometry("fullscreen run");
+  await capture("05-run");
+  const running = [...fake.executions.values()].flat().find((a) => a.status === "running");
+  running.log += "14:28:00    block 7 of 10\n";
+  await button("Refresh").click();
+  await pane
+    .locator(".tv-log")
+    .getByText(/block 7/)
+    .waitFor();
+  assert.equal((await pane.locator(".tv-log").innerText()).match(/80000/g).length, 1);
+  await pane.getByLabel("Attempt").selectOption("e01");
+  await pane.locator(".tv-inspector .tv-pill").getByText("failed", { exact: true }).waitFor();
+  await pane.getByLabel("Attempt").selectOption("e02");
+  for (const tab of ["stdout", "stderr", "assets"]) {
+    await button(tab).click();
+    await (tab === "assets" ? page.getByText("No assets recorded.") : pane.locator(".tv-log").getByText(/80000/)).waitFor();
+  }
+  await page.keyboard.press("Escape");
+  assert.equal(await pane.locator(".tv-map").count(), 0);
+  for (const w of [1200, 640]) {
+    // The public fullscreen sidebar has a one-pixel divider.
+    await page.setViewportSize({ width: w + 1, height: 900 });
+    await page.waitForFunction((w) => document.querySelector(".tv[data-full]")?.clientWidth === w, w);
+    await geometry("fit " + w, w);
+    await node("transport=onsager").click();
+    await geometry("inspector " + w, w);
+    await page.keyboard.press("Escape");
+  }
+  await button("Zoom in").click();
+  const moved = await zoom();
+  await page.setViewportSize({ width, height });
+  await page.waitForFunction((w) => document.querySelector(".tv[data-full]")?.clientWidth === w, width - 1);
+  assert.equal(await zoom(), moved);
+  await button("Back beside the chat").click();
+  fake.docs.clear();
+  fake.executions.clear();
+  await button("Refresh").click();
+  await page.getByText("No knowledge documents or runs in this project.").waitFor();
+  await geometry("empty");
+  await capture("empty");
+  await page.route("**/api/tack/research?graph=1", (r) =>
+    r.fulfill({ status: 502, json: { error: "Molab workspace is unavailable." } }),
+  );
+  await button("Refresh").click();
+  await pane.getByRole("alert").waitFor();
+  assert.equal(await pane.locator(".tv-empty,.tv-head .tv-strong").count(), 0);
+  await capture("error");
+  await button("Details").click();
+  await page.getByText("Molab workspace is unavailable.").waitFor();
+}
+research.seed = seedDocuments;
+await browserTests("research", research);

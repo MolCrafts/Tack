@@ -8,7 +8,10 @@ Opening a session opens its Tack tasks: every Tack plugin task is a
 background job its session owns, the `tackTasks` session projection
 (@tack/ui) lists them from the session's own log, and the browser opens the
 matching right-sidebar tab (Compute, Autodev) when the session comes on
-screen. Those tabs, the Autodev panel and the `tack` commands all read the
+screen. Pick a job and open its inspector for resource requests, scheduler
+details, staged results and output. You can cancel a live job or delete a
+finished ledger entry while keeping its results.
+The tabs, Autodev panel and `tack` commands all read the
 same backend in `tack web`; the autodev board is kept in
 `$TACK_HOME/autodev/board.json` across restarts.
 

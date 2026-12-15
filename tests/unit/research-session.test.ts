@@ -105,6 +105,7 @@ describe("research executions in their sessions", () => {
 describe("Research canvas reads", () => {
   const path = "knowledges/demo.md";
   const routes = {
+    "/api/workspace/context": { workspace: { id: "w", name: "Study", root: "." }, projects: [{ id: "p", name: "Polymer" }], focus: {} },
     "/api/knowledge/graph": { nodes: [{ relPath: path, name: "demo", cls: "Finding", excerpt: "omit" }], edges: [{ source: path, target: "molab:experiment/exp/run/run-a", kind: "ref", role: "derived_from" }] },
     "/api/knowledge": { notes: [{ relPath: path, name: "demo", cls: "Finding", excerpt: "omit" }] },
     "/api/knowledge/note": { relPath: path, name: "demo", cls: "Finding", body: "result", fields: { status: "open" } },
@@ -117,6 +118,7 @@ describe("Research canvas reads", () => {
   it("projects the document graph and reads only documents the scope lists", async () => {
     const seen: string[] = [];
     expect(await (await get("graph")).json()).toEqual({
+      scope: "Polymer",
       notes: [{ relPath: path, name: "demo", cls: "Finding" }],
       edges: [{ source: path, target: "molab:experiment/exp/run/run-a", kind: "ref", role: "derived_from" }],
     });

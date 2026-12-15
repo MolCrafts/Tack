@@ -80,26 +80,25 @@ follows it, the session is told when it ends, and opening the session opens
 the **Research** tab. An execution that ran on the molab host (target
 `local`) rather than through molq says so in its job output.
 
-**The Research canvas.** Research sits beside the chat: every session of a
-research host opens the **Research** tab in its right sidebar, which is one
-canvas. Zoomed out it is the project's knowledge graph: plans, the
-runs they started, the findings drawn from those runs and the reports that
-cite them, top to bottom, with `@contradicts` edges dashed red. Each run
-carries a strip with one segment per task of its journal. Clicking a node
-moves only the camera: the node unfolds in place into a small card (a run's
-tasks and the documents that cite it; a document's opening and its links),
-its neighbours still in sight. The card's expand button grows it into the full
-view: the run's journal (each task, the selected task's outputs, `run.log`,
-stdout, stderr and assets) or the document's whole text. Esc or the back
-button steps out one level at a time; the breadcrumb, the minimap or the fit
-button returns to the overview. The wheel or a pinch zooms continuously,
-unfolds the nearest node past 150% and walks card ↔ full view when zoomed in. The
-runs of the session, and runs still going, are on the canvas even before a
-document cites them. The full-screen button in Research's header gives the
-canvas the whole window except the session list, with the session's
-conversation at its foot: a few recent turns and the message box. Picking
-another session keeps it full screen; "Back beside the chat" returns it to
-the sidebar. Research's compute
+**The Research canvas.** Choose **Research** under the new session composer or
+in the pane’s **New tab** menu to open it beside the conversation. The canvas includes knowledge
+documents, the runs they cite, live runs and runs started in the session.
+Use the filter to narrow the view by class. Drag to pan, use the wheel or
+pinch to zoom, and use Fit or the minimap to frame the graph again.
+
+Below 60%, hover over a chip to see its connections. From 60% through
+140%, document nodes show a short description and runs show a segment
+per task. Dashed red edges mark contradictions. Above 140%, cards show
+a longer preview and link labels.
+
+Click a node or use Tab and Enter to inspect it alongside its links.
+Follow a document link to read the next document. In a run, choose an
+attempt, expand a task to inspect its outputs, or switch between
+`run.log`, stdout, stderr and assets. The chat button inserts a reference
+in the current draft. Esc closes the inspector and returns focus to the
+node. Full screen keeps the session composer below the graph.
+
+Research's compute
 belongs on the registered cluster: register a molab target that points at
 molq's `lavas` cluster and name it in `target`.
 

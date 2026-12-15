@@ -17,7 +17,7 @@ const STREAMS = ["run", "stdout", "stderr", "assets"] as const;
 type Stream = (typeof STREAMS)[number];
 
 /** The molab reads the Research canvas needs. */
-export type ResearchReads = Pick<MolabClient, "knowledgeGraph" | "listKnowledge" | "readDoc" | "workspaceRuns" | "journal" | "log" | "outputs">;
+export type ResearchReads = Pick<MolabClient, "context" | "knowledgeGraph" | "listKnowledge" | "readDoc" | "workspaceRuns" | "journal" | "log" | "outputs">;
 
 export function domainSpec(): unknown {
   return { name: "research", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
@@ -33,8 +33,11 @@ async function executions(molab: ResearchReads) {
 }
 
 async function documents(molab: ResearchReads) {
-  const { nodes, edges } = await molab.knowledgeGraph();
+  // A project may have documents before its first run. Its name belongs to the served scope.
+  const [{ nodes, edges }, { projects, workspace, focus }] = await Promise.all([molab.knowledgeGraph(), molab.context()]);
+  const project = projects.length === 1 ? projects[0] : projects.find((p) => p.id === focus.projectId);
   return {
+    scope: typeof project?.name === "string" ? project.name : workspace.name,
     notes: nodes.map(({ relPath, title, name, cls, status, updatedAt }) => ({ relPath, title, name, cls, status, updatedAt })),
     edges: edges.map(({ source, target, role, kind }) => ({ source, target, role, kind })),
   };

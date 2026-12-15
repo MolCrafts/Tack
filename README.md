@@ -88,7 +88,6 @@ plugin installation and remote sessions.
 | `TACK_WEB_URL` | Tack server for attach and plugin commands. Defaults to the last login. |
 | `MOLAB_URL` | Molab server for Research. Defaults to `http://localhost:8000`. |
 | `MOLAB_TOKEN` | Access token for an authenticated molab server. |
-| `MOLAB_WEB_ROOT` | Molab web checkout used to bundle optional graph viewers during a Tack build. |
 | `MOLPLOT_PYTHON` | Python interpreter used to load MolPlot. |
 
 Tack reads `.env` from the working directory or `$TACK_HOME`. See
@@ -111,7 +110,12 @@ a pull request. The unit suite runs without provider credentials.
 npm run lint
 npm run typecheck
 npm test
+npx playwright install chromium
+npm run test:browser
 ```
+
+Set `TACK_SCREENSHOTS` to an output directory to save the browser suite’s
+light and dark screenshots. The suite uses temporary homes and local fixtures.
 
 See the [runtime update guide](docs/guide/runtime-updates.md) when changing
 the pinned DeepSeek Harness version.

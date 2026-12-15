@@ -20,12 +20,14 @@ Every run belongs to a session, wherever it starts:
   `tack web` the run is a background job of the calling session
   (`job_output`, `job_kill`; the session is told when it finishes); under
   `tack run` the tool waits for it, because a headless run ends with its turn.
-- **From the browser:** the sidebar's **Autodev** panel starts a run in the
-  open conversation with JSON `args` and a worker provider.
+- **From the browser:** choose **Autodev** under the composer or in the pane's
+  **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
-The Autodev panel follows every run in this Tack: phase progress, each agent
-with its outcome and time, the narration, the return value or error, and
-**Cancel run**. The run's session shows the same run as DSH's workflow node,
+The Autodev panel groups items by wave. Pick a run, select a phase to see
+its calls, or open an item for its speed gates, steps and outstanding needs.
+**Run logs** shows agent outcomes, timing, narration and the return value.
+**Cancel run** is available for a live run Tack can cancel.
+The run's session shows the same run as DSH's workflow node,
 and receives the return value. The board is kept in
 `$TACK_HOME/autodev/board.json` (`persist`, on by default). A run that was
 going when Tack stopped shows as interrupted. With `resumeOnStart: true` in
