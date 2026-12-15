@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
     const CARD_K = 1.6, FULL_K = 2.4, UNFOLD_K = 1.5, MIN_K = 0.25, MAX_K = 3, EASE_MS = 320;
     // Where a document's class sits top to bottom: what is asked, what is planned, what ran, what was found, what is reported.
     const RANK = { Goal: 0, Literature: 0, Roadmap: 0, Hypothesis: 1, Plan: 1, Decision: 1, Todo: 1, Milestone: 1, run: 2, Observation: 3, Finding: 3, Note: 3, Report: 4, Manuscript: 5 };
+    // Within a rank too wide for the stage, classes keep together in this order when the rank wraps.
+    const CLASS_ORDER = ["Goal", "Literature", "Roadmap", "Plan", "Hypothesis", "Todo", "Milestone", "Decision", "run", "Observation", "Finding", "Note", "Report", "Manuscript"];
     const CLASS_TONE = { Plan: "violet", Roadmap: "violet", Todo: "violet", Milestone: "violet", Finding: "green", Observation: "green", Report: "amber", Manuscript: "amber", Goal: "blue", Hypothesis: "blue", Decision: "blue" };
 
     const CSS = `
@@ -61,8 +63,9 @@ window.__ModuleLoader__.load({
 .trs-stage { position:absolute; inset:0; overflow:hidden; touch-action:none; cursor:grab; background:var(--trs-soft); background-image:radial-gradient(var(--trs-dots) 1px, transparent 1.2px); }
 .trs-stage.is-panning { cursor:grabbing; }
 .trs-stage.is-anim { transition:background-size ${EASE_MS}ms var(--trs-ease), background-position ${EASE_MS}ms var(--trs-ease); }
-.trs-world { position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
-.trs-world.is-anim { transition:transform ${EASE_MS}ms var(--trs-ease); }
+/* will-change only while the camera eases: a layer promoted at rest keeps the bitmap it was rastered at, so text blurs when zoomed in. */
+.trs-world { position:absolute; left:0; top:0; transform-origin:0 0; }
+.trs-world.is-anim { will-change:transform; transition:transform ${EASE_MS}ms var(--trs-ease); }
 .trs-world svg { position:absolute; left:0; top:0; overflow:visible; pointer-events:none; }
 .trs-world path { fill:none; stroke:var(--trs-wire); stroke-width:1.3; }
 .trs-world path.is-contradicts { stroke:var(--trs-red); stroke-dasharray:4 3; }
@@ -252,8 +255,24 @@ window.__ModuleLoader__.load({
       return { nodes, links: unique };
     }
 
-    /** Layered layout, top to bottom by rank; each connected part is its own block, single nodes share a last block. */
-    function layout(nodes, links) {
+    /**
+     * Layered layout for a stage of `size`: the number of columns a rank may take before it wraps is
+     * the one that lets the overview fit at the largest scale, so a wide rank never shrinks the whole graph.
+     */
+    function layout(nodes, links, size) {
+      const widest = Math.max(1, ...Object.values(Object.groupBy(nodes, (n) => n.rank)).map((group) => group.length));
+      let best = null;
+      for (let cols = Math.min(3, widest); cols <= widest; cols++) {
+        const placed = arrange(nodes, links, cols);
+        const k = fitCamera(placed, size).k;
+        // On a tie (both fit at 100%) the wider layout wins: fewer wrapped rows.
+        if (!best || k >= best.k - 1e-9) best = { k, placed };
+      }
+      return best.placed;
+    }
+
+    /** Top to bottom by rank, at most `cols` nodes a row; each connected part is its own block, single nodes share a last block. */
+    function arrange(nodes, links, cols) {
       const adjacent = new Map(nodes.map((n) => [n.id, new Set()]));
       for (const l of links) { adjacent.get(l.from)?.add(l.to); adjacent.get(l.to)?.add(l.from); }
       const parts = [];
@@ -279,7 +298,7 @@ window.__ModuleLoader__.load({
       let width = 0;
       for (const ids of blocks) {
         const ranks = [...new Set(ids.map((id) => byId.get(id).rank))].sort((a, b) => a - b);
-        const rows = ranks.map((r) => ids.filter((id) => byId.get(id).rank === r).sort((a, b) => byId.get(a).name.localeCompare(byId.get(b).name)));
+        let rows = ranks.map((r) => ids.filter((id) => byId.get(id).rank === r).sort((a, b) => byId.get(a).name.localeCompare(byId.get(b).name)));
         // Barycentres, down then up: each node sits under the nodes it links to; unlinked ones keep their place.
         const sweep = (i, reference) => {
           const index = new Map(reference.map((id, k) => [id, k]));
@@ -291,6 +310,7 @@ window.__ModuleLoader__.load({
         };
         for (let i = 1; i < rows.length; i++) sweep(i, rows[i - 1]);
         for (let i = rows.length - 2; i >= 0; i--) sweep(i, rows[i + 1]);
+        rows = rows.flatMap((row) => wrap(row, cols, byId));
         const blockWidth = Math.max(...rows.map((r) => r.length * NODE_W + (r.length - 1) * GAP_X));
         rows.forEach((row, i) => {
           const rowWidth = row.length * NODE_W + (row.length - 1) * GAP_X;
@@ -304,12 +324,36 @@ window.__ModuleLoader__.load({
       return nodes.map((n) => ({ ...n, ...placed.get(n.id), w: NODE_W, h: n.kind === "run" ? RUN_H : DOC_H }));
     }
 
+    /** A rank wider than `cols`, packed into rows class by class: a class starts a new row unless it fits beside the last one. */
+    function wrap(row, cols, byId) {
+      if (row.length <= cols) return [row];
+      const classOf = (id) => (byId.get(id).kind === "run" ? "run" : byId.get(id).cls);
+      const order = (c) => { const at = CLASS_ORDER.indexOf(c); return at < 0 ? CLASS_ORDER.length : at; };
+      const groups = Object.entries(Object.groupBy(row, classOf)).sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b)).map(([, ids]) => ids);
+      const out = [];
+      for (const ids of groups) {
+        for (let at = 0; at < ids.length; at += cols) {
+          const chunk = ids.slice(at, at + cols);
+          const last = out.at(-1);
+          if (last && last.length + chunk.length <= cols) last.push(...chunk);
+          else out.push([...chunk]);
+        }
+      }
+      return out;
+    }
+
     function bounds(nodes) {
       if (nodes.length === 0) return { x: 0, y: 0, w: 1, h: 1 };
       const x = Math.min(...nodes.map((n) => n.x)), y = Math.min(...nodes.map((n) => n.y));
       return { x, y, w: Math.max(...nodes.map((n) => n.x + n.w)) - x, h: Math.max(...nodes.map((n) => n.y + n.h)) - y };
     }
     const clamp = (k) => Math.min(MAX_K, Math.max(MIN_K, k));
+    /** The dot grid's pitch on screen: the world's 16-unit grid, doubled until the dots are at least 12 px apart, so zooming out never turns it into noise. */
+    function dotPitch(k) {
+      let pitch = 16 * k;
+      while (pitch < 12) pitch *= 2;
+      return pitch;
+    }
     function fitCamera(nodes, size) {
       const b = bounds(nodes);
       const k = clamp(Math.min(1, (size.w - 64) / b.w, (size.h - 112) / b.h));
@@ -682,7 +726,7 @@ window.__ModuleLoader__.load({
       const rect = panel ? (panel.open ? (expanded ? panelRect(size) : cardRect(size, want(byId.get(panel.id) ?? {}))) : panel.rect) : undefined;
       return h("div", {
         ref: stageRef, className: `trs-stage${anim ? " is-anim" : ""}${panning ? " is-panning" : ""}`, onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
-        style: { backgroundSize: `${16 * camera.k}px ${16 * camera.k}px`, backgroundPosition: `${camera.x}px ${camera.y}px` },
+        style: { backgroundSize: `${dotPitch(camera.k)}px ${dotPitch(camera.k)}px`, backgroundPosition: `${camera.x}px ${camera.y}px` },
       },
         h("div", { className: `trs-world${anim ? " is-anim" : ""}${focus ? " is-zoomed" : ""}`, style: { transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.k})` } },
           h(Edges, { nodes, links: graph.links }),
@@ -744,8 +788,8 @@ window.__ModuleLoader__.load({
       const mine = useMemo(() => new Set((session.data?.executions ?? []).map((e) => e.run)), [session.data]);
       const graph = useMemo(() => {
         const built = buildGraph(documents.data?.notes ?? [], documents.data?.edges ?? [], runs.data?.executions ?? [], mine);
-        return { nodes: layout(built.nodes, built.links), links: built.links };
-      }, [documents.data, runs.data, mine]);
+        return { nodes: layout(built.nodes, built.links, size), links: built.links };
+      }, [documents.data, runs.data, mine, size.w, size.h]);
       const journals = useJournals(graph.nodes, revision);
       const live = graph.nodes.filter((n) => n.kind === "run" && !TERMINAL.has(n.status));
       useEffect(() => {
