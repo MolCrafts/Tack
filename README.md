@@ -8,49 +8,42 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/MolCrafts/Tack/test.yml?label=CI)](https://github.com/MolCrafts/Tack/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
 
-Tack runs coding and research agents from the terminal or browser. A task
-belongs to a session where you can follow the conversation, inspect the jobs
-it started, and see what those jobs produced. Research sessions can also keep
-their plans, results, and supporting files together in a
-[molab](https://github.com/MolCrafts/molab) workspace.
+## Vision
 
-Tack uses [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
-for sessions, tools, plugins, and the browser shell. It runs the main agent
-through your local Codex or Claude Code installation. The Research, Autodev,
-Superagent, Compute, and Taskforge panels show the work each plugin owns.
+When an agent comes back with a result, you should be able to see what you
+asked for, which decisions you made together and which jobs produced the
+evidence. Tack keeps that history in a session you can follow from the
+terminal or the browser.
 
 [Usage guide](docs/guide/usage.md) · [Research](docs/guide/research.md) ·
 [How Tack works](docs/guide/design.md)
 
-## Install from source
+## Review a plan in the browser
 
-You need Git, Node.js 22.12 or later, and a working Codex or Claude Code login
-to run an agent.
-
-```sh
-git clone https://github.com/MolCrafts/Tack.git
-cd Tack
-npm run setup
-```
-
-Setup installs dependencies, builds the workspaces, links `tack` onto
-`PATH`, and runs `tack doctor`. If your npm prefix prevents linking, use
-`node packages/tack/lib/bin.js` from the checkout.
-
-## Run a task
+After [installing Tack](#install-from-source), start the workbench from a
+project directory with `tack web`. In a second terminal, use the launch link
+printed by the first terminal to connect to that workbench.
 
 ```sh
-tack check main
-tack run "Summarize this repository and point out where its tests live."
-tack web
+tack agent login '<launch link>'
+tack run --attach --plan "Trace the input parser and propose tests for empty files."
 ```
 
-`tack check main` verifies that the configured agent can answer. `tack run`
-runs a single task in the current directory. `tack web` starts the browser
-workbench, where you can return to a session and inspect plugin work beside
-the chat. Use `tack model list` and `tack model use <provider>/<model>` to
-choose a configured model. The [usage guide](docs/guide/usage.md) covers
-profiles, MCP servers, plugin installation, and remote sessions.
+Open the session in the browser to review the plan, ask for a change or
+approve it. The terminal command exits with status 3 when the plan needs a
+decision. The session stays available in the workbench.
+
+For a single answer in the terminal, run
+`tack run "Where does this project validate its inputs?"`.
+Use `tack check main` to check the agent connection.
+
+## How sessions and plugins work
+
+Tack builds on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
+for sessions, tools and the browser shell. The browser, agent tools and
+attached terminal commands read the same task state from the running server.
+Each background job belongs to a session. Open its Jobs list to follow a
+worker, then select the plugin panel to inspect the work in detail.
 
 ## Work in a molab project
 
@@ -71,19 +64,24 @@ shows the project's documents and runs on a canvas. Open a node to inspect
 its text or journal, and use full screen when you need more room. See the
 [research guide](docs/guide/research.md) for workspace scope and budget setup.
 
-## Development and compute
+## Install from source
 
-| Plugin | What it does |
-| --- | --- |
-| [Autodev](docs/guide/autodev.md) | Develops against a reference implementation in waves. Inspect item progress, verification results, and speed gates. |
-| [Superagent](docs/guide/superagent.md) | Watches configured GitHub repositories and tracks CI fixes, reviews, and issue requests. |
-| [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
-| [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |
-| [Manuscript](packages/manuscript/cordis.patch.yml) | Coordinates research, figures, writing, and review from a molab project. |
+You need Git, Node.js 22.12 or later, and a working Codex or Claude Code login
+to run an agent.
 
-Use [Attach](docs/guide/attach.md) to start or follow work from the terminal
-against a running `tack web`. The [subagents guide](docs/guide/subagents.md)
-explains how delegated work runs.
+```sh
+git clone https://github.com/MolCrafts/Tack.git
+cd Tack
+npm run setup
+```
+
+Setup installs dependencies, builds the workspaces, links `tack` onto
+`PATH`, and runs `tack doctor`. If your npm prefix prevents linking, use
+`node packages/tack/lib/bin.js` from the checkout.
+
+Use `tack model list` and `tack model use <provider>/<model>` to choose a
+configured model. The [usage guide](docs/guide/usage.md) covers profiles,
+plugin installation and remote sessions.
 
 ## Configuration
 
@@ -125,3 +123,18 @@ the pinned DeepSeek Harness version.
 
 Tack is under active development and distributed under the
 [BSD 3-Clause License](LICENSE).
+
+## Development and compute
+
+| Plugin | What it does |
+| --- | --- |
+| [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
+| [Autodev](docs/guide/autodev.md) | Develops against a reference implementation in waves. Inspect item progress, verification results, and speed gates. |
+| [Superagent](docs/guide/superagent.md) | Watches configured GitHub repositories and tracks CI fixes, reviews, and issue requests. |
+| [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
+| [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |
+| [Manuscript](packages/manuscript/cordis.patch.yml) | Coordinates research, figures, writing, and review from a molab project. |
+
+Use [Attach](docs/guide/attach.md) to start or follow work from the terminal
+against a running `tack web`. The [subagents guide](docs/guide/subagents.md)
+explains how delegated work runs.
