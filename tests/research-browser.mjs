@@ -22,9 +22,13 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await capture("research-multi-rank");
   await overview();
   await page.mouse.move(0, 0);
-  assert.equal(await pane.locator(".tv-world path").count(), 0);
+  // At rest every link is a faint line; hovering lights the node's whole lineage.
+  const paths = await pane.locator(".tv-world path").count();
+  assert.ok(paths >= 9);
+  assert.equal(await pane.locator('.tv-world path[stroke-width="1.5"]').count(), 0);
   await node("segment-kmc-plan").hover();
-  assert.ok((await pane.locator(".tv-world path").count()) > 0);
+  assert.equal(await pane.locator(".tv-world path").count(), paths);
+  assert.ok((await pane.locator('.tv-world path[stroke-width="1.5"]').count()) > 0);
   await geometry("overview");
   await capture("03-overview");
   await page.mouse.move(0, 0);

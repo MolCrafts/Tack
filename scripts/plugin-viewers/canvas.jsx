@@ -1,29 +1,34 @@
 // Shared layered graph and grouped lanes. Build through scripts/plugin-viewers/build.mjs.
 import { IconButton, Pill, family, tone } from "./parts.jsx";
+import { lineage } from "./graph.ts";
 import { layered, lanes, pitch, ranks, routes } from "./layout.ts";
 import css from "./canvas.css";
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
-function Edges({ links, positions, overview, active }) {
+function Edges({ links, positions, overview, line }) {
   const context = document.createElement("canvas").getContext("2d");
   context.font = "12px " + getComputedStyle(document.body).getPropertyValue("--dsh-font-family-text-default");
-  const visible = overview ? links.filter((l) => l.from === active || l.to === active) : links;
-  const paths = routes([...positions.values()], visible, (text) => context.measureText(text).width);
+  const paths = routes([...positions.values()], links, (text) => context.measureText(text).width);
+  // The active lineage is drawn last so it stays on top of the faint edges.
+  const ordered = line ? paths.toSorted((a, b) => line.edges.has(a.link) - line.edges.has(b.link)) : paths;
   return (
     <svg width="1" height="1" aria-hidden="true">
-      {paths.map(({ role, status, d, label }, i) => {
+      {ordered.map(({ link, role, status, d, label }) => {
+        const lit = line?.edges.has(link);
         const danger = role === "contradicts";
-        const color = overview ? "accent" : danger ? "danger" : status && tone(status) !== "neutral" ? tone(status) : "wire";
+        const own = danger ? "danger" : status && tone(status) !== "neutral" ? tone(status) : "wire";
+        const color = lit ? (danger ? "danger" : "accent") : own;
+        const opacity = line ? (lit ? 1 : overview ? 0.12 : 0.25) : overview ? 0.55 : 1;
         return (
-          <g key={i}>
+          <g key={link.from + " " + link.to + " " + role} opacity={opacity}>
             <path
               d={d}
               fill="none"
               stroke={`var(--tack-${color})`}
-              opacity={overview ? 0.55 : 1}
+              strokeWidth={lit ? 1.5 : 1}
               strokeDasharray={danger ? "5 4" : undefined}
             />
-            {!overview && label && (
+            {!overview && label && (!line || lit) && (
               <text textAnchor="middle" x={label.x} y={label.y + 4}>
                 @{role}
               </text>
@@ -187,13 +192,14 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
   const centered = (size.h - reserve - scene.h) / 2;
   const top = focus && scene.h + reserve <= size.h ? centered + (full ? 0 : 16) : (size.h - reserve) / 2 - origin.y;
   const laneTop = header && !overview ? 52 : full ? 54 : 18;
+  const chips = (s) => ({ x: (size.w - s.w) / 2, y: Math.max(36, (size.h - reserve - s.h) / 2) });
   const offset = camera ?? {
-    x: groups || overview ? 16 : size.w / 2 - origin.x,
-    y: groups ? laneTop : overview ? 36 : top,
+    x: groups ? 16 : overview ? chips(scene).x : size.w / 2 - origin.x,
+    y: groups ? laneTop : overview ? chips(scene).y : top,
   };
   const related = references ?? connections(scene.nodes, links);
   const active = hover ?? selected;
-  const near = new Set(related.get(active)?.map((r) => r.node.id));
+  const line = useMemo(() => (active && !groups ? lineage(links, active) : null), [links, active, groups]);
   const fit = () => {
     ease(true);
     setFrameAll(true);
@@ -231,7 +237,7 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
       y: target.y - after.y + ((before.y - local.y) * next) / k,
     };
     const framed =
-      next < 0.6 ? { x: 16, y: 36 } : { x: (size.w - nextScene.w) / 2, y: (size.h - reserve - nextScene.h) / 2 };
+      next < 0.6 ? chips(nextScene) : { x: (size.w - nextScene.w) / 2, y: (size.h - reserve - nextScene.h) / 2 };
     move({ width, height, k: next, ...(animate && !groups ? framed : anchored) });
   }
   function point(event) {
@@ -299,7 +305,7 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
             {header}
           </div>
         )}
-        {!groups && <Edges links={links} positions={positions} overview={overview} active={active} />}
+        {!groups && <Edges links={links} positions={positions} overview={overview} line={line} />}
         {scene.labels.map(({ w, y, text }, i) => (
           <span key={i} className="tv-label tv-clip" style={{ width: w, top: y }}>
             {text}
@@ -320,7 +326,7 @@ export function Canvas({ nodes, links = [], groups, header, renderRow, preview, 
             data-tone={n.cls ? family(n.cls) : n.kind === "run" && !overview ? "neutral" : tone(n.status)}
             aria-label={n.name}
             title={n.name}
-            data-faded={!groups && overview && !!active && n.id !== active && !near.has(n.id)}
+            data-faded={!!line && !line.nodes.has(n.id)}
             style={{ left: n.x, top: n.y, width: n.w, height: !groups && level === "card" ? "auto" : n.h }}
             aria-pressed={selected === n.id}
             onFocus={(event) => {

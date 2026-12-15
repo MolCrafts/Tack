@@ -66,23 +66,33 @@ export function layered(rows: Item[][], k: number, width: number, heights = new 
     labels = [];
   let y = 0;
   if (overview) {
-    // Chip text never scales. Repack in screen pixels, reserving a gutter for class labels.
+    // Chip text never scales. Repack in screen pixels, reserving a gutter for class labels,
+    // then centre every line on the widest one.
     const gutter = Math.min(132, width * 0.29);
     const space = Math.max(100, width - gutter - 32);
     const groups = Object.values(Object.groupBy(rows.flat(), (n) => n.rank)) as Item[][];
+    const lines: (Item & { x: number; y: number; w: number; h: number })[][] = [];
     for (const group of groups) {
-      let x = gutter;
+      let x = 0;
       labels.push({ text: group[0]!.group ?? group[0]!.cls ?? group[0]!.kind, y: y + 8, w: gutter - 8 });
+      lines.push([]);
       for (const node of group) {
         const w = Math.min(space, node.chipWidth);
-        if (x > gutter && x + w > gutter + space) {
-          x = gutter;
+        if (x > 0 && x + w > space) {
+          x = 0;
           y += 40;
+          lines.push([]);
         }
-        nodes.push({ ...node, x, y, w, h: 32 });
+        lines.at(-1)!.push({ ...node, x, y, w, h: 32 });
         x += w + 8;
       }
       y += 44 + 32 * k;
+    }
+    const extent = (line: { x: number; w: number }[]) => line.at(-1)!.x + line.at(-1)!.w;
+    const widest = Math.max(...lines.map(extent));
+    for (const line of lines) {
+      const shift = gutter + (widest - extent(line)) / 2;
+      for (const node of line) nodes.push({ ...node, x: node.x + shift });
     }
   } else {
     const w = card ? 320 : 216;
@@ -201,6 +211,6 @@ export function routes(
         occupied.push(box);
         return true;
       });
-    return { ...link, d, label };
+    return { ...link, link, d, label };
   });
 }
