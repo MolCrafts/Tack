@@ -13,6 +13,7 @@ import {
   Inspector,
   Section,
   LinkRow,
+  relationLabel,
   Log,
   Table,
   Tabs,
@@ -26,13 +27,6 @@ import {
 } from "../../../scripts/plugin-viewers/parts.jsx";
 
 const { useState, useEffect, useRef, useMemo } = React;
-const roleLabels = {
-  derived_from: "Derived from",
-  supports: "Supports",
-  contradicts: "Contradicts",
-  cites: "Cites",
-  references: "",
-};
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
@@ -63,11 +57,11 @@ function buildGraph(notes, edges, executions, mine) {
   const cited = new Set();
   for (const e of edges) {
     if (!docs.has(e.source)) continue;
-    if (e.kind === "document" && docs.has(e.target)) links.push({ from: e.source, to: e.target, role: roleLabels[e.role] });
+    if (e.kind === "document" && docs.has(e.target)) links.push({ from: e.source, to: e.target, role: relationLabel(e.role) });
     const run = e.kind === "ref" ? runOfRef(e.target) : undefined;
     if (run !== undefined && byRun.has(run)) {
       cited.add(run);
-      links.push({ from: e.source, to: runId(run), role: roleLabels[e.role] });
+      links.push({ from: e.source, to: runId(run), role: relationLabel(e.role) });
     }
   }
   const nodes = notes.map((n) => ({

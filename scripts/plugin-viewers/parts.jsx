@@ -346,6 +346,15 @@ export function Section({ label, children }) {
     </section>
   );
 }
+/** How a molab knowledge relation reads on screen; a plain reference shows nothing. */
+const RELATION_LABELS = {
+  derived_from: "Derived from",
+  supports: "Supports",
+  contradicts: "Contradicts",
+  cites: "Cites",
+  references: "",
+};
+export const relationLabel = (role) => RELATION_LABELS[role] ?? "";
 export function LinkRow({ icon = "document", name, label, onClick }) {
   return (
     <button className="tv-line" onClick={onClick}>
