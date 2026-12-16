@@ -18,6 +18,7 @@ import {
   EmptyState,
   ErrorBar,
   Reference,
+  insertInChat,
 } from "../../../scripts/plugin-viewers/parts.jsx";
 import { Canvas, CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx";
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
@@ -84,7 +85,9 @@ function Item({ row, close, inputActions }) {
       status={row.status}
       meta={`Wave ${item.wave} · ${row.meta}`}
       close={close}
-      actions={<Reference inputActions={inputActions} text={item.slug} />}
+      actions={
+        inputActions && <Reference onClick={() => insertInChat(inputActions, item.slug + " ")} />
+      }
     >
       {item.speeds.length > 0 && (
         <Section label="Speed">

@@ -1,5 +1,7 @@
 // Shared viewer controls. Bundled by node scripts/plugin-viewers/build.mjs from each package.
 import {
+  TextQuote,
+  Copy,
   Target,
   Map as MapIcon,
   ClipboardList,
@@ -55,6 +57,7 @@ import {
   Shield,
   Funnel,
 } from "lucide";
+import { menuKey, menuOffset } from "./menu.ts";
 import style from "./parts.css";
 
 const types = {
@@ -109,6 +112,8 @@ const icons = {
   play: Play,
   external: ExternalLink,
   attach: Paperclip,
+  "text-quote": TextQuote,
+  copy: Copy,
   document: FileText,
   terminal: Terminal,
   chat: MessageSquare,
@@ -455,16 +460,62 @@ export function Steps({ steps }) {
     </Section>
   );
 }
-export function Reference({ inputActions, text }) {
+export function ContextMenu({ anchor, items, close }) {
+  const menu = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const el = menu.current;
+    el.showPopover();
+    el.style.left = menuOffset(anchor.x, el.offsetWidth, window.innerWidth) + "px";
+    el.style.top = menuOffset(anchor.y, el.offsetHeight, window.innerHeight) + "px";
+    el.firstElementChild.focus({ preventScroll: true });
+    const outside = (event) => {
+      if (!event.composedPath().includes(el)) close();
+    };
+    const listeners = ["pointerdown", "focusin", "wheel", "scroll", "resize"];
+    for (const type of listeners) window.addEventListener(type, outside, true);
+    return () => {
+      for (const type of listeners) window.removeEventListener(type, outside, true);
+    };
+  }, [anchor, close]);
+
+  function navigate(event) {
+    const buttons = menu.current.children;
+    const next = menuKey(event.key, Array.from(buttons).indexOf(event.target), items.length);
+    if (next === undefined) return; // Native buttons activate on Enter and Space.
+    if (event.key !== "Tab") event.preventDefault();
+    event.stopPropagation();
+    if (next === "close") {
+      close();
+      anchor.trigger.focus({ preventScroll: true });
+    } else buttons[next].focus();
+  }
   return (
-    inputActions && (
-      <IconButton
-        icon="chat"
-        label="Reference in chat"
-        onClick={() => inputActions.insertText(text + " ", inputActions.captureInsertion())}
-      />
-    )
+    <div ref={menu} className="tv-context" popover="manual" role="menu" aria-label={anchor.label} onKeyDown={navigate}>
+      {items.map(({ label, icon, action }) => (
+        <button
+          key={label}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          onClick={() => {
+            close();
+            action();
+          }}
+        >
+          <Icon name={icon} />
+          {label}
+        </button>
+      ))}
+    </div>
   );
+}
+
+export function insertInChat(inputActions, text) {
+  return inputActions.insertText(text, inputActions.captureInsertion());
+}
+
+export function Reference({ onClick }) {
+  return <IconButton icon="chat" label="Reference in chat" onClick={onClick} />;
 }
 
 export function Field(props) {

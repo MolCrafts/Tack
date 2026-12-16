@@ -27,6 +27,41 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   assert.ok(paths >= 9);
   assert.equal(await pane.locator('.tv-world > svg path[stroke-width="1.75"]').count(), 0);
   await capture("03-overview");
+  const composer = page.locator('[contenteditable="true"]').first();
+  const locality = node("h-locality");
+  const menu = pane.getByRole("menu", { name: "h-locality" });
+  const rightClick = () => locality.click({ button: "right", position: { x: 65, y: 18 } });
+  await rightClick();
+  const items = menu.getByRole("menuitem");
+  assert.deepEqual(await items.allTextContents(), ["Quote in chat", "Open", "Copy reference"]);
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  assert.ok(await focused(items.first()));
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await focused(items.last()));
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  assert.ok(await focused(locality));
+  await rightClick();
+  await page.mouse.click(1, 1);
+  await menu.waitFor({ state: "detached" });
+  await rightClick();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await items.last().click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "knowledges/h-locality.md");
+  await rightClick();
+  await capture("context-menu");
+  await items.first().click();
+  await menu.waitFor({ state: "detached" });
+  await capture("context-quote");
+  const quoted = "> [h-locality](knowledges/h-locality.md)\n";
+  assert.equal(await composer.innerText(), quoted);
+  assert.ok(await focused(composer));
+  assert.equal(await composer.evaluate(() => window.getSelection().anchorOffset), quoted.length);
+  await composer.press("ControlOrMeta+a");
+  await composer.press("Backspace");
+  await page.mouse.move(0, 0);
+
   assert.deepEqual(
     await pane
       .locator(".tv-node[data-progress]")
@@ -74,9 +109,13 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await page.waitForFunction((x) => document.querySelector(".tv-node").getBoundingClientRect().x === x, before.x + 20);
   const position = await node("goal").boundingBox();
   await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2);
+  await page.mouse.click(position.x + position.width / 2, position.y + position.height / 2, { button: "right" });
+  const goalMenu = pane.getByRole("menu", { name: "goal" });
+  await goalMenu.waitFor();
   const oldZoom = await zoom();
   await page.mouse.wheel(0, 100);
   await page.waitForFunction((old) => parseInt(document.querySelector(".tv-zoom output").textContent) < old, oldZoom);
+  await goalMenu.waitFor({ state: "detached" });
   const anchored = await node("goal").boundingBox();
   assert.ok(Math.abs(anchored.x - position.x) < 2 && Math.abs(anchored.y - position.y) < 2);
   await pane.locator(".tv-map").click();
@@ -90,10 +129,12 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   assert.doesNotMatch(await pane.locator("aside").innerText(), /@|derived_from|References/);
   await geometry("document");
   await capture("04-document");
-  const composer = page.locator('[contenteditable="true"]').first();
-  await composer.fill("Look at ");
+  await composer.fill("Look at this");
+  await composer.press("End");
+  for (let i = 0; i < 4; i++) await composer.press("ArrowLeft");
   await button("Reference in chat").click();
-  assert.match(await composer.innerText(), /Look at[\s\S]*knowledges\/d-transport-conventions.md/);
+  assert.equal(await composer.innerText(), "Look at > [d-transport-conventions](knowledges/d-transport-conventions.md)\nthis");
+  assert.ok(await focused(composer));
   await composer.press("ControlOrMeta+a");
   await composer.press("Backspace");
   await page.getByText("KMC model", { exact: true }).click();
@@ -150,7 +191,10 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await geometry("finding");
   await capture("finding");
   await page.keyboard.press("Escape");
-  await node("transport=onsager").click();
+  await node("transport=onsager").click({ button: "right" });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await pane.locator('aside[aria-label$="/ transport=onsager"]').waitFor();
   await button("Full screen").click();
   await page.locator(".tv-log").getByText(/80000/).waitFor();
   await page.mouse.move(0, 0);

@@ -96,8 +96,10 @@ show a longer preview and link labels.
 Click a node or use Tab and Enter to inspect it alongside its links.
 Follow a document link to read the next document. In a run, choose an
 attempt, expand a task to inspect its outputs, or switch between
-`run.log`, stdout, stderr and assets. The chat button inserts a reference
-in the current draft. Esc closes the inspector and returns focus to the
+`run.log`, stdout, stderr and assets. Right-click a document or run to open it,
+copy its reference, or choose **Quote in chat**. The inspector’s chat button
+also inserts a Markdown quote with a link at the caret and puts focus back
+in the composer. The draft stays unsent. Esc closes the inspector and returns focus to the
 node. Full screen keeps the session composer below the graph.
 
 Research's compute
