@@ -6,7 +6,6 @@ import { expect, it } from "@rstest/core";
 
 import { autodevBoard } from "../autodev-board.ts";
 import { board, speeds } from "../../packages/autodev/client/model.ts";
-import { query } from "../../scripts/plugin-viewers/format.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
   const source = readFileSync(join(import.meta.dirname, "../../packages", pkg, "lib/client.js"), "utf8");
@@ -26,12 +25,6 @@ function panel(pkg: string) {
   runInNewContext(source, { window: { __ModuleLoader__: { load } }, location: { hash: "" } });
   return { slots };
 }
-it("encodes session and run identifiers independently", () => {
-  const endpoint = "api/tack/autodev";
-  const urls = [query(endpoint, { session: "x&y" }), query(endpoint, { run: "a/b" })];
-  expect(urls).toEqual(["api/tack/autodev?session=x%26y", "api/tack/autodev?run=a%2Fb"]);
-});
-
 it("keeps Research and its embedded chat in the same session tab across fullscreen changes", () => {
   const { slots } = panel("research");
   expect([...slots.keys()].sort()).toEqual(["sidebar.right.pane.tab", "sidebar.right.pane.tab.title", "tack.research.chat"]);

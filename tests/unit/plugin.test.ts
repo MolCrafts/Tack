@@ -7,9 +7,7 @@ describe("compatStatus", () => {
     expect(compatStatus("0.2.0", "^0.2.0")).toBe("compatible");
     expect(compatStatus("0.2.0", "^0.1.0")).toBe("incompatible");
     expect(compatStatus("0.2.0", "not a range")).toBe("invalid");
-  });
-
-  it("admits prerelease Tack versions inside the range", () => {
+    // A prerelease Tack inside the range is admitted.
     expect(compatStatus("0.2.1-rc.1", "^0.2.0")).toBe("compatible");
   });
 });

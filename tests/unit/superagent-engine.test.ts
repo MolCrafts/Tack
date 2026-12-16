@@ -40,6 +40,17 @@ const writesHello: Script = ({ cwd }) => {
   return { status: "completed", answer: result("ready", "Added hello.txt and checked it.") };
 };
 
+/** A worker that hangs until its attempt is aborted; `started` settles once its first turn is running. */
+function hangs(): { script: Script; started: Promise<void> } {
+  let begin!: () => void;
+  const started = new Promise<void>((resolve) => (begin = resolve));
+  const script: Script = ({ spec }) => {
+    begin();
+    return new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ status: "interrupted" })));
+  };
+  return { script, started };
+}
+
 describe("engine: issue to pull request", () => {
   it("acknowledges, works in its own checkout, pushes, opens a PR and comments", async () => {
     const { tracker, engine, driver, remote, settle } = setup(writesHello);
@@ -257,17 +268,17 @@ describe("engine: failures, stalls and restarts", () => {
   });
 
   it("interrupts a silent worker and retries", async () => {
-    const { engine, settle, clock } = setup(({ spec }) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ status: "interrupted" }))), { config: { stallTimeoutMs: 5_000 } });
+    const worker = hangs();
+    const { engine, clock } = setup(worker.script, { config: { stallTimeoutMs: 5_000 } });
     await engine.intake([mention(REPO, 1, 11)]);
     await engine.tick(); // dispatched; the worker hangs
-    await new Promise((r) => setTimeout(r, 300));
+    await worker.started;
     clock.t += 6_000;
     await engine.tick(); // stall check aborts it
     await engine.idle();
     const task = engine.task(`${REPO}#1`)!;
     expect(task.history.at(-1)!.outcome).toBe("stalled");
     expect(task.stage).toBe("queued");
-    void settle;
   });
 
   it("starts paused whenever the deployment says so, and otherwise keeps the last pause or resume", async () => {
@@ -296,10 +307,11 @@ describe("engine: failures, stalls and restarts", () => {
   it("with resumeOnStart, re-queues work that was running when the host stopped, with a note, and resumes the session", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "superagent-state-"));
     const path = join(stateDir, "state.json");
-    const first = setup(({ spec }) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ status: "interrupted" }))), { stateDir });
+    const worker = hangs();
+    const first = setup(worker.script, { stateDir });
     await first.engine.intake([mention(REPO, 1, 11)]);
     await first.engine.tick();
-    await new Promise((r) => setTimeout(r, 300));
+    await worker.started;
     await first.engine.stop();
     expect(JSON.parse(readFileSync(path, "utf8")).tasks[`${REPO}#1`].stage).toBe("running");
 
@@ -315,11 +327,12 @@ describe("engine: failures, stalls and restarts", () => {
   it("without resumeOnStart, leaves running and queued work blocked until it is run again, and still takes new events", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "superagent-state-"));
     const path = join(stateDir, "state.json");
-    const first = setup(({ spec }) => new Promise((resolve) => spec.signal.addEventListener("abort", () => resolve({ status: "interrupted" }))), { stateDir, config: { maxWorkers: 1 } });
+    const worker = hangs();
+    const first = setup(worker.script, { stateDir, config: { maxWorkers: 1 } });
     first.tracker.addIssue(REPO, 2, { title: "Second" });
     await first.engine.intake([mention(REPO, 1, 11), mention(REPO, 2, 12, "@tack please add bye.txt")]);
     await first.engine.tick();
-    await new Promise((r) => setTimeout(r, 300));
+    await worker.started;
     await first.engine.stop();
     const stored = JSON.parse(readFileSync(path, "utf8")).tasks;
     expect([stored[`${REPO}#1`].stage, stored[`${REPO}#2`].stage]).toEqual(["running", "queued"]);
@@ -467,7 +480,8 @@ describe("engine: what a repository asks to be watched", () => {
     const { tracker, engine, driver, remote, settle } = setup(({ cwd }) => {
       sawFeature = existsSync(join(cwd, "feature.txt"));
       commitFile(cwd, "sneaky.txt", "x\n"); // even a commit is never pushed from a review
-      return { status: "completed", answer: result("ready", "One bug", "feature.txt:1 drops the newline handling.") };
+      // Findings on someone else's pull request are only posted, never sent to a fix.
+      return { status: "completed", answer: `feature.txt:1 drops the newline handling.\n<tack-result>${JSON.stringify({ status: "ready", summary: "One bug", changes: true })}</tack-result>` };
     });
     const head = forkPull(remote, 7, marker);
     tracker.addIssue(REPO, 7, { isPr: true, title: "Add a feature", author: "frank", headRef: "feature", headSha: head, baseRef: "main", headPushable: false });
@@ -610,17 +624,6 @@ describe("engine: what a repository asks to be watched", () => {
     }
     expect(fixes).toBe(4);
     expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting" });
-  });
-
-  it("only posts its review on someone else's pull request, findings or not", async () => {
-    const { tracker, engine, driver, remote, settle } = setup(() => ({ status: "completed", answer: `a.txt:1 is wrong.\n<tack-result>${JSON.stringify({ status: "ready", summary: "One finding", changes: true })}</tack-result>` }));
-    const head = git(remote, "rev-parse", "main");
-    git(remote, "update-ref", "refs/pull/7/head", head);
-    tracker.addIssue(REPO, 7, { isPr: true, title: "A change", author: "frank", headRef: "feature", headSha: head, baseRef: "main" });
-    await engine.intake([pushed(7, head)]);
-    await settle(8);
-    expect(tracker.calls.map((c) => c.kind)).toEqual(["review"]);
-    expect(driver.opened).toHaveLength(1);
   });
 
   it("answers a new issue once without pushing; a later request on it works as usual", async () => {

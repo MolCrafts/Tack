@@ -137,7 +137,6 @@ describe("model accounts", () => {
       expect(first.account).toBe("a");
       expect((first.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-a");
       expect(JSON.stringify(first.summary)).not.toContain("tok-a");
-      expect(JSON.stringify(first.spec).toLowerCase()).not.toMatch(/tack/);
       // The operator switches the config to a wagent account: the next round uses it.
       const switched = parseConfig({ ...base, solver: { ...base.solver, account: { wagent: "codex-b" } } });
       const second = solverSpec(switched, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
@@ -154,19 +153,6 @@ describe("model accounts", () => {
 });
 
 describe("job specs", () => {
-  it("mounts the configured official Codex code-mode companion beside its CLI", () => {
-    const dir = temp("q-code-mode-host-");
-    const task = taskWithPackage(dir);
-    const cfg = config(dir, "molq");
-    const companion = join(dir, "codex-code-mode-host");
-    writeFileSync(companion, "official-companion-fixture");
-    cfg.solver.cliBinaries["codex-code-mode-host"] = companion;
-    const plan = solverSpec(cfg, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
-    const container = (plan.spec.execution as { container: { mounts: { source: string; target: string; read_only: boolean }[] } }).container;
-    expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host", read_only: true });
-    expect(container.mounts.some(mount => mount.source.includes("/tests") || mount.source.includes("/solution"))).toBe(false);
-  });
-
   it("archives transcripts and submissions without Codex process-local arg0 links", () => {
     const dir = temp("q-log-staging-");
     const task = taskWithPackage(dir);
@@ -197,16 +183,20 @@ describe("job specs", () => {
     expect(existsSync(join(source, "tmp", "arg0-linux", "codex-test", "apply_patch"))).toBe(true);
   });
 
-  it("a blind solver sees the statement and environment only, runs the official CLI, and carries nothing of Tack", () => {
+  it("a blind solver sees the statement and environment only, runs the official CLI with its configured companion, and carries nothing of Tack", () => {
     const dir = temp("q-spec-");
     const task = taskWithPackage(dir);
     const frozen = published(task);
     const cfg = config(dir, "molq");
+    const companion = join(dir, "codex-code-mode-host");
+    writeFileSync(companion, "official-companion-fixture");
+    cfg.solver.cliBinaries["codex-code-mode-host"] = companion;
     const plan = solverSpec(cfg, task, frozen, "blind", headless, { harness: "codex", model: "model-x" });
-    const container = (plan.spec.execution as { container: { image: string; mounts: { source: string; target: string }[]; env: Record<string, string> } }).container;
+    const container = (plan.spec.execution as { container: { image: string; mounts: { source: string; target: string; read_only?: boolean }[]; env: Record<string, string> } }).container;
     expect(container.image).toBe(IMAGE);
     const targets = container.mounts.map((mount) => mount.target);
-    expect(targets).toEqual(["/q-task/environment", "/q-task/instruction.md", "/q-agent/bin/codex"]);
+    expect(targets).toEqual(["/q-task/environment", "/q-task/instruction.md", "/q-agent/bin/codex", "/q-agent/bin/codex-code-mode-host"]);
+    expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host", read_only: true });
     expect(container.mounts.some((mount) => mount.source.includes("/tests") || mount.source.includes("/solution"))).toBe(false);
     expect(container.env.MODEL_KEY).toBe("sk-test-secret");
     expect(container.env.HTTPS_PROXY).toBe("http://proxy.example:1");

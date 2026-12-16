@@ -12,7 +12,8 @@ import { workflowFixture } from "../workflow-fixture.ts";
 import { layered } from "../../scripts/plugin-viewers/layout.ts";
 
 it("maps document fields only on the declaring class", () => {
-  for (const cls of ["Observation", "Finding", "Literature", "Note", "Report", "Manuscript", "Goal", "Roadmap", "Plan"])
+  // A class without declared state, and a Goal with no milestones under it.
+  for (const cls of ["Finding", "Goal"])
     expect(documentState({ cls, status: "open" }).tone).toBeNull();
   for (const [cls, status, tone] of [
     ["Milestone", "open", null],

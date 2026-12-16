@@ -7,17 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 describe("molplot", () => {
-  it("puts MolPlot's element around the spec and loads MolPlot's bundle", () => {
+  it("wraps the spec in MolPlot's read-only element, loads MolPlot's bundle and leaves the element's layout to MolPlot", () => {
     const html = chartPage("Energy", { mark: "bar", data: { values: [{ cat: "a", val: 1 }] } });
-    expect(html).toContain("<molplot-chart");
+    expect(html).toContain('<molplot-chart mode="readonly" label="Energy"');
     expect(html).toContain('<script type="module" src="/vendor/elements.js">');
     expect(html).toContain('"mark":"bar"');
     expect(html).not.toContain("vega.embed");
-  });
-
-  it("asks for a read-only preview and leaves the element's layout to MolPlot", () => {
-    const html = chartPage("Energy", { mark: "bar" });
-    expect(html).toContain('<molplot-chart mode="readonly" label="Energy"');
     expect(chartPage('a "b" <c>', {})).toContain('label="a &quot;b&quot; &lt;c&gt;"');
     // A page rule on the element overrode MolPlot's layout and the chart grew.
     expect(html).not.toMatch(/molplot-chart\s*\{/);
