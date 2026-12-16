@@ -127,32 +127,3 @@ it("ranks the workflow once per task, excluding the repeat and retaining paralle
   expect(inner!.y).toBeGreaterThan(outer!.y);
   expect(inner!.y + inner!.h).toBeLessThan(outer!.y + outer!.h);
 });
-
-it("reads recorded loop iterations and fan-out from the Molab workflow endpoint", async () => {
-  const { startFakeMolab } = await import("../fake-molab.ts");
-  const { Journal } = await import("../../packages/research/src/molab/schemas.ts");
-  const fake = await startFakeMolab();
-  try {
-    const { run, experiment } = fake.seedRun({ temperature: 300 });
-    const workflow = workflowFixture("forced");
-    fake.executions.set(run, [
-      {
-        id: "e01",
-        runId: run,
-        mode: "initial",
-        status: "completed",
-        createdAt: new Date().toISOString(),
-        executor: { backend: "local" },
-        environment: {},
-        workflow,
-      },
-    ]);
-    const response = await fetch(
-      fake.url + "/api/projects/P1/experiments/" + experiment + "/runs/" + run + "/executions/e01/workflow",
-    );
-    expect(Journal.parse(await response.json()).workflow).toEqual(workflow);
-    expect(Journal.parse({ status: "running", workflow: { task_configs: [] } }).workflow).toEqual({ task_configs: [] });
-  } finally {
-    await fake.close();
-  }
-});

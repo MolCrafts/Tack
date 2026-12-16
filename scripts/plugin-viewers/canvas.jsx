@@ -197,6 +197,8 @@ export function Canvas({
   renderRow,
   preview,
   selected,
+  highlight = selected,
+  select,
   open,
   full,
   references,
@@ -270,7 +272,7 @@ export function Canvas({
     y: groups ? laneTop : overview ? chips(scene).y : top,
   };
   const related = references ?? connections(scene.nodes, links);
-  const active = hover ?? selected;
+  const active = hover ?? highlight;
   const line = useMemo(() => (active && !groups && !flow ? lineage(links, active) : null), [links, active, groups, flow]);
   const fit = () => {
     ease(true);
@@ -418,7 +420,7 @@ export function Canvas({
                 width: n.w,
                 height: !groups && level === "card" ? "auto" : n.h,
               }}
-              aria-pressed={selected === n.id}
+              aria-pressed={highlight === n.id}
               aria-haspopup={menuItems && "menu"}
               aria-expanded={menuItems && menu?.node.id === n.id}
               onContextMenu={menuItems && ((event) => {
@@ -439,7 +441,9 @@ export function Canvas({
               onMouseEnter={() => setHover(n.id)}
               onMouseLeave={() => setHover(null)}
               onClick={(e) => {
-                if (!e.detail || !dragged.current) open(n.id);
+                if (e.detail && dragged.current) return;
+                if (select && e.detail === 1) select(n.id);
+                else open(n.id);
               }}
             >
               {n.placeholder ? (

@@ -83,25 +83,30 @@ the **Research** tab. An execution that ran on the molab host (target
 **The Research canvas.** Choose **Research** under the new session composer or
 in the pane’s **New tab** menu to open it beside the conversation. The canvas includes knowledge
 documents, the runs they cite, live runs and runs started in the session.
-Use the filter to narrow the view by class. Drag to pan, use the wheel or
+Filter by **run** to include completed runs without citations. Drag to pan, use the wheel or
 pinch to zoom, and use Fit or the minimap to frame the graph again.
 
 Sources appear above the documents that cite them. Hover over a chip to
 trace its sources through the graph. The fill shows progress, including
-milestones met for a goal, roadmap or plan, and tasks completed for a run.
+milestones met for a goal, roadmap or plan.
 The legend explains the colours. Below 60% the canvas shows compact chips.
 From 60% through 140% nodes include a short description. Above 140% cards
 show a longer preview and link labels.
 
-Click a node or use Tab and Enter to inspect it alongside its links.
-Follow a document link to read the next document. In a run, choose an
-attempt, expand a task to inspect its outputs, or switch between
-`run.log`, stdout, stderr and assets. Right-click a document or run to open it,
-copy its reference, or choose **Quote in chat**. The inspector’s chat button
-does the same thing. Both insert a linked Markdown quote on its own line
-and return focus to the composer. Text after the caret follows on the next
-line. The draft stays unsent. Esc closes the inspector and returns focus to
-the node. Full screen keeps the session composer below the graph.
+Click a document to read it alongside its links. Click a run to select it,
+then double-click or choose **Open** from the context menu to see molab’s
+run page beside the graph. Use **Expand** to move the selected view and
+attempt into a pane tab. Opening a run in full screen goes straight to
+a tab. Close the tab to return to the canvas.
+
+The side panel offers **Overview**, **Figures**, **Logs** and **Assets**.
+Use **More views** for the other run views. Tack serves the page and its
+read requests under `/molab/` using the server’s `MOLAB_URL` and
+`MOLAB_TOKEN`. **Open in molab** opens the full app in another browser
+tab, where you may need to sign in.
+
+Right-click a document or run to copy its reference or choose **Quote in
+chat**. The quote is inserted on its own line in the unsent draft.
 
 Research's compute
 belongs on the registered cluster: register a molab target that points at

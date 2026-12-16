@@ -57,8 +57,8 @@ MOLAB_URL=http://localhost:8000 tack web --profile research
 
 A research session can read existing runs and notes, plan an experiment, and
 submit a workflow after a dry run and budget confirmation. The Research tab
-shows the project's documents and runs on a canvas. Open a node to inspect
-its text or journal, and use full screen when you need more room. See the
+shows the project's documents and runs on a canvas. Open a document to read it,
+or double-click a run to see its molab page beside the graph. See the
 [research guide](docs/guide/research.md) for workspace scope and budget setup.
 
 ## Install from source

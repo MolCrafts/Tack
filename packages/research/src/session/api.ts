@@ -13,11 +13,8 @@ import { type Jobs, type KvTable, type SessionExecution, SessionExecutions, star
 export const RESEARCH_API = "/api/tack/research";
 
 const HEADERS = { "Cache-Control": "no-store" };
-const STREAMS = ["run", "stdout", "stderr", "assets"] as const;
-type Stream = (typeof STREAMS)[number];
-
 /** The molab reads the Research canvas needs. */
-export type ResearchReads = Pick<MolabClient, "context" | "knowledgeGraph" | "listKnowledge" | "readDoc" | "workspaceRuns" | "journal" | "log" | "outputs">;
+export type ResearchReads = Pick<MolabClient, "scope" | "knowledgeGraph" | "listKnowledge" | "readDoc" | "workspaceRuns">;
 
 export function domainSpec(): unknown {
   return { name: "research", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
@@ -34,10 +31,9 @@ async function executions(molab: ResearchReads) {
 
 async function documents(molab: ResearchReads) {
   // A project may have documents before its first run. Its name belongs to the served scope.
-  const [{ nodes, edges }, { projects, workspace, focus }] = await Promise.all([molab.knowledgeGraph(), molab.context()]);
-  const project = projects.length === 1 ? projects[0] : projects.find((p) => p.id === focus.projectId);
+  const [{ nodes, edges }, scope] = await Promise.all([molab.knowledgeGraph(), molab.scope()]);
   return {
-    scope: typeof project?.name === "string" ? project.name : workspace.name,
+    scope: scope.name,
     notes: nodes.map(({ relPath, title, name, cls, status, verdict, items, updatedAt }) => ({ relPath, title, name, cls, status, verdict, items, updatedAt })),
     edges: edges.map(({ source, target, role, kind }) => ({ source, target, role, kind })),
   };
@@ -51,27 +47,9 @@ async function document(molab: ResearchReads, path: string): Promise<Response> {
   return Response.json({ narrative, relations, fields, cls, name }, { headers: HEADERS });
 }
 
-/** A journal or a stream, only for an execution identity the served scope lists. */
-async function attempt(molab: ResearchReads, query: URLSearchParams): Promise<Response> {
-  const row = (await executions(molab)).find((e) => e.run === query.get("run") && e.execution === query.get("execution"));
-  if (row === undefined) return Response.json({ error: "Unknown execution" }, { status: 404, headers: HEADERS });
-  const at: RunLocator = { project: row.project, experiment: row.experiment, run: row.run };
-  const stream = query.get("stream");
-  if (stream === null) return Response.json(await molab.journal(at, row.execution), { headers: HEADERS });
-  const offset = Number(query.get("offset") ?? "0");
-  if (!STREAMS.includes(stream as Stream) || !Number.isSafeInteger(offset) || offset < 0) {
-    return Response.json({ error: "Unknown execution stream or offset" }, { status: 400, headers: HEADERS });
-  }
-  if (stream !== "assets") return Response.json(await molab.log(at, row.execution, stream as Exclude<Stream, "assets">, offset), { headers: HEADERS });
-  const { assets } = await molab.outputs(at, row.execution);
-  return Response.json({ assets: assets.map(({ title, task, ref, size, mediaType }) => ({ title, task, ref, size, mediaType })) }, { headers: HEADERS });
-}
-
 /**
  * `GET /api/tack/research`: `?session=<id>` the executions a session started,
- * `?graph` the documents and their edges, `?note=<path>` one document,
- * `?runs` every attempt, `?run=&execution=` its journal and, with
- * `&stream=run|stdout|stderr|assets&offset=`, its logs or assets.
+ * `?graph` the documents and their edges, `?note=<path>` one document, `?runs` every attempt.
  */
 export async function researchRequest(service: SessionExecutions, request: Request, molab: ResearchReads): Promise<Response> {
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers: HEADERS });
@@ -83,11 +61,10 @@ export async function researchRequest(service: SessionExecutions, request: Reque
     const note = query.get("note");
     if (note !== null) return await document(molab, note);
     if (query.has("runs")) return Response.json({ executions: await executions(molab) }, { headers: HEADERS });
-    if (query.has("execution")) return await attempt(molab, query);
   } catch (error) {
     return Response.json({ error: `Cannot read the configured Molab project: ${error instanceof Error ? error.message : String(error)}` }, { status: 502, headers: HEADERS });
   }
-  return Response.json({ error: "Name session, graph, note, runs or execution" }, { status: 400, headers: HEADERS });
+  return Response.json({ error: "Name session, graph, note or runs" }, { status: 400, headers: HEADERS });
 }
 
 /** The run a `molab_start_execution` call named. */

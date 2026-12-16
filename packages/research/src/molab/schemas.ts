@@ -92,24 +92,6 @@ export const WorkspaceRuns = z.looseObject({
 });
 export type WorkspaceRuns = z.infer<typeof WorkspaceRuns>;
 
-/** `GET …/executions/{id}/workflow`: one attempt's node journal (`workflow` is null until it exists). */
-const LoopIteration = z.object({
-  index: z.number(), status: z.enum(["pending", "running", "completed", "failed"]), route: z.string().nullable(),
-  forced_exit: z.boolean(), started_at: z.string().nullable(), finished_at: z.string().nullable(), tasks: z.record(z.string(), z.string()),
-});
-const Workflow = z.looseObject({
-  task_configs: z.array(z.looseObject({})).default([]),
-  loops: z.array(z.object({
-    until: z.string(), body: z.array(z.string()), max_iters: z.number(), on_exit: z.string().nullable(), iterations: z.array(LoopIteration),
-  })).optional(),
-  parallels: z.array(z.object({
-    body: z.string(), map_over: z.string(), join: z.string(), max_concurrency: z.number().nullable(), width: z.number().nullable(),
-    elements: z.object({ pending: z.number(), running: z.number(), completed: z.number(), failed: z.number() }),
-  })).optional(),
-});
-export const Journal = z.looseObject({ status: z.string(), workflow: Workflow.nullable() });
-export type Journal = z.infer<typeof Journal>;
-
 export const LogChunk = z.looseObject({ text: z.string(), nextOffset: z.number(), eof: z.boolean() });
 export type LogChunk = z.infer<typeof LogChunk>;
 

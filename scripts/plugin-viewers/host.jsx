@@ -10,7 +10,7 @@ export function plugin(kind, title, View, { order, description, activate } = {})
   const mark = () => <Icon name={kind} />;
   function Tab({ sessionId, useProjection, useInput, inputActions, focusComposer, useTabInfo, renderSlot, toggle }) {
     const tasks = useProjection("tackTasks");
-    const full = useTabInfo().sidebar.fullscreen;
+    const { sidebar: { fullscreen: full }, tab } = useTabInfo();
     return (
       <View
         key={sessionId}
@@ -19,6 +19,7 @@ export function plugin(kind, title, View, { order, description, activate } = {})
         inputActions={inputActions}
         focusComposer={focusComposer}
         revision={tasks}
+        tabActions={tab.actions}
         full={full}
         toggle={toggle}
         chat={full && renderSlot(chat, {})}

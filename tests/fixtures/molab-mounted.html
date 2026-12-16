@@ -1,0 +1,15 @@
+<!doctype html>
+<title>Molab test server</title>
+<main></main>
+<script>
+  const compact = innerWidth < 640;
+  const root = document.querySelector("main");
+  if (!location.pathname.startsWith("/molab/embed/")) root.innerHTML = '<nav aria-label="Workbench"></nav>';
+  root.insertAdjacentHTML("beforeend", '<button role="tab">' + (compact ? "Figures" : "Params") + "</button>");
+  for (const command of ["Expand", "Close"]) {
+    const button = document.createElement("button");
+    button.textContent = command;
+    button.onclick = () => parent.postMessage({type: "molab." + command.toLowerCase(), search: "?tab=logs&attempt=e01"}, location.origin);
+    root.append(button);
+  }
+</script>
