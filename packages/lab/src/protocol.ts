@@ -8,10 +8,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-/** `schema_version` molab stamps on every record (`molab/schema_version.py`). */
-export const SCHEMA_VERSION = 6;
-/** Journal format (`workflow/_engine/persistence.py`, `JOURNAL_SCHEMA_VERSION`). */
-export const JOURNAL_SCHEMA_VERSION = 4;
 export const REF_SCHEME = "molab:";
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };

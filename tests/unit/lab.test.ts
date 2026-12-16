@@ -87,7 +87,10 @@ describe("workspace writer", () => {
     expect(experiment.run({ item: "q1", batch: "demo" }).id).toBe(run.id);
     const record = readDoc(join(run.dir, "index.md"))!.record;
     expect(run.dir.endsWith("projects/task-forge/experiments/question-flow/runs/batch=demo_item=q1")).toBe(true);
-    expect(record).toMatchObject({ type: "workspace.run", experiment_revision_id: experiment.revisionId, schema_version: 6 });
+    expect(record).toMatchObject({ type: "workspace.run", experiment_revision_id: experiment.revisionId });
+    for (const entity of [ws, project, experiment, run]) {
+      expect(readDoc(join(entity.dir, "index.md"))!.record).not.toHaveProperty("schema_version");
+    }
     expect(record.definition_hash).toBe(runDefinitionHash(experiment.revisionId, { batch: "demo", item: "q1" }));
     expect(experiment.runs().map((item) => item.id)).toEqual([run.id]);
     expect(run.ref).toBe(`molab:project/${project.id}/experiment/${experiment.id}/run/${run.id}`);
@@ -103,6 +106,8 @@ describe("workspace writer", () => {
     execution.task("round-01", { status: "failed", type: "blind", error: "no score" });
     execution.log("one");
     const journal = execution.journal();
+    expect(journal).toMatchObject({ loops: [], parallels: [], links: [], workflow_name: "flow" });
+    expect(journal).not.toHaveProperty("schema_version");
     expect(journal.task_configs.map((task) => [task.task_id, task.status])).toEqual([["stage01", "completed"], ["stage02", "pending"], ["round-01", "failed"]]);
     expect(journal.task_configs[0]!.finished_at).not.toBeNull();
     expect(readFileSync(join(execution.dir, "run.log"), "utf8")).toBe("one\n");
@@ -134,6 +139,9 @@ describe("workspace writer", () => {
     const again = execution.asset({ title: "Package v1", source, createdBy: software });
     expect(again.id).toBe(asset.id);
     const meta = JSON.parse(readFileSync(join(asset.dir, "asset.json"), "utf8"));
+    expect(meta).not.toHaveProperty("schema_version");
+    execution.seal("succeeded");
+    expect(() => execution.asset({ title: "Package v1", source, createdBy: software })).toThrow(/sealed/);
     expect(meta).toMatchObject({ title: "Package v1", file: "payload", content: { kind: "directory", size: 1 }, origin: { kind: "execution", run_id: run.id, execution_id: "e01" } });
     const path = run.knowledge({ cls: "Note", name: "设计简报", body: "# 设计简报\n", createdBy: "Tack", links: [{ role: "cites", label: "package", target: asset.ref }] });
     expect(path).toBe(join(run.dir, "knowledges", "设计简报.md"));
