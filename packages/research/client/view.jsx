@@ -1,3 +1,4 @@
+import { quoteEdit, reference } from "./reference.ts";
 import { citations } from "../../../scripts/plugin-viewers/graph.ts";
 import { runState } from "../../../scripts/plugin-viewers/state.ts";
 // Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
@@ -344,7 +345,16 @@ function Run({ node, revision, journal, children, ...props }) {
   );
 }
 
-export function Research({ sessionId, revision: sessionRevision, full, toggle: toggleScreen, inputActions, chat }) {
+export function Research({
+  sessionId,
+  revision: sessionRevision,
+  full,
+  toggle: toggleScreen,
+  useInput,
+  inputActions,
+  focusComposer,
+  chat,
+}) {
   const [revision, refresh] = useState(0);
   const [selected, select] = useState("");
   const [filter, setFilter] = useState("");
@@ -402,6 +412,15 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
     if (!byId.has(id)) setFilter("");
     select(id);
   };
+  const input = useInput((state) => state);
+  function quoteInChat(target) {
+    const span = inputActions.captureInsertion();
+    if (span.draftRev !== input.draftRev) return;
+    const edit = quoteEdit(target, input, span);
+    if ("draft" in edit) inputActions.setDraft(edit.draft);
+    else if (!inputActions.insertText(edit.text, span)) return;
+    focusComposer();
+  }
   const close = () => select("");
   const docs = nodes.filter((n) => n.kind === "doc").length;
   const count = nodes.length - docs;
@@ -465,6 +484,11 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
             {visible.length ? (
               <Canvas
                 references={references}
+                menuItems={(n) => [
+                  { label: "Quote in chat", icon: "text-quote", action: () => quoteInChat(n) },
+                  { label: "Open", icon: "document", action: () => open(n.id) },
+                  { label: "Copy reference", icon: "copy", action: () => navigator.clipboard.writeText(reference(n)) },
+                ]}
                 preview={(n) => (n.kind === "doc" ? <Preview node={n} revision={revision} /> : n.detail)}
                 nodes={displayed}
                 links={links}
@@ -494,10 +518,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
             journal={journals[node.id]}
             actions={
               <>
-                <Reference
-                  inputActions={inputActions}
-                  text={run ? `molab:experiment/${node.latest.experiment}/run/${node.latest.run}` : node.id}
-                />
+                <Reference onClick={() => quoteInChat(node)} />
                 {screenButton}
               </>
             }

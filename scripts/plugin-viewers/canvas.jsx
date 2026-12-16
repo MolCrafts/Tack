@@ -1,5 +1,5 @@
 // Shared layered graph and grouped lanes. Build through scripts/plugin-viewers/build.mjs.
-import { IconButton, Icon, State, TypeIcon, paint, Legend } from "./parts.jsx";
+import { ContextMenu, IconButton, Icon, State, TypeIcon, paint, Legend } from "./parts.jsx";
 import { lineage } from "./graph.ts";
 import { layered, lanes, pitch, ranks, routes } from "./layout.ts";
 import css from "./canvas.css";
@@ -200,7 +200,10 @@ export function Canvas({
   open,
   full,
   references,
+  menuItems,
 }) {
+  const [menu, setMenu] = useState(null);
+  const closeMenu = React.useCallback(() => setMenu(null), []);
   const stage = useRef(null),
     buttons = useRef(new Map()),
     pointers = useRef(new Map()),
@@ -351,6 +354,7 @@ export function Canvas({
   const spacing = pitch(k);
   return (
     <>
+      {menu && <ContextMenu anchor={menu} items={menuItems(menu.node)} close={closeMenu} />}
       {!groups && <Legend />}
       <div
         className="tv-stage"
@@ -415,6 +419,13 @@ export function Canvas({
                 height: !groups && level === "card" ? "auto" : n.h,
               }}
               aria-pressed={selected === n.id}
+              aria-haspopup={menuItems && "menu"}
+              aria-expanded={menuItems && menu?.node.id === n.id}
+              onContextMenu={menuItems && ((event) => {
+                event.preventDefault();
+                setHover(null);
+                setMenu({ node: n, label: n.name, trigger: event.currentTarget, x: event.clientX, y: event.clientY });
+              })}
               onFocus={(event) => {
                 if (!event.currentTarget.matches(":focus-visible")) return;
                 if (

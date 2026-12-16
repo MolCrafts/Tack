@@ -36,7 +36,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `bundles/` | profile compositions as `cordis.patch.yml` layers: `base`, `run`, `research`, `research-run`, `subagents`, `supervise` |
 | `examples/plugin-echo/` | a complete one-tool reference plugin |
 | `scripts/` | `runtime-closure.ts`, `check-taskforge-neutral.ts`; `plugin-viewers/`: the shared graph view (Knowledge, FlowGram) each plugin's browser client gets at build time |
-| `tests/` | `unit/`, plus fakes (`fake-molab.ts`, `superagent-fakes.ts`, `research-harness.ts`) |
+| `tests/` | `unit/`, Chromium browser checks and fakes (`fake-molab.ts`, `superagent-fakes.ts`, `research-harness.ts`) |
 | `docs/guide/` | the user guide, one page per subject, linked from `README.md` |
 | `docs/specs/` | design specs (`taskforge.md`, `normalization.md`, `question-flow/`, in Chinese) |
 
@@ -83,13 +83,14 @@ are specified in `docs/specs/taskforge.md`.
 
 ## Testing
 
-Tests run under rstest (`rstest.config.ts`): `tests/unit/**/*.test.ts`,
+Unit tests run under rstest (`rstest.config.ts`): `tests/unit/**/*.test.ts`,
 Node environment, in parallel, 30 s per test. Standard (TC39 2022-03)
 decorators are enabled for `@tack/attach`.
 
-- **Unit tests only.** There are no end-to-end suites: nothing boots
-  `tack web`, drives a model or installs from source. A test that needs the
-  built `tack` runs a short command (`tack config dump`, …) and nothing more.
+- CI runs unit tests and the existing Chromium gate (`npm run test:browser`).
+  Only the browser gate boots `tack web`, with molab faked. Unit tests that
+  need the built `tack` run short commands such as `tack config dump`.
+- Tests never drive a model or install from source.
 - **No key needed.** molab is faked (`tests/fake-molab.ts`).
 - Guard tests (`isolation`, `closure`, `architecture`) enforce the design
   rules above; a runtime update must keep them green.

@@ -8,14 +8,16 @@ export function plugin(kind, title, View, { order, description, activate } = {})
     chat = "tack." + kind + ".chat",
     panel = "tack." + kind + ".panel";
   const mark = () => <Icon name={kind} />;
-  function Tab({ sessionId, useProjection, inputActions, useTabInfo, renderSlot, toggle }) {
+  function Tab({ sessionId, useProjection, useInput, inputActions, focusComposer, useTabInfo, renderSlot, toggle }) {
     const tasks = useProjection("tackTasks");
     const full = useTabInfo().sidebar.fullscreen;
     return (
       <View
         key={sessionId}
         sessionId={sessionId}
+        useInput={useInput}
         inputActions={inputActions}
+        focusComposer={focusComposer}
         revision={tasks}
         full={full}
         toggle={toggle}
@@ -28,7 +30,7 @@ export function plugin(kind, title, View, { order, description, activate } = {})
     return <View key={sessionId} sessionId={sessionId} inputActions={inputActions} full back={back} />;
   }
   return {
-    inject: ["slots", "layout", "sidebarRight", "sidebarRightTabs"],
+    inject: ["sessions", "slots", "layout", "sidebarRight", "sidebarRightTabs"],
     apply(ctx) {
       const slot = (spec, component) => ctx.slots.inject(spec.name, () => ctx.slots.register(spec, component));
       const guide = [
@@ -43,7 +45,13 @@ export function plugin(kind, title, View, { order, description, activate } = {})
           name: "sidebar.right.pane.tab",
           key: id,
           children: { [chat]: { kind: "single", scope: "session" } },
-          inject: () => ({ toggle: (e) => togglePluginFullscreen(ctx.sidebarRight, e) }),
+          inject: (sessionId) => ({
+            toggle: (e) => togglePluginFullscreen(ctx.sidebarRight, e),
+            focusComposer: () => {
+              const scope = ctx.sessions.scope(sessionId);
+              scope.get("conversation").input.for(scope).focus();
+            },
+          }),
         },
         Tab,
       );

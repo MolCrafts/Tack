@@ -64,7 +64,7 @@
 .tv .tv-node[data-level="overview"] :is(.tv-type, .tv-state) {
   flex: none;
 }
-.tv .tv-node:is(:hover, [aria-pressed="true"]) {
+.tv .tv-node:is(:hover:not([aria-expanded="true"]), [aria-pressed="true"]) {
   border: 2px solid var(--tack-accent);
 }
 .tv .tv-node[data-faded="true"] {
