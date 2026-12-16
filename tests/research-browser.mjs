@@ -208,36 +208,39 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await node("transport=onsager").click({ button: "right" });
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await pane.locator('aside[aria-label$="/ transport=onsager"]').waitFor();
-  await button("Full screen").click();
-  await page.locator(".tv-log").getByText(/80000/).waitFor();
-  await page.mouse.move(0, 0);
-  await geometry("fullscreen run");
+  const side = page.locator('iframe[name="molab-side"]');
+  const wide = page.locator('iframe[name="molab-tab"]');
+  const checkFrame = async (frame, compact) => {
+    const body = frame.contentFrame();
+    await body.getByRole("tab", { name: compact ? "Figures" : "Params" }).waitFor();
+    assert.equal(await body.getByRole("navigation", { name: "Workbench" }).count(), 0);
+    const box = await frame.boundingBox();
+    assert.ok(compact ? box.width === 392 : box.width > 640);
+    assert.match(await frame.getAttribute("src"), /^molab\/embed\/projects\/P1\/experiments\/E\d+\/runs\/R\d+/);
+  };
+  await checkFrame(side, true);
+  await side.contentFrame().getByRole("button", { name: "Close" }).click();
+  await side.waitFor({state:"detached"});
+  await node("transport=onsager").click();
+  assert.equal(await side.count(),0);
+  await node("transport=onsager").dblclick();
+  await checkFrame(side, true);
+  await side.contentFrame().getByRole("button", { name: "Expand" }).click();
+  await checkFrame(wide, false);
+  assert.match(await wide.getAttribute("src"), /[?]tab=logs&attempt=e01$/);
   await capture("05-run");
-  const running = [...fake.executions.values()].flat().find((a) => a.status === "running");
-  running.log += "14:28:00    block 7 of 10\n";
-  await button("Refresh").click();
-  await pane
-    .locator(".tv-log")
-    .getByText(/block 7/)
-    .waitFor();
-  assert.equal((await pane.locator(".tv-log").innerText()).match(/80000/g).length, 1);
-  await pane.getByLabel("Attempt").selectOption("e01");
-  await pane.locator(".tv-inspector .tv-pill").getByText("failed", { exact: true }).waitFor();
-  await pane.getByLabel("Attempt").selectOption("e02");
-  for (const tab of ["stdout", "stderr", "assets"]) {
-    await button(tab).click();
-    await (tab === "assets" ? page.getByText("No assets recorded.") : pane.locator(".tv-log").getByText(/80000/)).waitFor();
-  }
-  await page.keyboard.press("Escape");
-  assert.equal(await pane.locator(".tv-map").count(), 0);
+  await page.locator(".tack-tab").getByText("Research",{exact:true}).first().click();
+  await node("transport=onsager").dblclick();
+  await checkFrame(wide, false);
+  await page.locator(".tack-tab").getByText("Research",{exact:true}).first().click();
   for (const w of [1200, 640]) {
     // The public fullscreen sidebar has a one-pixel divider.
     await page.setViewportSize({ width: w + 1, height: 900 });
     await page.waitForFunction((w) => document.querySelector(".tv[data-full]")?.clientWidth === w, w);
+    await button("Zoom to fit").click();
     await geometry("fit " + w, w);
     await node("transport=onsager").click();
-    await geometry("inspector " + w, w);
+    await geometry("selection " + w, w);
     await page.keyboard.press("Escape");
   }
   await button("Zoom in").click();

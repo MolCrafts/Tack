@@ -1,9 +1,10 @@
+import { RunFrame, openRun, runPage } from "./run.jsx";
 import { quoteEdit, reference } from "./reference.ts";
 import { citations } from "../../../scripts/plugin-viewers/graph.ts";
 import { runState } from "../../../scripts/plugin-viewers/state.ts";
 // Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
-import { read, useJson } from "../../../scripts/plugin-viewers/data.js";
-import { query as requestUrl, duration } from "../../../scripts/plugin-viewers/format.ts";
+import { useJson } from "../../../scripts/plugin-viewers/data.js";
+import { query as requestUrl } from "../../../scripts/plugin-viewers/format.ts";
 import { plainText } from "../../../scripts/plugin-viewers/markdown.js";
 import { marked } from "marked";
 import { Canvas, CanvasRegion, connections } from "../../../scripts/plugin-viewers/canvas.jsx";
@@ -15,19 +16,15 @@ import {
   Section,
   LinkRow,
   relationLabel,
-  Log,
   Table,
-  Tabs,
   EmptyState,
   ErrorBar,
   IconButton,
   Reference,
   Pill,
-  Step,
-  tone,
 } from "../../../scripts/plugin-viewers/parts.jsx";
 
-const { useState, useEffect, useRef, useMemo } = React;
+const { useState, useEffect, useMemo } = React;
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
@@ -38,9 +35,6 @@ function age(at) {
   const m = Math.round(ms / 60000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 }
-const taskName = (task) => task.label || task.task_id || task.id || task.name || "task";
-const tasksOf = (journal) => journal?.workflow?.task_configs ?? [];
-
 /** The run a molab ref names, if it names one: `molab:experiment/<e>/run/<r>[/execution/<x>]`. */
 const runOfRef = (ref) => ref.match(/^molab:experiment\/[^/]+\/run\/([^/]+)/)?.[1];
 
@@ -49,7 +43,7 @@ const runOfRef = (ref) => ref.match(/^molab:experiment\/[^/]+\/run\/([^/]+)/)?.[
  * run the session started or that is still going. A run node is the run's
  * latest attempt; its other attempts open inside it.
  */
-function buildGraph(notes, edges, executions, mine) {
+function buildGraph(notes, edges, executions, mine, showRuns) {
   const byRun = new Map();
   for (const row of executions) byRun.set(row.run, [...(byRun.get(row.run) ?? []), row]);
   const runId = (run) => `run:${run}`;
@@ -79,7 +73,7 @@ function buildGraph(notes, edges, executions, mine) {
   for (const [run, rows] of byRun) {
     const attempts = rows.toSorted((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
     const live = attempts.some((a) => !TERMINAL.has(a.status));
-    if (!cited.has(run) && !live && !mine.has(run)) continue;
+    if (!showRuns && !cited.has(run) && !live && !mine.has(run)) continue;
     const latest = attempts[0];
     nodes.push({
       id: runId(run),
@@ -87,7 +81,6 @@ function buildGraph(notes, edges, executions, mine) {
 
       name: latest.runName || run,
       status: latest.status,
-      attempts,
       latest,
       mine: mine.has(run),
     });
@@ -99,28 +92,6 @@ function buildGraph(notes, edges, executions, mine) {
   });
   return citations(nodes, unique);
 }
-/** Journals of the run nodes, for their task counts; a live run's is read again each poll. */
-function useJournals(nodes, revision) {
-  const [journals, setJournals] = useState({});
-  const runs = nodes.filter((n) => n.kind === "run");
-  const key = runs.map((n) => `${n.id}/${n.latest.execution}/${n.status}`).join("|");
-  useEffect(() => {
-    const controller = new AbortController();
-    for (const n of runs) {
-      if (journals[n.id]?.execution === n.latest.execution && TERMINAL.has(n.status) && journals[n.id].status === n.status)
-        continue;
-      read(query({ run: n.latest.run, execution: n.latest.execution }), controller.signal).then(
-        (journal) => setJournals((all) => ({ ...all, [n.id]: { ...journal, execution: n.latest.execution } })),
-        (error) => {
-          if (!controller.signal.aborted) setJournals((all) => ({ ...all, [n.id]: { error: error.message } }));
-        },
-      );
-    }
-    return () => controller.abort();
-  }, [key, revision]);
-  return journals;
-}
-
 // Render Markdown as elements. Raw HTML stays inert.
 function markdown(tokens, follow) {
   return tokens.map((t, i) => {
@@ -220,133 +191,9 @@ function Document({ node, revision, open, nodes, children, ...props }) {
   );
 }
 
-function Output({ base, stream, revision, live }) {
-  const assets = stream === "assets";
-  const { data, error } = useJson(assets ? query({ ...base, stream, offset: 0 }) : null, revision);
-  const [log, setLog] = useState("");
-  const [failure, fail] = useState("");
-  const offset = useRef(0);
-  useEffect(() => {
-    if (assets) return;
-    const controller = new AbortController();
-    async function tail() {
-      let chunk;
-      do {
-        chunk = await read(
-          query({ ...base, stream: stream === "run.log" ? "run" : stream, offset: offset.current }),
-          controller.signal,
-        );
-        offset.current = chunk.nextOffset;
-        setLog((previous) => (previous + chunk.text).slice(-60000));
-      } while (!chunk.eof);
-      fail("");
-    }
-    tail().catch((e) => {
-      if (!controller.signal.aborted) fail(e.message);
-    });
-    return () => controller.abort();
-  }, [revision]);
-  if (failure || error) return <ErrorBar message={failure || error} />;
-  if (!assets) return <Log live={live}>{log || "No output yet."}</Log>;
-  if (!data?.assets.length) return <div className="tv-meta">{data ? "No assets recorded." : "Loading…"}</div>;
-  return (
-    <Table
-      columns={["Asset", "Task", "Type", "Size"]}
-      rows={data.assets.map((a) => [a.title || a.ref, a.task, a.mediaType, a.size == null ? "—" : a.size + " B"])}
-    />
-  );
-}
-
-function Task({ task }) {
-  const [expanded, toggle] = useState(false);
-  const running = task.status === "running";
-  const outputs =
-    task.outputs && typeof task.outputs === "object" ? Object.entries(task.outputs) : [["Output", task.outputs]];
-  const rows = [
-    ["Status", task.status],
-    ["Executor", task.executor],
-    ["Reason", task.reason],
-    ...outputs,
-    ["Preview", task.output_preview],
-  ]
-    .filter(([, v]) => v != null)
-    .map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]);
-  return (
-    <>
-      <button className="tv-line" data-current={running} aria-expanded={expanded} onClick={() => toggle(!expanded)}>
-        <Step status={task.status} />
-        <span className="tv-mono tv-grow tv-clip">{taskName(task)}</span>
-        <span className="tv-meta">
-          {task.started_at && (running || task.finished_at) && duration(task.started_at, task.finished_at)}
-        </span>
-      </button>
-      {expanded && <Table columns={["Field", "Value"]} rows={rows} />}
-      {task.error && <ErrorBar message={task.error} />}
-    </>
-  );
-}
-
-function Run({ node, revision, journal, children, ...props }) {
-  const [id, choose] = useState("");
-  const attempt = node.attempts.find((a) => a.execution === id) ?? node.latest;
-  const [stream, setStream] = useState("run.log");
-  const live = !TERMINAL.has(attempt.status);
-  const base = { run: attempt.run, execution: attempt.execution };
-  const latest = attempt === node.latest;
-  const history = useJson(latest ? null : query(base), live ? revision : 0);
-  const current = latest ? journal : history.data;
-  const tasks = tasksOf(current);
-  const count = node.attempts.length;
-  const number = count - node.attempts.indexOf(attempt);
-  const attemptLabel = `attempt ${number} of ${count}`;
-  return (
-    <Inspector
-      {...props}
-      label="Run"
-      status={attempt.status}
-      mono
-      title={`${attempt.experimentName || attempt.experiment} / ${node.name}`}
-      meta={
-        <>
-          {count === 1 ? (
-            attemptLabel
-          ) : (
-            <Select aria-label="Attempt" value={attempt.execution} onChange={(e) => choose(e.target.value)}>
-              {node.attempts.map((a, i) => (
-                <option key={a.execution} value={a.execution}>
-                  attempt {count - i} of {count} · {a.execution}
-                </option>
-              ))}
-            </Select>
-          )}
-          {attempt.backend && " · " + attempt.backend}
-          {attempt.startedAt && " · started " + age(attempt.startedAt) + " ago"}
-        </>
-      }
-    >
-      {attempt.errorMessage && <ErrorBar message={attempt.errorMessage} />}
-      <Section label="Journal">
-        {history.error || current?.error ? (
-          <ErrorBar message={history.error || current.error} />
-        ) : tasks.length ? (
-          tasks.map((t) => <Task key={attempt.execution + taskName(t)} task={t} />)
-        ) : current ? (
-          "No tasks yet."
-        ) : (
-          "Loading…"
-        )}
-      </Section>
-      <Section label="Output">
-        <Tabs tabs={["run.log", "stdout", "stderr", "assets"]} value={stream} onChange={setStream} />
-        <Output key={attempt.execution + stream} base={base} stream={stream} revision={live ? revision : 0} live={live} />
-      </Section>
-      {children}
-    </Inspector>
-  );
-}
-
 export function Research({
   sessionId,
+  tabActions,
   revision: sessionRevision,
   full,
   toggle: toggleScreen,
@@ -356,6 +203,7 @@ export function Research({
   chat,
 }) {
   const [revision, refresh] = useState(0);
+  const [highlight, highlightRun] = useState("");
   const [selected, select] = useState("");
   const [filter, setFilter] = useState("");
   const [filtering, toggle] = useState(false);
@@ -372,21 +220,13 @@ export function Research({
         documents.data?.edges ?? [],
         runs.data?.executions ?? [],
         new Set(session.data?.executions.map((e) => e.run)),
+        filter === "run",
       ),
-    [documents.data, runs.data, session.data],
+    [documents.data, runs.data, session.data, filter],
   );
-  const journals = useJournals(graph.nodes, revision);
-  const nodes = graph.nodes.map((n) => {
-    if (n.kind !== "run") return n;
-    const tasks = tasksOf(journals[n.id]);
-    const done = tasks.filter((t) => tone(t.status) === "success").length;
-    return {
-      ...n,
-      tasks,
-      progress: runState(n.status, tasks),
-      detail: [tasks.length && `${done} of ${tasks.length} tasks`, age(n.latest.startedAt)].filter(Boolean).join(" · "),
-    };
-  });
+  const nodes = graph.nodes.map((n) => n.kind === "run" ? {
+    ...n, progress: runState(n.status, []), detail: [n.latest.experimentName, age(n.latest.startedAt)].filter(Boolean).join(" · "),
+  } : n);
   const live = nodes.filter((n) => n.kind === "run" && !TERMINAL.has(n.status));
   const headline = live.find((n) => n.mine) ?? live[0];
   useEffect(() => {
@@ -410,6 +250,12 @@ export function Research({
   const displayed = node ? [{ ...node, rank: 1 }, ...neighbors.values()] : visible;
   const open = (id) => {
     if (!byId.has(id)) setFilter("");
+    const target = nodes.find(n=>n.id===id);
+    highlightRun("");
+    if (full && target?.kind==="run") {
+      openRun(tabActions, runPage(target));
+      return;
+    }
     select(id);
   };
   const input = useInput((state) => state);
@@ -421,13 +267,13 @@ export function Research({
     else if (!inputActions.insertText(edit.text, span)) return;
     focusComposer();
   }
-  const close = () => select("");
+  const close = () => { select(""); highlightRun(""); };
   const docs = nodes.filter((n) => n.kind === "doc").length;
   const count = nodes.length - docs;
   const project = documents.data?.scope;
   const error = documents.error || runs.error || session.error;
   const run = node?.kind === "run";
-  const Detail = run ? Run : Document;
+
   const screenButton = (
     <IconButton
       icon={full ? "minimize" : "maximize"}
@@ -436,7 +282,7 @@ export function Research({
     />
   );
   return (
-    <Pane full={full} close={node && close}>
+    <Pane full={full} close={(node || highlight) && close}>
       <ContextBar
         name={project}
         meta={`${docs} docs · ${count} ${count === 1 ? "run" : "runs"}`}
@@ -460,7 +306,7 @@ export function Research({
             }}
           >
             <option value="">All classes</option>
-            {[...new Set(nodes.map((n) => n.cls ?? n.kind))].sort().map((cls) => (
+            {[...new Set([...nodes.map((n) => n.cls ?? n.kind), ...(runs.data?.executions.length ? ["run"] : [])])].sort().map((cls) => (
               <option key={cls}>{cls}</option>
             ))}
           </Select>
@@ -492,7 +338,12 @@ export function Research({
                 preview={(n) => (n.kind === "doc" ? <Preview node={n} revision={revision} /> : n.detail)}
                 nodes={displayed}
                 links={links}
+                highlight={highlight || node?.id}
                 selected={node?.id}
+                select={(id) => {
+                  if (nodes.find(n=>n.id===id)?.kind === "run") highlightRun(id);
+                  else open(id);
+                }}
                 open={open}
                 full={full}
               />
@@ -507,15 +358,19 @@ export function Research({
             )}
           </CanvasRegion>
         )}
-        {!error && node && (
-          <Detail
+        {!error && run && <RunFrame page={runPage(node)} close={close} expand={(frame, search) => {
+          if (!full) toggleScreen({currentTarget: frame});
+          openRun(tabActions, runPage(node), search);
+          close();
+        }}/>}
+        {!error && node && !run && (
+          <Document
             key={node.id}
             node={node}
             revision={revision}
             close={close}
             open={open}
             nodes={nodes}
-            journal={journals[node.id]}
             actions={
               <>
                 <Reference onClick={() => quoteInChat(node)} />
@@ -523,7 +378,7 @@ export function Research({
               </>
             }
           >
-            <Section label={run ? "Knowledge from this run" : "Linked"}>
+            <Section label="Linked">
               {related.length === 0 && <span className="tv-meta">No links yet.</span>}
               {related.map(({ node: target, role }) => {
                 return (
@@ -537,7 +392,7 @@ export function Research({
                 );
               })}
             </Section>
-          </Detail>
+          </Document>
         )}
       </div>
     </Pane>

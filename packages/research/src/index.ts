@@ -10,6 +10,7 @@
  * its subagent tools, the person is asked through its ask-user tool, and waiting on compute is a reminder its schedule service
  * delivers back to the session.
  */
+import { mountMolab, type WebBinding } from "./dsh/web.js";
 import { parseConfig } from "./config.js";
 import { ACTIVE_NOTES_VARIABLE, activeNotes } from "./active-notes.js";
 import { type AssembleContext, type PromptAssembly, promptVariable, toDshTool } from "./dsh/adapter.js";
@@ -28,6 +29,7 @@ export const inject = ["tools", "storageDomain"];
 
 /** The parts of the plugin context `tack-research` uses. */
 interface ResearchContext extends SessionContext {
+  inject: SessionContext["inject"] & WebBinding;
   tools: { register(definition: unknown): () => void };
   on(
     event: "system-prompt/assemble",
@@ -57,7 +59,9 @@ export function researchTools(deps: ResearchDeps): ToolSpec<never>[] {
 export async function apply(ctx: ResearchContext, rawConfig: unknown): Promise<void> {
   const config = parseConfig(rawConfig);
   const token = process.env[config.molab.tokenEnv];
-  const molab = new MolabClient({ url: config.molab.url, ...(token !== undefined && token !== "" && { token }) });
+  const options = { url: config.molab.url, ...(token && { token }) };
+  const molab = new MolabClient(options);
+  ctx.inject(["webServer", "connection"], (web) => mountMolab(web, options));
   ctx.on("system-prompt/assemble", promptVariable(ACTIVE_NOTES_VARIABLE, (signal) => activeNotes(molab, signal)));
   ctx.effect(() => {
     const disposers: (() => void)[] = [];

@@ -14,7 +14,6 @@ import {
   Execution,
   ExecutionOutputs,
   Experiment,
-  Journal,
   type KnowledgeClass,
   KnowledgeDoc,
   KnowledgeGraph,
@@ -126,6 +125,11 @@ export class MolabClient {
   }
 
   // ── Structure ──────────────────────────────────────────────────────────────
+  /** The served directory, without assembling an agent context for the canvas header. */
+  scope() {
+    return this.#call(z.object({ name: z.string() }), "GET", "/api/workspace/scope");
+  }
+
   /** The structural snapshot molab builds for agents (projects, experiments, recent and failed runs, knowledge). */
   context(query: { projectId?: string; experimentId?: string; runId?: string } = {}, signal?: AbortSignal): Promise<WorkspaceContext> {
     const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -165,11 +169,6 @@ export class MolabClient {
   /** The served scope's runs with their attempts. */
   workspaceRuns(signal?: AbortSignal): Promise<WorkspaceRuns> {
     return this.#call(WorkspaceRuns, "GET", "/api/workspace/runs", undefined, signal);
-  }
-
-  /** One attempt's node journal: each task's status, times and recorded outputs. */
-  journal(at: RunLocator, execution: string, signal?: AbortSignal): Promise<Journal> {
-    return this.#call(Journal, "GET", `${runPath(at)}/executions/${seg(execution)}/workflow`, undefined, signal);
   }
 
   // ── Attempts ───────────────────────────────────────────────────────────────

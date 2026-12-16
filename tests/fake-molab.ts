@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 /**
  * An in-memory stand-in for `molab serve`, covering the endpoints the research
  * tools call, with molab's wire shapes (camelCase JSON, workspace-relative
@@ -14,7 +15,6 @@ export interface FakeExecution {
   mode: string;
   status: string;
   createdAt: string;
-  workflow?: NonNullable<import("../packages/research/src/molab/schemas.ts").Journal["workflow"]>;
   log?: string;
   finishedAt?: string | null;
   executor: Record<string, unknown>;
@@ -135,6 +135,11 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
     };
     const fail = (status: number, detail: string) => send(status, { detail });
     const path = url.pathname;
+    if (path === "/mounted.html") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(await readFile(new URL("./fixtures/molab-mounted.html", import.meta.url)));
+      return;
+    }
     let m: RegExpMatchArray | null;
     // Like molab, an experiment segment may be its id, its name or its slug.
     const experimentId = (key: string): string => (experiments.has(key) ? key : ([...experiments.values()].find((e) => e.name === key || slug(e.name) === key)?.id ?? key));
@@ -154,6 +159,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
           backend: a.executor.backend, errorMessage: a.error?.message })),
       })) });
     }
+    if (method === "GET" && path === "/api/workspace/scope") return send(200, { name: context().projects[0]?.name });
     if (method === "GET" && path === "/api/workspace/context") return send(200, context());
 
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/workflow\/dry-run$/)) && method === "GET") {
@@ -204,7 +210,6 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
         if (tail === "/outputs" && method === "GET") {
           return send(200, { executionId: attempt.id, stdout: null, stderr: null, runtime: null, assets: [], evidence: [], unregistered: [], results: {}, ...outputs.get(attempt.id) });
         }
-        if (tail === "/workflow") return send(200, { status: attempt.status, workflow: attempt.workflow ?? null });
         if (tail.startsWith("/logs/")) {
           const log = Buffer.from(attempt.log ?? "step 100 ok\n");
           return send(200, { text: log.subarray(Number(url.searchParams.get("offset"))).toString(), nextOffset: log.length, eof: true, size: log.length });

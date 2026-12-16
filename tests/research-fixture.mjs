@@ -77,14 +77,6 @@ export function seedDocuments(fake) {
 export function seedRun(fake) {
   const { experiment, run } = fake.seedRun({ transport: "onsager" });
   const time = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
-  const task_configs = ["unwrap_trajectories", "com_positions", "msd_li_tfsi", "onsager_matrix", "transport_report"].map(
-    (label, i) => ({
-      label,
-      status: i < 3 ? "completed" : i === 3 ? "running" : "pending",
-      started_at: i < 4 ? time(840 - i * 140) : undefined,
-      finished_at: i < 3 ? time(710 - i * 140) : undefined,
-    }),
-  );
   fake.executions.set(
     run,
     ["failed", "running"].map((status, i) => ({
@@ -95,8 +87,6 @@ export function seedRun(fake) {
       createdAt: time(i ? 840 : 1800),
       executor: { backend: "molq" },
       environment: {},
-      workflow: { task_configs, loops: [], parallels: [] },
-      log: "14:21:07  onsager_matrix   80000 frames loaded\n14:22:31    Li++   0.61 ± 0.08\n14:24:55    Li--   0.88 ± 0.11\n14:27:40    block 6 of 10\n",
     })),
   );
   for (const [key, doc] of fake.docs) {
