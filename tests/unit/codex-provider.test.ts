@@ -236,15 +236,9 @@ describe("@tack/codex record location", () => {
   writeFileSync(join(workspace, "index.md"), "---\ntype: workspace.root\nname: Lab\n---\n");
   writeFileSync(join(workspace, "projects", "p", "index.md"), "---\ntype: workspace.project\n---\n");
 
-  it("follows the molab workspace the run belongs to", () => {
+  it("follows the molab workspace the run belongs to, else Codex's own store; a configured directory wins", () => {
     expect(recordTarget(run, undefined)).toEqual({ kind: "directory", dir: join(workspace, ".molab", "agents", "codex") });
-  });
-
-  it("outside molab, leaves the thread to Codex's own session store", () => {
     expect(recordTarget(root, undefined)).toEqual({ kind: "codex" });
-  });
-
-  it("a configured directory wins", () => {
     expect(recordTarget(run, "/var/log/codex")).toEqual({ kind: "directory", dir: "/var/log/codex" });
   });
 });

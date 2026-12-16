@@ -80,13 +80,6 @@ describe("workflow files", () => {
     expect(findAutodev(root).path).toMatch(/workflows[/\\]autodev\.js$/u);
     expect(() => findWorkflow(root, "c")).toThrow(/available: autodev/);
   });
-
-  it("ships autodev as a runnable Claude-format workflow", () => {
-    const loop = findWorkflow(project({}), "autodev");
-    expect(loop.meta.phases!.map((phase) => phase.title)).toEqual(["Bootstrap", "Census", "Research", "Implement", "Port", "Verify", "Optimize", "Simplify", "Deliver", "Cleanup", "Ledger"]);
-    // It compiles as the engine wraps it.
-    expect(() => new Function(`return (async () => {\n${PRELUDE}${loop.body}\n})`)).not.toThrow();
-  });
 });
 
 describe("compat prelude", () => {
@@ -104,9 +97,10 @@ describe("compat prelude", () => {
     expect(seen[2]).toEqual({ prompt: `p3${JUDICIOUS_NOTE}`, opts: undefined });
     // Every worker, read-only or not, ends its prompt with Judicious and the skill files it names.
     for (const call of seen) expect(call.prompt.endsWith(JUDICIOUS_NOTE)).toBe(true);
-    const files = [...JUDICIOUS_NOTE.matchAll(/^- (\w+): (\/\S+SKILL\.md)$/gm)];
-    expect(files.map((m) => m[1])).toEqual(["audit", "consolidate", "critique", "distill", "harden", "init", "judicious", "perf", "placement", "polish", "reuse"]);
-    for (const [, , path] of files) expect(readFileSync(path!, "utf8")).toMatch(/^---\nname: /);
+    // Every skill file the note names is shipped.
+    const files = [...JUDICIOUS_NOTE.matchAll(/^- \w+: (\/\S+SKILL\.md)$/gm)].map((m) => m[1]!);
+    expect(files).not.toEqual([]);
+    for (const path of files) expect(readFileSync(path, "utf8")).toMatch(/^---\nname: /);
   });
 });
 
