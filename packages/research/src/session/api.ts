@@ -47,8 +47,8 @@ async function documents(molab: ResearchReads) {
 async function document(molab: ResearchReads, path: string): Promise<Response> {
   const { notes } = await molab.listKnowledge();
   if (!notes.some((note) => note.relPath === path)) return Response.json({ error: "Unknown research document" }, { status: 404, headers: HEADERS });
-  const { body, fields, cls, name } = await molab.readDoc(path);
-  return Response.json({ body, fields, cls, name }, { headers: HEADERS });
+  const { narrative, relations, fields, cls, name } = await molab.readDoc(path);
+  return Response.json({ narrative, relations, fields, cls, name }, { headers: HEADERS });
 }
 
 /** A journal or a stream, only for an execution identity the served scope lists. */

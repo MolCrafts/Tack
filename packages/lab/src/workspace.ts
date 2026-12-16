@@ -13,6 +13,7 @@
  * reads its id and never rewrites its record; molab's derived `index:` block
  * is left to molab (`molab index sync`).
  */
+import { type Relation, withRelations } from "./relations.js";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -115,8 +116,8 @@ export interface KnowledgeInput {
   tags?: string[];
   /** Fields the class declares, written into the frontmatter. */
   fields?: Record<string, JsonValue>;
-  /** `- [@role label](target)` lines appended to the body; a target may be a `molab:` reference. */
-  links?: { role: "derived_from" | "supports" | "contradicts" | "cites" | "references"; label: string; target: string }[];
+  /** Appended to the final relations list. */
+  links?: Relation[];
   /** File name without extension; defaults to the name, slugified with Unicode letters kept. */
   slug?: string;
 }
@@ -151,8 +152,7 @@ abstract class Host {
     const path = join(this.dir, "knowledges", `${slug}.md`);
     const previous = readDoc(path);
     const createdAt = typeof previous?.record.created_at === "string" ? previous.record.created_at : now();
-    const links = (input.links ?? []).map((link) => `- [@${link.role} ${link.label}](${link.target})`);
-    const body = links.length > 0 ? `${input.body.trimEnd()}\n\n${links.join("\n")}\n` : input.body;
+    const body = withRelations(input.body, input.links ?? []);
     writeDoc(path, {
       record: { class: input.cls, name: input.name, created_by: input.createdBy, created_at: createdAt, tags: input.tags ?? [], ...input.fields },
       body,

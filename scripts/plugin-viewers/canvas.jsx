@@ -12,6 +12,8 @@ function Edges({ links, positions, overview, line, flow, frames }) {
   const paths = routes([...positions.values()], links, (text) => context.measureText(text).width);
   // The active lineage is drawn last so it stays on top of the faint edges.
   const ordered = line ? paths.toSorted((a, b) => line.edges.has(a.link) - line.edges.has(b.link)) : paths;
+  // Paint labels after every path so a crossing edge never strikes through text.
+  const labels = [];
   return (
     <svg width="1" height="1" aria-hidden="true">
       {flow && (
@@ -69,8 +71,22 @@ function Edges({ links, positions, overview, line, flow, frames }) {
         const path = entry
           ? `M${startX} ${startY} V${entry.y - 10} H${endX} V${entry.y} M${endX} ${entry.y + 54} V${target.y}`
           : d;
+        const key = link.from + " " + link.to + " " + role;
+        if (exit) {
+          labels.push(
+            <text key={key} opacity={opacity} x={target.x + target.w / 2 + 9} y={target.y - 10}>
+              {role || "exit"}
+            </text>,
+          );
+        } else if (!entry && !overview && label && (!line || lit)) {
+          labels.push(
+            <text key={key} textAnchor="middle" x={label.x} y={label.y + 4}>
+              {role}
+            </text>,
+          );
+        }
         return (
-          <g key={link.from + " " + link.to + " " + role} opacity={opacity}>
+          <g key={key} opacity={opacity}>
             <path
               d={path}
               fill="none"
@@ -80,23 +96,10 @@ function Edges({ links, positions, overview, line, flow, frames }) {
               markerEnd={flow ? `url(#${arrow})` : undefined}
               strokeWidth={lit ? 1.75 : flow ? 1.5 : 1}
             />
-            {exit ? (
-              <text x={target.x + target.w / 2 + 9} y={target.y - 10}>
-                {role || "exit"}
-              </text>
-            ) : (
-              !entry &&
-              !overview &&
-              label &&
-              (!line || lit) && (
-                <text textAnchor="middle" x={label.x} y={label.y + 4}>
-                  {flow ? role : "@" + role}
-                </text>
-              )
-            )}
           </g>
         );
       })}
+      {labels}
     </svg>
   );
 }
@@ -124,8 +127,8 @@ function NodeContent({ flow, node, level, related, preview }) {
       {level === "card" && (
         <span className="tv-chips">
           {related.slice(0, 2).map(({ node, role }) => (
-            <span className="tv-clip tv-meta" title={`@${role} ${node.name}`} key={node.id + role}>
-              {flow ? role : "@" + role} {node.name}
+            <span className="tv-clip tv-meta" title={role ? `${role} ${node.name}` : node.name} key={node.id + role}>
+              {role} {node.name}
             </span>
           ))}
           {related.length > 2 && <span className="tv-meta">+{related.length - 2}</span>}

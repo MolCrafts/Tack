@@ -70,9 +70,11 @@ export const NoteSummary = z.looseObject({
 });
 export type NoteSummary = z.infer<typeof NoteSummary>;
 
+export const EdgeRole = z.enum(["derived_from", "cites", "supports", "contradicts", "references"]);
+export type EdgeRole = z.infer<typeof EdgeRole>;
 export const KnowledgeGraph = z.looseObject({
   nodes: z.array(NoteSummary),
-  edges: z.array(z.looseObject({ source: z.string(), target: z.string(), role: z.string(), kind: z.string() })),
+  edges: z.array(z.looseObject({ source: z.string(), target: z.string(), role: EdgeRole, kind: z.string() })),
 });
 export type KnowledgeGraph = z.infer<typeof KnowledgeGraph>;
 
@@ -117,8 +119,16 @@ export const KnowledgeList = z.looseObject({
 });
 export type KnowledgeList = z.infer<typeof KnowledgeList>;
 
-/** `GET /api/knowledge/note`: one document with its whole body. */
-export const KnowledgeDoc = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string(), body: z.string(), fields: z.record(z.string(), z.unknown()).nullish() });
+/** `GET /api/knowledge/note`: raw editor body, narrative and resolved relations. */
+export const KnowledgeDoc = z.looseObject({
+  name: z.string(), relPath: z.string(), cls: z.string(), body: z.string(),
+  narrative: z.string(),
+  relations: z.array(z.object({
+    id: z.number().int(), role: EdgeRole, target: z.string(), label: z.string(),
+    kind: z.enum(["document", "missing", "ref", "external"]),
+  })),
+  fields: z.record(z.string(), z.unknown()).nullish(),
+});
 export type KnowledgeDoc = z.infer<typeof KnowledgeDoc>;
 
 export const SearchHits = z.looseObject({

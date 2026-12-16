@@ -26,6 +26,13 @@ import {
 } from "../../../scripts/plugin-viewers/parts.jsx";
 
 const { useState, useEffect, useRef, useMemo } = React;
+const roleLabels = {
+  derived_from: "Derived from",
+  supports: "Supports",
+  contradicts: "Contradicts",
+  cites: "Cites",
+  references: "",
+};
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
@@ -56,15 +63,11 @@ function buildGraph(notes, edges, executions, mine) {
   const cited = new Set();
   for (const e of edges) {
     if (!docs.has(e.source)) continue;
-    if (e.kind === "document" && docs.has(e.target)) links.push({ from: e.source, to: e.target, role: e.role });
+    if (e.kind === "document" && docs.has(e.target)) links.push({ from: e.source, to: e.target, role: roleLabels[e.role] });
     const run = e.kind === "ref" ? runOfRef(e.target) : undefined;
     if (run !== undefined && byRun.has(run)) {
       cited.add(run);
-      links.push(
-        e.role === "launches"
-          ? { from: runId(run), to: e.source, role: e.role }
-          : { from: e.source, to: runId(run), role: e.role },
-      );
+      links.push({ from: e.source, to: runId(run), role: roleLabels[e.role] });
     }
   }
   const nodes = notes.map((n) => ({
@@ -183,7 +186,7 @@ function markdown(tokens, follow) {
 
 function Preview({ node, revision }) {
   const { data } = useJson(query({ note: node.id }), revision);
-  return useMemo(() => plainText(data?.body || node.detail), [data, node.detail]);
+  return useMemo(() => plainText(data?.narrative || node.detail), [data, node.detail]);
 }
 
 function Document({ node, revision, open, nodes, children, ...props }) {
@@ -214,7 +217,7 @@ function Document({ node, revision, open, nodes, children, ...props }) {
         {error ? (
           <ErrorBar message={error} />
         ) : (
-          <article>{data ? markdown(marked.lexer(data.body), follow) : "Loading…"}</article>
+          <article>{data ? markdown(marked.lexer(data.narrative), follow) : "Loading…"}</article>
         )}
       </Section>
       {children}
@@ -512,7 +515,7 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
                   <LinkRow
                     key={target.id + role}
                     name={target.name}
-                    role={role}
+                    label={role}
                     icon={target.kind === "run" ? "Run" : target.cls}
                     onClick={() => open(target.id)}
                   />

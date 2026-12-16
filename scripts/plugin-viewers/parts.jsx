@@ -346,12 +346,12 @@ export function Section({ label, children }) {
     </section>
   );
 }
-export function LinkRow({ icon = "document", name, role, onClick }) {
+export function LinkRow({ icon = "document", name, label, onClick }) {
   return (
     <button className="tv-line" onClick={onClick}>
       {types[icon] ? <TypeIcon type={icon} /> : <Icon name={icon} />}
       <span className="tv-clip tv-mono">{name}</span>
-      {role && <span className="tv-meta tv-clip">@{role}</span>}
+      {label && <span className="tv-meta tv-clip">{label}</span>}
       <span className="tv-grow" />
       <Icon name="chevron-right" />
     </button>

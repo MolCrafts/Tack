@@ -10,6 +10,7 @@
 import { z } from "zod";
 import {
   DryRun,
+  type EdgeRole,
   Execution,
   ExecutionOutputs,
   Experiment,
@@ -61,7 +62,7 @@ export interface CreateExecution {
 /** One typed edge a new document carries: a knowledge document path or a molab: ref. */
 export interface DocCite {
   target: string;
-  role?: string;
+  role?: EdgeRole;
 }
 
 export interface CreateDoc {

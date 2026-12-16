@@ -21,8 +21,7 @@ export function checkBudget(doc: KnowledgeDoc, at: RunLocator, target: string | 
   if (doc.cls !== "Decision" || doc.fields?.status !== "made") throw new Error("Budget needs a made Decision after user confirmation.");
   let value: unknown;
   try {
-    // Molab appends Markdown source links after the narrative.
-    value = JSON.parse(doc.body.trim().split("\n", 1)[0]!);
+    value = JSON.parse(doc.narrative.trim().split("\n", 1)[0]!);
   } catch {
     throw new Error("Start the budget Decision with one line of JSON.");
   }
