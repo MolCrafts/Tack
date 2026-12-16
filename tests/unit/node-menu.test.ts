@@ -1,5 +1,5 @@
 import { expect, it } from "@rstest/core";
-import { quote, reference } from "../../packages/research/client/reference.ts";
+import { quote, quoteEdit, reference } from "../../packages/research/client/reference.ts";
 import { menuKey, menuOffset } from "../../scripts/plugin-viewers/menu.ts";
 
 it("quotes a document by name and relative path with a trailing newline", () => {
@@ -34,4 +34,26 @@ it("flips at the right and bottom edges and clamps when neither side fits", () =
   expect(menuOffset(165, 202, 300)).toBe(0);
   expect(menuOffset(45, 106, 90)).toBe(0);
   expect(menuOffset(950, 106, 900)).toBe(794);
+});
+
+const goal = { kind: "doc", name: "Goal", id: "goal.md" } as const;
+const plain = { phase: "plain", occurrences: [] };
+
+it("creates a fresh final paragraph without duplicating an existing line boundary", () => {
+  for (const draft of ["", "Before", "Before\n"]) {
+    const span = { start: draft.length, end: draft.length };
+    expect(quoteEdit(goal, { ...plain, draft }, span)).toEqual({
+      draft: (draft ? "Before\n" : "") + "> [Goal](goal.md)\n",
+    });
+  }
+});
+
+it("keeps the suffix after an inline selection on its own line", () => {
+  const input = { ...plain, draft: "Before / After" };
+  expect(quoteEdit(goal, input, { start: 6, end: 9 })).toEqual({ text: "\n> [Goal](goal.md)\n" });
+});
+
+it("counts a chip as one span position and preserves it when quoting", () => {
+  const input = { ...plain, draft: "@file\nAfter", occurrences: [{ offset: 0, length: 5 }] };
+  expect(quoteEdit(goal, input, { start: 2, end: 2 })).toEqual({ text: "> [Goal](goal.md)\n" });
 });

@@ -1,4 +1,4 @@
-import { quote, reference } from "./reference.ts";
+import { quoteEdit, reference } from "./reference.ts";
 import { citations } from "../../../scripts/plugin-viewers/graph.ts";
 import { runState } from "../../../scripts/plugin-viewers/state.ts";
 // Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
@@ -22,7 +22,6 @@ import {
   ErrorBar,
   IconButton,
   Reference,
-  insertInChat,
   Pill,
   Step,
   tone,
@@ -346,7 +345,16 @@ function Run({ node, revision, journal, children, ...props }) {
   );
 }
 
-export function Research({ sessionId, revision: sessionRevision, full, toggle: toggleScreen, inputActions, focusComposer, chat }) {
+export function Research({
+  sessionId,
+  revision: sessionRevision,
+  full,
+  toggle: toggleScreen,
+  useInput,
+  inputActions,
+  focusComposer,
+  chat,
+}) {
   const [revision, refresh] = useState(0);
   const [selected, select] = useState("");
   const [filter, setFilter] = useState("");
@@ -404,8 +412,14 @@ export function Research({ sessionId, revision: sessionRevision, full, toggle: t
     if (!byId.has(id)) setFilter("");
     select(id);
   };
+  const input = useInput((state) => state);
   function quoteInChat(target) {
-    if (insertInChat(inputActions, quote(target))) focusComposer();
+    const span = inputActions.captureInsertion();
+    if (span.draftRev !== input.draftRev) return;
+    const edit = quoteEdit(target, input, span);
+    if ("draft" in edit) inputActions.setDraft(edit.draft);
+    else if (!inputActions.insertText(edit.text, span)) return;
+    focusComposer();
   }
   const close = () => select("");
   const docs = nodes.filter((n) => n.kind === "doc").length;

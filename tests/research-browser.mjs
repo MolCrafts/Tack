@@ -55,10 +55,24 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await menu.waitFor({ state: "detached" });
   await capture("context-quote");
   const quoted = "> [h-locality](knowledges/h-locality.md)\n";
-  assert.equal(await composer.innerText(), quoted);
   assert.ok(await focused(composer));
-  assert.equal(await composer.evaluate(() => window.getSelection().anchorOffset), quoted.length);
-  await composer.press("ControlOrMeta+a");
+  await page.keyboard.type("why?");
+  // Copy reads the editor's plain text. Chromium innerText adds extra spacing between paragraphs.
+  async function copyDraft() {
+    await composer.press("ControlOrMeta+a");
+    await composer.press("ControlOrMeta+c");
+    return page.evaluate(() => navigator.clipboard.readText());
+  }
+  assert.equal(await copyDraft(), quoted + "why?");
+  await composer.press("Backspace");
+  await page.keyboard.type("BeforeAfter");
+  assert.equal(await composer.innerText(), "BeforeAfter");
+  await composer.press("End");
+  for (let i = 0; i < 5; i++) await composer.press("ArrowLeft");
+  await rightClick();
+  await items.first().click();
+  assert.ok(await focused(composer));
+  assert.equal(await copyDraft(), "Before\n" + quoted + "After");
   await composer.press("Backspace");
   await page.mouse.move(0, 0);
 
@@ -129,13 +143,13 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   assert.doesNotMatch(await pane.locator("aside").innerText(), /@|derived_from|References/);
   await geometry("document");
   await capture("04-document");
-  await composer.fill("Look at this");
+  await composer.click();
+  await page.keyboard.type("Look at this");
   await composer.press("End");
-  for (let i = 0; i < 4; i++) await composer.press("ArrowLeft");
   await button("Reference in chat").click();
-  assert.equal(await composer.innerText(), "Look at > [d-transport-conventions](knowledges/d-transport-conventions.md)\nthis");
   assert.ok(await focused(composer));
-  await composer.press("ControlOrMeta+a");
+  await page.keyboard.type("why?");
+  assert.equal(await copyDraft(), "Look at this\n> [d-transport-conventions](knowledges/d-transport-conventions.md)\nwhy?");
   await composer.press("Backspace");
   await page.getByText("KMC model", { exact: true }).click();
   await pane.locator('aside[aria-label="segment-kmc-plan"]').waitFor();

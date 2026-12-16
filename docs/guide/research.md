@@ -98,9 +98,10 @@ Follow a document link to read the next document. In a run, choose an
 attempt, expand a task to inspect its outputs, or switch between
 `run.log`, stdout, stderr and assets. Right-click a document or run to open it,
 copy its reference, or choose **Quote in chat**. The inspector’s chat button
-also inserts a Markdown quote with a link at the caret and puts focus back
-in the composer. The draft stays unsent. Esc closes the inspector and returns focus to the
-node. Full screen keeps the session composer below the graph.
+does the same thing. Both insert a linked Markdown quote on its own line
+and return focus to the composer. Text after the caret follows on the next
+line. The draft stays unsent. Esc closes the inspector and returns focus to
+the node. Full screen keeps the session composer below the graph.
 
 Research's compute
 belongs on the registered cluster: register a molab target that points at
