@@ -4,6 +4,7 @@
  * paths, `molab:` refs): the workspace context, knowledge search, structure
  * and attempt verbs, outputs and logs, and knowledge documents.
  */
+import { withRelations, type Relation } from "../packages/lab/src/relations.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -28,7 +29,7 @@ export interface FakeDoc {
   createdBy: string;
   body: string;
   sources: string[];
-  edges: { target: string; role: string }[];
+  edges: Pick<Relation, "target" | "role">[];
   fields: Record<string, unknown>;
 }
 
@@ -43,6 +44,7 @@ export interface FakeMolab {
   readonly deleted: string[];
   /** Create an experiment and a run under the served project; returns their ids. */
   seedRun(params?: Record<string, unknown>): { experiment: string; run: string };
+  link(path: string, target: string, role: Relation["role"]): void;
   settle(run: string, execution: string, status: string): void;
   /** Put an ordinary workspace file in place (a worker's product). */
   plantFile(relPath: string): void;
@@ -243,7 +245,11 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const relPath = url.searchParams.get("path") ?? "";
       const doc = docs.get(relPath);
       if (doc === undefined) return fail(404, `note ${JSON.stringify(relPath)} not found`);
-      return send(200, { name: doc.name, relPath, cls: doc.cls, body: doc.body, links: [], cards: [], fields: doc.fields, format: doc.cls === "Manuscript" ? "tex" : "md" });
+      const relations = doc.edges.map(({ target, role }, id) => ({
+        id, target, role, label: target.split("/").at(-1)!,
+        kind: target.startsWith("molab:") ? "ref" : "document",
+      }));
+      return send(200, { name: doc.name, relPath, cls: doc.cls, body: withRelations(doc.body, relations), narrative: doc.body, relations, links: [], cards: [], fields: doc.fields, format: doc.cls === "Manuscript" ? "tex" : "md" });
     }
     if (method === "POST" && path === "/api/knowledge/doc") {
       const name = String(body?.name);
@@ -251,7 +257,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const cls = String(body?.cls ?? "Note");
       const relPath = `${hostPath === "" ? "" : `${hostPath}/`}knowledges/${slug(name)}.${cls === "Manuscript" ? "tex" : "md"}`;
       const sources = (body?.sources as string[] | undefined) ?? [];
-      const cites = ((body?.cites as { target: string; role?: string }[] | undefined) ?? []).map((cite) => ({ target: cite.target, role: cite.role ?? "cites" }));
+      const cites = ((body?.cites as { target: string; role?: Relation["role"] }[] | undefined) ?? []).map((cite) => ({ target: cite.target, role: cite.role ?? "cites" as const }));
       const fields = (body?.fields as Record<string, unknown> | undefined) ?? {};
       const createdBy = body?.createdBy;
       const resolves = (item: string) => item.startsWith("molab:") || /^(https?:\/\/|doi:|10\.)/i.test(item) || files.has(item);
@@ -304,6 +310,11 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const experiment = addExperiment(`Screen ${counter + 1}`);
       const run = addRun(experiment.id, params);
       return { experiment: experiment.id, run: run.id };
+    },
+    link(path, target, role) {
+      const doc = docs.get(path);
+      if (!doc) throw new Error("Unknown document " + path);
+      doc.edges.push({ target, role });
     },
     settle(run, execution, status) {
       const attempt = executions.get(run)?.find((item) => item.id === execution);

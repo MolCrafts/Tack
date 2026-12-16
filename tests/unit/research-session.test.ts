@@ -108,7 +108,7 @@ describe("Research canvas reads", () => {
     "/api/workspace/context": { workspace: { id: "w", name: "Study", root: "." }, projects: [{ id: "p", name: "Polymer" }], focus: {} },
     "/api/knowledge/graph": { nodes: [{ relPath: path, name: "demo", cls: "Finding", excerpt: "omit" }], edges: [{ source: path, target: "molab:experiment/exp/run/run-a", kind: "ref", role: "derived_from" }] },
     "/api/knowledge": { notes: [{ relPath: path, name: "demo", cls: "Finding", excerpt: "omit" }] },
-    "/api/knowledge/note": { relPath: path, name: "demo", cls: "Finding", body: "result", fields: { status: "open" } },
+    "/api/knowledge/note": { relPath: path, name: "demo", cls: "Finding", body: "result", narrative: "result", relations: [], fields: { status: "open" } },
     "/api/workspace/runs": { runs: [{ id: "run-a", name: "sweep-03", projectId: "p", experimentId: "exp", executions: [{ executionId: "e02", status: "running" }] }] },
     "/api/projects/p/experiments/exp/runs/run-a/executions/e02/workflow": { status: "running", workflow: { task_configs: [{ task_id: "train", status: "running" }], links: [] } },
     "/api/projects/p/experiments/exp/runs/run-a/executions/e02/logs/run": { text: "step 1\n", nextOffset: 7, eof: false },
@@ -124,7 +124,7 @@ describe("Research canvas reads", () => {
     });
     expect((await get("note=../config", seen)).status).toBe(404);
     expect(seen.some((p) => p.startsWith("/api/knowledge/note"))).toBe(false);
-    expect(await (await get(`note=${encodeURIComponent(path)}`)).json()).toEqual({ body: "result", fields: { status: "open" }, cls: "Finding", name: "demo" });
+    expect(await (await get(`note=${encodeURIComponent(path)}`)).json()).toEqual({ narrative: "result", relations: [], fields: { status: "open" }, cls: "Finding", name: "demo" });
   });
 
   it("reads journals and logs only for execution identities the scope lists", async () => {

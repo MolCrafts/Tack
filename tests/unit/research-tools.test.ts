@@ -144,7 +144,7 @@ describe("molab_start_execution", () => {
     await expect(submit({ requestKey: "retry" })).rejects.toThrow(/reservation/);
     await expect(h.call("molab_start_execution", { ...at, budgetPath: args.budgetPath })).rejects.toThrow(/both/);
     expect(posts(h)).toHaveLength(0);
-    h.molab.docs.get(args.budgetPath)!.body += "\n\n[derived_from](" + reservation.run + ")\n";
+    h.molab.link(args.budgetPath, reservation.run, "derived_from");
     await submit();
     await submit();
     expect(h.molab.executions.get(at.run)).toHaveLength(1);

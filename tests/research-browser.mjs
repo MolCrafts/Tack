@@ -87,6 +87,7 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await node("d-transport-conventions").click();
   await page.getByText("Options", { exact: true }).waitFor();
   await page.mouse.move(0, 0);
+  assert.doesNotMatch(await pane.locator("aside").innerText(), /@|derived_from|References/);
   await geometry("document");
   await capture("04-document");
   const composer = page.locator('[contenteditable="true"]').first();
@@ -137,8 +138,18 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await button("Zoom to fit").click();
   assert.equal(
     Number(await node("transport=onsager").getAttribute("data-rank")),
-    Number(await node("h-locality").getAttribute("data-rank")) + 1,
+    Number(await node("h-locality").getAttribute("data-rank")) - 1,
   );
+  await node("md-datasets-inventory").click();
+  const panel = pane.locator("aside");
+  await panel.getByText("Local structure predicts ion motion").waitFor();
+  await panel.getByText("Derived from", { exact: true }).waitFor();
+  await panel.getByText("Supports", { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /@|derived_from|References/);
+  await page.mouse.move(0, 0);
+  await geometry("finding");
+  await capture("finding");
+  await page.keyboard.press("Escape");
   await node("transport=onsager").click();
   await button("Full screen").click();
   await page.locator(".tv-log").getByText(/80000/).waitFor();

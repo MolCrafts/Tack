@@ -1,6 +1,7 @@
 /** Read-only panel projections. Resolve records by identity, never by an ID supplied as a path. */
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { splitRelations } from "./relations.js";
 import { parseDoc } from "./files.js";
 import { slugify } from "./protocol.js";
 
@@ -75,8 +76,8 @@ export async function readRunView(root: string, project: string, experiment: str
             if (!file.endsWith(".md")) continue;
             const doc = await document(join(notes, file));
             if (!doc) continue;
-            const links = Array.from(doc.body.matchAll(/^- \[@(\w+) [^\]]*\]\(([^)]+)\)/gm), ([, role, target]) => ({ role, target }));
-            docs.push({ file, cls: doc.record.class, links, body: doc.body.slice(0, 65536) });
+            const { narrative, links } = splitRelations(doc.body);
+            docs.push({ file, cls: doc.record.class, links, body: narrative.slice(0, 65536) });
           }
           const assets = project === "taskforge" ? await runAssets(experimentDir, record.run_id) : [];
           return {

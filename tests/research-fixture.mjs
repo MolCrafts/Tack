@@ -19,16 +19,16 @@ export function seedDocuments(fake) {
     ...["dataset-scope", "fine-resolution-md", "transport-conventions", "compute-target", "analysis-in-molrs"].map(
       (name) => ["Decision", "d-" + name, "Open: frame and charges for transport."],
     ),
-    ["Observation", "md-datasets-inventory", "Three 400 ns NPT sets at 430 K."],
+    ["Finding", "md-datasets-inventory", "Three 400 ns NPT sets at 430 K."],
     ["Note", "research-spec", "Record model choices."],
   ];
   for (const [cls, name, title] of docs) {
     const targets =
       name === "d-transport-conventions"
         ? [
-            ["segment-kmc-plan", "decides"],
-            ["m-p5-transport", "gates"],
-            ["m-p1-benchmark", "gates"],
+            ["segment-kmc-plan", "derived_from"],
+            ["m-p5-transport", "references"],
+            ["m-p1-benchmark", "references"],
           ]
         : cls === "Goal"
           ? []
@@ -100,10 +100,13 @@ export function seedRun(fake) {
     })),
   );
   for (const [key, doc] of fake.docs) {
-    const role = { "m-p1-benchmark": "measures", "h-locality": "launches", "md-datasets-inventory": "derived_from" }[
+    const role = { "m-p1-benchmark": "references", "h-locality": "references", "md-datasets-inventory": "derived_from" }[
       doc.name
     ];
     if (!role) fake.docs.delete(key);
     else doc.edges = [{ target: `molab:experiment/${experiment}/run/${run}`, role }];
   }
+  const finding = "knowledges/md-datasets-inventory.md";
+  fake.docs.get(finding).body = "## Local structure predicts ion motion\n\nAcross three 400 ns trajectories at 430 K, the nearest two polymer segments explained most of the variation in lithium displacement.\n\nThe association persisted when each trajectory was held out in turn.";
+  fake.link(finding, "knowledges/h-locality.md", "supports");
 }

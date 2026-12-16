@@ -20,6 +20,6 @@ export async function activeNotes(molab: MolabClient, signal?: AbortSignal): Pro
   const listed = await molab.listKnowledge({ status: IN_FORCE }, signal);
   const notes = listed.notes.filter((row) => row.cls === "Note");
   if (notes.length === 0) return "none";
-  const bodies = await Promise.all(notes.map(async (row) => (await molab.readDoc(row.relPath, signal)).body.trim()));
+  const bodies = await Promise.all(notes.map(async (row) => (await molab.readDoc(row.relPath, signal)).narrative.trim()));
   return notes.map((row, index) => `### ${row.title ?? row.name} (${row.relPath})\n\n${bodies[index]}`).join("\n\n");
 }

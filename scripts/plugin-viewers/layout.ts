@@ -213,7 +213,7 @@ export function routes(
       d += ` L${before.x} ${before.y} Q${p.x} ${p.y} ${after.x} ${after.y}`;
     }
     d += ` L${clean.at(-1)!.x} ${clean.at(-1)!.y}`;
-    const w = measure("@" + link.role) + 12;
+    const w = measure(link.role ?? "") + 12;
     const label =
       link.role &&
       candidates.find(({ x, y }) => {

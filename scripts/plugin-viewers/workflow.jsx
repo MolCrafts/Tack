@@ -12,6 +12,7 @@ import {
   ErrorBar,
   Tabs,
   Pill,
+  relationLabel,
 } from "./parts.jsx";
 import { Canvas, CanvasRegion } from "./canvas.jsx";
 import { parallelState, state, taskState } from "./state.ts";
@@ -50,7 +51,7 @@ function graph(view, journal, job) {
   const ids = new Set(records.map((r) => r.id));
   const links = (
     view === "Knowledge"
-      ? docs.flatMap((d) => d.links.map((l) => ({ from: d.file, to: l.target, role: l.role })))
+      ? docs.flatMap((d) => d.links.map((l) => ({ from: d.file, to: l.target, role: relationLabel(l.role) })))
       : view === "Assets"
         ? []
         : (journal?.links ?? []).map((l) => ({ from: l.from, to: l.to, role: l.kind }))
