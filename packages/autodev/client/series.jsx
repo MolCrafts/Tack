@@ -157,7 +157,7 @@ export function Series({ run, pick }) {
               {value.reviews.map((r) => (
                 <div key={r.reviewId}>
                   <Link url={r.url}>
-                    {short(r.headSha)} · {r.verdict.replaceAll("_", " ")}
+                    {r.author && `${r.author} · `}{short(r.headSha)} · {r.verdict.replaceAll("_", " ")}
                   </Link>
                   <div>{r.summary}</div>
                   {r.findings?.map((f, i) => (

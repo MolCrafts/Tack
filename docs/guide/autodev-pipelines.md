@@ -49,8 +49,10 @@ For a PR, the operator must enable `publish: true` and the caller must specify
 the PR exists. The [review-only service](superagent.md#review-only-service-for-autodev)
 must be installed for that repository. The PR goes to the configured branch.
 Before pushing, Tack checks the remote URL, target SHA and current feature
-branch. Only AutoDev writes commits. The review service posts a GitHub
-`COMMENT` on the measured head. A request for changes returns findings to
+branch. Only AutoDev writes commits. The review service uses its own GitHub
+App installation to post a `COMMENT` on the measured head. The PR publisher's
+GitHub CLI login cannot substitute for the App. The run panel and evidence
+record show the author confirmed by GitHub. A request for changes returns findings to
 AutoDev. A verified revision updates the same branch and PR and gets its own
 review. Three revision rounds are allowed. Stale or duplicate feedback, failed
 revisions or an inconclusive assessment stop automatic updates. The workflow

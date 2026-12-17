@@ -5,16 +5,17 @@
  * channels dedupe each other in the engine's intake.
  */
 import { fromBot, type Trigger } from "../../core/model.js";
-import type { ChecksState, CiFailure, IssueSnapshot, Tracker, TrackerWriter } from "../types.js";
+import { UnconfirmedWrite, type ChecksState, type CiFailure, type IssueSnapshot, type Tracker, type TrackerWriter } from "../types.js";
 import type { Watch } from "../../workflow.js";
-import type { GitHubAuth } from "./auth.js";
+import { AppAuth, type GitHubAuth } from "./auth.js";
 
 export interface GitHubTrackerOptions {
   apiUrl: string;
-  auth: GitHubAuth;
+  auth: AppAuth;
+  /** Optional development credentials, restricted to REST reads and Git. */
+  readAuth?: GitHubAuth;
   trigger: string;
   label: string;
-  botLogin: string;
   /** The bot's own work branches start with `<branchPrefix>/`; pull requests from them are not reviewed. */
   branchPrefix: string;
   fetchImpl?: typeof fetch;
@@ -41,7 +42,7 @@ export class GitHubError extends Error {
   }
 }
 
-/** Does this comment body address the bot? (the trigger, e.g. `@tack`, as a whole word, any case.) */
+/** Does this comment body address the bot? (the trigger, e.g. `@tack-bot`, as a whole word, any case.) */
 export function mentions(body: string | null | undefined, trigger: string): boolean {
   if (!body) return false;
   const escaped = trigger.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -67,6 +68,7 @@ interface RawComment {
 }
 
 export class GitHubTracker implements Tracker {
+  private readonly readAuth: GitHubAuth;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   private readonly permissions = new Map<string, { ok: boolean; at: number }>();
@@ -75,28 +77,32 @@ export class GitHubTracker implements Tracker {
   readonly identity: { name: string; email: string };
 
   constructor(private readonly options: GitHubTrackerOptions) {
+    if (!(options.auth instanceof AppAuth)) throw new Error("Superagent writes require GitHub App authentication");
+    this.readAuth = options.readAuth ?? options.auth;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
-    this.identity = { name: options.botLogin, email: `${options.botLogin}@users.noreply.github.com` };
+    this.identity = { name: options.auth.botLogin, email: `${options.auth.botLogin}@users.noreply.github.com` };
     this.writer = {
       react: async (repo, commentId, commentType, content) => {
         const path = commentType === "review" ? `/repos/${repo}/pulls/comments/${commentId}/reactions` : `/repos/${repo}/issues/comments/${commentId}/reactions`;
-        await this.request(repo, "POST", path, { content });
+        await this.postAsBot(repo, path, { content });
       },
       comment: async (repo, number, body) => {
-        await this.request(repo, "POST", `/repos/${repo}/issues/${number}/comments`, { body });
+        await this.postAsBot(repo, `/repos/${repo}/issues/${number}/comments`, { body });
       },
       openIssue: async (repo, spec) => {
         const created = (await this.request(repo, "POST", `/repos/${repo}/issues`, spec)) as { number: number };
         return created.number;
       },
       review: async (repo, number, spec) => {
-        const review = (await this.request(repo, "POST", `/repos/${repo}/pulls/${number}/reviews`, {
+        const review = await this.postAsBot(repo, `/repos/${repo}/pulls/${number}/reviews`, {
           body: spec.body,
           event: "COMMENT",
           ...(spec.commitId !== undefined && { commit_id: spec.commitId }),
-        })) as { id?: number; html_url?: string } | undefined;
-        if (review?.id && review.html_url) return { id: review.id, url: review.html_url };
+        });
+        if (!review.html_url || (spec.commitId !== undefined && review.commit_id !== spec.commitId))
+          throw new UnconfirmedWrite(`GitHub did not confirm the review URL and commit for ${repo}#${number}. Check the PR before retrying.`);
+        return { id: review.id, url: review.html_url, author: review.user.login };
       },
       merge: async (repo, number, spec) => {
         await this.request(repo, "PUT", `/repos/${repo}/pulls/${number}/merge`, { merge_method: "squash", sha: spec.sha, commit_title: `${spec.title} (#${number})` });
@@ -111,8 +117,19 @@ export class GitHubTracker implements Tracker {
     };
   }
 
-  async request(repo: string, method: string, path: string, body?: unknown): Promise<unknown> {
-    const token = await this.options.auth.token(repo);
+  private async postAsBot(repo: string, path: string, body: unknown) {
+    const receipt = (await this.request(repo, "POST", path, body)) as {
+      id: number; user: { login: string; type: string }; html_url?: string; commit_id?: string;
+    } | undefined;
+    if (!receipt || !Number.isSafeInteger(receipt.id) || receipt.id < 1 ||
+        receipt.user?.type !== "Bot" || !this.own(receipt.user.login)) {
+      throw new UnconfirmedWrite(`GitHub did not confirm ${this.identity.name} as the author at ${path}. Check GitHub before retrying.`);
+    }
+    return receipt;
+  }
+
+  async request(repo: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<unknown> {
+    const token = await (method === "GET" ? this.readAuth : this.options.auth).token(repo);
     const response = await this.fetchImpl(`${this.options.apiUrl}${path}`, {
       method,
       headers: {
@@ -127,12 +144,17 @@ export class GitHubTracker implements Tracker {
     if (response.status === 204) return undefined;
     const text = await response.text();
     if (!response.ok) throw new GitHubError(response.status, `GitHub ${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
-    return text === "" ? undefined : JSON.parse(text);
+    try {
+      return text === "" ? undefined : JSON.parse(text);
+    } catch (error) {
+      if (method === "GET") throw error;
+      throw new UnconfirmedWrite(`GitHub returned an unreadable receipt for ${method} ${path}. Check GitHub before retrying.`);
+    }
   }
 
   /** A plain-text endpoint (job logs redirect to blob storage; fetch drops the token on the cross-origin hop). */
   private async requestText(repo: string, path: string): Promise<string> {
-    const token = await this.options.auth.token(repo);
+    const token = await this.readAuth.token(repo);
     const response = await this.fetchImpl(`${this.options.apiUrl}${path}`, { headers: { Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "tack-superagent" } });
     const text = await response.text();
     if (!response.ok) throw new GitHubError(response.status, `GitHub GET ${path}: ${response.status} ${text.slice(0, 300)}`);
@@ -151,7 +173,7 @@ export class GitHubTracker implements Tracker {
   }
 
   private own(login: string | undefined): boolean {
-    return login !== undefined && login.toLowerCase() === this.options.botLogin.toLowerCase();
+    return typeof login === "string" && login.toLowerCase() === this.identity.name.toLowerCase();
   }
 
   async poll(repo: string, since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[], watch: Watch): Promise<{ triggers: Trigger[]; cursor: string }> {
@@ -264,9 +286,7 @@ export class GitHubTracker implements Tracker {
   }
 
   async repositories(): Promise<string[]> {
-    const auth = this.options.auth as GitHubAuth & { repositories?: () => Promise<string[]> };
-    if (auth.repositories === undefined) throw new Error("only a GitHub App can list the repositories it serves: set repos in the configuration");
-    return auth.repositories();
+    return this.options.auth.repositories();
   }
 
   async issue(repo: string, number: number): Promise<IssueSnapshot | undefined> {
@@ -362,7 +382,7 @@ export class GitHubTracker implements Tracker {
   }
 
   async gitUrl(repo: string): Promise<string> {
-    const token = await this.options.auth.token(repo);
+    const token = await this.readAuth.token(repo);
     const origin = new URL(webOrigin(this.options.apiUrl));
     return `${origin.protocol}//x-access-token:${encodeURIComponent(token)}@${origin.host}/${repo}.git`;
   }

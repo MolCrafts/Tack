@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ReviewOnly } from "../../packages/superagent/src/core/review-only.ts";
@@ -35,6 +35,7 @@ function reviewFixture(options: { answer?: string; changeHead?: boolean; edit?: 
   const sessions: OpenSpec[] = [];
   const writes: { body: string; commitId?: string }[] = [];
   const tracker = {
+    identity: { name: "tack-bot[bot]", email: "tack-bot[bot]@users.noreply.github.com" },
     issue: async () => issue,
     request: async (_repo: string, method: string, path: string) => {
       expect(method).toBe("GET");
@@ -46,7 +47,7 @@ function reviewFixture(options: { answer?: string; changeHead?: boolean; edit?: 
     writer: {
       review: async (_repo: string, _number: number, spec: { body: string; commitId?: string }) => {
         writes.push(spec);
-        return { id: 432, url: "https://github.com/owner/repo/pull/8#pullrequestreview-432" };
+        return { id: 432, url: "https://github.com/owner/repo/pull/8#pullrequestreview-432", author: "tack-bot[bot]" };
       },
     },
   };
@@ -74,7 +75,7 @@ function reviewFixture(options: { answer?: string; changeHead?: boolean; edit?: 
     },
   };
   const instance = () => new ReviewOnly([req.repo], dir, tracker, driver);
-  return { sessions, writes, instance, issue };
+  return { sessions, writes, instance, issue, dir };
 }
 
 describe("Superagent review-only service", () => {
@@ -82,6 +83,7 @@ describe("Superagent review-only service", () => {
     const exposed: string[] = [];
     const ctx = { provide: (name: string) => exposed.push(name) } as unknown as Parameters<typeof apply>[0];
     await expect(apply(ctx, { reviewOnly: true, repos: [] })).rejects.toThrow(/allowlist/);
+    await expect(apply(ctx, { reviewOnly: true, repos: [req.repo], auth: "token" })).rejects.toThrow(/GitHub App/);
     await apply(ctx, { reviewOnly: true, repos: [req.repo] });
     expect(exposed).toEqual([REVIEW_SERVICE]);
   });
@@ -91,6 +93,7 @@ describe("Superagent review-only service", () => {
     const [one, two] = await Promise.all([service.review(req, signal), service.review(req, signal)]);
     expect(one).toEqual(two);
     expect(one.reviewId).toBe("432");
+    expect(one.author).toBe("tack-bot[bot]");
     expect(writes.length).toBe(1);
     expect(writes[0]!.commitId).toBe(req.headSha);
     expect(sessions[0]?.resume).toBeUndefined();
@@ -99,6 +102,18 @@ describe("Superagent review-only service", () => {
     expect(await instance().review(req, signal)).toEqual(one);
     expect(sessions.length).toBe(1);
     expect(writes.length).toBe(1);
+  });
+  it("does not reuse or repost a legacy or differently signed review", async () => {
+    const { dir, writes, instance, sessions } = reviewFixture();
+    const receipt = await instance().review(req, signal);
+    const root = join(dir, "review-only");
+    const file = join(root, readdirSync(root)[0]!);
+    for (const author of [undefined, "someone", "different[bot]"]) {
+      writeFileSync(file, JSON.stringify({ ...receipt, author }));
+      await expect(instance().review(req, signal)).rejects.toThrow(/matching GitHub App author/);
+    }
+    expect(sessions).toHaveLength(1);
+    expect(writes).toHaveLength(1);
   });
   it("preserves C++ angle brackets and rejects concurrent requests for different evidence", async () => {
     const f = reviewFixture({

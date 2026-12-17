@@ -15,6 +15,8 @@ export interface Finding {
 }
 export interface Feedback extends ReviewRequest {
   reviewId: string;
+  /** Bot login confirmed by the GitHub review receipt. */
+  author: string;
   url: string;
   verdict: "clean" | "changes_requested" | "needs_human";
   summary: string;

@@ -1,0 +1,12 @@
+# AutoDev calls the review service directly. This starts no issue or PR watcher.
+#   tack web --patch packages/superagent/examples/review.patch.yml
+- id: tack-superagent
+  disabled: false
+  config:
+    reviewOnly: true
+    repos: ["MolCrafts/Atomiverse"]
+    auth: app
+    botLogin: "tack-bot[bot]"
+    github:
+      appId: 6200989
+      privateKeyFile: ~/.config/tack/superagent/tack-bot.pem

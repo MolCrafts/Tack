@@ -139,11 +139,7 @@ export interface Effect {
   error?: string;
 }
 
-/**
- * Hidden marker on everything the bot writes to GitHub. With a fixed token
- * (development) the bot posts as a person, so its login alone cannot tell its
- * own comments apart; the marker can, and keeps it from triggering itself.
- */
+/** Ignore the bot's own output even across login changes and legacy comments. */
 export const BOT_MARKER = "<!-- tack-superagent -->";
 
 export function fromBot(body: string | null | undefined): boolean {

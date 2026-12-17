@@ -21,9 +21,9 @@ export interface SuperagentConfig {
   label: string;
   /** Work branches are `<branchPrefix>/<number>-<slug>`. */
   branchPrefix: string;
-  /** The bot's GitHub login, to skip its own comments (an App's is `<slug>[bot]`). */
+  /** Expected GitHub App login, checked against the installation and write receipts. */
   botLogin: string;
-  /** GitHub auth: an App installation token (`app`) or a fixed token (`token`). */
+  /** A fixed token is only for development reads and Git. API writes require the App. */
   auth: "app" | "token";
   /**
    * Where the GitHub secrets come from: a file named here (read on every use,
@@ -81,9 +81,9 @@ export interface GitHubSecrets {
 
 export const DEFAULTS: Omit<SuperagentConfig, "stateDir"> = {
   repos: [],
-  trigger: "@tack",
+  trigger: "@tack-bot",
   label: "tack",
-  botLogin: "tack[bot]",
+  botLogin: "tack-bot[bot]",
   branchPrefix: "tack",
   auth: "app",
   github: {},
@@ -166,6 +166,7 @@ export function parseConfig(input: unknown): SuperagentConfig {
   if (!Array.isArray(repos) || repos.some((r) => typeof r !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(r))) fail("repos must be a list of owner/name");
   const auth = str(raw, "auth", DEFAULTS.auth);
   if (auth !== "app" && auth !== "token") fail("auth must be app or token");
+  if (auth === "token" && !repos.length) fail("development token access requires an explicit repo allowlist");
   const driver = str(raw, "defaultDriver", DEFAULTS.defaultDriver);
   if (driver !== "codex" && driver !== "claude") fail("defaultDriver must be codex or claude");
   const codexCommand = argv(raw, "codexCommand", DEFAULTS.codexCommand);
@@ -177,13 +178,15 @@ export function parseConfig(input: unknown): SuperagentConfig {
   if (typeof resumeOnStart !== "boolean") fail("resumeOnStart must be a boolean");
   const trigger = str(raw, "trigger", DEFAULTS.trigger);
   if (trigger.trim() === "") fail("trigger must not be empty");
+  const botLogin = str(raw, "botLogin", DEFAULTS.botLogin);
+  if (!/^[a-z0-9-]+\[bot\]$/i.test(botLogin)) fail("botLogin must be the GitHub App login <slug>[bot]");
   return {
     stateDir,
     repos: repos as string[],
     trigger,
     label: str(raw, "label", DEFAULTS.label),
     branchPrefix: str(raw, "branchPrefix", DEFAULTS.branchPrefix).replace(/^\/+|\/+$/g, "") || DEFAULTS.branchPrefix,
-    botLogin: str(raw, "botLogin", DEFAULTS.botLogin),
+    botLogin,
     auth,
     github: githubSecrets(raw.github),
     githubApiUrl: str(raw, "githubApiUrl", DEFAULTS.githubApiUrl).replace(/\/+$/, ""),

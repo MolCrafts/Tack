@@ -1,7 +1,7 @@
 /**
  * GitHub credentials: an App (JWT → per-installation token, cached until five
- * minutes before expiry) or a fixed token (PAT, `gh auth token`) for
- * development. Secrets are fetched through `resolveSecret` on every refresh,
+ * minutes before expiry) or a fixed token for development reads and Git.
+ * Secrets are fetched through `resolveSecret` on every refresh,
  * never cached beyond the token's own lifetime.
  */
 import { createSign } from "node:crypto";
@@ -12,7 +12,6 @@ export type SecretResolver = (name: SecretName) => Promise<string | undefined>;
 
 export interface GitHubAuth {
   token(repo: string): Promise<string>;
-  /** Login of the authenticated principal for commits ("<slug>[bot]" for an App). */
   readonly kind: "app" | "token";
 }
 
@@ -39,6 +38,11 @@ export class TokenAuth implements GitHubAuth {
   }
 }
 
+interface Installation {
+  id: number;
+  app_slug: string;
+}
+
 export class AppAuth implements GitHubAuth {
   readonly kind = "app" as const;
   private readonly installations = new Map<string, number>();
@@ -47,6 +51,7 @@ export class AppAuth implements GitHubAuth {
   constructor(
     private readonly apiUrl: string,
     private readonly resolveSecret: SecretResolver,
+    readonly botLogin: string,
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
@@ -63,16 +68,24 @@ export class AppAuth implements GitHubAuth {
       method,
       headers: { Authorization: `Bearer ${await this.jwt()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "tack-superagent" },
     });
-    if (!response.ok) throw new Error(`GitHub App ${method} ${path}: ${response.status} ${await response.text()}`);
+    if (!response.ok) throw new Error(`GitHub App ${method} ${path}: ${response.status}`);
     return response.json();
+  }
+
+  private verifyInstallation(installation: Installation): number {
+    if (!Number.isSafeInteger(installation?.id) || installation.id < 1 ||
+        !installation.app_slug || `${installation.app_slug}[bot]`.toLowerCase() !== this.botLogin.toLowerCase()) {
+      throw new Error(`Expected a GitHub App installation for ${this.botLogin}. Check github.appId, botLogin and repository access.`);
+    }
+    return installation.id;
   }
 
   /** Every repository of every installation of this App. */
   async repositories(): Promise<string[]> {
-    const installations = (await this.appRequest("GET", "/app/installations?per_page=100")) as { id: number }[];
+    const installations = (await this.appRequest("GET", "/app/installations?per_page=100")) as Installation[];
     const out: string[] = [];
     for (const installation of installations) {
-      const token = await this.installationToken(installation.id);
+      const token = await this.installationToken(this.verifyInstallation(installation));
       for (let page = 1; page <= 10; page++) {
         const response = await this.fetchImpl(`${this.apiUrl}/installation/repositories?per_page=100&page=${page}`, {
           headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "tack-superagent" },
@@ -90,20 +103,27 @@ export class AppAuth implements GitHubAuth {
   }
 
   private async installationToken(installation: number): Promise<string> {
-    const cached = this.tokens.get(installation);
-    if (cached !== undefined && cached.expiresAt - Date.now() > 5 * 60_000) return cached.token;
+    const cached = this.cachedToken(installation);
+    if (cached) return cached;
     const minted = (await this.appRequest("POST", `/app/installations/${installation}/access_tokens`)) as { token: string; expires_at: string };
-    this.tokens.set(installation, { token: minted.token, expiresAt: Date.parse(minted.expires_at) });
+    const expiresAt = Date.parse(minted.expires_at);
+    if (!minted.token || !(expiresAt > Date.now())) throw new Error("GitHub did not return a valid installation token");
+    this.tokens.set(installation, { token: minted.token, expiresAt });
     return minted.token;
   }
 
+  private cachedToken(installation: number): string | undefined {
+    const cached = this.tokens.get(installation);
+    return cached && cached.expiresAt - Date.now() > 5 * 60_000 ? cached.token : undefined;
+  }
+
   async token(repo: string): Promise<string> {
-    let installation = this.installations.get(repo);
-    if (installation === undefined) {
-      const found = (await this.appRequest("GET", `/repos/${repo}/installation`)) as { id: number };
-      installation = found.id;
-      this.installations.set(repo, installation);
-    }
+    const known = this.installations.get(repo);
+    const cached = known === undefined ? undefined : this.cachedToken(known);
+    if (cached) return cached;
+    // A transfer or reinstall may have changed the repository's installation.
+    const installation = this.verifyInstallation((await this.appRequest("GET", `/repos/${repo}/installation`)) as Installation);
+    this.installations.set(repo, installation);
     return this.installationToken(installation);
   }
 }

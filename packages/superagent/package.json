@@ -1,7 +1,7 @@
 {
   "name": "@tack/superagent",
   "version": "0.1.0",
-  "description": "A long-running GitHub coding agent on DSH: @tack mentions, labels, CI results and reviews become durable tasks run by Codex or Claude Code in per-task checkouts; the orchestrator pushes, opens the pull request and replies; a Superagent panel in Tack's browser UI",
+  "description": "A GitHub coding agent on DSH. Mentions, labels, CI results and reviews become durable tasks run by Codex or Claude Code. Superagent posts replies and reviews as the installed GitHub App.",
   "license": "BSD-3-Clause",
   "type": "module",
   "exports": {

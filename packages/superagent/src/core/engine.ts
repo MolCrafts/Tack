@@ -22,7 +22,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { SuperagentConfig } from "../config.js";
-import { isTransient, type ChecksState, type IssueSnapshot, type Tracker } from "../tracker/types.js";
+import { isTransient, UnconfirmedWrite, type ChecksState, type IssueSnapshot, type Tracker } from "../tracker/types.js";
 import type { WorkerDriver, WorkerEvent, WorkerSession } from "../worker/types.js";
 import { loadWorkflow, NO_WATCH, parseResult, parseWorkflow, renderPrompt, REPLY_TEMPLATE, REVIEW_TEMPLATE, stripResult, type Watch, type Workflow, type WorkerResult } from "../workflow.js";
 import { runHook, slug, type Workspaces } from "../workspace/workspaces.js";
@@ -1042,7 +1042,7 @@ export class Engine {
         blockedTasks.delete(effect.taskKey);
       } catch (error) {
         const tries = effect.tries + 1;
-        const dead = tries >= MAX_EFFECT_TRIES || task === undefined;
+        const dead = error instanceof UnconfirmedWrite || tries >= MAX_EFFECT_TRIES || task === undefined;
         const message = String(error instanceof Error ? error.message : error);
         this.log("warn", `effect ${effect.kind} for ${effect.taskKey} failed (try ${tries}): ${message}`);
         await this.serial(async () => {

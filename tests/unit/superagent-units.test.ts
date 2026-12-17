@@ -8,7 +8,7 @@ import { parseConfig } from "../../packages/superagent/src/config.ts";
 import { FileStore } from "../../packages/superagent/src/core/store.ts";
 import { failureBackoffMs } from "../../packages/superagent/src/core/model.ts";
 import { excerpt } from "../../packages/superagent/src/core/ci.ts";
-import { isTransient } from "../../packages/superagent/src/tracker/types.ts";
+import { isTransient, UnconfirmedWrite } from "../../packages/superagent/src/tracker/types.ts";
 import { appJwt, AppAuth } from "../../packages/superagent/src/tracker/github/auth.ts";
 import { GitHubTracker, mentions, webOrigin } from "../../packages/superagent/src/tracker/github/tracker.ts";
 import { toTriggers, verifySignature, webhookHandler } from "../../packages/superagent/src/tracker/github/webhook.ts";
@@ -90,7 +90,9 @@ describe("GitHub tracker", () => {
 
   const tracker = (routes: Record<string, unknown>) => {
     const api = fakeApi(routes);
-    const t = new GitHubTracker({ apiUrl: "https://api.github.com", auth: { kind: "token", token: async () => "tok" }, trigger: "@tack", label: "tack", botLogin: "tack[bot]", branchPrefix: "tack", fetchImpl: api.impl, now: () => Date.parse("2026-12-09T12:00:00Z") });
+    const apiUrl = "https://api.github.com";
+    const auth = new AppAuth(apiUrl, async () => undefined, OPTS.botLogin, api.impl);
+    const t = new GitHubTracker({ apiUrl, auth, readAuth: { kind: "token", token: async () => "tok" }, trigger: OPTS.trigger, label: OPTS.label, branchPrefix: "tack", fetchImpl: api.impl, now: () => Date.parse("2026-12-09T12:00:00Z") });
     return { t, seen: api.seen };
   };
 
@@ -215,6 +217,14 @@ describe("GitHub tracker", () => {
     expect(await t.writer.pullRequest("acme/demo", { head: "tack/1-x", base: "main", title: "t", body: "b" })).toBe(42);
     expect(seen[0]).toContain("head=acme%3Atack%2F1-x");
   });
+
+  it("never falls back to a development token for comments, reactions or reviews when the App is unavailable", async () => {
+    const { t, seen } = tracker({});
+    await expect(t.writer.comment("acme/demo", 3, "reply")).rejects.toThrow(/github.privateKeyFile/);
+    await expect(t.writer.react("acme/demo", 3, "issue", "eyes")).rejects.toThrow(/github.privateKeyFile/);
+    await expect(t.writer.review("acme/demo", 3, { body: "review" })).rejects.toThrow(/github.privateKeyFile/);
+    expect(seen).toEqual([]);
+  });
 });
 
 describe("GitHub App auth", () => {
@@ -229,13 +239,75 @@ describe("GitHub App auth", () => {
     let minted = 0;
     const impl = (async (input: string | URL | Request) => {
       const path = new URL(String(input)).pathname;
-      if (path === "/repos/acme/demo/installation") return Response.json({ id: 77 });
+      if (path === "/repos/acme/demo/installation") return Response.json({ id: 77, app_slug: "tack-bot" });
       if (path === "/app/installations/77/access_tokens") return Response.json({ token: `inst-${++minted}`, expires_at: new Date(Date.now() + 3600_000).toISOString() });
       return new Response("", { status: 404 });
     }) as typeof fetch;
-    const auth = new AppAuth("https://api.github.com", async (n) => (n === "appId" ? "123" : pem.replaceAll("\n", "\\n")), impl);
+    const auth = new AppAuth("https://api.github.com", async (n) => (n === "appId" ? "123" : pem.replaceAll("\n", "\\n")), "tack-bot[bot]", impl);
     expect(await auth.token("acme/demo")).toBe("inst-1");
     expect(await auth.token("acme/demo")).toBe("inst-1");
+  });
+
+  it("verifies the installation login before minting, including when discovering repositories", async () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const paths: string[] = [];
+    const auth = new AppAuth("https://api.github.com", async (n) => n === "appId" ? "123" : pem, "tack-bot[bot]", async (input) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      const wrong = { id: 77, app_slug: "other" };
+      return Response.json(path === "/app/installations" ? [wrong] : wrong);
+    });
+    await expect(auth.token("acme/demo")).rejects.toThrow(/installation for tack-bot/);
+    await expect(auth.repositories()).rejects.toThrow(/installation for tack-bot/);
+    expect(paths).toEqual(["/repos/acme/demo/installation", "/app/installations"]);
+  });
+
+  it("posts discussions as the installed App and verifies the bot and reviewed commit on every receipt", async () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const apiUrl = "https://api.github.com";
+    const repo = "acme/demo";
+    const login = "tack-bot[bot]";
+    const bot = { login, type: "Bot" };
+    const sha = "a".repeat(40);
+    const url = "https://github.com/acme/demo/pull/3#pullrequestreview-41";
+    const writes: unknown[] = [];
+    let user = bot;
+    let commit = sha;
+    const impl: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const authorization = new Headers(init?.headers).get("authorization");
+      if (path === "/repos/acme/demo/installation") {
+        expect(authorization).toMatch(/^Bearer ey/);
+        return Response.json({ id: 77, app_slug: "tack-bot" });
+      }
+      if (path === "/app/installations/77/access_tokens") {
+        expect(authorization).toMatch(/^Bearer ey/);
+        return Response.json({ token: "installation", expires_at: new Date(Date.now() + 3600_000).toISOString() });
+      }
+      expect(authorization).toBe("Bearer installation");
+      expect(init?.method).toBe("POST");
+      writes.push([path, JSON.parse(String(init?.body))]);
+      return Response.json({ id: 41, html_url: url, user, commit_id: commit });
+    };
+    const auth = new AppAuth(apiUrl, async (n) => n === "appId" ? "123" : pem, login, impl);
+    const readAuth = { kind: "token" as const, token: async () => "personal" };
+    const { writer } = new GitHubTracker({ apiUrl, auth, readAuth, trigger: "@tack-bot", label: "tack", branchPrefix: "tack", fetchImpl: impl });
+    await writer.comment(repo, 3, "answer");
+    await writer.react(repo, 4, "issue", "eyes");
+    const review = { body: "verified", commitId: sha };
+    expect(await writer.review(repo, 3, review)).toEqual({ id: 41, url, author: login });
+    expect(writes).toEqual([
+      ["/repos/acme/demo/issues/3/comments", { body: "answer" }],
+      ["/repos/acme/demo/issues/comments/4/reactions", { content: "eyes" }],
+      ["/repos/acme/demo/pulls/3/reviews", { body: "verified", event: "COMMENT", commit_id: sha }],
+    ]);
+    user = { login, type: "User" };
+    await expect(writer.comment(repo, 3, "answer")).rejects.toThrow(UnconfirmedWrite);
+    user = { login: "other[bot]", type: "Bot" };
+    await expect(writer.review(repo, 3, review)).rejects.toThrow(UnconfirmedWrite);
+    user = bot;
+    commit = "b".repeat(40);
+    await expect(writer.review(repo, 3, review)).rejects.toThrow(/commit/);
   });
 });
 
@@ -277,7 +349,8 @@ describe("WORKFLOW.md", () => {
 
 describe("config, store, backoff, workspaces", () => {
   it("parses config with defaults and rejects nonsense", () => {
-    expect(parseConfig({ stateDir: "/s", repos: ["a/b"] })).toMatchObject({ trigger: "@tack", maxWorkers: 2, defaultDriver: "codex", codexCommand: ["codex", "app-server"] });
+    expect(parseConfig({ stateDir: "/s", repos: ["a/b"] })).toMatchObject({ trigger: "@tack-bot", botLogin: "tack-bot[bot]", auth: "app", maxWorkers: 2, defaultDriver: "codex", codexCommand: ["codex", "app-server"] });
+    expect(() => parseConfig({ stateDir: "/s", botLogin: "my-account" })).toThrow(/botLogin/);
     expect(() => parseConfig({ stateDir: "/s", repos: ["nope"] })).toThrow(/repos/);
     expect(() => parseConfig({ stateDir: "/s", maxWorkers: 0 })).toThrow(/maxWorkers/);
     expect(parseConfig({ stateDir: "/s" }).codexSandbox).toBe("workspace-write");

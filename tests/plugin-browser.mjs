@@ -224,6 +224,11 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       gap: { title: "Reduce time spent on matrix evaluation" },
       attempts: [{ title: "Reuse workspace", stage: "opt-1", accepted: true, head: "c".repeat(40) }],
       pull: { repo: "team/example", number: 1, url: "https://github.com/team/example/pull/1" },
+      reviews: [{
+        reviewId: "72", author: "tack-bot[bot]", headSha: "c".repeat(40), verdict: "clean",
+        summary: "The implementation preserves the verified outputs.", findings: [],
+        url: "https://github.com/team/example/pull/1#pullrequestreview-72",
+      }],
       measured: { verdict: {
         baseline: "b".repeat(40),
         tests: [{ name: "unit", passed: 17, failed: 0, skipped: 0 }],
@@ -236,6 +241,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   board.runs = [example];
   await pane.getByText("End-to-end wall time", { exact: true }).waitFor();
   await pane.getByText("12.00%", { exact: true }).waitFor();
+  await pane.getByRole("link", { name: "tack-bot[bot] · cccccccccccc · clean", exact: true }).waitFor();
   await check("autodev-series");
   await button("Exit fullscreen").click();
   await pane.getByText("Molab evidence", { exact: true }).waitFor();

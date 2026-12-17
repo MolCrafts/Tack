@@ -26,7 +26,7 @@ const assessment = z
   })
   .strict();
 
-type Tracker = Pick<GitHubTracker, "issue" | "request"> & { writer: Pick<GitHubTracker["writer"], "review"> };
+type Tracker = Pick<GitHubTracker, "issue" | "request" | "identity"> & { writer: Pick<GitHubTracker["writer"], "review"> };
 type Diff = { filename: string; patch?: string };
 type Assessment = z.infer<typeof assessment>;
 
@@ -106,6 +106,8 @@ export class ReviewOnly implements Reviewer {
       if (prior.repo !== repo || prior.number !== number || prior.headSha !== headSha || prior.evidence !== evidence) {
         throw new Error("Review evidence changed for this revision");
       }
+      if (prior.author?.toLowerCase() !== this.tracker.identity.name.toLowerCase())
+        throw new Error("Cached review has no matching GitHub App author. Manual reconciliation required.");
       return prior;
     }
     const marker = "<!-- tack-review-only " + key + " -->";
@@ -195,8 +197,9 @@ export class ReviewOnly implements Reviewer {
     ].join("\n\n");
     signal.throwIfAborted();
     const posted = await this.tracker.writer.review(repo, number, { body, commitId: headSha });
-    if (!posted?.id || !posted.url) throw new Error("GitHub did not confirm a review");
-    const feedback = { ...req, ...result, reviewId: String(posted.id), url: posted.url };
+    if (!posted?.id || !posted.url || posted.author?.toLowerCase() !== this.tracker.identity.name.toLowerCase())
+      throw new Error("GitHub did not confirm a review by the expected GitHub App");
+    const feedback = { ...req, ...result, reviewId: String(posted.id), url: posted.url, author: posted.author };
     writeFileSync(cache + ".tmp", JSON.stringify(feedback), { mode: 0o600 });
     renameSync(cache + ".tmp", cache);
     await requireHead();

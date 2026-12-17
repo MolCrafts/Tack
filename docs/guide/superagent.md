@@ -4,7 +4,7 @@ For AutoDev pipeline reviews, see the [review-only service](#review-only-service
 
 `@tack/superagent` turns `tack web` into a long-running coding agent for
 GitHub repositories, after OpenAI Symphony and DeepSeek's superagent
-prototype. A person with write access comments `@tack <request>` on an issue
+prototype. A person with write access comments `@tack-bot <request>` on an issue
 or pull request, or labels an issue `tack`. Tack then:
 
 1. reacts 👀 and keeps a durable task;
@@ -63,9 +63,12 @@ secrets live in their own files, which the patch names. See
   disabled: false
   config:
     repos: [your-org/your-repo]
-    auth: token                      # or app: github.appId + github.privateKeyFile
+    auth: app
+    trigger: "@tack-bot"
+    botLogin: "tack-bot[bot]"
     github:
-      tokenFile: ~/.config/tack/superagent/github-token
+      appId: 6200989
+      privateKeyFile: ~/.config/tack/superagent/tack-bot.pem
     webhookPath: ""                  # poll only
 ```
 
@@ -73,10 +76,25 @@ secrets live in their own files, which the patch names. See
 tack web --patch enable.patch.yml
 ```
 
-Secret files are read on every use, so you can rotate them in place. A secret
-the patch does not name comes from Tack's credential store
-(`tack auth set SUPERAGENT_GITHUB_TOKEN`, `…_APP_ID`, `…_PRIVATE_KEY`,
-`…_WEBHOOK_SECRET`).
+**App identity.** Install the GitHub App on the target repositories. For
+MolCrafts, open the organization's **Settings → Developer settings → GitHub
+Apps → tack-bot → Install App** and select the repositories it should serve.
+The examples use MolCrafts' App ID and login. For another App, set its
+`github.appId`, `botLogin` (`<slug>[bot]`) and `trigger` together. Existing
+repositories can keep a custom trigger such as `@tack`.
+
+Store the App's PEM file outside the checkout, readable only by the service
+account (mode 600). Tack reads it when refreshing the installation token.
+For settings omitted from the patch, Tack can resolve
+`SUPERAGENT_GITHUB_APP_ID`, `SUPERAGENT_GITHUB_PRIVATE_KEY` and
+`SUPERAGENT_GITHUB_WEBHOOK_SECRET` from its credential store.
+
+Superagent checks the installation's App slug before requesting a token.
+Replies, reactions and reviews require that token. On success it verifies
+GitHub's returned bot login and, for pinned reviews, the commit ID.
+If a receipt fails verification, check GitHub before retrying.
+The development setting `auth: token` requires explicit `repos` and only
+applies to REST reads and Git operations. API writes still require the App.
 
 **Where to run it.** Run one `tack web` per set of repositories, and give
 each repository to exactly one instance: two instances polling the same
@@ -108,9 +126,8 @@ workspace.
   latency. Both produce the same trigger ids, so they dedupe each other.
 - **Credentials stay with the orchestrator.** Workers get no GitHub
   credentials: they are removed from the worker's environment, and the
-  checkout's `origin` is a local mirror. Every comment Tack writes carries a
-  hidden marker, so it never triggers itself, even when it posts with a
-  person's token.
+  checkout's `origin` is a local mirror. The bot ignores its own login and
+  comments containing the hidden Superagent marker, including legacy posts.
 - **Repository policy.** A repository's `WORKFLOW.md` sets the worker, model,
   turn limit, hooks (`after_create`, `before_run`, `after_run`,
   `before_remove`), Codex sandbox and the Liquid prompt. See
@@ -136,7 +153,7 @@ workspace.
   For each task it shows the pull request, branch, last push, the worker's
   live activity, the requests it received and every attempt. From the panel
   you can pause or resume the whole agent, run a task again, cancel it, or
-  queue a new one, which is the same as commenting `@tack` on the issue.
+  queue a new one, which is the same as commenting `@tack-bot` on the issue.
 - **Steering from a conversation or a script.** The agent tools
   `superagent_status`, `superagent_control` (pause, resume, retry, cancel) and
   `superagent_enqueue`. The owner-only `GET/POST /api/superagent`, and from a
@@ -152,9 +169,14 @@ workspace.
 ## Review-only service for AutoDev
 
 For [AutoDev pipelines](autodev-pipelines.md) a deployment can enable a
-dedicated service without starting the issue scheduler. Example patch for
-`tack web --patch review.patch.yml` with a GitHub token file readable only
-by the service account and Codex configured on the worker.
+dedicated service without starting the issue scheduler. Install the App on
+the allowlisted repository, grant read access to contents and issues and
+write access to pull requests, and configure Codex on the worker. The
+[Atomiverse example](../../packages/superagent/examples/review.patch.yml)
+uses the same App key as the scheduler. Start it with
+`tack web --patch packages/superagent/examples/review.patch.yml` from the
+checkout. This mode accepts direct requests from AutoDev and does not
+listen for mentions or accept `auth: token`.
 
 ```yaml
 - id: tack-superagent
@@ -162,10 +184,11 @@ by the service account and Codex configured on the worker.
   config:
     reviewOnly: true
     repos: ["MolCrafts/Atomiverse"]
-    auth: token
-    botLogin: your-github-login
+    auth: app
+    botLogin: "tack-bot[bot]"
     github:
-      tokenFile: /run/secrets/tack-review-token
+      appId: 6200989
+      privateKeyFile: ~/.config/tack/superagent/tack-bot.pem
 ```
 
 The service only accepts a repository on its allowlist, a PR number, the
@@ -174,10 +197,11 @@ from GitHub, checks that the head and evidence still match, and starts a
 fresh, read-only Codex session in an empty directory. The model sees the
 published evidence and source. It cannot approve, push or merge through
 this service. The host posts a commit-pinned GitHub `COMMENT` review and
-returns its ID, URL, verdict and findings to AutoDev. The verdict is an
+returns its ID, URL, verified author, verdict and findings to AutoDev. The verdict is an
 application-level assessment. It does not set GitHub's approval state.
 The on-disk receipt and review marker prevent duplicate submissions.
-A changed PR head or evidence requires reconciliation.
+A changed PR head, different evidence or a receipt without a matching App
+author requires reconciliation. A legacy review remains on GitHub.
 
 AutoDev owns any edits, validation and updates to the original PR.
 The normal label-based handoff described above stays available to the

@@ -30,6 +30,9 @@ export interface IssueSnapshot {
 /** A commit's CI: "none" when the repository runs no checks on it at all. */
 export type ChecksState = "pending" | "success" | "failure" | "none";
 
+/** GitHub accepted a write, but its receipt could not be verified. Never replay it automatically. */
+export class UnconfirmedWrite extends Error {}
+
 /** A failed CI check on a commit, with what the worker needs to diagnose it (it cannot read GitHub itself). */
 export interface CiFailure {
   name: string;
@@ -57,7 +60,7 @@ export interface TrackerWriter {
   /** Open an issue; returns its number. */
   openIssue(repo: string, spec: { title: string; body: string }): Promise<number>;
   /** Submit a pull request review (a comment, never an approval or a change request) on the commit it read. */
-  review(repo: string, number: number, spec: { body: string; commitId?: string }): Promise<void | { id: number; url: string }>;
+  review(repo: string, number: number, spec: { body: string; commitId?: string }): Promise<void | { id: number; url: string; author: string }>;
   /** Squash-merge a pull request, only if its head is still `sha`. */
   merge(repo: string, number: number, spec: { sha: string; title: string }): Promise<void>;
 }

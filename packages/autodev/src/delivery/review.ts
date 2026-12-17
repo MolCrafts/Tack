@@ -8,6 +8,7 @@ export function accept(pull: Pull, evidence: string, reply: Feedback, seen: Set<
     reply.number !== pull.number ||
     reply.headSha !== pull.headSha ||
     reply.evidence !== evidence ||
+    !/^[a-z0-9-]+\[bot\]$/i.test(reply.author) ||
     !reply.reviewId ||
     seen.has(reply.reviewId)
   )
@@ -42,7 +43,7 @@ export async function reviewLoop(
     );
     signal.throwIfAborted();
     if (!accept(pull, evidence, reply, seen))
-      return { status: "needs_human", reason: "Duplicate or stale review", pull, reviews };
+      return { status: "needs_human", reason: "Unverified author, duplicate or stale review", pull, reviews };
     reviews.push(reply);
     onReview(reply);
     if (reply.verdict === "clean") return { status: "reviewed", pull, reviews };

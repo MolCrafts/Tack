@@ -6,6 +6,7 @@ import { JUDICIOUS_ROOT } from "../../packages/devkit/src/index.ts";
 import { parseConfig } from "../../packages/superagent/src/config.ts";
 import { Engine } from "../../packages/superagent/src/core/engine.ts";
 import { FileStore } from "../../packages/superagent/src/core/store.ts";
+import { UnconfirmedWrite } from "../../packages/superagent/src/tracker/types.ts";
 import { Workspaces } from "../../packages/superagent/src/workspace/workspaces.ts";
 import { gitRemotes, LabRecorder, repoHome, repoWorkspace } from "../../packages/superagent/src/lab.ts";
 import { readDoc } from "../../packages/lab/src/index.ts";
@@ -369,6 +370,22 @@ describe("engine: failures, stalls and restarts", () => {
     await settle(1);
     expect(engine.snapshot().effects.pending).toBe(0);
     expect(tracker.comments()).toHaveLength(1);
+  });
+
+  it("blocks without replaying an accepted comment with an unverified author", async () => {
+    const { tracker, engine, settle, clock } = setup(writesHello);
+    let posts = 0;
+    tracker.writer.comment = async () => {
+      posts++;
+      throw new UnconfirmedWrite("Unverified GitHub author");
+    };
+    await engine.intake([mention(REPO, 1, 11)]);
+    await settle();
+    clock.t += 600_000;
+    await settle();
+    expect(posts).toBe(1);
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "blocked", lastError: "comment: Unverified GitHub author" });
+    expect(engine.snapshot().effects.pending).toBe(0);
   });
 });
 

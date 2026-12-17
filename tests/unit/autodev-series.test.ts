@@ -389,6 +389,7 @@ const reply = (req: ReviewRequest): Feedback => ({
   url: "link",
   summary: "issue",
   reviewId: req.headSha,
+  author: "tack-bot[bot]",
   verdict: "changes_requested",
   findings: [{ path: "f", line: 1, severity: "blocking", message: "address this" }],
 });
@@ -515,14 +516,15 @@ describe("post-PR review", () => {
       [7, "new"],
     ]);
   });
-  it("never acts on stale or duplicate feedback, and caps revisions at three", async () => {
-    for (const kind of ["stale", "repeat", "always"]) {
+  it("never acts on personal, stale or duplicate feedback, and caps revisions at three", async () => {
+    for (const kind of ["personal", "stale", "repeat", "always"]) {
       let rounds = 0;
       const done = await reviewLoop(
         pull,
         "e",
         {
           review: async (req) => {
+            if (kind === "personal") return { ...reply(req), author: "user" };
             if (kind === "stale") return { ...reply(req), headSha: "previous" };
             if (kind === "repeat") return { ...reply(req), reviewId: "same" };
             return reply(req);
@@ -536,7 +538,7 @@ describe("post-PR review", () => {
         },
       );
       expect(done.status).toBe("needs_human");
-      expect(rounds).toBe(kind === "stale" ? 0 : kind === "repeat" ? 1 : 3);
+      expect(rounds).toBe(kind === "always" ? 3 : kind === "repeat" ? 1 : 0);
     }
   });
 });
