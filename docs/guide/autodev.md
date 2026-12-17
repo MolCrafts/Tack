@@ -7,6 +7,13 @@ scripts with DSH's `workflow` tool). Every `agent()` in it runs on the run's
 provider: `codex` by default (`provider` in the `tack-autodev` row config),
 or `claude-code`, `spawn`, … for one run.
 
+For independent evaluation, see [AutoDev pipelines](autodev-pipelines.md).
+Use `["dev"]`, `["opt"]` or `["dev","opt"]` in `args.pipeline`.
+They share discovery, preserve external evidence and can request
+[read-only PR review](superagent.md#review-only-service-for-autodev).
+The [Atomiverse example](../../packages/autodev/examples/atomiverse-rhf/README.md)
+uses the optimization path. Omitting `pipeline` selects the classic workflow.
+
 Every run belongs to a session, wherever it starts:
 
 - **From a terminal:** `tack autodev run --args-file args.json --title "…" [--follow]`
@@ -23,24 +30,26 @@ Every run belongs to a session, wherever it starts:
 - **From the browser:** choose **Autodev** under the composer or in the pane's
   **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
-The Autodev panel groups items by wave. Pick a run, select a phase to see
+The classic Autodev panel groups items by wave. Pick a run, select a phase to see
 its calls, or open an item for its speed gates, steps and outstanding needs.
 **Run logs** shows agent outcomes, timing, narration and the return value.
 **Cancel run** is available for a live run Tack can cancel.
 The run's session shows the same run as DSH's workflow node,
 and receives the return value. The board is kept in
 `$TACK_HOME/autodev/board.json` (`persist`, on by default). A run that was
-going when Tack stopped shows as interrupted. With `resumeOnStart: true` in
+going when Tack stopped shows as interrupted. Publishing pipelines require explicit recovery. For other runs with `resumeOnStart: true` in
 the `tack-autodev` row config, it is run again on start: same args and
 provider, in the same session. DSH's engine keeps no checkpoint, but the loop
 follows its ledger, so the new run continues where the ledger stands.
 
-Each run is also written to the session's workspace in molab's format (the
+Registered pipelines write to the operator’s separate `labRoot`. Other runs are written to the session's workspace in molab's format (the
 molab workspace enclosing the working directory, else the DSH workspace
 containing it), so it outlives the process and molab's workbench shows it:
 `projects/autodev/experiments/autodev/runs/…/executions/eNN/` with its
 status, one journal task per phase and per `agent()` call, the log lines in
 `run.log` and the return value in `out/result.json`.
+
+## Classic workflow
 
 **`autodev`** develops a code base against a reference implementation
 without supervision, wave by wave:

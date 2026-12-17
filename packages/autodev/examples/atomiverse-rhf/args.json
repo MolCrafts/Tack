@@ -1,0 +1,9 @@
+{
+  "target": "MolCrafts/Atomiverse",
+  "target_branch": "dev",
+  "pipeline": ["opt"],
+  "goal": "Reduce the end-to-end time of the public serial CPU RHF force workflow. Preserve general numerical behavior. Select a source-level improvement from profiling.",
+  "compute": {"local": true},
+  "evaluation": {"independent": true, "trust_repository_benchmarks": false},
+  "deliver": "local"
+}

@@ -130,7 +130,7 @@ Tack is under active development and distributed under the
 | Plugin | What it does |
 | --- | --- |
 | [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
-| [Autodev](docs/guide/autodev.md) | Develops against a reference implementation in waves. Inspect item progress, verification results, and speed gates. |
+| [Autodev](docs/guide/autodev.md) | Develops or optimizes from shared discovery. [Pipelines](docs/guide/autodev-pipelines.md) verify evidence and request PR review. |
 | [Superagent](docs/guide/superagent.md) | Watches configured GitHub repositories and tracks CI fixes, reviews, and issue requests. |
 | [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
 | [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |

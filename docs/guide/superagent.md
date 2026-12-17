@@ -1,5 +1,7 @@
 # Superagent (GitHub)
 
+For AutoDev pipeline reviews, see the [review-only service](#review-only-service-for-autodev).
+
 `@tack/superagent` turns `tack web` into a long-running coding agent for
 GitHub repositories, after OpenAI Symphony and DeepSeek's superagent
 prototype. A person with write access comments `@tack <request>` on an issue
@@ -146,3 +148,37 @@ workspace.
 - **Sandbox.** Where Codex's own sandbox cannot start (bubblewrap refused
   inside a container), set `codexSandbox: danger-full-access`; the container
   is then the only boundary.
+
+## Review-only service for AutoDev
+
+For [AutoDev pipelines](autodev-pipelines.md) a deployment can enable a
+dedicated service without starting the issue scheduler. Example patch for
+`tack web --patch review.patch.yml` with a GitHub token file readable only
+by the service account and Codex configured on the worker.
+
+```yaml
+- id: tack-superagent
+  disabled: false
+  config:
+    reviewOnly: true
+    repos: ["MolCrafts/Atomiverse"]
+    auth: token
+    botLogin: your-github-login
+    github:
+      tokenFile: /run/secrets/tack-review-token
+```
+
+The service only accepts a repository on its allowlist, a PR number, the
+full head SHA and an evidence SHA-256. It reads the PR and changed sources
+from GitHub, checks that the head and evidence still match, and starts a
+fresh, read-only Codex session in an empty directory. The model sees the
+published evidence and source. It cannot approve, push or merge through
+this service. The host posts a commit-pinned GitHub `COMMENT` review and
+returns its ID, URL, verdict and findings to AutoDev. The verdict is an
+application-level assessment. It does not set GitHub's approval state.
+The on-disk receipt and review marker prevent duplicate submissions.
+A changed PR head or evidence requires reconciliation.
+
+AutoDev owns any edits, validation and updates to the original PR.
+The normal label-based handoff described above stays available to the
+classic workflow in a deployment running the scheduler.

@@ -1,0 +1,11 @@
+{
+  "molpy": "/srv/demo/molpy",
+  "molpyRevision": "2ba2b2d974d036da8823e13f4a6c9236bfe46f3f",
+  "core": 0,
+  "jobs": 8,
+  "env": {
+    "RUSTUP_HOME": "/srv/demo/rustup",
+    "CARGO_HOME": "/srv/demo/cargo",
+    "PATH": "/srv/demo/cargo/bin:/usr/local/bin:/usr/bin:/bin"
+  }
+}

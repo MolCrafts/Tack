@@ -15,6 +15,7 @@
   "files": [
     "lib",
     "workflows",
+    "examples",
     "cordis.patch.yml"
   ],
   "keywords": [
