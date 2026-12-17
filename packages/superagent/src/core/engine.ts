@@ -1076,7 +1076,8 @@ export class Engine {
         return;
       }
       case "review":
-        return this.tracker.writer.review(task.repo, task.number, { body: `${String(p.body)}\n${BOT_MARKER}`, ...(typeof p.commitId === "string" && { commitId: p.commitId }) });
+        await this.tracker.writer.review(task.repo, task.number, { body: `${String(p.body)}\n${BOT_MARKER}`, ...(typeof p.commitId === "string" && { commitId: p.commitId }) });
+        return;
       case "merge":
         if (task.prNumber === undefined) throw new Error("no pull request to merge");
         return this.tracker.writer.merge(task.repo, task.prNumber, { sha: String(p.sha), title: String(p.title) });

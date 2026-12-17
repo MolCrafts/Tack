@@ -33,7 +33,8 @@ import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
 import { LabRecorder, repoHome, repoWorkspace, type Recorder } from "./lab.js";
 import { recorders, SessionBinder, type Jobs } from "./sessions.js";
-import { openSession } from "@tack/devkit";
+import { openSession, REVIEW_SERVICE, type Reviewer } from "@tack/devkit";
+import { ReviewOnly } from "./core/review-only.js";
 import { CodexDriver } from "./worker/codex.js";
 import { ClaudeDriver } from "./worker/claude.js";
 import { z } from "zod";
@@ -53,6 +54,7 @@ interface Services {
   webServer: { register(route: { kind: "exact" | "prefix"; path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> }): () => void };
 }
 interface Ctx {
+  provide?(name: string, service: Reviewer): unknown;
   storageDomain: { open(spec: unknown): Promise<DomainLike> };
   effect(execute: () => (() => unknown) | Promise<() => unknown>, label?: string): unknown;
   inject<K extends keyof Services>(names: K[], callback: (ctx: Ctx & Pick<Services, K>) => void): unknown;
@@ -164,6 +166,27 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
   const config = parseConfig({ stateDir: join(home, "superagent"), ...(rawConfig as object) });
   const logger = ctx.logger;
   const log: Log = (level, message) => (logger ? logger[level](message) : console[level === "info" ? "log" : level](`[superagent] ${message}`));
+  const reviewOnly = (rawConfig as { reviewOnly?: unknown } | null)?.reviewOnly;
+  if (reviewOnly !== undefined && typeof reviewOnly !== "boolean") throw new Error("reviewOnly must be a boolean");
+  if (reviewOnly) {
+    if (!config.repos.length || !ctx.provide)
+      throw new Error("Review-only mode requires an explicit repo allowlist and a Cordis service host");
+    const secrets = secretResolver(config.github, (n) => ctx.get(n));
+    const auth = config.auth === "app" ? new AppAuth(config.githubApiUrl, secrets) : new TokenAuth(secrets);
+    const tracker = new GitHubTracker({
+      apiUrl: config.githubApiUrl,
+      auth,
+      trigger: config.trigger,
+      label: config.label,
+      botLogin: config.botLogin,
+      branchPrefix: config.branchPrefix,
+    });
+    ctx.provide(
+      REVIEW_SERVICE,
+      new ReviewOnly(config.repos, config.stateDir, tracker, new CodexDriver(config.codexCommand)),
+    );
+    return;
+  }
   const domain = await ctx.storageDomain.open(domainSpec());
   const store = domainStore(domain);
   const secrets = secretResolver(config.github, (n) => ctx.get(n));

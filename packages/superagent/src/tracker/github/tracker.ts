@@ -91,7 +91,12 @@ export class GitHubTracker implements Tracker {
         return created.number;
       },
       review: async (repo, number, spec) => {
-        await this.request(repo, "POST", `/repos/${repo}/pulls/${number}/reviews`, { body: spec.body, event: "COMMENT", ...(spec.commitId !== undefined && { commit_id: spec.commitId }) });
+        const review = (await this.request(repo, "POST", `/repos/${repo}/pulls/${number}/reviews`, {
+          body: spec.body,
+          event: "COMMENT",
+          ...(spec.commitId !== undefined && { commit_id: spec.commitId }),
+        })) as { id?: number; html_url?: string } | undefined;
+        if (review?.id && review.html_url) return { id: review.id, url: review.html_url };
       },
       merge: async (repo, number, spec) => {
         await this.request(repo, "PUT", `/repos/${repo}/pulls/${number}/merge`, { merge_method: "squash", sha: spec.sha, commit_title: `${spec.title} (#${number})` });
