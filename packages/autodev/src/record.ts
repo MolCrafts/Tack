@@ -41,12 +41,12 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
   return (run) => {
     const saved = run.saved;
     if (saved === undefined) return undefined;
-    const root = resolveWorkspaceRoot(saved.cwd, workspaces());
+    const root = saved.labRoot ?? resolveWorkspaceRoot(saved.cwd, workspaces());
     if (root === undefined) return undefined;
     const target = openWorkspace(root)
       .project("autodev", { description: "Autodev runs on DSH's workflow engine" })
       .experiment(run.name, { description: run.description })
-      .run({});
+      .run(saved.labRoot ? { series: run.id } : {});
     const execution: Execution = target.start({
       createdBy: AUTHOR,
       workflowName: run.name,

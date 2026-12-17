@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findAutodev, findWorkflow, JUDICIOUS_NOTE, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/autodev/src/index.ts";
 import type { SavedWorkflow, WorkflowMeta } from "../../packages/autodev/src/catalog.ts";
+import { SeriesEvents } from "../../packages/autodev/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/autodev/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
 import { autodevRequest } from "../../packages/autodev/src/web.ts";
@@ -416,5 +417,60 @@ describe("resumeOnStart", () => {
     expect(parseConfig({ resumeOnStart: true }).resumeOnStart).toBe(true);
     expect(() => parseConfig({ resumeOnStart: "yes" })).toThrow(/must be a boolean/);
     expect(() => parseConfig({ resumeOnStart: true, persist: false })).toThrow(/needs persist/);
+  });
+});
+
+
+describe("AutoDev pipeline execution on DSH", () => {
+  it("projects distinct child IDs and one-based call numbers onto one run, preserving unrelated events", async () => {
+    const native = bus();
+    const series = new SeriesEvents(native as never);
+    const board = new RunBoard();
+    board.listen(series.taps);
+    let count = 0;
+    const engine = series.engine({
+      start(request) {
+        const id = "child-script-" + ++count;
+        const info = { id, meta: request.meta };
+        native.emit("workflow/start", info);
+        native.emit("workflow/agent-start", info, { seq: 1, childId: "worker-" + count, label: request.meta.description });
+        native.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
+        const value: WorkflowResult = { stopReason: "completed", value: count, agentsStarted: 1 };
+        native.emit("workflow/end", info, value);
+        return { ...info, result: Promise.resolve(value), cancel() {}, async dispose() {} };
+      },
+    }, async ({ decide }) => {
+      for (const phase of ["Discovery", "Research"]) await decide({ phase, prompt: "read", schema: {} });
+      return "ok";
+    });
+    const run = engine.start({ script: "", parent: {} as never, meta: loopFile("series").meta });
+    const other = { id: "unrelated", meta: loopFile("other").meta };
+    native.emit("workflow/start", other);
+    expect(await run.result).toMatchObject({ stopReason: "completed", agentsStarted: 2 });
+    expect(board.get("child-script-1")).toBeUndefined();
+    expect(board.get("unrelated")?.status).toBe("running");
+    const recorded = board.get(String(run.id))!;
+    expect(recorded.status).toBe("completed");
+    expect(recorded.agents.map((a) => [a.seq, a.childId, a.outcome])).toEqual([
+      [1, "worker-1", "completed"], [2, "worker-2", "completed"],
+    ]);
+  });
+  it("cancels the active DSH call and stops the series before the next step", async () => {
+    const native = bus();
+    const series = new SeriesEvents(native as never);
+    const child = fakeEngine(native);
+    const entered = Promise.withResolvers<void>();
+    const engine = series.engine(child as never, async ({ decide }) => {
+      const result = decide({ phase: "Opt", prompt: "draft", schema: {} });
+      entered.resolve();
+      await result;
+      throw new Error("should never reach delivery");
+    });
+    const run = engine.start({ script: "", parent: {} as never, meta: loopFile("series").meta });
+    await entered.promise;
+    run.cancel("stop");
+    expect((await run.result).stopReason).toBe("cancelled");
+    expect(child.started[0]!.cancelled).toBe("AutoDev series cancelled");
+    expect(child.started).toHaveLength(1);
   });
 });

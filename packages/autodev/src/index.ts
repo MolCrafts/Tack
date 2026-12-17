@@ -12,6 +12,14 @@
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import { realpathSync } from "node:fs";
+import { REVIEW_SERVICE, type Reviewer } from "@tack/devkit";
+import { deployments, planFor } from "./core/config.js";
+import { stages } from "./core/pipeline.js";
+import { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
+import { SeriesEvents } from "./core/engine.js";
+import { runSeries } from "./core/series.js";
+import type { Compute } from "./benchmark/execute.js";
 import { findAutodev } from "./catalog.js";
 import { parseConfig, providers, sessionCwd, type Workflows } from "./host.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
@@ -22,6 +30,12 @@ import { resumeInterrupted } from "./resume.js";
 import { agentOf } from "@tack/devkit";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
 
+export { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
+export type { GapSource, Gap } from "./discovery/gaps.js";
+export type { Strategy, Context as StrategyContext } from "./strategies/patch.js";
+export type { Patch, Edit } from "./core/repository.js";
+export type { Deployment } from "./core/config.js";
+export type { Pipeline, Decision } from "./core/pipeline.js";
 export const name = "tack-autodev";
 export const inject = ["tools", "workflowEngine"];
 
@@ -36,6 +50,7 @@ export { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows, t
 type Context = WorkflowEvents & Taps & Partial<AutodevWebContext> & {
   tools: { register(definition: unknown): () => void };
   workflowEngine: WorkflowEngine;
+  provide?(name: string, service: Extensions):unknown;
   get(name: string): unknown;
   effect(execute: () => () => void, label?: string): void;
   logger: { warn(message: string): void; info(message: string): void };
@@ -51,6 +66,10 @@ interface ToolExec {
 
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = parseConfig(rawConfig);
+  const adapters = deployments((rawConfig as { adapters?: unknown } | undefined)?.adapters);
+  const events = new SeriesEvents(ctx);
+  const extensions = new Extensions();
+  ctx.provide?.(EXTENSIONS_SERVICE, extensions);
   // Runs started here are also recorded in the session's workspace (molab format); DSH's workspaces are read at each run.
   const workspaceDirs = (): string[] => {
     try {
@@ -60,21 +79,47 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     }
   };
   const board = new RunBoard(undefined, labRecorder(workspaceDirs), config.persist ? fileBoardStore() : undefined);
-  board.listen(ctx);
+  board.listen(events.taps);
   ctx.effect(() => () => board.flush(), "tack-autodev: keep the board");
-  const followers = new Followers(ctx, ctx.logger);
+  const followers = new Followers(events.taps, ctx.logger);
   const deps: LaunchDeps = { engine: ctx.workflowEngine, jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
 
   const workflows: Workflows = {
     board,
     run(request) {
       const cwd = sessionCwd((service) => ctx.get(service), request.parent);
-      const workflow = findAutodev(cwd);
+      const base = findAutodev(cwd);
+      const adapter =
+        request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === realpathSync(cwd));
+      const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
+      const workflow = plan
+        ? {
+            ...base,
+            meta: {
+              ...base.meta,
+              description: "AutoDev " + plan.pipeline.join(" → "),
+              phases: adapter
+                ? stages(plan.pipeline, plan.review, !!plan.resumeFrom)
+                : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
+            },
+          }
+        : base;
+      const engine = plan
+        ? events.engine(deps.engine, (steps) =>
+            runSeries(steps, cwd, plan, adapter, {
+              sessionId: String(request.parent.session.id),
+              ...extensions.resolve(adapter?.extensions),
+              compute: ctx.get("tackCompute") as Compute | undefined,
+              reviewer: ctx.get(REVIEW_SERVICE) as Reviewer | undefined,
+            }),
+          )
+        : deps.engine;
       const provider = request.provider?.trim() || config.provider;
       const known = providers((service) => ctx.get(service));
       if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
-      const launched = launch(deps, followers, {
+      const launched = launch({ ...deps, engine }, followers, {
         workflow,
+        ...(adapter && { labRoot: adapter.labRoot }),
         ...(request.args !== undefined && { args: request.args }),
         provider,
         ...(config.maxTotalAgents !== undefined && { maxTotalAgents: config.maxTotalAgents }),
@@ -97,7 +142,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const run = defineTool({
     name: "autodev_run",
     description:
-      "Run autodev, Tack's autonomous development loop, on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/superagent, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Autodev panel. Pass autodev's documented `args` (target, goal, oracle, compute, ...).",
+      "For independently verified runs set args.pipeline to [dev], [opt] or [dev,opt], target, target_branch, goal, compute and deliver (local or pr). Optional review=superagent requests a separate read-only review. Unconfigured projects return a researched gap only. Without pipeline, run the classic loop on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/superagent, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Autodev panel. Pass autodev's documented `args` (target, goal, oracle, compute, ...).",
     parameters: {
       args: { type: "object", additionalProperties: true, description: "autodev's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
       provider: { type: "string", description: "Subagent provider for agent() calls that name none: codex, claude-code, spawn, ..." },

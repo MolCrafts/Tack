@@ -14,15 +14,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
+import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
 
 const API = "/api/tack/autodev";
 
 const USAGE = `Usage: tack autodev <command> [options]
 
-Autodev: find a target's capability, backend and speed gaps against a
-reference, implement and verify them (compute through molq), and merge or
-hand a PR to the superagent. Every run belongs to a session of \`tack web\`
+AutoDev runs dev, opt or dev followed by opt when args.pipeline is set.
+Independent checks gate each change. PR delivery and a read-only Superagent
+review are opt-in. Omit pipeline to use the classic workflow. Every run belongs to a session of \`tack web\`
 (started in the background when none is running), so the browser's Autodev
 panel and the session's conversation show it live.
 
@@ -30,6 +31,8 @@ Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
   cancel <run-id>              cancel a run
+  audit <evidence.json> --contract <contract.json> --sha256 <digest> --head <commit>
+                               verify a performance record offline
 
 Options for run:
   --args <json>                autodev's args (target, goal, oracle, compute, ...), a JSON object
@@ -91,7 +94,9 @@ async function follow(deps: WebClientDeps, connection: WebConnection, runId: str
         ctx.out(`${summary(run)}\n`);
         if (run.value !== undefined && run.value !== null) ctx.out(`${typeof run.value === "string" ? run.value : JSON.stringify(run.value, null, 2)}\n`);
       }
-      return run.status === "completed" ? 0 : 1;
+      if (run.status !== "completed") return 1;
+      const result = run.value as { pipeline?: unknown; status?: string } | undefined;
+      return Array.isArray(result?.pipeline) && ["blocked", "needs_human"].includes(result?.status ?? "") ? 2 : 0;
     }
     await deps.sleep(5_000);
   }
@@ -120,6 +125,9 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       allowPositionals: true,
       options: {
         args: { type: "string" },
+        contract: { type: "string" },
+        sha256: { type: "string" },
+        head: { type: "string" },
         "args-file": { type: "string" },
         workspace: { type: "string" },
         session: { type: "string" },
@@ -149,6 +157,18 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const workspace = resolve(deps.cwd, values.workspace ?? ".");
   const json = values.json === true;
   try {
+    if (command === "audit") {
+      if (!target || !values.contract || !values.sha256 || !values.head)
+        throw new CommandError("audit needs an evidence file, --contract, --sha256 and --head");
+      const report = auditPerformance(
+        readFileSync(resolve(deps.cwd, values.contract), "utf8"),
+        readFileSync(resolve(deps.cwd, target)),
+        values.sha256,
+        values.head,
+      );
+      ctx.out(JSON.stringify(report, null, 2) + "\n");
+      return report.ok ? 0 : 2;
+    }
     if (!["run", "status", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (command !== "run" && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);

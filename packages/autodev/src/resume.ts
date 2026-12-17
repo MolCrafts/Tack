@@ -14,6 +14,13 @@ interface Starter {
 export async function resumeInterrupted(board: RunBoard, workflows: Starter, agentOf: (sessionId: string) => Promise<Agent>, logger: { info(message: string): void; warn(message: string): void }): Promise<void> {
   for (const run of board.interrupted) {
     const saved = run.saved!;
+    // Replaying a publishing pipeline could open another PR after a crash.
+    // Only explicit, audited pre-delivery recovery may resume these runs.
+    const args = saved.args as { pipeline?: unknown; deliver?: unknown } | undefined;
+    if (args?.pipeline && args.deliver === "pr") {
+      logger.warn(`tack-autodev: check delivery for interrupted run ${run.id} before resuming`);
+      continue;
+    }
     try {
       const parent = await agentOf(saved.sessionId);
       const started = workflows.run({ ...(saved.args !== undefined && { args: saved.args }), provider: saved.provider, parent });

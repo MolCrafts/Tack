@@ -20,7 +20,7 @@ export interface PhaseProgress {
   wave: number;
   current: number;
   total: number;
-  unit: "items" | "calls";
+  unit: "items" | "calls" | "steps";
   status: PhaseStatus;
   startedAt?: string;
   /** Set once nothing in this phase is still running. */
@@ -166,6 +166,41 @@ function finalOf(value: unknown): Map<string, NonNullable<ItemProgress["final"]>
 }
 
 export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "status" | "value">): RunProgress {
+  if (run.phases[0]?.title === "Discovery" || run.phases[0]?.title === "Restore") {
+    const entered = run.lines.filter((l) => l.kind === "phase");
+    const phases = run.phases.map(({ title }): PhaseProgress => {
+      const index = entered.findLastIndex((l) => l.text === title);
+      const at = entered[index];
+      const last = index === entered.length - 1;
+      const status: PhaseStatus = !at
+        ? run.status === "running"
+          ? "pending"
+          : "skipped"
+        : !last || run.status === "completed"
+          ? "completed"
+          : run.status === "running"
+            ? "running"
+            : run.status === "cancelled"
+              ? "skipped"
+              : "failed";
+      return {
+        phase: title,
+        wave: 0,
+        current: status === "completed" ? 1 : 0,
+        total: 1,
+        unit: "steps",
+        status,
+        ...(at && { startedAt: at.at, endedAt: entered[index + 1]?.at }),
+      };
+    });
+    return {
+      wave: 0,
+      backends: [],
+      phases,
+      items: [],
+      calls: run.agents.map((a) => ({ seq: a.seq, phase: a.phase, wave: 0 })),
+    };
+  }
   let maxWaves: number | undefined;
   let backends: RunProgress["backends"] = [];
   const items: ItemProgress[] = [];

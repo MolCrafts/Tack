@@ -74,6 +74,7 @@ export interface LaunchRequest {
   maxTotalAgents?: number;
   parent: Agent;
   cwd: string;
+  labRoot?: string;
   toolCall?: { callId: unknown; rootCallId?: unknown };
   /** Run as an owned job (default). False runs it plainly: the caller awaits `result`. */
   background?: boolean;
@@ -172,6 +173,7 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
       provider: request.provider,
       sessionId: String(parent.session.id),
       cwd: request.cwd,
+      ...(request.labRoot && { labRoot: request.labRoot }),
       ...(request.args !== undefined && { args: request.args }),
       ...(job !== undefined && { jobId: job.id }),
     }, (reason) => started.cancel(reason));
