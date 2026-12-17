@@ -24,6 +24,7 @@ import { Canvas, CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
 import { board, speeds } from "./model.ts";
+import { Series } from "./series.jsx";
 
 const endpoint = "api/tack/autodev";
 function Start({ data, sessionId, close, select, refresh }) {
@@ -34,6 +35,8 @@ function Start({ data, sessionId, close, select, refresh }) {
     const form = new FormData(e.currentTarget);
     try {
       const args = JSON.parse(form.get("args") || "{}");
+      const strategy = form.get("strategy");
+      if (strategy) args.pipeline = String(strategy).split(",");
       act({ action: "run", session: sessionId, provider: form.get("provider"), args }, (result) => {
         select(result.runId);
         close();
@@ -51,6 +54,15 @@ function Start({ data, sessionId, close, select, refresh }) {
           <ErrorBar message={workflow.problem} />
         ) : (
           <form className="tv-form" onSubmit={submit}>
+            <label>
+              Pipeline
+              <Select name="strategy" defaultValue="">
+                <option value="">Use JSON or classic workflow</option>
+                <option value="opt">Optimize existing code</option>
+                <option value="dev">Develop a capability</option>
+                <option value="dev,opt">Develop, verify, then optimize</option>
+              </Select>
+            </label>
             <label>
               Args (JSON object)
               <TextArea name="args" defaultValue="{}" spellCheck={false} />
@@ -191,6 +203,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
   const detail = useJson(current && query(endpoint, { run: current.id }), list.data);
   const run = detail.data?.run;
   const { act, error, busy } = useAction(endpoint, list.refresh);
+  const series = ["Discovery", "Restore"].includes(run?.phases?.[0]?.title);
   const progress = run?.progress,
     phases = progress?.phases ?? [];
   const at = Math.max(
@@ -248,7 +261,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
         {current && list.data.autodev && <IconButton icon="plus" label="Start a run" onClick={() => show("start")} />}
       </ContextBar>
       {phases.length > 0 && (
-        <Band tallies={tallies} progress={runState(run.status, phases)}>
+        <Band tallies={series ? [] : tallies} progress={runState(run.status, phases)}>
           <Trail
             steps={phases.map((p) => p.status)}
             names={phases.map((p) => p.phase)}
@@ -257,7 +270,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
           <div>
             <div className="tv-strong tv-clip">{phases[at].phase}</div>
             <div className="tv-meta tv-clip">
-              phase {at + 1} of {phases.length} · wave {progress.wave}
+              phase {at + 1} of {phases.length}{series ? "" : " · wave " + progress.wave}
               {progress.maxWaves ? " of " + progress.maxWaves : ""}
             </div>
           </div>
@@ -266,7 +279,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
       {failure && <ErrorBar message={failure} />}
       <div className="tv-body">
         <CanvasRegion chat={chat}>
-          {items.length ? (
+          {series ? <Series run={run} pick={show} /> : items.length ? (
             <Canvas
               key={run.id}
               groups={groups}

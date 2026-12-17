@@ -207,7 +207,39 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     await check(file);
     await close();
   }
+  const pipeline = ["Discovery", "Research", "Baseline", "Profile", "Opt", "Verify", "Delivery", "Review", "Summary"];
+  const example = {
+    ...board.runs[0],
+    saved: { provider: "codex", args: { pipeline: ["opt"] } },
+    status: "completed",
+    endedAt: new Date().toISOString(),
+    phase: "Summary",
+    phases: pipeline.map((title) => ({ title })),
+    progress: {
+      wave: 0, items: [], calls: [],
+      phases: pipeline.map((phase) => ({ phase, wave: 0, status: "completed", current: 1, total: 1, unit: "steps" })),
+    },
+    value: {
+      status: "reviewed", pipeline: ["opt"], base: "b".repeat(40), head: "c".repeat(40),
+      gap: { title: "Reduce time spent on matrix evaluation" },
+      attempts: [{ title: "Reuse workspace", stage: "opt-1", accepted: true, head: "c".repeat(40) }],
+      pull: { repo: "team/example", number: 1, url: "https://github.com/team/example/pull/1" },
+      measured: { verdict: {
+        baseline: "b".repeat(40),
+        tests: [{ name: "unit", passed: 17, failed: 0, skipped: 0 }],
+        comparisons: [{ caseId: "matrix", role: "primary", beforeMs: 250, afterMs: 220, pairs: 9, reduction: 0.12,
+          ci95: [0.08,0.14], maxErrors: { value: 1e-12 } }],
+      } },
+      evidence: { ref: "molab:asset/fixture", sha256: "a".repeat(64) },
+    },
+  };
+  board.runs = [example];
+  await pane.getByText("End-to-end wall time", { exact: true }).waitFor();
+  await pane.getByText("12.00%", { exact: true }).waitFor();
+  await check("autodev-series");
   await button("Exit fullscreen").click();
+  await pane.getByText("Molab evidence", { exact: true }).waitFor();
+  await check("autodev-series-sidebar");
   board.runs = [];
   await pane.getByText("No Autodev run in this session yet.").waitFor();
   await page.locator('.tack-session i[data-tone="warning"]').waitFor();
