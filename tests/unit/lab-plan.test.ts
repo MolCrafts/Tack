@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 import { run as labCommand } from "../../packages/lab/src/command.js";
+import { planSegments as browserSegments } from "../../packages/research/client/plan.js";
 import {
   apply,
   appendPlan,
@@ -76,7 +77,10 @@ describe("progressive Plans", () => {
     expect(after.trimEnd().split("\n").slice(-2)).toEqual(["- [@cites goal.md](goal.md)", "- [@derived_from r1](molab:run/r1)"]);
     const third = appendPlan(root, { host: "projects/polymer", name: "Tg plan", title: "Phase III", body: "## Phase III\n\nFit windows.", createdBy: "codex" });
     expect(third.segmentList[2]!.body).toBe("## Phase III\n\nFit windows.");
-    expect(planSegments(readFileSync(path, "utf8").split("---\n").slice(2).join("---\n")).length).toBe(3);
+    const narrative = readFileSync(path, "utf8").split("---\n").slice(2).join("---\n").replace(/\n- \[@[\s\S]*$/u, "");
+    expect(planSegments(narrative).length).toBe(3);
+    // The Research canvas parses the same segments in the browser.
+    expect(browserSegments(narrative)).toEqual(planSegments(narrative).map(({ n, body, at, by }) => ({ n, body, ...(at !== undefined && { at }), ...(by !== undefined && { by }) })));
   });
 
   it("refuses an append over a newer revision and hands back the current Plan", () => {

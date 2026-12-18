@@ -25,7 +25,8 @@ export type Invocation =
   | ModelInvocation
   | McpInvocation
   | AgentInvocation
-  | { mode: "command"; name: string; args: string[] };
+  | { mode: "command"; name: string; args: string[] }
+  | { mode: "serve"; url?: string };
 
 /** A plugin command as the parser sees it (see plugin-commands.ts). */
 export interface CommandEntry {
@@ -267,6 +268,15 @@ Examples:
   for (const [action, description] of [["remove", "remove a server"], ["enable", "connect a disabled server again"], ["disable", "keep a server but do not connect it"]] as const) {
     mcp.command(action).description(description).argument("<name>").action((name: string) => resolve({ mode: "mcp", action, name }));
   }
+  mcp
+    .command("serve")
+    .description("serve Tack itself as an MCP server on stdio: sessions, tasks, answers, jobs and tools of the running `tack web`, and molab Plans")
+    .option("--url <origin>", "the `tack web` origin (default: TACK_WEB_URL, the saved login, else a running one of this home)")
+    .addHelpText("after", `
+Add it to another agent, e.g. Claude Code:  claude mcp add tack -- tack mcp serve
+The lab_plan_* tools work on the molab workspace enclosing the directory the server starts in.
+`)
+    .action((options: { url?: string }) => resolve({ mode: "serve", ...(options.url !== undefined && { url: options.url }) }));
 
   program
     .command("doctor")
@@ -398,7 +408,7 @@ function registerAgentCommands(program: Command, resolve: (invocation: Invocatio
     .command("agent")
     .description("drive a running `tack web` from a coding agent (JSON output)")
     .option("--url <origin>", "the `tack web` origin (default: the last login, or TACK_WEB_URL)")
-    .addHelpText("after", "\nLog in once with the launch link `tack web` prints, start tasks with `tack run --attach`, and\nfollow them here: plan reviews, questions and tool approvals wait for `tack agent answer`\nuntil routed to the browser.\n");
+    .addHelpText("after", "\nA running `tack web` of this home is found without a login; for another, log in once with the\nlaunch link it prints. Start tasks with `tack run --attach` and follow them here: plan reviews,\nquestions and tool approvals wait for `tack agent answer` until routed to the browser.\n\nExit codes: 0 done, 1 failed, 2 bad request, 3 waiting or still running, 4 not found,\n5 no `tack web` / not logged in / not served, 6 conflict. Failures print {\"error\":{...}}.\n");
   const base = () => {
     const url = (agent.opts() as { url?: string }).url;
     return { mode: "agent" as const, ...(url !== undefined && { url }) };
@@ -443,6 +453,35 @@ function registerAgentCommands(program: Command, resolve: (invocation: Invocatio
     });
   agent.command("stop").description("stop a session's running turn").argument("<session>")
     .action((sessionId: string) => resolve({ ...base(), action: "stop", sessionId }));
+  agent.command("schema").description("every attach method with the JSON Schema of its request, and the error codes")
+    .action(() => resolve({ ...base(), action: "schema" }));
+  agent.command("sessions").description("list sessions, newest first")
+    .option("--workspace <id|dir>", "only sessions working in this workspace")
+    .option("--query <text>", "only titles containing this text")
+    .option("--waiting", "only sessions with interactions held for the caller")
+    .option("--live", "only sessions loaded in the host")
+    .option("--subagents", "include subagent sessions")
+    .option("--limit <n>", "page size (default 50, at most 200)", count)
+    .option("--offset <n>", "skip this many (from nextOffset)", count)
+    .action((options: { workspace?: string; query?: string; waiting?: boolean; live?: boolean; subagents?: boolean; limit?: number; offset?: number }, command: Command) => {
+      if (options.waiting && options.live) command.error("error: --waiting and --live exclude each other", { code: "tack.agent.sessions" });
+      resolve({ ...base(), action: "sessions", query: {
+        ...(options.workspace !== undefined && { workspace: options.workspace }), ...(options.query !== undefined && { query: options.query }),
+        ...(options.waiting && { status: "waiting" }), ...(options.live && { status: "live" }), ...(options.subagents && { includeSubagents: true }),
+        ...(options.limit !== undefined && { limit: options.limit }), ...(options.offset !== undefined && { offset: options.offset }) } });
+    });
+  agent.command("jobs").description("the background jobs a session owns").argument("<session>")
+    .action((sessionId: string) => resolve({ ...base(), action: "jobs", sessionId }));
+  agent.command("tools").description("the tools a session's agent sees, with their argument schemas").argument("<session>")
+    .action((sessionId: string) => resolve({ ...base(), action: "tools", sessionId }));
+  agent.command("invoke").description("run one of a session's tools as its agent; arguments as JSON (`-` reads stdin)").argument("<session>").argument("<tool>").argument("[arguments]", "a JSON object", "{}")
+    .action((sessionId: string, tool: string, args: string) => resolve({ ...base(), action: "invoke", sessionId, tool, arguments: args }));
+}
+
+/** A non-negative whole number option. */
+function count(value: string): number {
+  if (!/^\d+$/u.test(value)) throw new InvalidArgumentError("takes a whole number");
+  return Number(value);
 }
 
 /** Tack's own help text, listing the plugin commands too. */

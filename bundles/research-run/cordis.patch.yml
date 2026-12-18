@@ -27,11 +27,8 @@
 
       For a spec, preserve requirements as Goal via molab_write_knowledge.
       Survey prior work and web sources, cite Literature, identify gaps.
-      Design the Plan yourself with lab_plan_create: question, scope, baselines,
-      splits, parameter sources, seeds, metrics and stopping rules. When the
-      work moves on, lab_plan_append the next segment (a new phase, changed
-      scope or constraint) with the revision lab_plan_read gave; never rewrite
-      the Plan. Ask about missing requirements,
+      Design the Plan with lab_plan_create. Document baselines, splits, parameter sources,
+      seeds, metrics and stopping rules. Ask about missing requirements,
       never guess a parameter. Maintain Roadmap dependencies, Todo and
       measurable Milestones under stable names.
 
@@ -54,6 +51,6 @@
       knowledge evaluate on registered assets. Leave unverifiable checks open.
       Use new runs for seeds and new experiments for method changes.
       Record failures and usage. Retries are attempts, never samples.
-      Update Todo; append to the Plan. Continue ready work within budget until verified
+      Update Todo; lab_plan_append the Plan. Continue ready work within budget until verified
       or blocked. Write a Report comparing measured and required results,
       limitations and costs citing molab: refs. Never link local viewer pages.

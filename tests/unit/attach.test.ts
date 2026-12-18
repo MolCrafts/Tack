@@ -12,7 +12,7 @@ import { Context } from "@deepseek-ai/cordis";
 import { z } from "zod";
 import { AttachError, AttachInteractions, validateAnswer } from "../../packages/attach/src/interactions.js";
 import { AttachRemote, type AttachPort } from "../../packages/attach/src/remote.js";
-import { condense } from "../../packages/attach/src/service.js";
+import { AttachService, condense, type AttachContext } from "../../packages/attach/src/service.js";
 import { parseTackArgs } from "../../packages/tack/src/cli.js";
 import { attachRunOutput, runAgentAction } from "../../packages/tack/src/agent.js";
 
@@ -118,7 +118,8 @@ describe("attach Remote methods", () => {
     const calls: unknown[][] = [];
     const record = (name: string) => (...args: unknown[]) => { calls.push([name, ...args.filter((arg) => !(arg instanceof AbortSignal))]); return Promise.resolve({ name }); };
     const service = { catalog: record("catalog"), start: record("start"), state: record("state"), wait: record("wait"), message: record("message"),
-      setPlanMode: record("setPlanMode"), setRoute: record("setRoute"), answer: record("answer"), stop: record("stop") } as unknown as AttachPort;
+      setPlanMode: record("setPlanMode"), setRoute: record("setRoute"), answer: record("answer"), stop: record("stop"),
+      describe: record("describe"), list: record("list"), jobs: record("jobs"), listTools: record("listTools"), invoke: record("invoke") } as unknown as AttachPort;
     const { ctx, caller } = remote(service);
     await caller.agentCatalog(signal());
     await caller.startAgentTask({ workspace: "/w", prompt: "go", planMode: true }, signal());
@@ -129,6 +130,12 @@ describe("attach Remote methods", () => {
     await caller.routeAgentInteractions({ sessionId: "s", route: "browser" }, signal());
     await caller.answerAgentInteraction({ sessionId: "s", interactionId: "q-1", selected: ["Approve"] }, signal());
     await caller.stopAgentSession({ sessionId: "s" }, signal());
+    await caller.describeAgentApi(signal());
+    await caller.listAgentSessions({ query: "tg" }, signal());
+    await caller.readAgentJobs({ sessionId: "s" }, signal());
+    await caller.listAgentTools({ sessionId: "s" }, signal());
+    await caller.invokeAgentTool({ sessionId: "s", tool: "lab_plan_read", arguments: { name: "p" } }, signal());
+    expect(calls.splice(9)).toEqual([["describe"], ["list", { query: "tg" }], ["jobs", "s"], ["listTools", "s"], ["invoke", "s", { tool: "lab_plan_read", arguments: { name: "p" } }]]);
     expect(calls).toEqual([["catalog"], ["start", { workspace: "/w", prompt: "go", planMode: true }], ["state", "s", 7], ["wait", "s", -1, 30000],
       ["message", "s", { text: "more", delivery: "steer" }], ["setPlanMode", "s", true], ["setRoute", "s", "browser"],
       ["answer", "s", "q-1", { selected: ["Approve"] }], ["stop", "s"]]);
@@ -154,6 +161,94 @@ describe("attach Remote methods", () => {
     await expect(pending).rejects.toMatchObject({ code: "attach/closed" });
     await expect(caller.agentCatalog(signal())).rejects.toMatchObject({ code: "attach/unavailable" });
     await ctx.fiber.dispose();
+  });
+});
+
+describe("attach sessions, jobs and tools (API 2)", () => {
+  const fake = () => {
+    const { ctx: host, interactions } = broker();
+    const executed: unknown[] = [];
+    const agentOf = (id: string) => ({ id, session: { id }, ctx: {} });
+    const ctx = {
+      workspaceRegistry: { get: (id: string) => (id === "ws-1" ? { id: "ws-1", title: "lab", path: "/lab" } : undefined), list: () => [{ id: "ws-1", title: "lab", path: "/lab" }, { id: "ws-2", title: "deep", path: "/lab/projects/p" }], create: async () => { throw new Error("no"); } },
+      sessionQuery: {
+        observeSession: async () => { throw new Error("unused"); },
+        listSessions: async () => [
+          { header: { id: "session-old", createdAt: 1_000, cwd: "/lab" }, live: false },
+          { header: { id: "session-new", createdAt: 3_000, cwd: "/lab/projects/p/work" }, live: true },
+          { header: { id: "session-child", createdAt: 4_000, cwd: "/lab", origin: "subagent", parentSession: "session-new" }, live: true },
+          { header: { id: "session-else", createdAt: 2_000, cwd: "/elsewhere" }, live: false },
+        ],
+        readTitleSnapshots: async (ids: readonly string[]) => ids.map((sessionId) => ({ sessionId, status: "fulfilled", value: { title: { title: `Title of ${sessionId}` } } })),
+      },
+      sessionController: { resolveAgent: async (id: string) => (id === "session-gone" ? { error: "gone" } : { agent: agentOf(id) }) },
+      get: (name: string) => ({
+        jobs: { list: () => [
+          { id: "compute-1", owner: "session-new", kind: "compute", label: "smoke", status: "running", progress: "2/3", startedAt: 5_000, output: { total: 0, earliest: 0 } },
+          { id: "bash-1", kind: "bash", label: "unowned", status: "completed", startedAt: 6_000, finishedAt: 7_000, output: { total: 0, earliest: 0 } },
+        ] },
+        tools: {
+          schemas: () => [{ name: "lab_plan_read", description: "Read a Plan", parameters: { type: "object", properties: { name: { type: "string" } } } }],
+          execute: async (exec: { name: string; arguments: unknown; agent: { id: string } }) => {
+            executed.push({ name: exec.name, arguments: exec.arguments, agent: exec.agent.id });
+            return (exec.arguments as { name?: string }).name === "missing"
+              ? { isError: true, content: [{ type: "text", text: "no Plan missing" }], error: { code: "TOOL_ERROR", message: "no Plan missing" } }
+              : { isError: false, value: { text: "Plan p", meta: { segments: 2 } }, content: [{ type: "text", text: "Plan p" }] };
+          },
+        },
+      })[name],
+    } as unknown as AttachContext;
+    return { host, interactions, service: new AttachService(ctx, interactions), executed };
+  };
+  const signal = new AbortController().signal;
+
+  it("lists top-level Sessions newest first, with their workspace, filtered and paged", async () => {
+    const { host, interactions, service } = fake();
+    const all = await service.list({}, signal);
+    expect(all.sessions.map((row) => row.sessionId)).toEqual(["session-new", "session-else", "session-old"]);
+    expect(all.sessions[0]).toMatchObject({ title: "Title of session-new", workspaceId: "ws-2", live: true, subagent: false, route: "browser", waiting: 0, createdAt: new Date(3_000).toISOString() });
+    expect((await service.list({ workspace: "ws-1" }, signal)).sessions.map((row) => row.sessionId)).toEqual(["session-new", "session-old"]);
+    expect((await service.list({ includeSubagents: true, limit: 1 }, signal))).toMatchObject({ total: 4, nextOffset: 1, sessions: [{ sessionId: "session-child", parentSession: "session-new", subagent: true }] });
+    expect((await service.list({ query: "ELSE" }, signal)).sessions.map((row) => row.sessionId)).toEqual(["session-else"]);
+    interactions.setRoute("session-old", "agent");
+    const pending = approve(host, { agent: { id: "session-old" }, toolName: "bash" });
+    await tick();
+    expect((await service.list({ status: "waiting" }, signal)).sessions).toMatchObject([{ sessionId: "session-old", route: "agent", waiting: 1 }]);
+    interactions.setRoute("session-old", "browser");
+    await pending;
+    await expect(service.list({ limit: 500 }, signal)).rejects.toThrow();
+    await host.fiber.dispose();
+  });
+
+  it("reads only the jobs the Session owns", async () => {
+    const { host, service } = fake();
+    expect(await service.jobs("session-new")).toEqual({ version: 1, sessionId: "session-new", jobs: [{ id: "compute-1", kind: "compute", label: "smoke", status: "running", progress: "2/3", startedAt: new Date(5_000).toISOString() }] });
+    await host.fiber.dispose();
+  });
+
+  it("lists the agent's tools and runs one as that agent, reporting tool errors as results", async () => {
+    const { host, service, executed } = fake();
+    expect((await service.listTools("session-new")).tools).toEqual([{ name: "lab_plan_read", description: "Read a Plan", parameters: { type: "object", properties: { name: { type: "string" } } } }]);
+    expect(await service.invoke("session-new", { tool: "lab_plan_read", arguments: { name: "p" } }, signal))
+      .toEqual({ version: 1, sessionId: "session-new", tool: "lab_plan_read", isError: false, text: "Plan p", value: { text: "Plan p", meta: { segments: 2 } } });
+    expect(await service.invoke("session-new", { tool: "lab_plan_read", arguments: { name: "missing" } }, signal))
+      .toMatchObject({ isError: true, error: { code: "TOOL_ERROR", message: "no Plan missing" } });
+    expect(executed).toEqual([{ name: "lab_plan_read", arguments: { name: "p" }, agent: "session-new" }, { name: "lab_plan_read", arguments: { name: "missing" }, agent: "session-new" }]);
+    await expect(service.invoke("session-new", { tool: "bash", arguments: {} }, signal)).rejects.toMatchObject({ code: "not-found" });
+    await expect(service.invoke("session-gone", { tool: "lab_plan_read" }, signal)).rejects.toMatchObject({ code: "not-found" });
+    await host.fiber.dispose();
+  });
+
+  it("describes every Remote method with a JSON Schema for its request", async () => {
+    const { host, service } = fake();
+    const description = service.describe();
+    const methods = ["agentCatalog", "answerAgentInteraction", "describeAgentApi", "invokeAgentTool", "listAgentSessions", "listAgentTools", "readAgentJobs",
+      "readAgentSession", "routeAgentInteractions", "sendAgentMessage", "setAgentPlanMode", "startAgentTask", "stopAgentSession", "waitAgentSession"];
+    expect(description.methods.map((method) => method.name).sort()).toEqual(methods);
+    for (const name of methods) expect(typeof (AttachRemote.prototype as unknown as Record<string, unknown>)[name]).toBe("function");
+    expect(description.methods.find((method) => method.name === "invokeAgentTool")!.request).toMatchObject({ type: "object", required: expect.arrayContaining(["sessionId", "tool"]) });
+    expect(description.errors.map((error) => error.code)).toContain("attach/not-found");
+    await host.fiber.dispose();
   });
 });
 
