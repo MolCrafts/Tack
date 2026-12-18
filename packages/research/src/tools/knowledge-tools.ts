@@ -3,10 +3,15 @@
  * the same name and host) of molab's knowledge classes with the sources it
  * rests on, or delete one written in error. Molab renders the Markdown body,
  * turns its `molab:` refs into links, and keeps every version in its history.
+ * A Plan is the exception: `@tack/lab` is its one writer (`lab_plan_create`,
+ * `lab_plan_append`), so a Plan grows by segments instead of being rewritten.
  */
 import { KNOWLEDGE_CLASSES, type KnowledgeClass } from "../molab/schemas.js";
 import { citations } from "./records.js";
 import type { ResearchDeps, ToolSpec } from "./types.js";
+
+/** The classes this tool writes: every molab class but Plan. */
+export const WRITABLE_CLASSES = KNOWLEDGE_CLASSES.filter((cls) => cls !== "Plan");
 
 interface WriteArgs {
   cls: KnowledgeClass;
@@ -21,7 +26,7 @@ export function molabWriteKnowledge(deps: ResearchDeps): ToolSpec<WriteArgs> {
   return {
     name: "molab_write_knowledge",
     description: [
-      `Write a molab knowledge document: ${KNOWLEDGE_CLASSES.join(", ")}. Writing the same name under the same host rewrites that document in place (molab keeps the history), so keep names stable: no date or version in them.`,
+      `Write a molab knowledge document: ${WRITABLE_CLASSES.join(", ")}. A Plan is written with lab_plan_create and grown with lab_plan_append, never here. Writing the same name under the same host rewrites that document in place (molab keeps the history), so keep names stable: no date or version in them.`,
       "The body is Markdown that molab renders; molab: refs in it become links (an asset ref opens the asset, a structure in MolVis). Never link a page served from this machine and never write HTML.",
       "For a spec budget write a Decision with fields.status open until the user confirms, then made. Cite the Plan. Put the complete budget JSON on the first line, e.g. " +
         '{"target":"cluster","unit":"GPU-minutes","limit":120,"reservations":[{"key":"pilot-1","run":"molab:experiment/E1/run/R1","amount":15}]}. ' +
@@ -33,7 +38,7 @@ export function molabWriteKnowledge(deps: ResearchDeps): ToolSpec<WriteArgs> {
       "molab refuses a document that breaks one of its rules and says which; fix the write from that message.",
     ].join(" "),
     parameters: {
-      cls: { type: "string", required: true, enum: [...KNOWLEDGE_CLASSES] },
+      cls: { type: "string", required: true, enum: [...WRITABLE_CLASSES] },
       name: { type: "string", required: true, description: "Document name; the same name under the same host rewrites it." },
       body: { type: "string", required: true, description: "The narrative, in Markdown; for a Manuscript, the LaTeX paper." },
       host: {
@@ -50,6 +55,7 @@ export function molabWriteKnowledge(deps: ResearchDeps): ToolSpec<WriteArgs> {
       },
     },
     async execute(args, exec) {
+      if (args.cls === "Plan") throw new Error("a Plan is written with lab_plan_create and grown with lab_plan_append (lab_plan_read gives its segments and revision), not with molab_write_knowledge");
       const { sources, cites } = citations(args.sources ?? []);
       const written = await deps.molab.createDoc(
         {
