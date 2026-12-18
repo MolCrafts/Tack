@@ -588,3 +588,16 @@
   background: var(--tack-selection);
   outline: none;
 }
+/* A Plan grown by segments (@tack/lab): each segment folds under its heading. */
+.tv .tv-plan-segment + .tv-plan-segment {
+  margin-top: var(--s2);
+  border-top: 1px solid var(--tack-edge);
+  padding-top: var(--s2);
+}
+.tv .tv-plan-segment > summary {
+  cursor: pointer;
+  list-style-position: outside;
+}
+.tv .tv-plan-segment > article {
+  margin-top: var(--s1);
+}

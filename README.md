@@ -34,6 +34,24 @@ For a single answer in the terminal, run
 `tack run "Where does this project validate its inputs?"`.
 Use `tack check main` to check the agent connection.
 
+## Drive Tack from another agent
+
+The browser is one client. Claude Code, Codex or any MCP client can start
+tasks, answer plan reviews, follow jobs and run a session's tools through
+`tack mcp serve`. A script can do the same with `tack agent`, which prints
+JSON and exits with fixed codes. Both find a running `tack web` of the same
+home without a pasted login.
+
+```sh
+claude mcp add tack -- tack mcp serve
+tack agent sessions --waiting
+tack agent invoke <session> lab_plan_read '{"name":"tg-plan"}'
+```
+
+molab Plans grow by appended segments, written only through `@tack/lab`
+(`lab_plan_*`, `tack lab plan`). See
+[Drive Tack from another agent](docs/guide/attach.md).
+
 ## How sessions and plugins work
 
 Tack builds on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
@@ -85,7 +103,7 @@ plugin installation and remote sessions.
 | Variable | Purpose |
 | --- | --- |
 | `TACK_HOME` | Profiles, sessions, and settings. Defaults to `~/.tack`. |
-| `TACK_WEB_URL` | Tack server for attach and plugin commands. Defaults to the last login. |
+| `TACK_WEB_URL` | Tack server for `tack agent`, `tack mcp serve` and plugin commands. Defaults to the last login, else a running `tack web` of this home. |
 | `MOLAB_URL` | Molab server for Research. Defaults to `http://localhost:8000`. |
 | `MOLAB_TOKEN` | Access token for an authenticated molab server. |
 | `MOLPLOT_PYTHON` | Python interpreter used to load MolPlot. |
@@ -136,6 +154,6 @@ Tack is under active development and distributed under the
 | [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |
 | [Manuscript](packages/manuscript/cordis.patch.yml) | Coordinates research, figures, writing, and review from a molab project. |
 
-Use [Attach](docs/guide/attach.md) to start or follow work from the terminal
-against a running `tack web`. The [subagents guide](docs/guide/subagents.md)
+Use [Drive Tack from another agent](docs/guide/attach.md) to start or follow
+work from the terminal, a script or another agent against a running `tack web`. The [subagents guide](docs/guide/subagents.md)
 explains how delegated work runs.

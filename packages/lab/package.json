@@ -1,7 +1,7 @@
 {
   "name": "@tack/lab",
   "version": "0.1.0",
-  "description": "Write plugin runs, documents and files in molab's on-disk workspace format (workspace, workflow, knowledge) without depending on molab",
+  "description": "Write plugin runs, documents and files in molab's on-disk workspace format (workspace, workflow, knowledge) without depending on molab; as a plugin, the one writer of progressive molab Plans",
   "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
@@ -12,13 +12,28 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib"
+    "lib",
+    "cordis.patch.yml"
   ],
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
     "build": "rslib build"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "lab": {
+        "description": "read, create and append molab Plans in the molab workspace of the current directory",
+        "module": "./lib/command.js"
+      }
+    }
   },
   "dependencies": {
     "yaml": "2.9.1"

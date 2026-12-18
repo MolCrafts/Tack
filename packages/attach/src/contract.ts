@@ -168,3 +168,103 @@ export interface AttachPlanModeReceipt { readonly version: 1; readonly sessionId
 export interface AttachRouteReceipt { readonly version: 1; readonly sessionId: string; readonly route: AttachRoute }
 export interface AttachAnswerReceipt { readonly version: 1; readonly sessionId: string; readonly interactionId: string; readonly answered: true }
 export interface AttachStopReceipt { readonly version: 1; readonly sessionId: string; readonly stopped: boolean }
+
+/** A JSON value, as tool arguments, results and schemas cross the Remote boundary. */
+export type AttachJson = null | boolean | number | string | readonly AttachJson[] | { readonly [key: string]: AttachJson }
+
+export interface AttachListRequest {
+  /** A registered workspace id or an absolute directory: only Sessions working inside it. */
+  readonly workspace?: string
+  /** Case-insensitive substring of the title. */
+  readonly query?: string
+  /** `waiting`: at least one interaction is held for the caller; `live`: loaded in this host. */
+  readonly status?: "waiting" | "live"
+  /** Include subagent child Sessions (default false). */
+  readonly includeSubagents?: boolean
+  /** Default 50, at most 200; newest first. */
+  readonly limit?: number
+  readonly offset?: number
+}
+
+export interface AttachSessionSummary {
+  readonly sessionId: string
+  readonly title: string | null
+  /** ISO-8601. */
+  readonly createdAt: string
+  readonly cwd: string | null
+  /** The registered workspace whose directory holds `cwd`, if any. */
+  readonly workspaceId: string | null
+  readonly live: boolean
+  readonly parentSession: string | null
+  readonly subagent: boolean
+  readonly route: AttachRoute
+  /** Interactions held for the caller. */
+  readonly waiting: number
+}
+
+export interface AttachSessionList {
+  readonly version: 1
+  readonly sessions: readonly AttachSessionSummary[]
+  readonly total: number
+  /** Pass as `offset` for the next page; null on the last. */
+  readonly nextOffset: number | null
+}
+
+export interface AttachJob {
+  readonly id: string
+  /** The producer: `bash`, `compute`, `autodev`, `research`, … */
+  readonly kind: string
+  readonly label: string
+  readonly status: string
+  readonly progress?: string
+  readonly detail?: string
+  readonly startedAt: string
+  readonly finishedAt?: string
+}
+
+export interface AttachJobs { readonly version: 1; readonly sessionId: string; readonly jobs: readonly AttachJob[] }
+
+export interface AttachTool {
+  readonly name: string
+  readonly description: string
+  /** JSON Schema of the arguments, as the Session's agent sees it. */
+  readonly parameters: { readonly [key: string]: AttachJson }
+}
+
+export interface AttachTools { readonly version: 1; readonly sessionId: string; readonly tools: readonly AttachTool[] }
+
+export interface AttachInvokeRequest {
+  readonly sessionId: string
+  /** A tool the Session's agent can see (`listAgentTools`). */
+  readonly tool: string
+  /** The tool's arguments; JSON. */
+  readonly arguments?: { readonly [key: string]: AttachJson }
+}
+
+export interface AttachInvokeResult {
+  readonly version: 1
+  readonly sessionId: string
+  readonly tool: string
+  readonly isError: boolean
+  /** What the model would read. */
+  readonly text: string
+  /** The tool's structured value (success) or presentation meta, when it has one. */
+  readonly value?: AttachJson
+  readonly error?: { readonly code: string; readonly message: string }
+}
+
+export interface AttachMethodDescription {
+  readonly name: string
+  readonly summary: string
+  /** JSON Schema of the single `request` argument; null for a method without one. */
+  readonly request: { readonly [key: string]: AttachJson } | null
+}
+
+export interface AttachDescription {
+  readonly version: 1
+  /** The attach API's revision; 2 adds sessions, jobs, tools and this description. */
+  readonly api: 2
+  readonly namespace: "attach"
+  readonly methods: readonly AttachMethodDescription[]
+  readonly errors: readonly { readonly code: string; readonly meaning: string }[]
+}

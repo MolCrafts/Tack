@@ -6,3 +6,9 @@
 - insert:
     - id: tack-ui
       name: '@tack/ui'
+# Local clients (tack agent, tack mcp serve, plugin commands) find this
+# `tack web` without a pasted launch link: an owner-only instance file in
+# $TACK_HOME/web/instances/.
+- insert:
+    - id: tack-web-instance
+      name: '@tack/plugins/web-instance'

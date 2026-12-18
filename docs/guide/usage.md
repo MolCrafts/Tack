@@ -11,8 +11,10 @@ tack doctor              # runtime, home, and profile state
 tack doctor --dump-config
 tack doctor --tools      # tools registered in a profile
 tack check               # does each agent (model, subagents) answer?
-tack run --attach "task" # run it on a running `tack web` instead (see Attach)
-tack agent <action>      # follow, answer and steer those sessions
+tack run --attach "task" # run it on a running `tack web` instead (see Drive Tack from another agent)
+tack agent <action>      # list, follow, answer and steer those sessions; jobs, tools (JSON, fixed exit codes)
+tack mcp serve           # Tack as an MCP server for another agent (`claude mcp add tack -- tack mcp serve`)
+tack lab plan ls|show|create|append   # molab Plans of this directory's workspace; they grow by segments
 
 tack model                               # default model of each profile
 tack model list [--provider <id>]        # providers and their models

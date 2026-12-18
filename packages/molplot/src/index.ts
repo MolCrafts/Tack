@@ -20,7 +20,8 @@ import {
   serveFigures,
   type SpecRunner,
 } from "./chart.js";
-import { chartRoot, keepChart, type KeptChart } from "./keep.js";
+import { sessionWorkspaceRoot } from "@tack/lab";
+import { keepChart, type KeptChart } from "./keep.js";
 
 export const name = "tack-molplot";
 export const inject = ["tools"];
@@ -254,7 +255,7 @@ export function apply(ctx: ToolContext): void {
   };
   const get = (name: string): unknown => ctx.get?.(name);
   const keep = (kept: KeptChart, exec: { agent?: unknown } | undefined): string | undefined => {
-    const root = chartRoot(get, exec?.agent);
+    const root = sessionWorkspaceRoot(get, exec?.agent);
     return root === undefined ? undefined : keepChart(root, kept).ref;
   };
   const [chart, workbench] = molplotTools({ runner: { spec: (request) => {

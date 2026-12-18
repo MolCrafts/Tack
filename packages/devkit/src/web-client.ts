@@ -5,10 +5,12 @@
  * per origin, and the default origin). When no logged-in `tack web` answers,
  * `connectWeb` starts one in the background (`tack web --no-open`, output in
  * $TACK_HOME/web/web.log) and logs in with the launch link it prints, unless
- * told not to.
+ * told not to. Before starting one it logs in to a running `tack web` of this
+ * home through its instance file ($TACK_HOME/web/instances/<pid>.json,
+ * written by `tack-web-instance`), so no launch link has to be pasted.
  */
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** What Tack passes a plugin command (see Tack's plugin-commands.ts). */
@@ -59,6 +61,66 @@ function writeAuth(home: string, state: AuthState): void {
   writeFileSync(temporary, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
   chmodSync(temporary, 0o600);
   renameSync(temporary, path);
+}
+
+/** A running `tack web` of this home, from its instance file. */
+export interface WebInstance {
+  pid: number;
+  origin: string;
+  launchUrl: string;
+  cwd: string;
+  startedAt: string;
+}
+
+const alive = (pid: number): boolean => {
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/** The running `tack web` processes of this home, newest first; files of dead processes are removed. */
+export function webInstances(home: string): WebInstance[] {
+  const dir = join(home, "web", "instances");
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => /^\d+\.json$/u.test(name));
+  } catch {
+    return [];
+  }
+  const found: WebInstance[] = [];
+  for (const name of names) {
+    const path = join(dir, name);
+    let row: Partial<WebInstance>;
+    try {
+      row = JSON.parse(readFileSync(path, "utf8")) as Partial<WebInstance>;
+    } catch {
+      continue;
+    }
+    if (typeof row.pid !== "number" || typeof row.origin !== "string" || typeof row.launchUrl !== "string") continue;
+    if (!alive(row.pid)) {
+      rmSync(path, { force: true });
+      continue;
+    }
+    found.push({ pid: row.pid, origin: row.origin, launchUrl: row.launchUrl, cwd: String(row.cwd ?? ""), startedAt: String(row.startedAt ?? "") });
+  }
+  return found.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** Log in to the newest running `tack web` of this home (at `origin`, when given) through its instance file. */
+export async function discoverWeb(home: string, fetch: typeof globalThis.fetch, origin?: string): Promise<WebConnection | undefined> {
+  for (const instance of webInstances(home)) {
+    if (origin !== undefined && instance.origin !== origin) continue;
+    try {
+      return await login(home, { fetch } as WebClientDeps, instance.launchUrl);
+    } catch {
+      // A process that stopped between the listing and the login; try the next.
+    }
+  }
+  return undefined;
 }
 
 function originOf(value: string): string {
@@ -114,6 +176,12 @@ export async function connectWeb(
     if (found === "served") return { origin, cookie };
     // A running `tack web` without the plugin is an answer: starting a second one would only collide with it.
     if (found === "missing") throw notServed(origin);
+  }
+  const discovered = await discoverWeb(ctx.home, deps.fetch, explicit === undefined ? undefined : origin);
+  if (discovered !== undefined) {
+    const found = await probe(deps, discovered, options.probe);
+    if (found === "served") return discovered;
+    if (found === "missing") throw notServed(discovered.origin);
   }
   if (explicit !== undefined) throw new CommandError(`no logged-in \`tack web\` answers at ${origin}; run \`tack agent login <launch link>\` with the link it printed`);
   if (!options.start) throw new CommandError(`no \`tack web\` answers; start one (\`tack web\`) and log in with \`tack agent login <launch link>\`, or drop --no-start`);

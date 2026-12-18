@@ -1,5 +1,6 @@
 import { RunFrame, openRun, runPage } from "./run.jsx";
 import { quoteEdit, reference } from "./reference.ts";
+import { planSegments } from "./plan.ts";
 import { citations } from "../../../scripts/plugin-viewers/graph.ts";
 import { runState } from "../../../scripts/plugin-viewers/state.ts";
 // Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
@@ -144,9 +145,31 @@ function markdown(tokens, follow) {
         const row = (cells) => cells.map((c) => markdown(c.tokens, follow));
         return <Table key={i} columns={row(t.header)} rows={t.rows.map(row)} />;
       }
+      case "html":
+        // A comment (such as a Plan's segment marker) renders as nothing; other raw HTML shows as its text.
+        return /^\s*<!--[\s\S]*-->\s*$/u.test(t.text) ? null : t.text;
       default:
         return children;
     }
+  });
+}
+
+/** A segmented Plan: the newest segment open, the earlier ones folded under their heading and provenance. */
+function PlanBody({ narrative, follow }) {
+  const segments = planSegments(narrative);
+  if (segments.length === 1) return <article>{markdown(marked.lexer(narrative), follow)}</article>;
+  return segments.map((segment, i) => {
+    const title = /^#{1,6}[ \t]+(.+?)[ \t#]*$/mu.exec(segment.body)?.[1] ?? `Segment ${segment.n}`;
+    const meta = [segment.at && age(segment.at), segment.by].filter(Boolean).join(" · ");
+    return (
+      <details key={segment.n} className="tv-plan-segment" open={i === segments.length - 1}>
+        <summary>
+          <span className="tv-strong">{segment.n}. {title}</span>
+          {meta && <span className="tv-meta"> {meta}</span>}
+        </summary>
+        <article>{markdown(marked.lexer(segment.body), follow)}</article>
+      </details>
+    );
   });
 }
 
@@ -183,7 +206,7 @@ function Document({ node, revision, open, nodes, children, ...props }) {
         {error ? (
           <ErrorBar message={error} />
         ) : (
-          <article>{data ? markdown(marked.lexer(data.narrative), follow) : "Loading…"}</article>
+          data ? (node.cls === "Plan" ? <PlanBody narrative={data.narrative} follow={follow} /> : <article>{markdown(marked.lexer(data.narrative), follow)}</article>) : <article>Loading…</article>
         )}
       </Section>
       {children}

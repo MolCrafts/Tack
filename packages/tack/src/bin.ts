@@ -9,7 +9,7 @@ import { formatVersion, runApp } from "./commands.js";
 import { runModelAction, stdio } from "./models.js";
 import { runMcpAction } from "./mcp.js";
 import { runPluginAction } from "./plugin.js";
-import { AgentCommandError, attachRunOutput, runAgentAction } from "./agent.js";
+import { AgentCommandError, agentExitCode, attachRunOutput, runAgentAction } from "./agent.js";
 import { collectDoctorReport, doctorExitCode, formatDoctorReport } from "./doctor.js";
 import { formatCheck, liveProbes, parseTarget, profileTargets, runCheck, type CheckResult, type CheckTarget } from "./check.js";
 import { resolveTackHome } from "./home.js";
@@ -72,6 +72,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  // `tack mcp serve`: Tack as an MCP server on stdio; it reaches `tack web` like `tack agent`, booting no runtime.
+  if (invocation.mode === "serve") {
+    const { serveMcp } = await import("./serve.js");
+    await serveMcp({ home: tackHome, version: tackVersion(), ...(invocation.url !== undefined && { url: invocation.url }) });
+    return;
+  }
+
   // `tack agent` and `tack run --attach` talk to a running `tack web` over HTTP; they boot no runtime.
   if (invocation.mode === "agent") {
     try {
@@ -88,7 +95,7 @@ async function main(): Promise<void> {
       if (!(error instanceof AgentCommandError)) throw error;
       if (invocation.action === "run" && !invocation.json) process.stderr.write(`tack: ${error.message}\n`);
       else process.stdout.write(JSON.stringify({ error: { code: error.code, message: error.message, ...error.detail } }, null, 2) + "\n");
-      process.exitCode = 1;
+      process.exitCode = agentExitCode(error);
     }
     return;
   }
