@@ -364,6 +364,7 @@ describe("autodev workflow", () => {
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, reply);
     expect(run.labels.filter((l) => /^(verify|repair)-/.test(l))).toEqual(["verify-df-mp2", "repair-df-mp2-1", "verify-df-mp2-r1"]);
     expect(run.calls.find((c) => c.label === "repair-df-mp2-1")!.prompt).toContain("An independent verification found: verify: cuda NaN");
+    expect(run.logs.join("\n")).toContain("df-mp2: verification red, repair round 1: verify: cuda NaN");
     expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ slug: "df-mp2", repairs: 1 }] });
 
     const red = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1 }, happy({ "verify-": () => RED, repair: () => ({ status: "green", summary: "" }) }));

@@ -714,6 +714,7 @@ while (wave < maxWaves) {
         // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
         if (v === null || v.status === "blocked" || usedForbidden(v.test_commands) || repairs >= maxRepairRounds || budgetLeft() <= staff * 3) break
         repairs += 1
+        log(`${s.item.slug}: verification red, repair round ${repairs}: ${fault}`)
         const fixed = await run(
           law + `REPAIR ${s.item.slug} round ${repairs} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. An independent verification found: ${fault}. Its report: ${v?.summary ?? "none"}. Its commands: ${v?.test_commands ?? "none"}. ${scopeOf(s.item)}` +
             `Reproduce that first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass.${remoteNote} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; a fresh verifier decides after you.`,
