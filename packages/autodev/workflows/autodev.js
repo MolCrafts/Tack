@@ -501,7 +501,7 @@ const boot = await run(
       ? `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. `
       : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE Tack compute smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
 (remoteOn && localOn
-      ? "Remote compute: if a backend has a toolchain but no device, check that Tack's compute answers (`tack compute list`; it fails when no cluster is registered: then the backend is build-only and you say so). " +
+      ? "Remote compute: if a backend has no device on this host (its toolchain may be missing here too: the job image brings one), check that Tack's compute answers (`tack compute list`; it fails when no cluster is registered: then the backend is build-only and you say so). " +
         `Image: ${compute.image ? `use ${compute.image}` : "Tack's default image (omit --image)"}. ` +
         "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi, without copying /src) and wait for it: only a job that saw the device makes the backend remote=true. Report the job's cluster and image. "
       : remoteOn
@@ -512,11 +512,14 @@ const boot = await run(
 )
 if (boot === null || boot.status === "blocked") return { status: "blocked", summary: boot?.summary ?? "bootstrap failed" }
 const branch = boot.branch || targetBranch || "the current branch"
-const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && b.toolchain === true && ((localOn && b.device === true) || (remoteOn && b.remote === true) || (allowBuildOnly && b.name !== "cpu")))
+const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && ((remoteOn && b.remote === true) || (b.toolchain === true && ((localOn && b.device === true) || (allowBuildOnly && b.name !== "cpu")))))
 if (remoteOn && !compute.image && boot.image) compute.image = boot.image
 const where = (b) => (localOn && b.device === true ? "local" : remoteOn && (b.remote === true || (!localOn && b.name === "cpu")) ? "remote" : "build-only")
 if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: localOn, remote: !localOn })
 const usableNames = usable.map((b) => b.name)
+// Backends named in the arguments are part of the goal: work without one would look finished and is not.
+const absent = Array.isArray(a.backends) ? a.backends.map(String).filter((name) => !usableNames.includes(name)) : []
+if (absent.length > 0) return { status: "blocked", summary: `requested backends are not usable here: ${absent.map((name) => `${name} (${(boot.backends ?? []).find((b) => b.name === name)?.notes || "no toolchain, device or remote job reported"})`).join("; ")}` }
 const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.name)
 const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
 const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (Tack compute, image ${compute.image || "Tack's default"}): ${remote.join(", ")} — their tests and timings run as Tack compute jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""

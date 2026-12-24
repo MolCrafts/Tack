@@ -95,6 +95,21 @@ describe("autodev workflow", () => {
     expect(local.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }] });
   });
 
+  it("keeps a remote backend this host has no compiler for, and stops when a requested backend is missing", async () => {
+    const boot = (cuda: object) => ({ bootstrap: () => ({ status: "ok", summary: "", branch: "dev", backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: false, device: false, ...cuda }] }) });
+    const args = { optimize_rounds: 0, backends: ["cpu", "cuda"], compute: { local: true } };
+    const remote = await runAutodev(args, happy(boot({ remote: true })));
+    expect(remote.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "remote" }] });
+    expect(remote.labels).toContain("port-df-mp2-cuda");
+
+    const missing = await runAutodev(args, happy(boot({ remote: false, notes: "smoke job failed" })));
+    expect(missing.value).toEqual({ status: "blocked", summary: "requested backends are not usable here: cuda (smoke job failed)" });
+    expect(missing.labels).toEqual(["bootstrap"]);
+
+    const unasked = await runAutodev({ ...args, backends: undefined }, happy(boot({ remote: false })));
+    expect(unasked.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }] });
+  });
+
   it("takes a gap through every stage, ports to a remote GPU backend through Tack compute, merges and stops when no gaps remain", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
