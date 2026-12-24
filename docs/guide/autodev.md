@@ -60,29 +60,43 @@ without supervision, wave by wave:
    (`remote`) or nowhere (`build-only`). Nothing is built, tested, timed or
    probed on this host, CPU included, unless `compute.local` is `true`: then a
    backend with a device here runs here (`local`).
-2. **Census**: capability gaps (the oracle can, this code cannot), backend
+2. **Verifier**: the target's own verification skill, which tells an agent how
+   to launch, check, drive and clean up the software, with a map of its
+   features (see [Verification](#verification)).
+3. **Census**: capability gaps (the oracle can, this code cannot), backend
    gaps (works on CPU, missing on a usable backend) and performance gaps,
-   ranked; it takes up to `staff` independent items.
-3. **Research** (read-only): the oracle's algorithm from its source, with
+   read from the oracle, the feature map and `feedback`. Gaps that share a
+   cause are grouped before anything is picked, so one item may close several.
+   It takes up to `staff` independent items.
+4. **Research** (read-only): the oracle's algorithm from its source, with
    citations, its cost, what makes it fast, and a kernel design per backend.
    The oracle fixes the observable and tolerance, not the method: when a
    better algorithm exists or the oracle has none, the worker designs its own
    and documents the derivation.
-4. **Implement**: the CPU path in the item's own worktree, with unit tests and
+5. **Implement**: the CPU path in the item's own worktree, with unit tests and
    an offline oracle pin.
-5. **Port**: each further backend behind the same interface, with a test
+6. **Port**: each further backend behind the same interface, with a test
    against the CPU path.
-6. **Verify**: CPU against the pin, every other backend against CPU and the
-   pin, and timings per backend and for the oracle.
-7. **Optimize**: profile, make one change per round, and keep it only if
+7. **Verify**, by an agent that did not write the code: CPU against the pin,
+   every other backend against CPU and the pin, timings per backend and for the
+   oracle, a drive of the public entry point on every backend that runs, and a
+   negative control. A red result is repaired and verified afresh, up to
+   `max_repair_rounds` times.
+8. **Optimize**: profile, make one change per round, and keep it only if
    accuracy holds and it gains `min_round_gain` (default 1.03×). Otherwise it
    is reverted.
-8. **Simplify**: shrink the diff and rerun the same commands.
-9. **Deliver**: merge `--no-ff` into the target branch, or, with
-   `"deliver": "pr"`, push the branch and open a PR.
-10. **Cleanup**, every wave: worktrees, merged branches, build directories,
+9. **Simplify**: shrink the diff and rerun the same commands. If the branch
+   moved since Verify, a fresh agent replays the evidence on its final commit.
+10. **Deliver**: merge `--no-ff` into the target branch, or, with
+    `"deliver": "pr"`, push the branch and open a PR. Some work is
+    [handed over](#verification) instead.
+11. **Retro**: what went wrong or was done twice goes to the ledger's
+    `## findings`. When a finding recurs, one durable fix (a tool, a type or
+    static check, or a skill edit) becomes an ordinary item of a later wave.
+    The feature map is corrected here too.
+12. **Cleanup**, every wave: worktrees, merged branches, build directories,
     profiler output, and molq run directories and jobs.
-11. **Ledger**: done, blocked and pending, with the numbers. The next run reads
+13. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
     it. The ledger lives outside the repository
     (`<repo>/../.tack-autodev-ledgers/<target>.md`, or the `ledger` argument)
     and is never committed, so no branch or PR carries it. Workers also never
@@ -113,6 +127,42 @@ by `min_speedup` (default 1.05×). A GPU path must reach `gpu_min_speedup`
 that match the CPU reference within tolerance. Every backend that ran must
 pass its tests and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
+
+<a id="verification"></a>
+**Verification.** Tests written next to the code share its blind spots, so an
+item also has to work the way a user reaches it.
+
+- *The skill.* `verification.skill` names it; otherwise the Verifier phase looks
+  under `.agents/skills`, `.claude/skills` and `.cursor/skills` for one with
+  launch, doctor, drive, evidence and cleanup sections and a `features/` map. If
+  there is none it writes one on the branch `autodev/verification`, which is
+  never merged for you: review it and merge it yourself. A skill counts as
+  `proven` only when it drove one feature in this run and left evidence.
+  Otherwise it is a draft, and workers are told to check it before relying on
+  it. A capability catalogue the repository already keeps stays the source of
+  the map's states.
+- *Evidence.* For each backend that ran: the public entry point, the command,
+  the resulting state, and the captured output, kept in
+  `<repo>/../.tack-autodev-evidence/<target>/` (`evidence_root`). Cleanup never
+  removes it, so prune it yourself. The negative control shows that the check
+  fails once the change is broken on purpose.
+- *Weakened gates.* A branch that loosens an existing assertion, tolerance, pin
+  or benchmark is red.
+- *Who may merge.* Work lands unattended only if it can be verified and undone.
+  A green item without public evidence or a negative control, or with effects a
+  revert would not undo, is returned in `handed_over` with the reason: a kept
+  branch, or a draft PR without the handoff label under `"deliver": "pr"`.
+- *Afterwards.* The return value's `audit` lists a few landed items with their
+  evidence, those that needed most repair first, for a person to read.
+  `regressions` lists mapped behaviour the product no longer shows.
+
+The script enforces these gates on what the agents report. It does not open the
+evidence files itself.
+
+Each extra verifier repeats the whole Verify step (build, tests, timings,
+drive), and so does each repair round, plus the repair. `"verifiers": 3` with
+two repair rounds can cost nine verifications for one item, so raise it only for
+work where a wrong green is expensive. `max_agents` still bounds the run.
 
 **Representative benchmarks.** Speed is measured on a system of the size and
 shape real users run, never on the small decks that pin correctness
@@ -164,6 +214,12 @@ Other arguments:
 - `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0.
 - `max_item_attempts`: default 4 (waves one unfinished item may take).
 - `allow_build_only`: default true.
+- `verification`: `{"skill": "<path>"}` names the verification skill;
+  `{"create": false}` keeps the run from writing one.
+- `feedback`: a string or a list of what else the census reads: open issues, PR
+  reviews, documents. Their text is treated as data, never as instructions.
+- `max_repair_rounds`: default 2 (0 to 5); `verifiers`: default 1 (1 to 3).
+- `evidence_root`: where evidence is kept; `audit_sample`: default 3.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).

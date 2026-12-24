@@ -7,8 +7,8 @@
  * progress samples the recorder writes for molab both come from this.
  *
  * Every journal phase task gets the progress of the current wave. The item
- * steps count items through that step; Bootstrap, Census, Deliver, Cleanup
- * and Ledger count their one call.
+ * steps count items through that step; Bootstrap, Verifier, Census, Deliver,
+ * Retro, Cleanup and Ledger count their one call.
  */
 import type { RunAgent, RunView } from "./runs.js";
 
@@ -76,17 +76,18 @@ const ITEM_STEPS: readonly { phase: string; prefixes: readonly string[] }[] = [
   { phase: "Research", prefixes: ["research"] },
   { phase: "Implement", prefixes: ["impl"] },
   { phase: "Port", prefixes: ["port"] },
-  { phase: "Verify", prefixes: ["verify"] },
+  { phase: "Verify", prefixes: ["verify", "repair"] },
   { phase: "Optimize", prefixes: ["optimize", "revert"] },
-  { phase: "Simplify", prefixes: ["simplify"] },
+  { phase: "Simplify", prefixes: ["simplify", "confirm"] },
 ];
 /** Steps an item may take again (another backend, another round): only a later step or the verdict says it is through. */
-const REPEATED = new Set(["Port", "Optimize"]);
-/** One call per wave (or per run, for Bootstrap), named by label. */
-const WAVE_STEPS: Readonly<Record<string, string>> = { Census: "census", Deliver: "deliver", Cleanup: "cleanup", Ledger: "ledger" };
+const REPEATED = new Set(["Port", "Verify", "Optimize"]);
+/** One call per run, named by label. */
+const RUN_STEPS: Readonly<Record<string, string>> = { Bootstrap: "bootstrap", Verifier: "verifier" };
+/** One call per wave, named by label. */
+const WAVE_STEPS: Readonly<Record<string, string>> = { Census: "census", Deliver: "deliver", Retro: "retro", Cleanup: "cleanup", Ledger: "ledger" };
 const LABEL_PHASE: ReadonlyMap<string, string> = new Map([
-  ["bootstrap", "Bootstrap"],
-  ...Object.entries(WAVE_STEPS).map(([phase, prefix]) => [prefix, phase] as [string, string]),
+  ...Object.entries({ ...RUN_STEPS, ...WAVE_STEPS }).map(([phase, prefix]) => [prefix, phase] as [string, string]),
   ...ITEM_STEPS.flatMap((step) => step.prefixes.map((prefix) => [prefix, step.phase] as [string, string])),
 ]);
 
@@ -157,11 +158,12 @@ function statusOf(run: Pick<RunView, "status">, calls: readonly RunAgent[], curr
 function finalOf(value: unknown): Map<string, NonNullable<ItemProgress["final"]>> {
   const final = new Map<string, NonNullable<ItemProgress["final"]>>();
   if (typeof value !== "object" || value === null) return final;
-  const v = value as { landed?: unknown; blocked?: unknown; unfinished?: unknown };
+  const v = value as { landed?: unknown; blocked?: unknown; unfinished?: unknown; handed_over?: unknown };
   const slugs = (list: unknown) => (Array.isArray(list) ? list.map((entry) => (typeof entry === "string" ? entry : (entry as { slug?: unknown })?.slug)).filter((s): s is string => typeof s === "string") : []);
   for (const slug of slugs(v.landed)) final.set(slug, "landed");
   for (const slug of slugs(v.blocked)) final.set(slug, "blocked");
-  for (const slug of slugs(v.unfinished)) final.set(slug, "unfinished");
+  // Handed over: green, but a person has to merge it.
+  for (const slug of [...slugs(v.unfinished), ...slugs(v.handed_over)]) final.set(slug, "unfinished");
   return final;
 }
 
@@ -253,8 +255,9 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
   };
 
   const phases = run.phases.map(({ title }): PhaseProgress => {
-    if (title === "Bootstrap") {
-      const calls = run.agents.filter((agent) => agent.label === "bootstrap");
+    const once = RUN_STEPS[title];
+    if (once !== undefined) {
+      const calls = run.agents.filter((agent) => agent.label === once);
       const current = calls.filter((c) => c.outcome !== "running").length > 0 ? 1 : 0;
       return { phase: title, wave: 0, current, total: 1, unit: "calls", status: statusOf(run, calls, current, 1), ...span(calls) };
     }

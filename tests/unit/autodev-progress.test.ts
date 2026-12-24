@@ -8,7 +8,7 @@ import { describe, expect, it } from "@rstest/core";
 import { runProgress } from "../../packages/autodev/src/progress.ts";
 import type { RunAgent, RunView } from "../../packages/autodev/src/runs.ts";
 
-const PHASES = ["Bootstrap", "Census", "Research", "Implement", "Port", "Verify", "Optimize", "Simplify", "Deliver", "Cleanup", "Ledger"].map((title) => ({ title }));
+const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Verify", "Optimize", "Simplify", "Deliver", "Retro", "Cleanup", "Ledger"].map((title) => ({ title }));
 
 let clock = 0;
 const at = () => new Date(Date.UTC(2026, 11, 13, 10, 0, clock++)).toISOString();
@@ -110,6 +110,28 @@ describe("runProgress", () => {
     const after = runProgress(b.run());
     expect(phase(after, "Optimize")).toMatchObject({ current: 1, total: 1, status: "completed" });
     expect(phase(after, "Simplify")).toMatchObject({ current: 1, total: 1, status: "completed" });
+  });
+
+  it("places the verifier, repair, confirm and retro calls, and keeps Verify open while a repair may follow", () => {
+    const b = builder();
+    b.call("bootstrap", "Bootstrap");
+    b.call("verifier", "Verifier");
+    b.call("census-w1", "Census");
+    b.log("census w1: one (gaps 3, taking eri)");
+    for (const label of ["research-eri", "impl-eri", "verify-eri", "repair-eri-1", "verify-eri-r1"]) b.call(label, undefined);
+    const mid = runProgress(b.run());
+    expect(phase(mid, "Verifier")).toMatchObject({ wave: 0, current: 1, total: 1, status: "completed" });
+    expect(phase(mid, "Verify")).toMatchObject({ current: 0, total: 1 });
+    expect(mid.calls.find((c) => c.seq === 7)).toEqual({ seq: 7, phase: "Verify", wave: 1, item: "eri" });
+    b.call("simplify-eri", undefined);
+    b.call("confirm-eri", undefined);
+    b.log("eri: green (cpu 1.40x faster than oracle)");
+    b.call("retro-w1", undefined);
+    const after = runProgress(b.run({ status: "completed", value: { landed: [], handed_over: [{ slug: "eri" }] } }));
+    expect(phase(after, "Verify")).toMatchObject({ current: 1, total: 1, status: "completed" });
+    expect(phase(after, "Retro")).toMatchObject({ wave: 1, current: 1, total: 1 });
+    expect(after.calls.find((c) => c.seq === 10)).toMatchObject({ phase: "Simplify", item: "eri" });
+    expect(after.items[0]!.final).toBe("unfinished");
   });
 
   it("counts an item that stopped early once its verdict is logged", () => {
