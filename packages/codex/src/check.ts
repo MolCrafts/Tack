@@ -6,7 +6,9 @@
  */
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
+import { scrubbedParentEnv } from "@deepseek-ai/dsh-subprocess";
 import { appServerArgv, CODEX_VERSION } from "./binary.js";
+import { codexCredentialEnv } from "./credentials.js";
 import { CodexAppServer, describeTurnError, errorMessage } from "./wire.js";
 
 export const CHECK_PROMPT = "Reply with exactly: OK";
@@ -15,7 +17,7 @@ export interface CodexCheckOptions {
   /** The model to try; omitted, the login's default. */
   model?: string;
   effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
-  /** Layered over this process's environment (the row's `env`). */
+  /** Layered over the scrubbed environment a real run gets (the row's `env`). */
   env?: Record<string, string>;
   cwd?: string;
   timeoutMs?: number;
@@ -38,7 +40,7 @@ export interface CodexCheck {
 export async function checkCodex(options: CodexCheckOptions = {}): Promise<CodexCheck> {
   const started = Date.now();
   const [bin, ...args] = appServerArgv();
-  const child = spawn(bin!, args, { cwd: options.cwd ?? tmpdir(), env: { ...process.env, ...options.env }, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(bin!, args, { cwd: options.cwd ?? tmpdir(), env: { ...scrubbedParentEnv(), ...codexCredentialEnv(options.env), ...options.env }, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => void (stderr = (stderr + chunk.toString()).slice(-2048)));
   const abort = new AbortController();
