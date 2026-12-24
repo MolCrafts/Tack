@@ -778,7 +778,7 @@ while (wave < maxWaves) {
       if (same) return { ...s, evidence: s.verify.evidence ?? [] }
       const c = await run(
         law + `CONFIRM ${s.item.slug} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there. You wrote none of this code. The branch changed after it was verified (Optimize, Simplify). Build its head, run ${s.verify.test_commands} once and replay this evidence through the same public entry points: ${JSON.stringify(s.verify.evidence ?? [])}. ` +
-          `Save the new output under ${evidenceRoot}/${s.item.slug}/final/ and report it in evidence.${remoteNote} No timing. Fix nothing. status=green only if every command passed and every state still matches within the tolerance.`,
+          `Save the new output under ${evidenceRoot}/${s.item.slug}/final/ and report it in evidence.${remoteNote} No timing: speed was judged before this step, so a missing or earlier timing never makes it red; leave timing commands out. Fix nothing. status=green only if every other command passed and every state still matches within the tolerance.`,
         { label: `confirm-${s.item.slug}`, phase: "Simplify", schema: confirmSchema },
       )
       return { ...s, confirm: c, evidence: c?.evidence ?? [] }
