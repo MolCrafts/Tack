@@ -211,7 +211,8 @@ Other arguments:
 - `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
   below the oracle target or while a GPU path misses its target against CPU).
 - `min_oracle_speedup`: a number, or numbers per backend. Default 1.2.
-- `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0.
+- `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0, or no floor
+  with `require_perf: false`, which records speed without judging it.
 - `max_item_attempts`: default 4 (waves one unfinished item may take).
 - `allow_build_only`: default true.
 - `verification`: `{"skill": "<path>"}` names the verification skill;

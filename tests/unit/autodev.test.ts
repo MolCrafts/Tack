@@ -260,6 +260,9 @@ describe("autodev workflow", () => {
     expect((await gate({ min_oracle_speedup: { default: 2 } }, 0.6, 0.1)).landed).toEqual([]);
     expect((await gate({}, 0.5, 0.4)).blocked[0]!.why).toMatch(/cuda 1\.25x faster than cpu: cuda below 2x faster than cpu/);
     expect((await gate({ gpu_min_speedup: 1.2 }, 0.5, 0.4)).landed).toEqual(["df-mp2"]);
+    // require_perf: false records the GPU timing without judging it, unless a floor is named.
+    expect((await gate({ require_perf: false }, 0.5, 0.4)).landed).toEqual(["df-mp2"]);
+    expect((await gate({ require_perf: false, gpu_min_speedup: 2 }, 0.5, 0.4)).blocked[0]!.why).toMatch(/cuda below 2x faster than cpu/);
     const per = await runAutodev({ min_oracle_speedup: { cpu: 1.2, cuda: 5 }, optimize_rounds: 0, max_waves: 1 }, happy());
     expect(per.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("CPU path runs at least 1.2x faster than");
     expect(per.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("(cuda 5x, others 1.2x)");

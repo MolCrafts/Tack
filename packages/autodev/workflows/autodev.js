@@ -43,7 +43,8 @@ const gpuTargets = speedArg !== null && typeof speedArg === "object"
 const maxItemAttempts = Math.min(Math.max(a.max_item_attempts ?? 4, 1), 10)
 const requirePerf = a.require_perf ?? true
 const minSpeedup = a.min_speedup ?? 1.05
-const gpuMinSpeedup = a.gpu_min_speedup ?? 2.0
+// Without the speed gate a GPU timing is recorded, not judged, unless the caller names a floor.
+const gpuMinSpeedup = a.gpu_min_speedup ?? (requirePerf ? 2.0 : 0)
 const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? 2, 0), 6)
 const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 8, optimizeRounds), 12)
 const minRoundGain = a.min_round_gain ?? 1.03
@@ -118,7 +119,7 @@ law += "Never commit run logs, Tack job ids, host paths, timing tables, speed ve
 law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
 law += "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. "
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
-law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence. Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path. `
+law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
 law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. "
 if (remoteOn && !localOn) {
@@ -667,7 +668,7 @@ while (wave < maxWaves) {
         const p = await run(
           law + `PORT ${s.item.slug} to ${name} in worktree ${s.impl.worktree_path} (branch ${s.impl.branch}); cd there for every command. ` +
             `Design: ${s.research.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
-            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. Do not just transliterate the CPU loops: design for the device (an algorithm of its own is allowed), aiming at ${gpuMinSpeedup}x faster than the CPU path; the CPU path's results are the reference. ` +
+            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. Do not just transliterate the CPU loops: design for the device (an algorithm of its own is allowed)${gpuMinSpeedup > 0 ? `, aiming at ${gpuMinSpeedup}x faster than the CPU path` : ""}; the CPU path's results are the reference. ` +
             (spec && where(spec) === "local" ? `Build it and run that test on the ${name} device. ` : spec && where(spec) === "remote" ? (localOn ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} ` : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote} `) : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
             "Commit on the branch. status=green only if it built" + (spec && where(spec) !== "build-only" ? " and its test passed" : "") + "; being slower than the CPU path is not a failure here (Optimize closes that gap), report the timing in the summary.",
           { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: stageSchema },
