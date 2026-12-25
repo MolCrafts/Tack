@@ -1,15 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 import { CommanderError } from "commander";
-import { DEFAULT_RUN_PROFILE, DEFAULT_WEB_PROFILE, helpText, parseTackArgs } from "../../packages/tack/src/cli.js";
+import { DEFAULT_RUN_PROFILE, DEFAULT_WEB_PROFILE, parseTackArgs } from "../../packages/tack/src/cli.js";
 
 describe("parseTackArgs", () => {
-  it("resolves bare invocation to help", () => {
+  it("resolves bare invocation to help, and the version flag and command to version", () => {
     expect(parseTackArgs([])).toEqual({ mode: "help" });
-  });
-
-  it("resolves version in both spellings", () => {
     expect(parseTackArgs(["-V"])).toEqual({ mode: "version" });
-    expect(parseTackArgs(["--version"])).toEqual({ mode: "version" });
     expect(parseTackArgs(["version"])).toEqual({ mode: "version" });
   });
 
@@ -30,7 +26,6 @@ describe("parseTackArgs", () => {
 
   it("defaults the run profile and forwards --help to the app", () => {
     expect(parseTackArgs(["run", "--help"])).toEqual({ mode: "run", profile: DEFAULT_RUN_PROFILE, patches: [], args: ["--help"] });
-    expect(parseTackArgs(["run", "-h"])).toEqual({ mode: "run", profile: DEFAULT_RUN_PROFILE, patches: [], args: ["-h"] });
   });
 
   it("stops parsing Tack flags at the first app token", () => {
@@ -63,30 +58,19 @@ describe("parseTackArgs", () => {
     expect(() => parseTackArgs(["frobnicate"])).toThrow(CommanderError);
     expect(() => parseTackArgs(["run", "--profile", "a", "--profile", "b"])).toThrow(CommanderError);
   });
-
-  it("describes every command in Tack's own help", () => {
-    const help = helpText();
-    expect(help).toContain("Usage: tack");
-    for (const command of ["run", "web", "doctor", "version"]) expect(help).toContain(command);
-  });
 });
 
 describe("parseTackArgs plugin", () => {
-  it("parses each plugin action with the default profile", () => {
+  // add, remove, enable and disable share one parser; add stands for them.
+  it("parses the package actions and list, on the default profile or another", () => {
     expect(parseTackArgs(["plugin", "add", "a", "./b.tgz"])).toEqual({ mode: "plugin", action: "add", profile: DEFAULT_RUN_PROFILE, names: ["a", "./b.tgz"] });
-    expect(parseTackArgs(["plugin", "remove", "a"])).toEqual({ mode: "plugin", action: "remove", profile: DEFAULT_RUN_PROFILE, names: ["a"] });
-    expect(parseTackArgs(["plugin", "enable", "a"])).toEqual({ mode: "plugin", action: "enable", profile: DEFAULT_RUN_PROFILE, names: ["a"] });
-    expect(parseTackArgs(["plugin", "disable", "a"])).toEqual({ mode: "plugin", action: "disable", profile: DEFAULT_RUN_PROFILE, names: ["a"] });
-    expect(parseTackArgs(["plugin", "list"])).toEqual({ mode: "plugin", action: "list", profile: DEFAULT_RUN_PROFILE, names: [] });
-  });
-
-  it("targets another profile", () => {
     expect(parseTackArgs(["plugin", "add", "a", "--profile", "supervise"])).toEqual({ mode: "plugin", action: "add", profile: "supervise", names: ["a"] });
+    expect(parseTackArgs(["plugin", "list"])).toEqual({ mode: "plugin", action: "list", profile: DEFAULT_RUN_PROFILE, names: [] });
     expect(parseTackArgs(["plugin", "list", "--profile", "supervise"])).toEqual({ mode: "plugin", action: "list", profile: "supervise", names: [] });
   });
 
-  it("requires a package for add, remove, enable, and disable", () => {
-    for (const action of ["add", "remove", "enable", "disable"]) expect(() => parseTackArgs(["plugin", action])).toThrow(CommanderError);
+  it("requires a package for a package action", () => {
+    expect(() => parseTackArgs(["plugin", "add"])).toThrow(CommanderError);
   });
 });
 

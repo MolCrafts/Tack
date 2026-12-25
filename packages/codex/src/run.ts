@@ -25,7 +25,7 @@ import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.js";
 import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
 import { appServerArgv, CODEX_VERSION } from "./binary.js";
 import { dropOptionalNulls, strictSchema } from "./strict-schema.js";
-import { CodexAppServer, describeTurnError, errorMessage, type Activity, type PermissionMode, type ThreadOptions, type TurnOutcome } from "./wire.js";
+import { CodexAppServer, describeTurnError, errorMessage, isTransient, type Activity, type PermissionMode, type ThreadOptions, type TurnOutcome } from "./wire.js";
 
 const require = createRequire(import.meta.url);
 const ownManifest = JSON.parse(readFileSync(require.resolve("@tack/codex/package.json"), "utf8")) as { version: string };
@@ -38,6 +38,10 @@ const STDERR_TAIL_BYTES = 2048;
 export interface RunSpec extends ThreadOptions {
   env: Record<string, string>;
   disposeGraceMs: number;
+  /** How often a turn that died on a rate limit, an overload or a lost connection is continued. */
+  retries: number;
+  /** Told before each such wait. */
+  onRetry?(attempt: number, delayMs: number, reason: string): void;
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
   /** Told once per settled run: how it ended and what it used. */
   report(summary: {
@@ -48,6 +52,8 @@ export interface RunSpec extends ThreadOptions {
     usage?: ThreadTokenUsage;
     diagnostic?: string;
     activity: readonly Activity[];
+    /** Times the run waited out a transient service failure. */
+    retries: number;
     /** Enabled hooks Codex skipped because they are not trusted. */
     untrustedHooks: readonly string[];
   }): void;
@@ -84,6 +90,40 @@ export function settleTurn(outcome: TurnOutcome, model: string | undefined, decl
   } catch (error) {
     return { output, stopReason: "error", diagnostic: `Codex's answer is not the requested JSON object: ${errorMessage(error)}` };
   }
+}
+
+const RESUME_TEXT = "The connection to the model broke off (a rate limit, an overload or a dropped connection), not your work. Continue where you stopped: check what is already done before doing it again, then finish the task and answer in the form it asked for.";
+
+/** Seconds before retry `n` (from 1): doubling from 15 s to 5 min, half of it random so many runs do not return together. */
+export const retryDelayMs = (n: number, random: () => number = Math.random): number => Math.min(15_000 * 2 ** (n - 1), 300_000) * (0.5 + random() / 2);
+
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+
+/** Run the task; while the model service fails for a passing reason, wait and go on in the same thread, which still holds the work so far. */
+export async function runPatiently(
+  turn: (texts: readonly string[]) => Promise<TurnOutcome>,
+  texts: readonly string[],
+  options: { retries: number; signal: AbortSignal; onRetry(attempt: number, delayMs: number, error: NonNullable<TurnOutcome["error"]>): void; wait?: typeof pause },
+): Promise<TurnOutcome> {
+  let outcome = await turn(texts);
+  for (let attempt = 1; attempt <= options.retries && outcome.status === "failed" && isTransient(outcome.error) && !options.signal.aborted; attempt += 1) {
+    const delayMs = retryDelayMs(attempt);
+    options.onRetry(attempt, delayMs, outcome.error!);
+    await (options.wait ?? pause)(delayMs, options.signal);
+    if (options.signal.aborted) break;
+    outcome = await turn([RESUME_TEXT]);
+  }
+  return outcome;
 }
 
 /** Start one run; resolves once Codex has a thread, rejects with Codex's reason otherwise. */
@@ -148,19 +188,32 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   const wantsStructured = request.outputSchema !== undefined;
   const runId = brandString<SessionId>(randomUUID());
   let usage: ThreadTokenUsage | undefined;
+  let retries = 0;
   let diagnostic: string | undefined;
 
   const result = settleRunResult({
     attempt: async () => {
       try {
         const outcome = await Promise.race([
-          server.runTurn(
+          runPatiently(
+            (turn) =>
+              server.runTurn(
+                turn,
+                {
+                  ...(spec.effort !== undefined && { effort: spec.effort }),
+                  ...(wantsStructured && { outputSchema: strictSchema(request.outputSchema) as unknown as JsonValue }),
+                },
+                cancel.signal,
+              ),
             texts,
             {
-              ...(spec.effort !== undefined && { effort: spec.effort }),
-              ...(wantsStructured && { outputSchema: strictSchema(request.outputSchema) as unknown as JsonValue }),
+              retries: spec.retries,
+              signal: cancel.signal,
+              onRetry: (attempt, delayMs, error) => {
+                retries = attempt;
+                spec.onRetry?.(attempt, delayMs, describeTurnError(error, server.model));
+              },
             },
-            cancel.signal,
           ),
           exited,
         ]);
@@ -183,6 +236,7 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
       runId,
       task: texts,
       activity: server.activityLog(),
+      retries,
       untrustedHooks,
       stopReason: settled.stopReason,
       ...(server.model !== undefined && { model: server.model }),

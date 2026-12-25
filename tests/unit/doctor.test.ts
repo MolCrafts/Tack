@@ -52,10 +52,8 @@ describe("formatDoctorReport", () => {
 });
 
 describe("doctorExitCode", () => {
-  it("is 0 for a healthy report", () => {
+  it("is 0 for a healthy report, 1 when required rows are missing, on error, or without a compose result", () => {
     expect(doctorExitCode(base)).toBe(0);
-  });
-  it("is 1 when required rows are missing, on error, or without a compose result", () => {
     expect(doctorExitCode({ ...base, compose: { profile: "default", rows: 1, missing: ["agent-loop"] } })).toBe(1);
     expect(doctorExitCode({ ...base, error: "boom" })).toBe(1);
     expect(doctorExitCode({ ...base, compose: undefined })).toBe(1);

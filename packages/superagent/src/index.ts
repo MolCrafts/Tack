@@ -33,7 +33,8 @@ import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
 import { LabRecorder, repoHome, repoWorkspace, type Recorder } from "./lab.js";
 import { recorders, SessionBinder, type Jobs } from "./sessions.js";
-import { openSession } from "@tack/devkit";
+import { openSession, REVIEW_SERVICE, type Reviewer } from "@tack/devkit";
+import { ReviewOnly } from "./core/review-only.js";
 import { CodexDriver } from "./worker/codex.js";
 import { ClaudeDriver } from "./worker/claude.js";
 import { z } from "zod";
@@ -53,6 +54,7 @@ interface Services {
   webServer: { register(route: { kind: "exact" | "prefix"; path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> }): () => void };
 }
 interface Ctx {
+  provide?(name: string, service: Reviewer): unknown;
   storageDomain: { open(spec: unknown): Promise<DomainLike> };
   effect(execute: () => (() => unknown) | Promise<() => unknown>, label?: string): unknown;
   inject<K extends keyof Services>(names: K[], callback: (ctx: Ctx & Pick<Services, K>) => void): unknown;
@@ -131,14 +133,24 @@ export interface Built {
   tools: ToolLike[];
 }
 
+function githubTracker(config: SuperagentConfig, secrets: SecretResolver): GitHubTracker {
+  return new GitHubTracker({
+    apiUrl: config.githubApiUrl,
+    auth: new AppAuth(config.githubApiUrl, secrets, config.botLogin),
+    ...(config.auth === "token" && { readAuth: new TokenAuth(secrets) }),
+    trigger: config.trigger,
+    label: config.label,
+    branchPrefix: config.branchPrefix,
+  });
+}
+
 /**
  * Everything but the host wiring (kept apart so tests can build it without a
  * DSH host). `workspaceRoot` names the workspace a repository's work goes to
  * (undefined: `stateDir`, and no records).
  */
 export function build(config: SuperagentConfig, store: Store, secrets: SecretResolver, log: Log, workspaceRoot?: (repo: string) => string | undefined, extra?: Recorder): Built {
-  const auth = config.auth === "app" ? new AppAuth(config.githubApiUrl, secrets) : new TokenAuth(secrets);
-  const tracker = new GitHubTracker({ apiUrl: config.githubApiUrl, auth, trigger: config.trigger, label: config.label, botLogin: config.botLogin, branchPrefix: config.branchPrefix });
+  const tracker = githubTracker(config, secrets);
   const home = (repo: string): string => {
     const root = workspaceRoot?.(repo);
     return root !== undefined ? repoHome(root, repo) : join(config.stateDir, "work", repo.replace("/", "__"));
@@ -164,9 +176,21 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
   const config = parseConfig({ stateDir: join(home, "superagent"), ...(rawConfig as object) });
   const logger = ctx.logger;
   const log: Log = (level, message) => (logger ? logger[level](message) : console[level === "info" ? "log" : level](`[superagent] ${message}`));
+  const reviewOnly = (rawConfig as { reviewOnly?: unknown } | null)?.reviewOnly;
+  if (reviewOnly !== undefined && typeof reviewOnly !== "boolean") throw new Error("reviewOnly must be a boolean");
+  const secrets = secretResolver(config.github, (n) => ctx.get(n));
+  if (reviewOnly) {
+    if (config.auth !== "app") throw new Error("Review-only mode requires GitHub App authentication (auth: app)");
+    if (!config.repos.length || !ctx.provide)
+      throw new Error("Review-only mode requires an explicit repo allowlist and a Cordis service host");
+    ctx.provide(
+      REVIEW_SERVICE,
+      new ReviewOnly(config.repos, config.stateDir, githubTracker(config, secrets), new CodexDriver(config.codexCommand)),
+    );
+    return;
+  }
   const domain = await ctx.storageDomain.open(domainSpec());
   const store = domainStore(domain);
-  const secrets = secretResolver(config.github, (n) => ctx.get(n));
   // DSH's registered workspaces, read at each use: one added later is picked up.
   const dshWorkspaces = (): string[] => {
     const registry = ctx.get("workspaceRegistry") as { list(): { path: string }[] } | undefined;
@@ -228,7 +252,7 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
       c.effect(() => c.webServer.register({ kind: "exact", path: config.webhookPath, handler }), "superagent: GitHub webhook");
     });
   }
-  log("info", `superagent: serving ${config.repos.join(", ") || (config.auth === "app" ? "every repository the App is installed on" : "(no repositories)")} with ${config.maxWorkers} worker slot(s); work and records in the matching DSH workspace`);
+  log("info", `superagent: serving ${config.repos.join(", ") || "every repository the App is installed on"} as ${config.botLogin} with ${config.maxWorkers} worker slot(s); work and records in the matching DSH workspace`);
 }
 
 export { Engine, FileStore, parseConfig };

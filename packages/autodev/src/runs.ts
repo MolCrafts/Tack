@@ -34,7 +34,7 @@ export interface RunView {
   description: string;
   phases: { title: string; detail?: string }[];
   /** Set for runs started by this plugin. */
-  saved?: { path: string; origin: string; provider: string; sessionId: string; cwd: string; args?: unknown; jobId?: string };
+  saved?: { path: string; origin: string; provider: string; sessionId: string; cwd: string; labRoot?: string; args?: unknown; jobId?: string };
   journalLocation?: { root: string; execution: string };
   status: RunStatus;
   phase?: string;
@@ -68,7 +68,7 @@ export interface BoardStore {
   save(runs: RunView[]): void;
 }
 
-const MAX_LINES = 400;
+const MAX_LINES = 4000;
 const MAX_RUNS = 50;
 
 export class RunBoard {

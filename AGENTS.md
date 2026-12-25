@@ -17,9 +17,9 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 
 | Path | What |
 |---|---|
-| `packages/tack/` | the `tack` CLI (`src/bin.ts`, `cli.ts`, `plugin-commands.ts`, `profiles.ts`, `doctor.ts`, `runtime/`) and `runtime-closure.json` |
+| `packages/tack/` | the `tack` CLI (`src/bin.ts`, `cli.ts`, `plugin-commands.ts`, `profiles.ts`, `doctor.ts`, `runtime/`; `agent.ts` for `tack agent`, `serve.ts` for `tack mcp serve`) and `runtime-closure.json` |
 | `packages/plugins/` | `@tack/plugins`: Tack's own runtime plugins (tool mask, job wait, approval fail-closed, subagent turn notice, …) |
-| `packages/attach/` | `@tack/attach`: owner-only `attach.*` Remote methods for `tack run --attach` / `tack agent` |
+| `packages/attach/` | `@tack/attach`: owner-only `attach.*` Remote methods (sessions, tasks, plan mode, answers, jobs, a session's tools, `describeAgentApi`) behind `tack run --attach`, `tack agent` and `tack mcp serve` |
 | `packages/main/` | `@tack/main`: the main harness — the session's agent runs on Codex or Claude Code as LLM routes `codex/…`, `claude-code/…` (one native turn per step, DSH tools over a per-session MCP bridge); DeepSeek's routes are off |
 | `packages/codex/` | `@tack/codex`: Codex as a DSH subagent provider over the official `codex app-server` protocol |
 | `packages/mcp/` | `@tack/mcp`: the MCP servers of `$TACK_HOME/mcp.json` (`tack mcp`), keys from the credential store or key files, each run by DSH's `dsh-mcp-client`; in every profile |
@@ -27,7 +27,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/autodev/` | `@tack/autodev`: the autodev loop on DSH's workflow engine; `autodev_run`, `tack autodev`, the Autodev panel |
 | `packages/compute/` | `@tack/compute`: the one route to compute: molq to the registered cluster (Lavas), one ledger in tack web, each job bound to a session and carried as a DSH job; `compute_*` tools, `tack compute` |
 | `packages/devkit/` | `@tack/devkit`: library shared by autodev and superagent: terminal commands reach `tack web` (starting it when needed), and every run opens or joins a session there; ships the Judicious skills every worker prompt ends with (`skills/judicious`, a verbatim copy) |
-| `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace |
+| `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace. As the `tack-lab` plugin (every profile) it is the one writer of molab Plans: `lab_plan_*`, `tack lab plan`; a Plan grows by appended segments |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`); every execution a session starts kept in a ledger and carried as a `research` job there (`src/session/`); the Research canvas (`client/`) |
 | `packages/molplot/` | viewer capability (`molplot_*`) |
 | `packages/ui/` | `@tack/ui`: Tack brand for the DSH browser shell |
@@ -36,7 +36,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `bundles/` | profile compositions as `cordis.patch.yml` layers: `base`, `run`, `research`, `research-run`, `subagents`, `supervise` |
 | `examples/plugin-echo/` | a complete one-tool reference plugin |
 | `scripts/` | `runtime-closure.ts`, `check-taskforge-neutral.ts`; `plugin-viewers/`: the shared graph view (Knowledge, FlowGram) each plugin's browser client gets at build time |
-| `tests/` | `unit/`, plus fakes (`fake-molab.ts`, `superagent-fakes.ts`, `research-harness.ts`) |
+| `tests/` | `unit/`, Chromium browser checks and fakes (`fake-molab.ts`, `superagent-fakes.ts`, `research-harness.ts`) |
 | `docs/guide/` | the user guide, one page per subject, linked from `README.md` |
 | `docs/specs/` | design specs (`taskforge.md`, `normalization.md`, `question-flow/`, in Chinese) |
 
@@ -46,6 +46,15 @@ A Tack plugin is an npm package with `keywords: ["tack-plugin"]`, an optional
 (`{name: {description, module}}`); each becomes `tack <name>`, run in-process
 through the module's `run(argv, context)` (`packages/tack/src/plugin-commands.ts`).
 A package's CLI belongs there, not in a separate bin or in Tack's own `cli.ts`.
+
+**Plans.** A molab Plan is written only through `@tack/lab` (`lab_plan_create`,
+then `lab_plan_append` with the revision read); `molab_write_knowledge`
+refuses one, and no plugin rewrites a Plan.
+
+**Agents as clients.** Everything the browser does on a session is also
+an `attach.*` method, so other agents and harnesses reach it through `tack
+agent` (JSON, fixed exit codes) or `tack mcp serve`. A new session-level
+capability adds its method to `describeAgentApi` too.
 
 **Compute.** Tack does not schedule compute itself. `molab_start_execution`
 dry-runs the experiment's workflow and then asks molab to start an attempt,
@@ -83,13 +92,14 @@ are specified in `docs/specs/taskforge.md`.
 
 ## Testing
 
-Tests run under rstest (`rstest.config.ts`): `tests/unit/**/*.test.ts`,
+Unit tests run under rstest (`rstest.config.ts`): `tests/unit/**/*.test.ts`,
 Node environment, in parallel, 30 s per test. Standard (TC39 2022-03)
 decorators are enabled for `@tack/attach`.
 
-- **Unit tests only.** There are no end-to-end suites: nothing boots
-  `tack web`, drives a model or installs from source. A test that needs the
-  built `tack` runs a short command (`tack config dump`, …) and nothing more.
+- CI runs unit tests and the existing Chromium gate (`npm run test:browser`).
+  Only the browser gate boots `tack web`, with molab faked. Unit tests that
+  need the built `tack` run short commands such as `tack config dump`.
+- Tests never drive a model or install from source.
 - **No key needed.** molab is faked (`tests/fake-molab.ts`).
 - Guard tests (`isolation`, `closure`, `architecture`) enforce the design
   rules above; a runtime update must keep them green.

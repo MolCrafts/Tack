@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Operator-installed Linux CPU adapter for one public API. No repository benchmark is linked."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import xml.etree.ElementTree as ET
+
+sys.dont_write_bytecode = True
+from measure import HERE, hotspots, link, output, sample, sha
+
+SETTINGS = json.loads((HERE / "settings.json").read_text())
+GOLD = HERE / "gold"
+CASES = {"aspirin": "primary", "ring": "holdout"}
+TEST = "cpu-unit-hf"
+FLAGS = "-march=native -O3 -DNDEBUG -std=gnu++20 -fopenmp"
+
+
+def manifest():
+    refs = [json.loads((GOLD / (name+".json")).read_text()) for name in CASES]
+    if len({r["pyscf"] for r in refs}) != 1:
+        raise ValueError("one pinned oracle version required")
+    cpu = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+               if line.startswith("model name"))
+    env = dict(hardware=cpu, compiler=output(["c++","--version"]).splitlines()[0],
+               flags=FLAGS, threads="1 OpenMP / 1 BLAS", core=str(SETTINGS["core"]),
+               molpy=SETTINGS["molpyRevision"], preset=TEST, kernel=os.uname().release,
+               host=os.uname().nodename, cmake=output(["cmake","--version"]).splitlines()[0])
+    reproduction = (
+        f"Build each git archive with `cmake --preset cpu-unit-hf -G Ninja -DCMAKE_CXX_FLAGS=-march=native "
+        f"-DATV_BUILD_BENCHMARKS=OFF -DATV_MOLPY_PATH=<molpy>` (molpy {env['molpy']}). Build all targets and run CTest. "
+        f"Generate aspirin from `CC(=O)Oc1ccccc1C(=O)O` using RDKit {refs[0]['rdkit']}, explicit H, ETKDGv3 seed 71591 "
+        "and MMFF optimization (1000 step limit). The separate water hexamer has O on a regular hexagon of radius 3 Å. "
+        "One OH points to the next oxygen. Rotate the other by 104.52° toward alternating ±z, both lengths 0.9572 Å. "
+        "For each input construct a fresh Frame with atomic numbers, coordinates in Å, masses and a 50 Å cubic box. "
+        "Call `cpu::scf::RHF{BasisSet::STO3G, 0, 1e-10, 200}.forces(frame)` and require SCF convergence and identical "
+        "iteration counts. Compare energies and every force component to PySCF (conv_tol 1e-12, conv_tol_grad 1e-9). "
+        "Pin both executables to the same CPU and time each complete client process from the parent with a monotonic clock, "
+        "including startup, input and output. Profiling is off during timing."
+    )
+    return dict(workload="rhf-forces", environment=env, reproduction=reproduction,
+                oracle=f"PySCF {refs[0]['pyscf']} converged RHF/STO-3G energy and negative analytic nuclear gradient",
+                cases=[dict(id=name, role=role, inputHash=sha(GOLD/(name+".in")),
+                            oracleHash=sha(GOLD/(name+".json")),
+                            tolerances=dict(energyHa=1e-7, forceHaBohr=1e-5))
+                       for name,role in CASES.items()])
+
+
+def run(args, cwd, log):
+    with log.open("ab") as f:
+        ret = subprocess.run(args, cwd=cwd, stdout=f, stderr=subprocess.STDOUT)
+    if ret.returncode:
+        lines = log.read_text(errors="replace").splitlines()
+        diagnostics = [l for l in lines if "error:" in l or "FAILED" in l]
+        raise RuntimeError("\n".join((diagnostics[:6] + lines[-6:]))[-3000:])
+
+
+def build_once(work, checkout, revision):
+    if not re.fullmatch("[0-9a-f]{40}",revision):
+        raise ValueError("expected a full git object id")
+    folder = work / revision
+    binary = folder / "client"
+    stamp = folder / "tested.json"
+    if stamp.exists():
+        state = json.loads(stamp.read_text())
+        if sha(binary) != state["binary"]:
+            raise ValueError("changed executable")
+        return binary, state
+    folder.mkdir(exist_ok=True)
+    src, build = folder/"source", folder/"build"
+    if src.exists():
+        shutil.rmtree(src)
+    src.mkdir()
+    data = subprocess.check_output(["git", "archive", revision, "--", ".", ":(exclude)benchmarks", ":(exclude)tests/benchmarks"], cwd=checkout)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(src, filter="data")
+    opts = ["cmake","--preset",TEST,"-G","Ninja","-B",build,
+            "-DATV_BUILD_BENCHMARKS=OFF", "-DCMAKE_CXX_FLAGS=-march=native",
+            "-DATV_MOLPY_PATH="+SETTINGS["molpy"], "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+    if shutil.which("ccache"):
+        opts.append("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
+    if "deps" in SETTINGS:
+        opts.append("-DFETCHCONTENT_FULLY_DISCONNECTED=ON")
+        for lib in ("xtl","xtensor","xtensor-blas","spdlog","xsimd","googletest","corrosion"):
+            opts.append("-DFETCHCONTENT_SOURCE_DIR_"+lib.upper()+"="+SETTINGS["deps"]+"/"+lib+"-src")
+    if "cargoCache" in SETTINGS and not (build/"cargo").exists():
+        shutil.copytree(SETTINGS["cargoCache"], build/"cargo", symlinks=True)
+    run(opts, src, folder/"configure.log")
+    run(["cmake","--build",build,"--parallel",str(SETTINGS.get("jobs",8))],src,folder/"build.log")
+    log = folder/"ctest.log"
+    report = folder / "ctest.xml"
+    run(["ctest","--test-dir",build,"--output-junit",report,"--output-on-failure","--no-tests=error","-j","8"],src,log)
+    suite = ET.parse(report).getroot()
+    tests = suite.findall("testcase")
+    if not tests or int(suite.attrib["tests"]) != len(tests) or any(
+            test.get("status") != "run" or test.find("skipped") is not None or test.find("failure") is not None
+            for test in tests):
+        raise ValueError("incomplete test suite")
+    link(build, binary)
+    state = dict(binary=sha(binary), archive=hashlib.sha256(data).hexdigest(),
+                 checks=sha(report), tests=[dict(name=TEST,passed=len(tests),failed=0,skipped=0)])
+    stamp.write_text(json.dumps(state))
+    return binary, state
+
+
+def perform(request):
+    for key,value in SETTINGS.get("env",{}).items():
+        os.environ[key] = value
+    os.environ.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    expected = manifest()
+    if request["workload"] != expected["workload"]:
+        raise ValueError("unsupported workload")
+    if request["op"] == "prepare":
+        return dict(manifest=expected)
+    if request["manifest"] != expected:
+        raise ValueError("input, oracle, flags or machine changed")
+    head, base = request["head"], request["baseline"]
+    builds = {s:build_once(Path(request["work"]),request["checkout"],s) for s in sorted({head,base})}
+    if builds[head][1]["tests"][0]["passed"] < builds[base][1]["tests"][0]["passed"]:
+        raise ValueError("candidate ran fewer tests")
+    os.sched_setaffinity(0,{SETTINGS["core"]})
+    samples = []
+    result = dict(baseline=base,head=head,contract=request["contract"],tests=builds[head][1]["tests"],
+                  provenance={s:v[1] for s,v in builds.items()}, samples=samples)
+    counts = {}
+    for trial in request["trials"]:
+        name = trial["caseId"]
+        binary = builds[trial["sha"]][0]
+        profile = Path("cpu.ips") if request["op"]=="profile" and CASES[name]=="primary" else None
+        row = sample(binary, GOLD/name, trial, profile)
+        if counts.setdefault(name,row["iterations"]) != row["iterations"]:
+            raise ValueError("changed number of SCF iterations")
+        samples.append(row)
+        with open("samples.jsonl","a") as f:
+            f.write(json.dumps(row,allow_nan=False)+"\n")
+        if profile:
+            result["profile"] = hotspots(binary,profile)
+        if any(row["errors"][k] > limit for k,limit in next(c for c in expected["cases"] if c["id"]==name)["tolerances"].items()):
+            raise ValueError("independent oracle mismatch")
+    return result
+
+
+if __name__ == "__main__":
+    request = json.loads(Path(sys.argv[1]).read_text())
+    response = perform(request)
+    response.update({k:request[k] for k in ("id","op","evaluatorHash")})
+    with open(sys.argv[2], "x") as out:
+        json.dump(response,out,allow_nan=False)

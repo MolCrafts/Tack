@@ -8,6 +8,7 @@
     "./headless-startup": "./lib/headless-startup.js",
     "./job-wait": "./lib/job-wait.js",
     "./tool-mask": "./lib/tool-mask.js",
+    "./web-instance": "./lib/web-instance.js",
     "./package.json": "./package.json"
   },
   "files": [

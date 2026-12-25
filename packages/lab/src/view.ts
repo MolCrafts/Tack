@@ -1,6 +1,7 @@
 /** Read-only panel projections. Resolve records by identity, never by an ID supplied as a path. */
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { splitRelations } from "./relations.js";
 import { parseDoc } from "./files.js";
 import { slugify } from "./protocol.js";
 
@@ -67,7 +68,7 @@ export async function readRunView(root: string, project: string, experiment: str
         try {
           const record = JSON.parse(await readFile(join(path, "execution.json"), "utf8")) as { run_id: string; executor: { plugin: string; workflow_run?: string }; status: string };
           if (record.executor.plugin !== `@tack/${project}` || (match.workflowRun && record.executor.workflow_run !== match.workflowRun)) continue;
-          const journal = JSON.parse(await readFile(join(path, "workflow.json"), "utf8")) as { task_configs: Task[]; links: unknown[] };
+          const journal = JSON.parse(await readFile(join(path, "workflow.json"), "utf8")) as { task_configs: Task[]; links: unknown[]; loops?: unknown[]; parallels?: unknown[] };
           if (!Array.isArray(journal.task_configs)) continue;
           const docs = [];
           const notes = join(dir, "knowledges");
@@ -75,13 +76,13 @@ export async function readRunView(root: string, project: string, experiment: str
             if (!file.endsWith(".md")) continue;
             const doc = await document(join(notes, file));
             if (!doc) continue;
-            const links = Array.from(doc.body.matchAll(/^- \[@(\w+) [^\]]*\]\(([^)]+)\)/gm), ([, role, target]) => ({ role, target }));
-            docs.push({ file, cls: doc.record.class, links, body: doc.body.slice(0, 65536) });
+            const { narrative, links } = splitRelations(doc.body);
+            docs.push({ file, cls: doc.record.class, links, body: narrative.slice(0, 65536) });
           }
           const assets = project === "taskforge" ? await runAssets(experimentDir, record.run_id) : [];
           return {
             workspace: basename(root), experiment: name, run, execution: id, status: record.status,
-            task_configs: journal.task_configs, links: journal.links, docs, assets,
+            task_configs: journal.task_configs, links: journal.links, loops: journal.loops, parallels: journal.parallels, docs, assets,
           };
         } catch {
           // A missing or incomplete attempt cannot stand in for this one.

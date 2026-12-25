@@ -34,6 +34,24 @@ For a single answer in the terminal, run
 `tack run "Where does this project validate its inputs?"`.
 Use `tack check main` to check the agent connection.
 
+## Drive Tack from another agent
+
+The browser is one client. Claude Code, Codex or any MCP client can start
+tasks, answer plan reviews, follow jobs and run a session's tools through
+`tack mcp serve`. A script can do the same with `tack agent`, which prints
+JSON and exits with fixed codes. Both find a running `tack web` of the same
+home without a pasted login.
+
+```sh
+claude mcp add tack -- tack mcp serve
+tack agent sessions --waiting
+tack agent invoke <session> lab_plan_read '{"name":"tg-plan"}'
+```
+
+molab Plans grow by appended segments, written only through `@tack/lab`
+(`lab_plan_*`, `tack lab plan`). See
+[Drive Tack from another agent](docs/guide/attach.md).
+
 ## How sessions and plugins work
 
 Tack builds on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
@@ -57,8 +75,8 @@ MOLAB_URL=http://localhost:8000 tack web --profile research
 
 A research session can read existing runs and notes, plan an experiment, and
 submit a workflow after a dry run and budget confirmation. The Research tab
-shows the project's documents and runs on a canvas. Open a node to inspect
-its text or journal, and use full screen when you need more room. See the
+shows the project's documents and runs on a canvas. Open a document to read it,
+or double-click a run to see its molab page beside the graph. See the
 [research guide](docs/guide/research.md) for workspace scope and budget setup.
 
 ## Install from source
@@ -85,10 +103,9 @@ plugin installation and remote sessions.
 | Variable | Purpose |
 | --- | --- |
 | `TACK_HOME` | Profiles, sessions, and settings. Defaults to `~/.tack`. |
-| `TACK_WEB_URL` | Tack server for attach and plugin commands. Defaults to the last login. |
+| `TACK_WEB_URL` | Tack server for `tack agent`, `tack mcp serve` and plugin commands. Defaults to the last login, else a running `tack web` of this home. |
 | `MOLAB_URL` | Molab server for Research. Defaults to `http://localhost:8000`. |
 | `MOLAB_TOKEN` | Access token for an authenticated molab server. |
-| `MOLAB_WEB_ROOT` | Molab web checkout used to bundle optional graph viewers during a Tack build. |
 | `MOLPLOT_PYTHON` | Python interpreter used to load MolPlot. |
 
 Tack reads `.env` from the working directory or `$TACK_HOME`. See
@@ -111,7 +128,12 @@ a pull request. The unit suite runs without provider credentials.
 npm run lint
 npm run typecheck
 npm test
+npx playwright install chromium
+npm run test:browser
 ```
+
+Set `TACK_SCREENSHOTS` to an output directory to save the browser suite’s
+light and dark screenshots. The suite uses temporary homes and local fixtures.
 
 See the [runtime update guide](docs/guide/runtime-updates.md) when changing
 the pinned DeepSeek Harness version.
@@ -126,12 +148,12 @@ Tack is under active development and distributed under the
 | Plugin | What it does |
 | --- | --- |
 | [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
-| [Autodev](docs/guide/autodev.md) | Develops against a reference implementation in waves. Inspect item progress, verification results, and speed gates. |
-| [Superagent](docs/guide/superagent.md) | Watches configured GitHub repositories and tracks CI fixes, reviews, and issue requests. |
+| [Autodev](docs/guide/autodev.md) | Develops or optimizes from shared discovery. [Pipelines](docs/guide/autodev-pipelines.md) verify evidence and request PR review. |
+| [Superagent](docs/guide/superagent.md) | Watches GitHub repositories and posts replies and PR reviews as the installed GitHub App. |
 | [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
 | [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |
 | [Manuscript](packages/manuscript/cordis.patch.yml) | Coordinates research, figures, writing, and review from a molab project. |
 
-Use [Attach](docs/guide/attach.md) to start or follow work from the terminal
-against a running `tack web`. The [subagents guide](docs/guide/subagents.md)
+Use [Drive Tack from another agent](docs/guide/attach.md) to start or follow
+work from the terminal, a script or another agent against a running `tack web`. The [subagents guide](docs/guide/subagents.md)
 explains how delegated work runs.

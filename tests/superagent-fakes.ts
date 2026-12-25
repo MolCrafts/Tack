@@ -46,7 +46,8 @@ export class FakeTracker implements Tracker {
   /** What `repositories()` lists (an App's installations); undefined: the tracker cannot list. */
   installed: string[] | undefined;
 
-  constructor(readonly remote: string) {}
+  readonly remote: string;
+  constructor(remote: string) { this.remote = remote; }
 
   addIssue(repo: string, number: number, patch: Partial<IssueSnapshot> = {}): IssueSnapshot {
     const issue: IssueSnapshot = { repo, number, isPr: false, title: `Issue ${number}`, body: "Please add hello.txt", url: `https://github.test/${repo}/issues/${number}`, state: "open", merged: false, labels: [], author: "alice", comments: [], ...patch };
@@ -133,10 +134,12 @@ export class FakeDriver implements WorkerDriver {
   prompts: string[] = [];
   private sessions = 0;
 
+  private readonly script: Script;
   constructor(
-    private readonly script: Script,
+    script: Script,
     name: "codex" | "claude" = "codex",
   ) {
+    this.script = script;
     this.name = name;
   }
 
@@ -172,4 +175,78 @@ export function commitFile(cwd: string, name: string, text: string): void {
 
 export function mention(repo: string, number: number, id: number, body = "@tack please add hello.txt", actor = "alice"): Trigger {
   return { id: `comment:${id}`, source: "webhook", kind: "mention", repo, number, isPr: false, actor, body, commentId: id, commentType: "issue", receivedAt: Date.now() };
+}
+
+type BrowserTask = ReturnType<import("../packages/superagent/src/core/engine.ts").Engine["snapshot"]>["tasks"][number];
+export function superagentSnapshot(now = Date.now()) {
+  const repos = ["lab/solver", "lab/analysis"];
+  function task(
+    number: number,
+    title: string,
+    origin: BrowserTask["origin"],
+    stage: BrowserTask["stage"],
+    extra: Partial<BrowserTask> = {},
+  ): BrowserTask {
+    const repo = repos[Number(number > 100)]!;
+    return {
+      key: repo + "#" + number,
+      repo,
+      number,
+      title,
+      origin,
+      stage,
+      driver: "codex",
+      isPr: origin === "review",
+      base: "main",
+      url: "https://github.com/" + repo + "/issues/" + number,
+      attempts: 1,
+      failures: 0,
+      pending: [],
+      notes: [{ triggerId: "note", kind: "mention", actor: "maintainer", at: now - 600000, body: title }],
+      createdAt: now - 600000,
+      updatedAt: now,
+      history: [{ n: 1, driver: "codex", startedAt: now - 580000, endedAt: now - 5000, turns: 4, outcome: "ready" }],
+      ...extra,
+    };
+  }
+  const tasks = [
+    task(41, "Restore the build after the compiler update", "ci", "waiting", {
+      attempts: 3,
+      brokenSha: "a6e981241",
+      pushedSha: "57a7301bb",
+      prNumber: 63,
+      waitingOn: "ci",
+      summary: "Updated compiler flags and pushed the fix. Waiting for the checks on PR #63.",
+    }),
+    task(53, "Review the sparse matrix changes", "review", "running", {
+      history: [],
+      live: {
+        attempt: 1,
+        driver: "codex",
+        startedAt: now - 65000,
+        lastEventAt: now,
+        events: [{ at: now, type: "message", text: "Checking the new matrix fixtures." }],
+      },
+    }),
+    task(56, "Confirm the target platform", "request", "waiting", {
+      waitingOn: "human",
+      summary: "Which architecture should the release support?",
+    }),
+    task(61, "How do I enable GPU support?", "reply", "done", { summary: "Linked the installation instructions." }),
+    ...[62, 67, 68].map((n) => task(n, "Build question " + n, "reply", "done")),
+    task(121, "Refresh the benchmark data", "request", "blocked", {
+      lastError: "The reference dataset is unavailable.",
+      history: [],
+      failures: 1,
+    }),
+    task(123, "Document the results directory", "reply", "running", { history: [] }),
+  ];
+  return {
+    config: { repos, defaultDriver: "codex", botLogin: "lab[bot]", trigger: "@lab" },
+    paused: false,
+    health: { lastPollAt: now - 12000, pollFailures: 0 },
+    effects: { failed: [] },
+    tasks,
+    watch: Object.fromEntries(repos.map((r) => [r, { ci: ["main"], issues: true, pullRequests: true }])),
+  };
 }

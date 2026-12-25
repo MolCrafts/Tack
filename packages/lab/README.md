@@ -48,3 +48,32 @@ stop();
 
 The protocol values (ids, hashes, directory names) are pinned in
 `tests/unit/lab.test.ts` to what molab's own functions return.
+
+## Plans
+
+Loaded as a DSH plugin (`tack-lab`, in every profile), this package is the
+one writer of molab `Plan` documents. A Plan is created once and then grows
+by appended segments; nothing rewrites it.
+
+```ts
+import { appendPlan, createPlan, readPlan } from "@tack/lab";
+
+createPlan(root, { host: "projects/polymer", name: "Tg plan", body: "# Tg plan\n…", sources: ["projects/polymer/knowledges/goal.md"], createdBy: "claude-code" });
+const plan = readPlan(root, { host: "projects/polymer", name: "Tg plan" });
+appendPlan(root, { host: "projects/polymer", name: "Tg plan", title: "Phase II: cooling rates", body: "…", createdBy: "codex", session: "session-…", base: plan.revision });
+```
+
+- The first segment is the body the Plan was created with. Each appended
+  segment starts with `<!-- tack:plan-segment n=… at=… by=… session=… -->`
+  and its `## <title>`; molab renders the comment as nothing.
+- Appending keeps the frontmatter and every earlier byte; new sources join
+  the trailing relations list (documents as `cites`, everything else as
+  `derived_from`, document targets relative to the Plan's folder).
+- `base` is the revision the writer read (a hash of the file). A write over
+  a newer revision throws `PlanError("conflict")` with the current Plan;
+  writes to one file are serialised across processes.
+- A create needs at least one source, and refuses an existing name.
+
+The same four operations (`PLAN_OPERATIONS`) back the agent tools
+`lab_plan_list / read / create / append`, the command `tack lab plan`, and the
+MCP tools of `tack mcp serve`.

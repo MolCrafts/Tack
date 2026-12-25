@@ -6,6 +6,7 @@
  * terminal starts is a conversation the browser lists and follows. Every
  * worker they start follows Judicious (./judicious.ts).
  */
-export { CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, startWeb, webApi, webLogPath } from "./web-client.js";
+export { CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, discoverWeb, startWeb, webApi, webInstances, type WebInstance, webLogPath } from "./web-client.js";
 export { agentOf, openSession, type SessionHost } from "./sessions.js";
 export { JUDICIOUS_ROOT, judiciousGuidance } from "./judicious.js";
+export { REVIEW_SERVICE, type Reviewer, type ReviewRequest, type Finding, type Feedback } from "./review.js";

@@ -13,6 +13,10 @@
       "types": "./src/contract.ts",
       "default": "./lib/contract.js"
     },
+    "./describe": {
+      "types": "./src/describe.ts",
+      "default": "./lib/describe.js"
+    },
     "./typert": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"

@@ -36,7 +36,7 @@
     }
   },
   "dependencies": {
-    "@openai/codex": "^0.177.4",
+    "@openai/codex": "^0.180.0",
     "zod": "4.6.5"
   },
   "peerDependencies": {

@@ -5,11 +5,14 @@
  * Every action calls one `attach.*` Remote method over the DSH Gateway's
  * unary HTTP carrier (`POST /api/<namespace>/<method>`, the channel the
  * browser uses) with the owner cookie that `tack agent login` obtained from
- * the web app's launch link. `tack agent` prints JSON; `tack run --attach`
- * prints the answer like a local run (or JSON with `--json`). Failures print
- * `{ "error": { "code", "message", ... } }` and exit 1.
+ * the web app's launch link, or that the instance file of a running `tack
+ * web` of this home provides (`discoverWeb`). `tack agent` prints JSON; `tack
+ * run --attach` prints the answer like a local run (or JSON with `--json`).
+ * Failures print `{ "error": { "code", "message", ... } }` and exit with a
+ * fixed code (`agentExitCode`).
  */
 import { randomUUID } from "node:crypto";
+import { discoverWeb } from "@tack/devkit";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -23,7 +26,12 @@ export type AgentAction =
   | { action: "answer"; sessionId: string; interactionId: string; body: Record<string, unknown> }
   | { action: "plan"; sessionId: string; active: boolean }
   | { action: "route"; sessionId: string; route: "agent" | "browser" }
-  | { action: "stop"; sessionId: string };
+  | { action: "stop"; sessionId: string }
+  | { action: "schema" }
+  | { action: "sessions"; query: Record<string, unknown> }
+  | { action: "jobs"; sessionId: string }
+  | { action: "tools"; sessionId: string }
+  | { action: "invoke"; sessionId: string; tool: string; arguments: string };
 
 export type AgentInvocation = { mode: "agent"; url?: string } & AgentAction;
 
@@ -33,6 +41,24 @@ export class AgentCommandError extends Error {
     super(message);
     this.name = "AgentCommandError";
   }
+}
+
+/**
+ * Exit codes every `tack agent` action (and `tack run --attach`) keeps:
+ * 0 done, 1 any other failure, 2 bad request, 3 waiting for an answer or still
+ * running, 4 not found, 5 no `tack web` / not logged in / not served, 6 conflict.
+ */
+export const EXIT = { ok: 0, failed: 1, badRequest: 2, waiting: 3, notFound: 4, unavailable: 5, conflict: 6 } as const;
+
+/** The exit code of a failure, from its own code or the runtime's. */
+export function agentExitCode(error: AgentCommandError): number {
+  const remote = (error.detail?.detail as { code?: unknown } | undefined)?.code;
+  const code = typeof remote === "string" ? remote : error.code;
+  if (code === "gateway/bad-request" || /-invalid$|\/attach-|\/task-invalid$/u.test(code)) return EXIT.badRequest;
+  if (code === "attach/not-found") return EXIT.notFound;
+  if (code === "attach/conflict") return EXIT.conflict;
+  if (["attach/unavailable", "attach/denied", "attach/closed", "agent/unavailable", "agent/not-logged-in", "agent/login-failed"].includes(code)) return EXIT.unavailable;
+  return EXIT.failed;
 }
 
 /** The Remote namespace `@tack/attach` serves. */
@@ -113,29 +139,43 @@ export interface AgentDeps {
   cwd?: string;
 }
 
-/** Run one agent action; returns the JSON value to print. */
-export async function runAgentAction(invocation: AgentInvocation, deps: AgentDeps): Promise<unknown> {
-  const env = deps.env ?? process.env, request = deps.fetch ?? globalThis.fetch, statePath = agentStatePath(deps.home);
-  const state = await readState(statePath);
-  if (invocation.action === "login") {
-    const launch = originOf(invocation.launchUrl), origin = launch.origin;
-    if (!launch.searchParams.get("token")) throw new AgentCommandError("agent/login-token-missing", "pass the launch link `tack web` printed, including its token");
-    const response = await request(launch.href, { redirect: "manual" });
-    const cookie = response.headers.getSetCookie().map((value) => value.split(";")[0]!).find(Boolean);
-    if (response.status < 300 || response.status >= 400 || !cookie) throw new AgentCommandError("agent/login-failed", "the launch link was refused; it is valid only for the running `tack web` process");
-    await writeState(statePath, { ...state, default: origin, origins: { ...state.origins, [origin]: { cookie } } });
-    return { version: 1, origin, loggedIn: true };
-  }
-  const origin = invocation.url ? originOf(invocation.url).origin : env.TACK_WEB_URL ? originOf(env.TACK_WEB_URL).origin : state.default;
-  const cookie = origin === undefined ? undefined : state.origins[origin]?.cookie;
-  if (origin === undefined || cookie === undefined) throw new AgentCommandError("agent/not-logged-in", "run `tack agent login <launch link>` first");
+/** A caller of `attach.*` on the `tack web` at `url` (default: TACK_WEB_URL, the saved login, else a running one of this home). */
+export async function attachClient(deps: AgentDeps, url?: string): Promise<{ origin: () => string; call: (method: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>> }> {
+  const env = deps.env ?? process.env, request = deps.fetch ?? globalThis.fetch;
+  const state = await readState(agentStatePath(deps.home));
+  const explicit = url ? originOf(url).origin : env.TACK_WEB_URL ? originOf(env.TACK_WEB_URL).origin : undefined;
+  let origin = explicit ?? state.default;
+  let cookie = origin === undefined ? undefined : state.origins[origin]?.cookie;
+  // A running `tack web` of this home leaves an owner-only instance file: log in with it instead of a pasted link.
+  const rediscover = async (): Promise<boolean> => {
+    const found = await discoverWeb(deps.home, request, explicit);
+    if (found === undefined || (found.origin === origin && found.cookie === cookie)) return false;
+    origin = found.origin;
+    cookie = found.cookie;
+    return true;
+  };
+  if ((origin === undefined || cookie === undefined) && !(await rediscover()))
+    throw new AgentCommandError("agent/not-logged-in", "no running `tack web` of this home was found; start one (`tack web`), or run `tack agent login <launch link>`");
 
-  const call = async (method: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const response = await request(`${origin}/api/${ATTACH_NAMESPACE}/${method}`, {
+  const call = async (method: string, body?: Record<string, unknown>, retried = false): Promise<Record<string, unknown>> => {
+    let response: Response;
+    try {
+      response = await post(method, body);
+    } catch (error) {
+      // The saved login names a `tack web` that is gone; another may be running.
+      if (!retried && await rediscover()) return call(method, body, true);
+      throw new AgentCommandError("agent/unavailable", `no \`tack web\` answers at ${origin}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (response.status === 401 && !retried && await rediscover()) return call(method, body, true);
+    return read(response);
+  };
+  const post = (method: string, body?: Record<string, unknown>) =>
+    request(`${origin}/api/${ATTACH_NAMESPACE}/${method}`, {
       method: "POST", redirect: "manual",
-      headers: { cookie, accept: "application/json", "content-type": "application/json" },
+      headers: { cookie: cookie!, accept: "application/json", "content-type": "application/json" },
       body: JSON.stringify({ type: "client-request", rpcId: randomUUID(), method: `${ATTACH_NAMESPACE}/${method}`, payload: { args: body === undefined ? {} : { request: body } } }),
     });
+  const read = async (response: Response): Promise<Record<string, unknown>> => {
     let envelope: { type?: string; result?: { ok?: boolean; value?: unknown; error?: { code?: string; message?: string } } } | undefined;
     try { envelope = await response.json() as typeof envelope; } catch { envelope = undefined; }
     if (response.status === 401) throw new AgentCommandError("agent/not-logged-in", "the login expired; run `tack agent login <launch link>` again");
@@ -149,6 +189,23 @@ export async function runAgentAction(invocation: AgentInvocation, deps: AgentDep
     }
     return envelope.result.value as Record<string, unknown>;
   };
+  return { origin: () => origin!, call };
+}
+
+/** Run one agent action; returns the JSON value to print. */
+export async function runAgentAction(invocation: AgentInvocation, deps: AgentDeps): Promise<unknown> {
+  const request = deps.fetch ?? globalThis.fetch, statePath = agentStatePath(deps.home);
+  const state = await readState(statePath);
+  if (invocation.action === "login") {
+    const launch = originOf(invocation.launchUrl), origin = launch.origin;
+    if (!launch.searchParams.get("token")) throw new AgentCommandError("agent/login-token-missing", "pass the launch link `tack web` printed, including its token");
+    const response = await request(launch.href, { redirect: "manual" });
+    const cookie = response.headers.getSetCookie().map((value) => value.split(";")[0]!).find(Boolean);
+    if (response.status < 300 || response.status >= 400 || !cookie) throw new AgentCommandError("agent/login-failed", "the launch link was refused; it is valid only for the running `tack web` process");
+    await writeState(statePath, { ...state, default: origin, origins: { ...state.origins, [origin]: { cookie } } });
+    return { version: 1, origin, loggedIn: true };
+  }
+  const { call } = await attachClient(deps, invocation.url);
   const text = async (value: string) => value === "-" ? (await readStdin(deps.input ?? process.stdin)).trim() : value;
   // Each Remote wait is bounded by the runtime; loop until the Session needs input, finishes, or the budget ends.
   const wait = async (sessionId: string, seconds: number | undefined, after?: number) => {
@@ -188,6 +245,17 @@ export async function runAgentAction(invocation: AgentInvocation, deps: AgentDep
     case "plan": return call("setAgentPlanMode", { sessionId: invocation.sessionId, active: invocation.active });
     case "route": return call("routeAgentInteractions", { sessionId: invocation.sessionId, route: invocation.route });
     case "stop": return call("stopAgentSession", { sessionId: invocation.sessionId });
+    case "schema": return call("describeAgentApi");
+    case "sessions": return call("listAgentSessions", invocation.query);
+    case "jobs": return call("readAgentJobs", { sessionId: invocation.sessionId });
+    case "tools": return call("listAgentTools", { sessionId: invocation.sessionId });
+    case "invoke": {
+      const raw = await text(invocation.arguments);
+      let args: unknown;
+      try { args = raw === "" ? {} : JSON.parse(raw); } catch { throw new AgentCommandError("agent/arguments-invalid", "tool arguments must be a JSON object"); }
+      if (typeof args !== "object" || args === null || Array.isArray(args)) throw new AgentCommandError("agent/arguments-invalid", "tool arguments must be a JSON object");
+      return call("invokeAgentTool", { sessionId: invocation.sessionId, tool: invocation.tool, arguments: args });
+    }
   }
 }
 

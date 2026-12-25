@@ -8,8 +8,28 @@
 # needs one engine the host itself can reach, for the tool and for runs
 # started from the panel or `tack autodev`, so the root row is switched back
 # on here. A profile that turns it off (@tack/supervise) does so after this layer.
+#
+# How many agents work at once is the run's own `agents` argument (16 when the
+# caller names none). The three rows below only keep DSH's lower defaults (16
+# agents per run, 8 children per session, 128 host calls) from cutting that
+# number short.
 - id: workflow-ptc
   disabled: false
+  config:
+    maxConcurrentAgents: 1024
+    maxTotalAgents: 100000
+
+# All of a run's agents are children of the session that owns the run, and this
+# host refuses a child too many instead of queueing it. It also lifts the
+# ceiling for the model's own subagent tools.
+- id: subagent
+  config:
+    maxActiveSubagents: 1024
+
+# Each live agent holds one host call.
+- id: ptc-runtime
+  config:
+    maxPendingCalls: 2048
 
 - insert:
     - id: tack-autodev

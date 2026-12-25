@@ -1,0 +1,8 @@
+[
+  {"name":"no relations","body":"Plain text.\n","narrative":"Plain text.\n","links":[]},
+  {"name":"prose links only","body":"See [A](a.md).\n","narrative":"See [A](a.md).\n","links":[]},
+  {"name":"role sigil in prose","body":"See [@supports A](a.md).\n","narrative":"See [@supports A](a.md).\n","links":[]},
+  {"name":"CRLF","body":"Text\r\n- [@supports A](a.md)\r\n- [B](b.md)\r\n","narrative":"Text\r\n","links":[{"role":"supports","target":"a.md","label":"A"},{"role":"references","target":"b.md","label":"B"}]},
+  {"name":"trailing blank line","body":"Text\n- [@derived_from Data](molab:asset/a)\n\n","narrative":"Text\n","links":[{"role":"derived_from","target":"molab:asset/a","label":"Data"}]},
+  {"name":"only the last list","body":"- [A](a.md)\n\n- [@cites B](b.md)","narrative":"- [A](a.md)\n\n","links":[{"role":"cites","target":"b.md","label":"B"}]}
+]

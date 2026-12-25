@@ -95,7 +95,9 @@ describe("research persona", () => {
     const persona = flat(web);
     expect(persona.split(" ").length).toBeLessThanOrEqual(260);
     const { researchTools } = await import("../../packages/research/src/index.js");
-    const names = new Set([...researchTools({} as never).map((spec) => spec.name), "ask_user_question", "schedule_create"]);
+    const { PLAN_OPERATIONS } = await import("../../packages/lab/src/index.js");
+    // Plans are @tack/lab's tools, mounted in every profile.
+    const names = new Set([...researchTools({} as never).map((spec) => spec.name), ...PLAN_OPERATIONS.map((operation) => operation.name), "ask_user_question", "schedule_create"]);
     const named = persona.match(/\b[a-z]+_[a-z_]+\b/g) ?? [];
     expect(named.filter((name) => !names.has(name))).toEqual([]);
     for (const step of ["molab_dry_run", "molab_start_execution", "schedule_create", "molab_read_outputs", "never guess a parameter"]) expect(persona).toContain(step);

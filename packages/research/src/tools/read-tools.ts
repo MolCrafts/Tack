@@ -138,7 +138,7 @@ export function molabReadKnowledge(deps: ResearchDeps): ToolSpec<{ path: string;
       const doc = await deps.molab.readDoc(args.path, exec.signal);
       const start = Math.max(0, args.offset ?? 0);
       const end = start + 8000;
-      const page = { name: doc.name, path: doc.relPath, cls: doc.cls, fields: doc.fields, body: doc.body.slice(start, end), nextOffset: end < doc.body.length ? end : null };
+      const page = { name: doc.name, path: doc.relPath, cls: doc.cls, fields: doc.fields, relations: doc.relations, body: doc.narrative.slice(start, end), nextOffset: end < doc.narrative.length ? end : null };
       return { text: JSON.stringify(page), meta: page };
     },
   };

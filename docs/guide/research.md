@@ -24,7 +24,8 @@ Harness's own:
 | Start one attempt of a run (after its workflow dry-runs cleanly) | `molab_start_execution` | `@tack/research` |
 | Cancel an attempt | `molab_cancel_execution` | `@tack/research` |
 | Read an attempt's results, assets, evidence and logs, paged | `molab_read_outputs` | `@tack/research` |
-| Write a `Goal`, `Plan`, `Roadmap`, `Todo`, `Milestone`, `Decision` or other knowledge document with its sources; the same name under the same host rewrites it in place | `molab_write_knowledge` | `@tack/research` |
+| Write a `Goal`, `Roadmap`, `Todo`, `Milestone`, `Decision` or other knowledge document with its sources; the same name under the same host rewrites it in place | `molab_write_knowledge` | `@tack/research` |
+| Create a `Plan`, read its segments, append the next one (never rewritten) | `lab_plan_create`, `lab_plan_read`, `lab_plan_append`, `lab_plan_list` | `@tack/lab` |
 | Delete a document written in error (molab's history keeps it) | `molab_delete_knowledge` | `@tack/research` |
 | Ask the person a question | `ask_user_question` | DSH |
 | Hand work to a worker | `subagent`, `subagent_claude_code`, `subagent_codex` | DSH, `@tack/codex` |
@@ -38,8 +39,42 @@ acceptance Milestones. For example, ask it to “Read spec.md, propose a
 baseline and training plan, estimate GPU hours including evaluation and
 retries, and ask me to confirm the budget before submitting jobs.”
 
+<a id="plans"></a>**Plans grow; they are not rewritten.** A Plan states the question, the
+scope and the constraints of the work. Research creates it once with
+`lab_plan_create`. When the work moves on (a new phase, a changed scope or
+constraint), it appends the next segment with `lab_plan_append`.
+
+- Earlier segments and the frontmatter stay byte for byte.
+- The sources of a new segment join the relations list at the end.
+- Each segment starts with an invisible marker,
+  `<!-- tack:plan-segment n=2 at=… by=… session=… -->`, followed by its
+  `## <title>`.
+- An append names the revision it read (`base`, from `lab_plan_read`). If
+  another writer appended in between, the append is refused with the
+  current Plan, so nothing is overwritten.
+- The Research canvas shows a segmented Plan with its newest segment open
+  and the earlier ones folded.
+
+`@tack/lab` writes the file into the molab workspace that encloses the
+session's directory. It writes the files directly, as it does runs and
+assets, so the session's directory must be inside that workspace (for
+example `~/lab/projects/polymer`). `molab_write_knowledge` refuses a Plan.
+
+The same operations are available outside a conversation:
+
+```sh
+tack lab plan ls
+tack lab plan show tg-plan --json
+tack lab plan append tg-plan --title "Phase II: cooling rates" --body-file next.md --base <revision>
+```
+
+`--host` names the folder, relative to the workspace root. Without it, the
+Plan goes to the deepest project, experiment or run that contains the
+current directory. Other agents reach the same operations with
+`tack mcp serve` ([Drive Tack from another agent](attach.md)).
+
 **Budget and compute.** Research asks for the plan, target, budget,
-concurrency and deadline together. The lead records your answer in the
+concurrency and deadline together. The lead appends your answer to the
 Plan and maintains one Decision with status `open` until confirmed, then
 `made`. Its first line is JSON. This example reserves 15 of 120 GPU-minutes
 for a pilot.
@@ -80,26 +115,35 @@ follows it, the session is told when it ends, and opening the session opens
 the **Research** tab. An execution that ran on the molab host (target
 `local`) rather than through molq says so in its job output.
 
-**The Research canvas.** Research sits beside the chat: every session of a
-research host opens the **Research** tab in its right sidebar, which is one
-canvas. Zoomed out it is the project's knowledge graph: plans, the
-runs they started, the findings drawn from those runs and the reports that
-cite them, top to bottom, with `@contradicts` edges dashed red. Each run
-carries a strip with one segment per task of its journal. Clicking a node
-moves only the camera: the node unfolds in place into a small card (a run's
-tasks and the documents that cite it; a document's opening and its links),
-its neighbours still in sight. The card's expand button grows it into the full
-view: the run's journal (each task, the selected task's outputs, `run.log`,
-stdout, stderr and assets) or the document's whole text. Esc or the back
-button steps out one level at a time; the breadcrumb, the minimap or the fit
-button returns to the overview. The wheel or a pinch zooms continuously,
-unfolds the nearest node past 150% and walks card ↔ full view when zoomed in. The
-runs of the session, and runs still going, are on the canvas even before a
-document cites them. The full-screen button in Research's header gives the
-canvas the whole window except the session list, with the session's
-conversation at its foot: a few recent turns and the message box. Picking
-another session keeps it full screen; "Back beside the chat" returns it to
-the sidebar. Research's compute
+**The Research canvas.** Choose **Research** under the new session composer or
+in the pane’s **New tab** menu to open it beside the conversation. The canvas includes knowledge
+documents, the runs they cite, live runs and runs started in the session.
+Filter by **run** to include completed runs without citations. Drag to pan, use the wheel or
+pinch to zoom, and use Fit or the minimap to frame the graph again.
+
+Sources appear above the documents that cite them. Hover over a chip to
+trace its sources through the graph. The fill shows progress, including
+milestones met for a goal, roadmap or plan.
+The legend explains the colours. Below 60% the canvas shows compact chips.
+From 60% through 140% nodes include a short description. Above 140% cards
+show a longer preview and link labels.
+
+Click a document to read it alongside its links. Click a run to select it,
+then double-click or choose **Open** from the context menu to see molab’s
+run page beside the graph. Use **Expand** to move the selected view and
+attempt into a pane tab. Opening a run in full screen goes straight to
+a tab. Close the tab to return to the canvas.
+
+The side panel offers **Overview**, **Figures**, **Logs** and **Assets**.
+Use **More views** for the other run views. Tack serves the page and its
+read requests under `/molab/` using the server’s `MOLAB_URL` and
+`MOLAB_TOKEN`. **Open in molab** opens the full app in another browser
+tab, where you may need to sign in.
+
+Right-click a document or run to copy its reference or choose **Quote in
+chat**. The quote is inserted on its own line in the unsent draft.
+
+Research's compute
 belongs on the registered cluster: register a molab target that points at
 molq's `lavas` cluster and name it in `target`.
 

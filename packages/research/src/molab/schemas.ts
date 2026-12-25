@@ -63,9 +63,18 @@ export const ExecutionOutputs = z.looseObject({
 export type ExecutionOutputs = z.infer<typeof ExecutionOutputs>;
 
 /** `GET /api/knowledge/graph`: every document of the served scope and the typed edges between them and to molab refs. */
+export const NoteSummary = z.looseObject({
+  name: z.string(), relPath: z.string(), cls: z.string(), title: z.string().nullish(), updatedAt: z.string().nullish(),
+  status: z.string().nullish(), verdict: z.string().nullish(),
+  items: z.object({ open: z.number(), done: z.number(), blocked: z.number() }).nullish(),
+});
+export type NoteSummary = z.infer<typeof NoteSummary>;
+
+export const EdgeRole = z.enum(["derived_from", "cites", "supports", "contradicts", "references"]);
+export type EdgeRole = z.infer<typeof EdgeRole>;
 export const KnowledgeGraph = z.looseObject({
-  nodes: z.array(z.looseObject({ relPath: z.string(), name: z.string(), cls: z.string(), title: z.string().nullish(), status: z.string().nullish(), updatedAt: z.string().nullish() })),
-  edges: z.array(z.looseObject({ source: z.string(), target: z.string(), role: z.string(), kind: z.string() })),
+  nodes: z.array(NoteSummary),
+  edges: z.array(z.looseObject({ source: z.string(), target: z.string(), role: EdgeRole, kind: z.string() })),
 });
 export type KnowledgeGraph = z.infer<typeof KnowledgeGraph>;
 
@@ -83,24 +92,25 @@ export const WorkspaceRuns = z.looseObject({
 });
 export type WorkspaceRuns = z.infer<typeof WorkspaceRuns>;
 
-/** `GET …/executions/{id}/workflow`: one attempt's node journal (`workflow` is null until it exists). */
-export const Journal = z.looseObject({ status: z.string(), workflow: z.looseObject({ task_configs: z.array(z.looseObject({})).default([]) }).nullable() });
-export type Journal = z.infer<typeof Journal>;
-
 export const LogChunk = z.looseObject({ text: z.string(), nextOffset: z.number(), eof: z.boolean() });
 export type LogChunk = z.infer<typeof LogChunk>;
 
-export const NoteSummary = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string() });
-export type NoteSummary = z.infer<typeof NoteSummary>;
-
-/** `GET /api/knowledge`: every document of the served scope (a Note carries its lifecycle status). */
+/** `GET /api/knowledge`: the same document summaries as the graph. */
 export const KnowledgeList = z.looseObject({
-  notes: z.array(z.looseObject({ name: z.string(), title: z.string().nullish(), relPath: z.string(), cls: z.string(), status: z.string().nullish() })),
+  notes: z.array(NoteSummary),
 });
 export type KnowledgeList = z.infer<typeof KnowledgeList>;
 
-/** `GET /api/knowledge/note`: one document with its whole body. */
-export const KnowledgeDoc = z.looseObject({ name: z.string(), relPath: z.string(), cls: z.string(), body: z.string(), fields: z.record(z.string(), z.unknown()).nullish() });
+/** `GET /api/knowledge/note`: raw editor body, narrative and resolved relations. */
+export const KnowledgeDoc = z.looseObject({
+  name: z.string(), relPath: z.string(), cls: z.string(), body: z.string(),
+  narrative: z.string(),
+  relations: z.array(z.object({
+    id: z.number().int(), role: EdgeRole, target: z.string(), label: z.string(),
+    kind: z.enum(["document", "missing", "ref", "external"]),
+  })),
+  fields: z.record(z.string(), z.unknown()).nullish(),
+});
 export type KnowledgeDoc = z.infer<typeof KnowledgeDoc>;
 
 export const SearchHits = z.looseObject({

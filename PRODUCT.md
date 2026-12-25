@@ -48,15 +48,10 @@ blocked, unfinished, the ledger). The panel invents no state of its own.
 
 ## Capabilities and Constraints
 
-- Every Tack plugin panel and tab is drawn over the same two graphs of the
-  lab records: **Knowledge** (documents and their links, the big picture)
-  and **Workflow** (one execution's tasks as a left-to-right FlowGram). The
-  autodev redesign stays on that basis and fits it to autodev's tasks
-  (confirmed 2026-12-13).
-- The client is a single browser module loaded through DSH's module table:
-  React from DSH, no bundler for the client itself; the full FlowGram and
-  knowledge viewers come from a molab web checkout bundled at build time and
-  run in an iframe, with a fallback when no checkout is present.
+- Autodev groups items by wave on the shared canvas. A phase trail follows
+  the run. Select an item to inspect its steps, speed gates and needs.
+- The build bundles the client with the shared viewer. DSH loads the module
+  through its module table and supplies React.
 - Data available to the client: run status, declared phases, current phase,
   agent calls (seq, label encoding item and step, phase, outcome, start and
   end), narration lines (phase and log), the journal's task configs, the
@@ -75,7 +70,7 @@ blocked, unfinished, the ledger). The panel invents no state of its own.
    own events, journal or result.
 2. Unattended first: the first thing on screen answers "where is it, what
    landed, what is stuck and why".
-3. Knowledge for why, FlowGram for how: the two lab graphs stay the two ways
-   in, shaped by autodev's waves, items and gates.
+3. Show where the run stands by wave, item and step. Keep the recorded
+   calls and narration available from the run log.
 4. Every decision has its reason next to it: a gate's verdict carries its
    numbers.

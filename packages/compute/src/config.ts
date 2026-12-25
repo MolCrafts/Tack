@@ -13,10 +13,12 @@ export const ComputeConfigSchema = z.object({
   molq: z.string().min(1).default("molq"),
   /** molq-image, for image preparation. */
   molqImage: z.string().min(1).default("molq-image"),
-  /** The registered molq cluster every job goes to. */
+  /** The registered molq cluster a job goes to when it names none. */
   cluster: z.string().min(1).optional(),
   /** The cluster's definition file, for `tack compute register`. */
   definition: z.string().min(1).optional(),
+  /** Every cluster registered here, by name; a job names one of them, or goes to `cluster`. */
+  clusters: z.record(z.string(), z.object({ definition: z.string().min(1), scheduler: z.string().min(1) })).default({}),
   /** Image a job runs in when it names none (repo@sha256:...). */
   defaultImage: z.string().min(1).optional(),
   /** molq-image preparer name. */

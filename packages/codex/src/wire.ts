@@ -1,5 +1,6 @@
 /**
- * One Codex app-server connection carrying one ephemeral thread and one turn.
+ * One Codex app-server connection carrying one ephemeral thread and its
+ * turns (one, or more when a turn died on a transient service failure).
  *
  * Every shape on this wire comes from `src/protocol/`, generated from the
  * installed Codex by `scripts/protocol.mjs`, so a Codex upgrade that changes
@@ -90,6 +91,24 @@ export function describeTurnError(error: TurnError, model: string | undefined): 
   const facts = [code && `code: ${code}`, model && `model: ${model}`].filter(Boolean).join("; ");
   const details = error.additionalDetails ? ` — ${error.additionalDetails}` : "";
   return `${error.message}${details}${facts ? ` (${facts})` : ""}`;
+}
+
+const TRANSIENT_CODES = new Set(["rateLimitExceeded", "serverOverloaded", "internalServerError"]);
+const CONNECTION_CODES = new Set(["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"]);
+const TRANSIENT_TEXT = /\b(429|502|503|504)\b|rate limit|too many requests|overloaded|at capacity|available concurrency|stream disconnected/i;
+
+/** The model service refused or dropped the turn for a reason that passes: too many requests, overload, a lost connection. A spent quota does not pass. */
+export function isTransient(error: TurnError | undefined): boolean {
+  const info = error?.codexErrorInfo;
+  if (error === undefined) return false;
+  if (typeof info === "string" && info !== "other") return TRANSIENT_CODES.has(info);
+  if (typeof info === "object" && info !== null) {
+    const [code, detail] = Object.entries(info)[0] ?? [];
+    if (code === undefined || !CONNECTION_CODES.has(code)) return false;
+    const status = (detail as { httpStatusCode?: number | null } | null)?.httpStatusCode ?? null;
+    return status === null || status === 408 || status === 429 || status >= 500;
+  }
+  return TRANSIENT_TEXT.test(`${error.message} ${error.additionalDetails ?? ""}`);
 }
 
 /** The message of a JSON-RPC error response, else of any error. */
@@ -183,6 +202,7 @@ export class CodexAppServer {
     signal: AbortSignal,
   ): Promise<TurnOutcome> {
     const threadId = this.requireThread();
+    this.forgetTurn();
     this.turnDone = Promise.withResolvers<Turn>();
     const params: TurnStartParams = {
       threadId,
@@ -228,6 +248,15 @@ export class CodexAppServer {
 
   close(): void {
     this.transport.close();
+  }
+
+  /** Nothing of an earlier turn may stand in for the next one's id, answer or error. */
+  private forgetTurn(): void {
+    this.turnId = undefined;
+    this.finalAnswer = undefined;
+    this.partialAnswer = undefined;
+    this.unphasedAnswer = undefined;
+    this.lastError = undefined;
   }
 
   private requireThread(): string {

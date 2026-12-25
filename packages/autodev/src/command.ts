@@ -14,15 +14,18 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
+import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
+import { readSlotLog, slotDirectory, withSlot } from "./slot.js";
+import { renderStats, runStats, together } from "./stats.js";
 
 const API = "/api/tack/autodev";
 
 const USAGE = `Usage: tack autodev <command> [options]
 
-Autodev: find a target's capability, backend and speed gaps against a
-reference, implement and verify them (compute through molq), and merge or
-hand a PR to the superagent. Every run belongs to a session of \`tack web\`
+AutoDev runs dev, opt or dev followed by opt when args.pipeline is set.
+Independent checks gate each change. PR delivery and a read-only Superagent
+review are opt-in. Omit pipeline to use the classic workflow. Every run belongs to a session of \`tack web\`
 (started in the background when none is running), so the browser's Autodev
 panel and the session's conversation show it live.
 
@@ -30,6 +33,17 @@ Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
   cancel <run-id>              cancel a run
+  stats [<run-id>...]          agents at once, agent time per feature, time and
+                               failures per step, waits for files, merges and
+                               builds; without an id, every run that is going, and
+                               several also added together
+  slot [--slots <n>] [--dir <dir>] -- <command...>
+                               run a heavy command when one of n slots of this
+                               host is free (default: one per 16 cores)
+  slot --cluster <name> [--cpus N] [--memory-gib N] [--time-limit <s>] -- <command...>
+                               run it on that machine instead, queued by CPUs
+  audit <evidence.json> --contract <contract.json> --sha256 <digest> --head <commit>
+                               verify a performance record offline
 
 Options for run:
   --args <json>                autodev's args (target, goal, oracle, compute, ...), a JSON object
@@ -37,6 +51,7 @@ Options for run:
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
   --title <title>              the new session's title (default: "Autodev")
+  --agents <n>                 how many agents work at once (default: args.agents, else 16)
   --provider <provider>        subagent provider for agent() (default: the plugin's, normally codex)
   --follow                     stay and print progress until the run ends
 
@@ -91,7 +106,9 @@ async function follow(deps: WebClientDeps, connection: WebConnection, runId: str
         ctx.out(`${summary(run)}\n`);
         if (run.value !== undefined && run.value !== null) ctx.out(`${typeof run.value === "string" ? run.value : JSON.stringify(run.value, null, 2)}\n`);
       }
-      return run.status === "completed" ? 0 : 1;
+      if (run.status !== "completed") return 1;
+      const result = run.value as { pipeline?: unknown; status?: string } | undefined;
+      return Array.isArray(result?.pipeline) && ["blocked", "needs_human"].includes(result?.status ?? "") ? 2 : 0;
     }
     await deps.sleep(5_000);
   }
@@ -113,6 +130,7 @@ function readArgs(values: { args?: string; "args-file"?: string }, cwd: string):
 
 export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> = {}): Promise<number> {
   const deps = { ...defaultWebClientDeps(), ...overrides };
+  if (argv[0] === "slot") return withSlot(argv.slice(1), ctx);
   let parsed;
   try {
     parsed = parseArgs({
@@ -120,15 +138,20 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       allowPositionals: true,
       options: {
         args: { type: "string" },
+        contract: { type: "string" },
+        sha256: { type: "string" },
+        head: { type: "string" },
         "args-file": { type: "string" },
         workspace: { type: "string" },
         session: { type: "string" },
         title: { type: "string" },
         provider: { type: "string" },
+        agents: { type: "string" },
         follow: { type: "boolean" },
         url: { type: "string" },
         "no-start": { type: "boolean" },
         json: { type: "boolean" },
+        dir: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -149,8 +172,20 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const workspace = resolve(deps.cwd, values.workspace ?? ".");
   const json = values.json === true;
   try {
-    if (!["run", "status", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
-    if (command !== "run" && target === undefined) throw new CommandError(`${command} needs a run id`);
+    if (command === "audit") {
+      if (!target || !values.contract || !values.sha256 || !values.head)
+        throw new CommandError("audit needs an evidence file, --contract, --sha256 and --head");
+      const report = auditPerformance(
+        readFileSync(resolve(deps.cwd, values.contract), "utf8"),
+        readFileSync(resolve(deps.cwd, target)),
+        values.sha256,
+        values.head,
+      );
+      ctx.out(JSON.stringify(report, null, 2) + "\n");
+      return report.ok ? 0 : 2;
+    }
+    if (!["run", "status", "stats", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (!["run", "stats"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
     const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
     if (command === "status") {
@@ -159,13 +194,24 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(json ? `${JSON.stringify(run, null, 2)}\n` : `${summary(run)}\n${progressLines(run, new Set()).slice(-10).join("\n")}\n`);
       return 0;
     }
+    if (command === "stats") {
+      const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
+      if (ids.length === 0) throw new CommandError("no run is going; name one");
+      const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
+      const uses = readSlotLog(slotDirectory(values.dir));
+      const reports = [...runs.map((run) => ({ title: `run ${run.id}`, stats: runStats(run, uses) })), ...(runs.length > 1 ? [{ title: `all ${runs.length} runs together`, stats: runStats(together(runs), uses) }] : [])];
+      ctx.out(json ? `${JSON.stringify(reports.length === 1 ? reports[0]!.stats : reports, null, 2)}\n` : reports.map(({ title, stats }) => (reports.length === 1 ? "" : `== ${title}\n`) + renderStats(stats)).join("\n"));
+      return 0;
+    }
     if (command === "cancel") {
       await webApi(deps, connection, API, { body: { action: "cancel", run: target } });
       ctx.out(json ? `${JSON.stringify({ cancelled: target })}\n` : `cancelled ${target}\n`);
       return 0;
     }
     if (values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
-    const args = readArgs(values, deps.cwd);
+    const given = readArgs(values, deps.cwd);
+    if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
+    const args = values.agents === undefined ? given : { ...given, agents: Number(values.agents) };
     const started = await webApi(deps, connection, API, {
       body: {
         action: "run",

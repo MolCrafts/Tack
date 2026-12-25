@@ -3,9 +3,10 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type {
-  AttachAnswerRequest, AttachCatalog, AttachEntry, AttachInteraction, AttachMessageRequest,
-  AttachRoute, AttachSessionState, AttachStartReceipt, AttachStartRequest,
+  AttachAnswerRequest, AttachCatalog, AttachDescription, AttachEntry, AttachJson, AttachInteraction, AttachInvokeResult, AttachJobs, AttachMessageRequest,
+  AttachRoute, AttachSessionList, AttachSessionState, AttachSessionSummary, AttachStartReceipt, AttachStartRequest, AttachTools,
 } from "./contract.js";
+import { describeApi } from "./describe.js";
 import { AttachError, type AttachInteractions, type QuestionAnswer, questionView, validateAnswer } from "./interactions.js";
 
 const text = (max: number) => z.string().min(1).max(max).regex(/^[^\p{Cc}]+$/u);
@@ -24,6 +25,12 @@ export const answerSchema = z.object({
   selected: z.array(z.string().max(1000)).max(64).optional(), custom: z.string().max(20_000).optional(),
   decision: z.enum(["allow", "reject"]).optional(),
 }).strict();
+
+export const listSchema = z.object({
+  workspace: z.string().min(1).max(4096).optional(), query: z.string().max(500).optional(), status: z.enum(["waiting", "live"]).optional(),
+  includeSubagents: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional(),
+}).strict();
+export const invokeSchema = z.object({ tool: text(256), arguments: z.record(z.string(), z.unknown()).optional() }).strict();
 
 const MAX_ENTRIES = 200, MAX_TEXT = 8_000, MAX_TOOL_TEXT = 2_000;
 type Row = Record<string, unknown>;
@@ -68,6 +75,12 @@ export function condense(events: readonly { seq: number; type: string; data: unk
 
 interface Agent { readonly id: string; readonly session: unknown; readonly ctx: unknown }
 interface Workspace { readonly id: string; readonly title: string; readonly path: string }
+interface SessionHeader { readonly id: string; readonly createdAt: number; readonly cwd?: string; readonly parentSession?: string; readonly origin?: string }
+interface JobView { readonly id: string; readonly owner?: string; readonly kind: string; readonly label: string; readonly status: string; readonly progress?: string; readonly detail?: string; readonly startedAt: number; readonly finishedAt?: number }
+type ToolRegistry = {
+  schemas(scope?: unknown): readonly { name: string; description: string; parameters: { [key: string]: AttachJson } }[]
+  execute(exec: { callId: string; name: string; arguments: unknown; agent: unknown; signal: AbortSignal }): Promise<{ isError: boolean; value?: AttachJson; meta?: AttachJson; content: readonly unknown[]; error?: { code?: unknown; message?: unknown } }>
+}
 interface Observation extends Disposable { readonly events: readonly { seq: number; type: string; data: unknown }[]; readonly cursor: number; readonly projections?: { readonly values: unknown } }
 interface Preset { readonly id: string; readonly name?: string; readonly description?: string; readonly order?: number; readonly broken?: string }
 type Question = Parameters<typeof validateAnswer>[0][number];
@@ -79,7 +92,11 @@ export interface AttachContext {
     serviceFor(agent: { ctx: unknown }, name: string): unknown
   }
   readonly workspaceRegistry: { get(id: string): Workspace | undefined; list(): readonly Workspace[]; create(path: string): Promise<Workspace> }
-  readonly sessionQuery: { observeSession(id: string, options: { signal?: AbortSignal; projectionMode: "all" }): Promise<Observation> }
+  readonly sessionQuery: {
+    observeSession(id: string, options: { signal?: AbortSignal; projectionMode: "all" }): Promise<Observation>
+    listSessions(signal?: AbortSignal): Promise<readonly { header: SessionHeader; live: boolean }[]>
+    readTitleSnapshots(ids: readonly string[], signal?: AbortSignal): Promise<readonly { sessionId: string; status: string; value?: { title?: { title?: unknown } } }[]>
+  }
   readonly sessionController: {
     create(request: { sessionId?: string; workspaceId?: string; agentPreset?: string }): Promise<{ sessionId: string }>
     resolveAgent(id: string): Promise<{ agent: Agent } | { error: unknown }>
@@ -89,6 +106,7 @@ export interface AttachContext {
     cancel(request: { sessionId: string }): unknown
   }
   readonly agents: { get(id: string): unknown }
+
   waterfall(name: "workspace/session-activity", request: { sessionId: string }, next: () => Promise<unknown>): Promise<unknown>
   get(name: string, required: false): unknown
 }
@@ -311,5 +329,88 @@ export class AttachService {
     if (!this.ctx.agents.get(id)) return { version: 1 as const, sessionId: id, stopped: false };
     this.ctx.sessionController.cancel({ sessionId: id });
     return { version: 1 as const, sessionId: id, stopped: true };
+  }
+
+  describe(): AttachDescription {
+    return describeApi();
+  }
+
+  /** Sessions on this host, newest first, with the registered workspace each works in. */
+  async list(input: unknown, signal: AbortSignal): Promise<AttachSessionList> {
+    const request = listSchema.parse(input ?? {});
+    const workspaces = this.ctx.workspaceRegistry.list();
+    const within = (cwd: string | undefined, dir: string) => cwd !== undefined && (cwd === dir || cwd.startsWith(dir.endsWith("/") ? dir : dir + "/"));
+    const home = (cwd: string | undefined) => workspaces.filter((row) => within(cwd, row.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    let scope: string | undefined;
+    if (request.workspace !== undefined) scope = (await this.workspace(request.workspace, false)).path;
+    const records = (await this.ctx.sessionQuery.listSessions(signal))
+      .filter(({ header }) => (request.includeSubagents === true || header.origin !== "subagent") && (scope === undefined || within(header.cwd, scope)))
+      .filter(({ header, live }) => request.status === undefined || (request.status === "live" ? live : this.interactions.list(header.id).length > 0))
+      .sort((a, b) => b.header.createdAt - a.header.createdAt);
+    const titles = new Map<string, string>();
+    const titleOf = async (ids: readonly string[]) => {
+      for (const row of await this.ctx.sessionQuery.readTitleSnapshots(ids, signal).catch(() => [])) {
+        const title = field(row, "value", "title", "title");
+        if (typeof title === "string") titles.set(row.sessionId, title);
+      }
+    };
+    const query = request.query?.trim().toLowerCase();
+    let matched = records;
+    if (query) {
+      await titleOf(records.map(({ header }) => header.id));
+      matched = records.filter(({ header }) => (titles.get(header.id) ?? "").toLowerCase().includes(query));
+    }
+    const offset = request.offset ?? 0, limit = request.limit ?? 50, page = matched.slice(offset, offset + limit);
+    if (!query) await titleOf(page.map(({ header }) => header.id));
+    const sessions: AttachSessionSummary[] = page.map(({ header, live }) => ({
+      sessionId: header.id, title: titles.get(header.id) ?? null, createdAt: new Date(header.createdAt).toISOString(),
+      cwd: header.cwd ?? null, workspaceId: home(header.cwd)?.id ?? null, live,
+      parentSession: header.parentSession ?? null, subagent: header.origin === "subagent",
+      route: this.interactions.route(header.id), waiting: this.interactions.list(header.id).length,
+    }));
+    return { version: 1, sessions, total: matched.length, nextOffset: offset + limit < matched.length ? offset + limit : null };
+  }
+
+  /** The background jobs a Session owns (shell commands, compute, autodev, research, …). */
+  async jobs(raw: unknown): Promise<AttachJobs> {
+    const id = sessionIdOf(raw);
+    const registry = this.ctx.get("jobs", false) as { list(caller?: string): readonly JobView[] } | undefined;
+    if (!registry) throw new AttachError("unavailable", "Native jobs are unavailable");
+    const jobs = registry.list(id).filter((job) => job.owner === id).map((job) => ({
+      id: job.id, kind: job.kind, label: job.label, status: job.status,
+      ...(job.progress === undefined ? {} : { progress: job.progress }), ...(job.detail === undefined ? {} : { detail: job.detail }),
+      startedAt: new Date(job.startedAt).toISOString(), ...(job.finishedAt === undefined ? {} : { finishedAt: new Date(job.finishedAt).toISOString() }),
+    }));
+    return { version: 1, sessionId: id, jobs };
+  }
+
+  private tools(): ToolRegistry {
+    const tools = this.ctx.get("tools", false) as ToolRegistry | undefined;
+    if (!tools) throw new AttachError("unavailable", "Native tools are unavailable");
+    return tools;
+  }
+
+  /** The tools the Session's agent sees, with their argument schemas. */
+  async listTools(raw: unknown): Promise<AttachTools> {
+    const id = sessionIdOf(raw), agent = await this.agent(id);
+    const tools = this.tools().schemas(agent).map(({ name, description, parameters }) => ({ name, description, parameters }));
+    return { version: 1, sessionId: id, tools };
+  }
+
+  /**
+   * Run one of the Session's tools directly, as its agent, through the same
+   * policy, guards and approvals as a model call. Nothing is added to the
+   * conversation; what the tool itself records (jobs, files) is recorded.
+   */
+  async invoke(raw: unknown, input: unknown, signal: AbortSignal): Promise<AttachInvokeResult> {
+    const id = sessionIdOf(raw), request = invokeSchema.parse(input), agent = await this.agent(id);
+    const registry = this.tools();
+    if (!registry.schemas(agent).some((tool) => tool.name === request.tool)) throw new AttachError("not-found", `The Session's agent has no tool ${request.tool}`);
+    const result = await registry.execute({ callId: "attach-" + randomUUID(), name: request.tool, arguments: request.arguments ?? {}, agent, signal });
+    const text = blocks(result.content, "text");
+    const value = result.isError ? result.meta : result.value ?? result.meta;
+    return { version: 1, sessionId: id, tool: request.tool, isError: result.isError, text,
+      ...(value === undefined ? {} : { value }),
+      ...(result.isError ? { error: { code: String(result.error?.code ?? "TOOL_ERROR"), message: String(result.error?.message ?? text) } } : {}) };
   }
 }

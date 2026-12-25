@@ -1,0 +1,17 @@
+{
+  "target": "MolCrafts/Atomiverse",
+  "branch": "dev",
+  "checkout": "/srv/demo/Atomiverse",
+  "labRoot": "/srv/demo/evidence",
+  "evaluator": "/srv/demo/evaluator",
+  "local": true,
+  "publish": false,
+  "editable": ["src/cpu/scf/", "include/atomiverse/cpu/scf/", "tests/cpu/scf/"],
+  "tests": ["cpu-unit-hf"],
+  "workloads": {
+    "rhf-forces": "Complete public CPU RHF::forces, neutral STO-3G, 1e-10, 200 iterations, 21-atom organic molecule. Independent PySCF energy and analytic forces. Other inputs withheld."
+  },
+  "policy": {"pairs": 7, "minReduction": 0.05, "maxRegression": 0.03},
+  "attempts": 4,
+  "maxAccepted": 1
+}

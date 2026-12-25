@@ -1,0 +1,7 @@
+# The one writer of molab Plans: lab_plan_list / read / create / append, in the
+# molab workspace of the calling session. A Plan is created once and grows by
+# appended segments; every profile mounts it.
+- insert:
+    - id: tack-lab
+      name: '@tack/lab'
+      config: {}

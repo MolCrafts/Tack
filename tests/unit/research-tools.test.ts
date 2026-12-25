@@ -144,7 +144,7 @@ describe("molab_start_execution", () => {
     await expect(submit({ requestKey: "retry" })).rejects.toThrow(/reservation/);
     await expect(h.call("molab_start_execution", { ...at, budgetPath: args.budgetPath })).rejects.toThrow(/both/);
     expect(posts(h)).toHaveLength(0);
-    h.molab.docs.get(args.budgetPath)!.body += "\n\n[derived_from](" + reservation.run + ")\n";
+    h.molab.link(args.budgetPath, reservation.run, "derived_from");
     await submit();
     await submit();
     expect(h.molab.executions.get(at.run)).toHaveLength(1);
@@ -206,7 +206,7 @@ describe("knowledge documents", () => {
 
   it("writes a Report with its sources and the documents it cites in one request", async () => {
     const { experiment, run } = h.molab.seedRun();
-    await h.call("molab_write_knowledge", { cls: "Plan", name: "Sequence plan", body: "Compare ABAB with AABB.", host: "experiments/screen", sources: [`molab:experiment/${experiment}`] });
+    await h.call("molab_write_knowledge", { cls: "Hypothesis", name: "Sequence plan", body: "ABAB conducts like AABB.", host: "experiments/screen", sources: [`molab:experiment/${experiment}`], fields: { verdict: "open" } });
     h.molab.plantFile("experiments/screen/scratch/sigma.csv");
     const value = await h.call("molab_write_knowledge", {
       cls: "Report",
@@ -261,6 +261,8 @@ describe("knowledge documents", () => {
     await expect(h.call("molab_write_knowledge", { cls: "Finding", name: "AABB wins", body: "AABB conducts better.", sources: ["https://doi.org/10.1/x"] })).rejects.toThrow(/knowledge\.unanchored/);
     await expect(h.call("molab_write_knowledge", { cls: "Note", name: "Dangling", body: "x", sources: ["knowledges/missing.md"] })).rejects.toThrow(/names nothing/);
     await expect(h.call("molab_write_knowledge", { cls: "Delegation", name: "Old", body: "x" } as never)).rejects.toThrow(/"cls" must be one of/);
+    // A Plan is @tack/lab's: created and grown by segments with lab_plan_*, never rewritten here.
+    await expect(h.call("molab_write_knowledge", { cls: "Plan", name: "Plan", body: "# Plan", sources: ["https://doi.org/10.1/x"] } as never)).rejects.toThrow(/"cls" must be one of|lab_plan_create/);
     expect(h.molab.docs.size).toBe(0);
   });
 

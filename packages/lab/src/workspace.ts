@@ -13,6 +13,7 @@
  * reads its id and never rewrites its record; molab's derived `index:` block
  * is left to molab (`molab index sync`).
  */
+import { type Relation, withRelations } from "./relations.js";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -24,11 +25,9 @@ import {
   executionSeq,
   executionSlug,
   experimentDefinitionHash,
-  JOURNAL_SCHEMA_VERSION,
   ref,
   runDefinitionHash,
   runSlug,
-  SCHEMA_VERSION,
   slugify,
   uuid7,
   type JsonValue,
@@ -88,7 +87,7 @@ export function openWorkspace(root: string, options: { name?: string } = {}): Wo
   if (doc !== undefined && doc.record.type !== undefined) throw new Error(`${path} is a ${String(doc.record.type)} record, not a workspace root`);
   const id = uuid7();
   const name = options.name ?? basename(dir);
-  writeDoc(path, { record: { type: ROOT_TYPE, id, name, created_at: now(), targets: [], schema_version: SCHEMA_VERSION }, body: doc?.body ?? `# ${name}\n` });
+  writeDoc(path, { record: { type: ROOT_TYPE, id, name, created_at: now(), targets: [] }, body: doc?.body ?? `# ${name}\n` });
   return new Workspace(dir, id);
 }
 
@@ -99,7 +98,7 @@ function openRecord(path: string, type: string, create: () => Record<string, unk
     if (doc.record.type !== type || typeof doc.record.id !== "string") throw new Error(`${path} is not a ${type} record`);
     return doc.record;
   }
-  const record = { ...create(), schema_version: SCHEMA_VERSION };
+  const record = create();
   writeDoc(path, { record, body });
   return record;
 }
@@ -115,8 +114,8 @@ export interface KnowledgeInput {
   tags?: string[];
   /** Fields the class declares, written into the frontmatter. */
   fields?: Record<string, JsonValue>;
-  /** `- [@role label](target)` lines appended to the body; a target may be a `molab:` reference. */
-  links?: { role: "derived_from" | "supports" | "contradicts" | "cites" | "references"; label: string; target: string }[];
+  /** Appended to the final relations list. */
+  links?: Relation[];
   /** File name without extension; defaults to the name, slugified with Unicode letters kept. */
   slug?: string;
 }
@@ -151,8 +150,7 @@ abstract class Host {
     const path = join(this.dir, "knowledges", `${slug}.md`);
     const previous = readDoc(path);
     const createdAt = typeof previous?.record.created_at === "string" ? previous.record.created_at : now();
-    const links = (input.links ?? []).map((link) => `- [@${link.role} ${link.label}](${link.target})`);
-    const body = links.length > 0 ? `${input.body.trimEnd()}\n\n${links.join("\n")}\n` : input.body;
+    const body = withRelations(input.body, input.links ?? []);
     writeDoc(path, {
       record: { class: input.cls, name: input.name, created_by: input.createdBy, created_at: createdAt, tags: input.tags ?? [], ...input.fields },
       body,
@@ -184,7 +182,6 @@ abstract class Host {
       created_at: now(),
       created_by: input.createdBy,
       tags: input.tags ?? {},
-      schema_version: SCHEMA_VERSION,
     });
     return { id, ref: ref({ asset: id }), dir, path };
   }
@@ -354,11 +351,9 @@ export class Run extends Host {
     const id = executionSlug(seq);
     const created = now();
     writeJsonAtomic(join(dir, "workflow.json"), {
-      schema_version: JOURNAL_SCHEMA_VERSION,
       execution_id: id,
       workflow_hash: null,
       workflow_name: options.workflowName ?? null,
-      name: options.workflowName ?? null,
       based_on_execution_id: options.basedOn ?? null,
       selected_tasks: null,
       seeded_from: {},
@@ -366,6 +361,8 @@ export class Run extends Host {
       finished_at: null,
       task_configs: (options.tasks ?? []).map((task) => journalTask(task.id, task.type, task.config, created)),
       links: [],
+      loops: [],
+      parallels: [],
     });
     const record = {
       id,
@@ -522,6 +519,7 @@ export class Execution {
 
   /** Register a file or directory this attempt produced, as an asset of its experiment. */
   asset(input: AssetInput & { task?: string }): AssetRecord {
+    this.assertOpen();
     const experiment = this.run.experiment;
     const slot = assetSlug(input.title, basename(this.run.dir));
     return experiment.writeAsset(experiment.dir, slot, input, {

@@ -10,7 +10,8 @@ import type {
   AttachMessageReceipt, AttachMessageRequest, AttachPlanModeReceipt, AttachPlanModeRequest,
   AttachReadRequest, AttachRoute, AttachRouteReceipt, AttachRouteRequest, AttachSendRequest,
   AttachSessionRequest, AttachSessionState, AttachStartReceipt, AttachStartRequest,
-  AttachStopReceipt, AttachWaitRequest,
+  AttachStopReceipt, AttachWaitRequest, AttachDescription, AttachInvokeRequest, AttachInvokeResult, AttachJobs,
+  AttachListRequest, AttachSessionList, AttachTools,
 } from "./contract.js";
 
 declare module "@deepseek-ai/dsh-typert-protocol" {
@@ -34,6 +35,11 @@ export interface AttachPort {
   setRoute(sessionId: unknown, route: AttachRoute): AttachRouteReceipt
   answer(sessionId: unknown, interactionId: string, request: AttachAnswerRequest): Promise<AttachAnswerReceipt>
   stop(sessionId: unknown): AttachStopReceipt
+  describe(): AttachDescription
+  list(request: unknown, signal: AbortSignal): Promise<AttachSessionList>
+  jobs(sessionId: unknown): Promise<AttachJobs>
+  listTools(sessionId: unknown): Promise<AttachTools>
+  invoke(sessionId: unknown, request: unknown, signal: AbortSignal): Promise<AttachInvokeResult>
 }
 
 const cursorOf = (value: unknown): number => {
@@ -112,6 +118,35 @@ export class AttachRemote extends TypertRemoteService {
   @Remote
   async stopAgentSession(request: AttachSessionRequest, signal: AbortSignal): Promise<AttachStopReceipt> {
     return this.operation(signal, async (service) => service.stop(request?.sessionId));
+  }
+
+  /** Every method with its request's JSON Schema and the error codes. */
+  @Remote
+  async describeAgentApi(signal: AbortSignal): Promise<AttachDescription> {
+    return this.operation(signal, async (service) => service.describe());
+  }
+
+  /** Sessions on this host, newest first, filtered by workspace, title or status. */
+  @Remote
+  async listAgentSessions(request: AttachListRequest, signal: AbortSignal): Promise<AttachSessionList> {
+    return this.operation(signal, (service, own) => service.list(request, own));
+  }
+
+  @Remote
+  async readAgentJobs(request: AttachSessionRequest, signal: AbortSignal): Promise<AttachJobs> {
+    return this.operation(signal, (service) => service.jobs(request?.sessionId));
+  }
+
+  @Remote
+  async listAgentTools(request: AttachSessionRequest, signal: AbortSignal): Promise<AttachTools> {
+    return this.operation(signal, (service) => service.listTools(request?.sessionId));
+  }
+
+  /** Run one of the Session's tools as its agent, under the same policy and approvals as a model call. */
+  @Remote
+  async invokeAgentTool(request: AttachInvokeRequest, signal: AbortSignal): Promise<AttachInvokeResult> {
+    const { sessionId, ...call } = request ?? {} as AttachInvokeRequest;
+    return this.operation(signal, (service, own) => service.invoke(sessionId, call, own));
   }
 
   private requireOwner(): void {

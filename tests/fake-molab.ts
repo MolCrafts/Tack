@@ -1,9 +1,11 @@
+import { readFile } from "node:fs/promises";
 /**
  * An in-memory stand-in for `molab serve`, covering the endpoints the research
  * tools call, with molab's wire shapes (camelCase JSON, workspace-relative
  * paths, `molab:` refs): the workspace context, knowledge search, structure
  * and attempt verbs, outputs and logs, and knowledge documents.
  */
+import { withRelations, type Relation } from "../packages/lab/src/relations.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -13,6 +15,7 @@ export interface FakeExecution {
   mode: string;
   status: string;
   createdAt: string;
+  log?: string;
   finishedAt?: string | null;
   executor: Record<string, unknown>;
   environment: Record<string, unknown>;
@@ -26,7 +29,7 @@ export interface FakeDoc {
   createdBy: string;
   body: string;
   sources: string[];
-  edges: { target: string; role: string }[];
+  edges: Pick<Relation, "target" | "role">[];
   fields: Record<string, unknown>;
 }
 
@@ -41,6 +44,7 @@ export interface FakeMolab {
   readonly deleted: string[];
   /** Create an experiment and a run under the served project; returns their ids. */
   seedRun(params?: Record<string, unknown>): { experiment: string; run: string };
+  link(path: string, target: string, role: Relation["role"]): void;
   settle(run: string, execution: string, status: string): void;
   /** Put an ordinary workspace file in place (a worker's product). */
   plantFile(relPath: string): void;
@@ -49,6 +53,11 @@ export interface FakeMolab {
   /** What `GET .../executions/{id}/outputs` answers for an attempt (default: results only). */
   outputs(execution: string, body: Record<string, unknown>): void;
   close(): Promise<void>;
+}
+
+function declaredState(doc: FakeDoc) {
+  const { status, verdict, items } = doc.fields;
+  return { status: doc.cls === "Note" ? String(status ?? "active") : status, verdict, items };
 }
 
 const PROJECT = "P1";
@@ -126,10 +135,31 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
     };
     const fail = (status: number, detail: string) => send(status, { detail });
     const path = url.pathname;
+    if (path === "/mounted.html") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(await readFile(new URL("./fixtures/molab-mounted.html", import.meta.url)));
+      return;
+    }
     let m: RegExpMatchArray | null;
     // Like molab, an experiment segment may be its id, its name or its slug.
     const experimentId = (key: string): string => (experiments.has(key) ? key : ([...experiments.values()].find((e) => e.name === key || slug(e.name) === key)?.id ?? key));
 
+    if (method === "GET" && path === "/api/knowledge/graph") {
+      return send(200, {
+        nodes: [...docs].map(([relPath, doc]) => ({ relPath, cls: doc.cls, name: doc.name,
+          title: doc.fields.title, ...declaredState(doc), updatedAt: doc.fields.updatedAt })),
+        edges: [...docs].flatMap(([source, doc]) => doc.edges.map(({ target, role }) =>
+          ({ source, target, role, kind: target.startsWith("molab:") ? "ref" : "document" }))),
+      });
+    }
+    if (method === "GET" && path === "/api/workspace/runs") {
+      return send(200, { runs: [...runs.values()].map(run => ({
+        ...run, projectName: context().projects[0]?.name, experimentName: experiments.get(run.experimentId)?.name,
+        executions: (executions.get(run.id) ?? []).map(a => ({ executionId: a.id, status: a.status, startedAt: a.createdAt,
+          backend: a.executor.backend, errorMessage: a.error?.message })),
+      })) });
+    }
+    if (method === "GET" && path === "/api/workspace/scope") return send(200, { name: context().projects[0]?.name });
     if (method === "GET" && path === "/api/workspace/context") return send(200, context());
 
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/workflow\/dry-run$/)) && method === "GET") {
@@ -180,7 +210,10 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
         if (tail === "/outputs" && method === "GET") {
           return send(200, { executionId: attempt.id, stdout: null, stderr: null, runtime: null, assets: [], evidence: [], unregistered: [], results: {}, ...outputs.get(attempt.id) });
         }
-        if (tail.startsWith("/logs/")) return send(200, { text: "step 100 ok\n", nextOffset: 12, eof: true, size: 12 });
+        if (tail.startsWith("/logs/")) {
+          const log = Buffer.from(attempt.log ?? "step 100 ok\n");
+          return send(200, { text: log.subarray(Number(url.searchParams.get("offset"))).toString(), nextOffset: log.length, eof: true, size: log.length });
+        }
       }
       return fail(404, `no route ${method} ${path}`);
     }
@@ -196,7 +229,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       return send(200, { hits, truncated: false });
     }
     if (method === "GET" && path === "/api/knowledge") {
-      // As molab's list: only a Note has a lifecycle status (`active` unless set), and `status` filters on it.
+      // List and graph expose the declared document state.
       const status = url.searchParams.get("status");
       const notes = [...docs.entries()]
         .map(([relPath, doc]) => ({
@@ -206,7 +239,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
           hostPath: doc.hostPath,
           excerpt: doc.body.slice(0, 320),
           tags: [],
-          status: doc.cls === "Note" ? String(doc.fields.status ?? "active") : null,
+          ...declaredState(doc),
           cls: doc.cls,
         }))
         .filter((row) => status === null || row.status === status)
@@ -217,7 +250,11 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const relPath = url.searchParams.get("path") ?? "";
       const doc = docs.get(relPath);
       if (doc === undefined) return fail(404, `note ${JSON.stringify(relPath)} not found`);
-      return send(200, { name: doc.name, relPath, cls: doc.cls, body: doc.body, links: [], cards: [], fields: doc.fields, format: doc.cls === "Manuscript" ? "tex" : "md" });
+      const relations = doc.edges.map(({ target, role }, id) => ({
+        id, target, role, label: target.split("/").at(-1)!,
+        kind: target.startsWith("molab:") ? "ref" : "document",
+      }));
+      return send(200, { name: doc.name, relPath, cls: doc.cls, body: withRelations(doc.body, relations), narrative: doc.body, relations, links: [], cards: [], fields: doc.fields, format: doc.cls === "Manuscript" ? "tex" : "md" });
     }
     if (method === "POST" && path === "/api/knowledge/doc") {
       const name = String(body?.name);
@@ -225,7 +262,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const cls = String(body?.cls ?? "Note");
       const relPath = `${hostPath === "" ? "" : `${hostPath}/`}knowledges/${slug(name)}.${cls === "Manuscript" ? "tex" : "md"}`;
       const sources = (body?.sources as string[] | undefined) ?? [];
-      const cites = ((body?.cites as { target: string; role?: string }[] | undefined) ?? []).map((cite) => ({ target: cite.target, role: cite.role ?? "cites" }));
+      const cites = ((body?.cites as { target: string; role?: Relation["role"] }[] | undefined) ?? []).map((cite) => ({ target: cite.target, role: cite.role ?? "cites" as const }));
       const fields = (body?.fields as Record<string, unknown> | undefined) ?? {};
       const createdBy = body?.createdBy;
       const resolves = (item: string) => item.startsWith("molab:") || /^(https?:\/\/|doi:|10\.)/i.test(item) || files.has(item);
@@ -278,6 +315,11 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
       const experiment = addExperiment(`Screen ${counter + 1}`);
       const run = addRun(experiment.id, params);
       return { experiment: experiment.id, run: run.id };
+    },
+    link(path, target, role) {
+      const doc = docs.get(path);
+      if (!doc) throw new Error("Unknown document " + path);
+      doc.edges.push({ target, role });
     },
     settle(run, execution, status) {
       const attempt = executions.get(run)?.find((item) => item.id === execution);

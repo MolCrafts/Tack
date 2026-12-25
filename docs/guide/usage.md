@@ -11,8 +11,10 @@ tack doctor              # runtime, home, and profile state
 tack doctor --dump-config
 tack doctor --tools      # tools registered in a profile
 tack check               # does each agent (model, subagents) answer?
-tack run --attach "task" # run it on a running `tack web` instead (see Attach)
-tack agent <action>      # follow, answer and steer those sessions
+tack run --attach "task" # run it on a running `tack web` instead (see Drive Tack from another agent)
+tack agent <action>      # list, follow, answer and steer those sessions; jobs, tools (JSON, fixed exit codes)
+tack mcp serve           # Tack as an MCP server for another agent (`claude mcp add tack -- tack mcp serve`)
+tack lab plan ls|show|create|append   # molab Plans of this directory's workspace; they grow by segments
 
 tack model                               # default model of each profile
 tack model list [--provider <id>]        # providers and their models
@@ -35,6 +37,21 @@ tack superagent status                           # see Superagent
 Tack flags (`--profile`, `--patch`, `--model` for `run`) come first; the first
 unrecognised token starts the app's own arguments, which are forwarded
 verbatim (`tack run --help`, `tack web --port 0 --no-open`).
+
+## Browser workspace
+
+Use the sidebar to search session titles within your workspaces. A blue dot
+marks a running plugin job. An amber dot marks a request for your input.
+The folder button opens workspace management. The footer also opens Plugins,
+Automation tasks and Settings.
+
+A new session offers shortcuts for the views enabled in its profile. Use
+**Open right sidebar** or **New tab** to add a view. Sessions with plugin jobs
+open their corresponding tabs automatically. The tab menu also opens the
+all-session panels for Autodev, Superagent, Taskforge and Compute.
+
+**Fullscreen** keeps the composer below the canvas. Expand the reply line
+to read the conversation. Use **Exit fullscreen** to return to the split view.
 
 ## Plugins
 
