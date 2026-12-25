@@ -672,4 +672,21 @@ describe("autodev workflow", () => {
     expect(run.logs.join("\n")).toMatch(/outside the skill, review autodev\/verification: src\/mp2\.cpp$/m);
     expect(run.value).toMatchObject({ regressions: ["rhf on cuda no longer converges"] });
   });
+
+  it("keeps the declared areas level, whatever order the census lists its items in", async () => {
+    const item = (slug: string, area: string, more = {}) => ({ ...ITEM, slug, area, ...more });
+    const listed = [item("a1", "A"), item("a2", "A"), item("a3", "A"), item("b1", "B"), item("c1", "C"), item("a9", "A", { continue_branch: "autodev/a9" })];
+    const deliver = (prompt: string) => ({ status: "ok", summary: "", merged: listed.map((one) => one.slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 2, research_ahead: 2, areas: ["A", { id: "B", name: "Moving things" }, "C"] }, happy({ deliver }, listed));
+    // Four picks for two places and two ahead: the unfinished branch, then the areas that have none, then A again.
+    expect(run.logs.filter((line) => line.startsWith("queued "))).toEqual(["a9", "b1", "c1", "a1"].map((slug) => `queued ${slug}: area ${slug[0]!.toUpperCase()}, backends cpu+cuda`));
+    expect(run.logs).toContain("areas A=A; B=Moving things; C=C");
+    const census = run.calls.find((c) => c.label === "census-w1")!;
+    expect(census.prompt).toContain("AREAS: A (A): 0 now, 0 merged; B (Moving things): 0 now, 0 merged; C (C): 0 now, 0 merged.");
+    expect(JSON.stringify(census.opts)).toContain('"enum":["A","B","C"]');
+    await expect(runAutodev({ areas: ["A", "A"] }, happy())).rejects.toThrow("distinct ids");
+    // Without areas nothing changes.
+    const plain = await runAutodev({ optimize_rounds: 0 }, happy());
+    expect(plain.calls.find((c) => c.label === "census-w1")!.prompt).not.toContain("AREAS:");
+  });
 });

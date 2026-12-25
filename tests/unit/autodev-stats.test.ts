@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunView } from "../../packages/autodev/src/runs.ts";
 import { readSlotLog, withSlot } from "../../packages/autodev/src/slot.ts";
+import { machineLoad, readLoad } from "../../packages/autodev/src/load.ts";
+import { renderReport, runReport, table } from "../../packages/autodev/src/report.ts";
 import { renderStats, runStats, together } from "../../packages/autodev/src/stats.ts";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 25, 0, minute)).toISOString();
@@ -54,6 +56,52 @@ describe("autodev run statistics", () => {
     const both = runStats(together([run, other]), [], Date.parse(at(60)));
     expect(both.agents.average).toBeCloseTo(2 * runStats(run, [], Date.parse(at(60))).agents.average, 0);
     expect(both.items.merged).toBe(4);
+  });
+});
+
+describe("autodev report", () => {
+  const call = (label: string, from: number, to?: number) => ({ seq: 0, label, childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
+  const log = (minute: number, text: string) => ({ at: at(minute), kind: "log" as const, text });
+  const run: RunView = {
+    id: "r", name: "autodev", description: "", phases: [], status: "running", startedAt: at(0),
+    agents: [call("impl-a", 0, 30), call("impl-b", 30, 110), call("impl-c", 60), call("research-d", 100, 110), call("impl-e", 0, 10)],
+    lines: [
+      log(0, "areas A=force fields; H=molecular DFT"),
+      ...["a: area A, backends cpu+cuda", "b: area H, backends cuda", "c: area H, backends cpu", "d: area H, backends cpu", "e: area A, backends cpu"].map((text) => log(0, `queued ${text}`)),
+      log(10, "e: research blocked: no reference"), log(40, "merged a (round 1)"), log(110, "merged b (round 2)"),
+    ],
+  };
+  const gpu = (minute: number, machine: string, busy: number) => JSON.stringify({ at: at(minute), kind: "gpu", machine, units: 1, busy, seconds: 1800 });
+
+  it("sets the last stretch beside the whole run, and counts each area", () => {
+    const report = runReport(run, [], [], 60, Date.parse(at(120)));
+    expect(report.recent.agents).toMatchObject({ average: 2, peak: 3, now: 1 });
+    // b merged in the last hour, and counts with all of its work, also what came before.
+    expect(report.recent.features).toMatchObject({ averageAgentMin: 80, averageElapsedMin: 80 });
+    expect(report.whole.items.merged).toBe(2);
+    expect(report.recent.items).toMatchObject({ merged: 1, mergedPerHour: 1 });
+    expect(report.areas).toEqual([
+      { id: "A", name: "force fields", working: 0, waiting: 0, merged: 1, mergedRecently: 0, agentMin: 30, backends: { cpu: 1, cuda: 1 } },
+      { id: "H", name: "molecular DFT", working: 1, waiting: 1, merged: 1, mergedRecently: 1, agentMin: 80, backends: { cuda: 1 } },
+    ]);
+    const text = renderReport(report, "autodev r");
+    expect(text).toContain("CPU and GPU load");
+    for (const block of text.split("\n").filter((line) => line.startsWith("│") || line.startsWith("├"))) expect(block.endsWith("│") || block.endsWith("┤")).toBe(true);
+  });
+
+  it("reads load samples: how busy a machine was, and how many GPUs were in use", () => {
+    const dir = mkdtempSync(join(tmpdir(), "load-"));
+    writeFileSync(join(dir, "gpu.jsonl"), [gpu(90, "5090", 20), gpu(90, "5090", 60), gpu(120, "5090", 100), gpu(10, "5090", 0), "{broken", '{"kind":"gpu"}', ""].join("\n"));
+    writeFileSync(join(dir, "cpu.jsonl"), JSON.stringify({ at: at(100), kind: "cpu", machine: "box", units: 751, busy: 40, seconds: 60 }));
+    const samples = readLoad(dir);
+    expect(samples).toHaveLength(5);
+    expect(machineLoad(samples, Date.parse(at(60)), Date.parse(at(120)))).toEqual([{ kind: "cpu", machine: "box", units: 751, busy: 40, peak: 40 }, { kind: "gpu", machine: "5090", units: 1.5, busy: 60, peak: 100 }]);
+    expect(renderReport(runReport(run, [], samples, 60, Date.parse(at(120))), "t")).toContain("CPU busy, box (751 threads)");
+    expect(readLoad(join(dir, "none"))).toEqual([]);
+  });
+
+  it("draws a table whose lines are equally long", () => {
+    expect(new Set(table(["", "n"], [["long name", "1"], null, ["b", "1000"]]).split("\n").map((line) => line.length)).size).toBe(1);
   });
 });
 

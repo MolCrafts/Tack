@@ -10,12 +10,14 @@
  * Declared in package.json (`tack.commands.autodev`); Tack runs
  * `run(argv, context)` in its own process.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
 import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
+import { loadDirectory, readLoad, sampleHost } from "./load.js";
+import { renderReport, runReport } from "./report.js";
 import { readSlotLog, slotDirectory, withSlot } from "./slot.js";
 import { renderStats, runStats, together } from "./stats.js";
 
@@ -37,6 +39,11 @@ Commands:
                                failures per step, waits for files, merges and
                                builds; without an id, every run that is going, and
                                several also added together
+  report [<run-id>...] [--window <min>] [--every <min>] [--out <file>]
+                               the same in short, as tables: the last minutes
+                               (default 30) beside the whole run, CPU and GPU
+                               load, and progress per area; --every repeats it
+                               until the runs end, --out also writes it to a file
   slot [--slots <n>] [--dir <dir>] -- <command...>
                                run a heavy command when one of n slots of this
                                host is free (default: one per 16 cores)
@@ -152,6 +159,9 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         "no-start": { type: "boolean" },
         json: { type: "boolean" },
         dir: { type: "string" },
+        window: { type: "string" },
+        every: { type: "string" },
+        out: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
     });
@@ -184,8 +194,8 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(JSON.stringify(report, null, 2) + "\n");
       return report.ok ? 0 : 2;
     }
-    if (!["run", "status", "stats", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
-    if (!["run", "stats"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
+    if (!["run", "status", "stats", "report", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
     const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
     if (command === "status") {
@@ -202,6 +212,32 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       const reports = [...runs.map((run) => ({ title: `run ${run.id}`, stats: runStats(run, uses) })), ...(runs.length > 1 ? [{ title: `all ${runs.length} runs together`, stats: runStats(together(runs), uses) }] : [])];
       ctx.out(json ? `${JSON.stringify(reports.length === 1 ? reports[0]!.stats : reports, null, 2)}\n` : reports.map(({ title, stats }) => (reports.length === 1 ? "" : `== ${title}\n`) + renderStats(stats)).join("\n"));
       return 0;
+    }
+    if (command === "report") {
+      const minutes = (name: "window" | "every") => {
+        if (values[name] !== undefined && !/^[1-9]\d*$/.test(values[name])) throw new CommandError(`--${name} must be a positive whole number of minutes (got "${values[name]}")`);
+        return values[name] === undefined ? undefined : Number(values[name]);
+      };
+      const every = minutes("every");
+      const windowMin = minutes("window") ?? every ?? 30;
+      const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
+      if (ids.length === 0) throw new CommandError("no run is going; name one");
+      const stop = every === undefined ? undefined : sampleHost(loadDirectory());
+      try {
+        for (;;) {
+          const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
+          const going = runs.some((run) => run.status === "running");
+          const views = runs.length === 1 ? runs : [...runs, together(runs)];
+          const reports = views.map((run, i) => ({ title: i === runs.length ? `All ${runs.length} runs` : `autodev ${run.id.slice(0, 8)}`, report: runReport(run, readSlotLog(slotDirectory(values.dir)), readLoad(loadDirectory()), windowMin) }));
+          const text = json ? `${JSON.stringify(reports, null, 2)}\n` : reports.map(({ title, report }) => renderReport(report, title)).join("\n");
+          ctx.out(text);
+          if (values.out !== undefined) writeFileSync(resolve(deps.cwd, values.out), text);
+          if (every === undefined || !going) return 0;
+          await deps.sleep(every * 60_000);
+        }
+      } finally {
+        stop?.();
+      }
     }
     if (command === "cancel") {
       await webApi(deps, connection, API, { body: { action: "cancel", run: target } });

@@ -51,6 +51,9 @@ const mergeBatch = count("merge_batch", Math.max(8, Math.ceil(staff / 4)))
 const maxWaves = clamp(a.max_waves ?? 3, 1, 200)
 // Files many items must add a line to (build lists, registries): exempt from the one-writer rule, additions only.
 const sharedFiles = Array.isArray(a.shared_files) ? a.shared_files.map(String) : []
+// The parts of the target that must all move forward, e.g. [{ id: "H", name: "Hartree-Fock" }, ...]: work is spread evenly over them.
+const areas = (Array.isArray(a.areas) ? a.areas : []).map((area) => (typeof area === "string" ? { id: area, name: area } : { id: String(area.id), name: String(area.name ?? area.id) }))
+if (areas.some(({ id }) => !/^[\w.-]+$/.test(id)) || new Set(areas.map(({ id }) => id)).size !== areas.length) throw new Error("autodev: areas need distinct ids of letters, digits, dots or dashes")
 // Agent calls the whole run may make; it grows with the number at work.
 const maxAgents = Math.max(a.max_agents ?? agentsAtOnce * 30, 16)
 // How much faster than the oracle each backend must run (t_oracle / t_backend): one number for
@@ -238,8 +241,9 @@ const evidenceSchema = {
 }
 const itemSchema = {
   type: "object",
-  required: ["slug", "kind", "title", "acceptance"],
+  required: ["slug", "kind", "title", "acceptance", ...(areas.length ? ["area"] : [])],
   properties: {
+    ...(areas.length ? { area: { type: "string", enum: areas.map(({ id }) => id), description: "the area this item moves forward" } } : {}),
     slug: { type: "string", description: "kebab-case id, stable across waves" },
     kind: { type: "string", enum: ["capability", "backend", "perf", "refactor", "tooling"], description: "refactor: a better structure with unchanged behaviour, only for an entry a review left in the ledger" },
     title: { type: "string" },
@@ -519,6 +523,26 @@ function groupByCause(items) {
   return out
 }
 
+/**
+ * The same tasks, ordered so that taking them from the front keeps the areas level: next comes the first
+ * task of the area that holds the fewest, `held` ones and those already placed in front included.
+ */
+function evenly(tasks, held) {
+  if (areas.length === 0) return [...tasks]
+  const count = Object.fromEntries(areas.map(({ id }) => [id, 0]))
+  for (const { item } of held) if (item.area in count) count[item.area] += 1
+  const left = [...tasks]
+  const out = []
+  while (left.length > 0) {
+    let best = 0
+    for (let i = 1; i < left.length; i += 1) if ((count[left[i].item.area] ?? 0) < (count[left[best].item.area] ?? 0)) best = i
+    const [next] = left.splice(best, 1)
+    if (next.item.area in count) count[next.item.area] += 1
+    out.push(next)
+  }
+  return out
+}
+
 /** The durable fix a retro proposed, as an ordinary item, once its finding has been seen twice. */
 function durableItem(retro, sightings, done) {
   const fix = retro?.proposal
@@ -608,6 +632,7 @@ const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.na
 const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
 const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (Tack compute, image ${compute.image || "Tack's default"}): ${remote.join(", ")} — their tests and timings run as Tack compute jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""
 log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, staff ${staff}, agents ${agentsAtOnce}, census rounds ≤ ${maxWaves}`)
+if (areas.length) log(`areas ${areas.map(({ id, name }) => `${id}=${name}`).join("; ")}`)
 
 // ── Verifier ─────────────────────────────────────────────────────────────────
 phase("Verifier")
@@ -657,6 +682,8 @@ const mergeQueue = []
 // slug → { touches, rewrites }, from its first edit until its branch is merged or given up.
 const claims = new Map()
 const waits = new Set()
+// slug → area, for every item a census picked.
+const areaOf = {}
 // What finished since the last bookkeeping round.
 let settled = []
 const running = new Set()
@@ -988,6 +1015,7 @@ async function censusRound() {
     const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]
     const known = [...landed, ...audit.flatMap((e) => e.closes), ...handedOver.flatMap((h) => [h.slug, ...h.closes]), ...blocked.map((b) => b.slug), ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]), ...proposed]
     const taken = [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))]
+    const level = areas.map(({ id, name }) => `${id} (${name}): ${mine.filter((task) => task.item.area === id).length} now, ${landed.filter((slug) => areaOf[slug] === id).length} merged`).join("; ")
     return run(
       law + `GAP CENSUS round ${round} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
         (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
@@ -997,7 +1025,8 @@ async function censusRound() {
         "List every gap first, then group the gaps that share one cause (the same missing kernel, interface or entry point) BEFORE picking: one item closes a group, with shared_cause and the ids of the others in closes. Name each item's public entry_point, and in irreversible any effect a git revert would not undo. " +
         `Entries of ## pending marked (review) are improvements an independent review left (kind refactor or perf): candidates whatever the mode, at most one for every four other picks, and only when they make the coming items cheaper or a hot path faster. A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over wait for a person: leave them until their branch is merged; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
         (mine.length ? `Being worked on right now, by this run: ${mine.map((task) => `${task.item.slug}${task.retry ? ` (branch ${task.retry.branch}: ${task.retry.why})` : ""}`).join("; ")}; leave them as in progress. ` : "") +
-        `Pick at most ${wanted} items, largest value first; give each the backends it must deliver. They are built in parallel, so among items of similar value prefer ones in different files${taken.length ? `; these files are being restructured now, and an item that edits one waits: ${taken.join(", ")}` : ""}. Fewer is fine when fewer are worth doing. Rewrite the ## pending section of ${ledger} with the full ranked list, grouped the same way, and save it (it is outside the repository: commit nothing in this step). ` +
+        (areas.length ? `AREAS: ${level}. All of them move forward together: this comes before value and ease. Set area on every item, look for gaps in every area, and pick from the areas with the fewest items first, so that they end up level; pick more in one area only when the others have no open gap left, and say in the summary which these are and why. ` : "") +
+        `Pick at most ${wanted} items, ${areas.length ? "within an area the " : ""}largest value first; give each the backends it must deliver. They are built in parallel, so among items of similar value prefer ones in different files${taken.length ? `; these files are being restructured now, and an item that edits one waits: ${taken.join(", ")}` : ""}. Fewer is fine when fewer are worth doing. Rewrite the ## pending section of ${ledger} with the full ranked list, grouped the same way, and save it (it is outside the repository: commit nothing in this step). ` +
         "gaps_remaining counts every open gap you found, including those you did not pick.",
       { label: `census-w${round}`, phase: "Census", schema: censusSchema },
     ).then((found) => ({ found, known: new Set(known) }))
@@ -1014,10 +1043,17 @@ async function censusRound() {
   failedCensus = 0
   lastGaps = found.gaps_remaining
   // A retried or newly queued item may have changed hands while the census ran; the slug decides.
-  const fresh = groupByCause(found.items.filter((item) => !known.has(item.slug) && attempts[item.slug] === undefined)).slice(0, wanted)
+  const offered = groupByCause(found.items.filter((item) => !known.has(item.slug) && attempts[item.slug] === undefined)).map((item) => ({ item }))
+  const kept = offered.filter(({ item }) => item.continue_branch)
+  const held = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]
+  const fresh = [...kept, ...evenly(offered.filter(({ item }) => !item.continue_branch), [...held, ...kept])].slice(0, wanted).map(({ item }) => item)
   lastFresh = fresh.length
   lastFull = fresh.length >= wanted
-  for (const item of fresh) pool.push({ item, touches: [], rewrites: [], round })
+  for (const item of fresh) {
+    pool.push({ item, touches: [], rewrites: [], round })
+    if (item.area) areaOf[item.slug] = item.area
+    log(`queued ${item.slug}: area ${item.area ?? "-"}, backends ${(item.backends ?? usableNames).join("+")}`)
+  }
   log(`census w${round}: ${found.summary} (gaps ${lastGaps}, taking ${fresh.map((item) => item.slug).join(", ") || "none"})`)
   if (fresh.length > 0) {
     emptyCensus = 0
@@ -1143,9 +1179,10 @@ function dispatch() {
   if (!busy.close && settled.length > 0 && (quiet || settled.length >= Math.ceil(staff / 4))) spawn(closeRound())
   if (halt !== undefined) return
 
-  // Writers: unfinished branches first, then the items that share the fewest files with those being written.
+  // Writers: unfinished branches first, then the area with the fewest at work, then the items that share the fewest files with those being written.
   let short = false
-  for (const task of [...ready].map((task) => ({ task, order: task.retry ? -1 : crowd(task) })).sort((x, y) => x.order - y.order).map((x) => x.task)) {
+  const byCrowd = ready.map((task) => ({ task, order: crowd(task) })).sort((x, y) => x.order - y.order).map((x) => x.task)
+  for (const task of [...byCrowd.filter((task) => task.retry), ...evenly(byCrowd.filter((task) => !task.retry), writing.values())]) {
     const { slug } = task.item
     // After the last census round the run winds down: a kept branch waits for the next run.
     if (task.retry && rounds.census >= maxWaves) continue
@@ -1171,7 +1208,7 @@ function dispatch() {
   // Research: enough for the free places, and `ahead` more.
   const startable = () => ready.filter((task) => !isTooling(task) && !(task.retry && rounds.census >= maxWaves) && conflict(task) === undefined).length
   const reading = () => [...researching.values()].filter((task) => !isTooling(task)).length
-  for (const task of [...pool]) {
+  for (const task of [...pool.filter((task) => task.item.continue_branch), ...evenly(pool.filter((task) => !task.item.continue_branch), [...writing.values(), ...ready, ...researching.values()])]) {
     if (!isTooling(task) && reading() + startable() >= staff - staffed() + ahead) continue
     if (!affordable()) {
       short = true

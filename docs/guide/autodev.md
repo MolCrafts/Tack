@@ -193,6 +193,11 @@ What usually limits a run is something else, and each has its own valve:
   is kept from everybody else until that item is merged. Files every item adds a
   line to (`CMakeLists.txt`, a registry) belong in `shared_files`: nobody
   rewrites those.
+- *Areas.* A census ranks by value, so a run left alone digs where it started.
+  `areas: [{"id": "H", "name": "molecular DFT"}, ...]` (or plain names) names the
+  parts that must move forward together: every item then belongs to one, and the
+  loop itself takes the next item, for research and for writing, from the area
+  with the fewest at work. Unfinished branches still go first.
 - *This host.* Where work runs on this host, builds, test suites and benchmarks
   go through `tack autodev slot -- <command>`, which runs as many as there are
   slots (`build_slots: {"count": 4, "dir": "..."}`; default one per 16 cores).
@@ -208,6 +213,18 @@ What usually limits a run is something else, and each has its own valve:
   beyond that only wait in its queue. A worker that hits a rate limit, an
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
   (`retries`, default 10, in the `@tack/codex` row).
+
+`tack autodev report` prints the run in short as tables: agents online, features
+merged, agent time per feature, first agent to merge, and CPU and GPU load, each
+for the last 30 minutes (`--window`) beside the whole run, then the progress of
+each area per backend. `--every 30` repeats it until the runs end and `--out
+<file>` keeps the latest in a file. With `--every` it samples this host's CPU;
+for any other machine or for GPUs, append samples to a `*.jsonl` file in
+`~/.tack/autodev/load`:
+
+```json
+{"at":"2026-12-25T08:00:00Z","kind":"gpu","machine":"RTX 5090","units":1,"busy":37,"seconds":30}
+```
 
 `tack autodev stats` (every run that is going, or the ids given) shows which of
 these a run is waiting for: agents at once (whole run and last hour), the agent
