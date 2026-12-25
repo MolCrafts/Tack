@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, type JobState, type KvTable, stateOf, TERMINAL } from "./ledger.js";
 import type { Molq } from "./molq.js";
-import { buildSpec, type JobRequest } from "./spec.js";
+import { buildSpec, clusterOf, type JobRequest } from "./spec.js";
 
 interface JobHandle {
   id: string;
@@ -49,6 +49,8 @@ export interface SubmitRequest extends JobRequest {
   projectRoot?: string;
   /** Idempotency: the same key returns the job already submitted. */
   requestKey?: string;
+  /** A registered cluster; default the configured one. */
+  cluster?: string;
 }
 
 type Listener = (job: ComputeJob) => void;
@@ -107,18 +109,18 @@ export class ComputeService {
 
   async submit(request: SubmitRequest): Promise<ComputeJob> {
     const config = this.deps.config();
-    if (config.cluster === undefined) throw new Error(`no cluster: run \`tack compute register\` (it writes cluster into ${config.path})`);
+    const cluster = clusterOf(config, request.cluster);
     const requestKey = request.requestKey ?? `tack-${randomUUID()}`;
     const existing = this.list().find((job) => job.requestKey === requestKey);
     if (existing !== undefined) return existing;
     const id = `c-${randomUUID().slice(0, 12)}`;
     const projectRoot = request.projectRoot ?? join(config.runRoot, id);
     mkdirSync(projectRoot, { recursive: true });
-    const spec = buildSpec({ ...request, name: request.name ?? `tack-${request.label}`.replace(/[^\w.-]+/gu, "-").slice(0, 60) }, config.defaultImage);
+    const spec = buildSpec({ ...request, name: request.name ?? `tack-${request.label}`.replace(/[^\w.-]+/gu, "-").slice(0, 60) }, config.defaultImage, cluster);
     const now = this.now();
-    const job: ComputeJob = { id, label: request.label, sessionId: request.sessionId, plugin: request.plugin, cluster: config.cluster, projectRoot, requestKey, spec, state: "submitting", submittedAt: now, updatedAt: now };
+    const job: ComputeJob = { id, label: request.label, sessionId: request.sessionId, plugin: request.plugin, cluster: cluster.name, projectRoot, requestKey, spec, state: "submitting", submittedAt: now, updatedAt: now };
     await this.save(job);
-    const reply = await this.deps.molq.submit(config.cluster, projectRoot, spec, requestKey);
+    const reply = await this.deps.molq.submit(cluster.name, projectRoot, spec, requestKey);
     if (!reply.ok) {
       job.state = "failed";
       job.error = errorText(reply.error) ?? "molq refused the job";

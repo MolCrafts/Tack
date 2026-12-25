@@ -145,18 +145,19 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       "For independently verified runs set args.pipeline to [dev], [opt] or [dev,opt], target, target_branch, goal, compute and deliver (local or pr). Optional review=superagent requests a separate read-only review. Unconfigured projects return a researched gap only. Without pipeline, run the classic loop on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/superagent, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Autodev panel. Pass autodev's documented `args` (target, goal, oracle, compute, ...).",
     parameters: {
       args: { type: "object", additionalProperties: true, description: "autodev's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
+      agents: { type: "integer", description: "How many agents work at the same time. Set it when the user names a number or a scale, to that number (\"about a hundred agents\": 100). Leave it out when they say nothing: the default is 16." },
       provider: { type: "string", description: "Subagent provider for agent() calls that name none: codex, claude-code, spawn, ..." },
       background: { type: "boolean", description: "Run as a background job (default under tack web). A headless `tack run` waits for the run instead, since it exits when the turn ends." },
     },
     output: { schema: { type: "json" }, render: (_args: unknown, value: unknown) => [{ type: "text" as const, text: (value as { text: string }).text }] },
-    execute: async (args: { args?: Record<string, unknown>; provider?: string; background?: boolean }, exec: ToolExec) => {
+    execute: async (args: { args?: Record<string, unknown>; agents?: number; provider?: string; background?: boolean }, exec: ToolExec) => {
       if (exec.agent === undefined) throw new Error("autodev_run needs a calling agent");
       // A headless run (`tack run`) ends with its turn and keeps only subagent children alive, never jobs: wait there.
       const background = args.background ?? ctx.get(HEADLESS_SERVICE) === undefined;
       const started = workflows.run({
         background,
         signal: exec.signal,
-        ...(args.args !== undefined && { args: args.args }),
+        ...((args.args !== undefined || args.agents !== undefined) && { args: { ...args.args, ...(args.agents !== undefined && { agents: args.agents }) } }),
         ...(args.provider !== undefined && { provider: args.provider }),
         parent: exec.agent,
         toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },

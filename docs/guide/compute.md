@@ -1,7 +1,7 @@
 # Compute
 
 Tack has one route to compute, `@tack/compute` (in the `web` and `research`
-profiles): molq submits every job to one registered cluster (Lavas), and one
+profiles): molq submits every job to a registered cluster (one is the default), and one
 ledger in `tack web` records it. Every job belongs to a session.
 
 Opening a session opens its Tack tasks: every Tack plugin task is a
@@ -26,6 +26,23 @@ cluster in `$TACK_HOME/compute.json`. That file is the only compute
 configuration: `molq`, `cluster`, `defaultImage`, `runRoot` (run directories,
 under the cluster's shared roots), `env` / `envFiles` (scheduler keys for
 molq), `pollMs`.
+
+`tack compute register --extra --definition testbox.json` adds a second cluster
+and keeps the default; a job goes there with `--cluster testbox` (`cluster` in
+`compute_submit`). A cluster with molq's `shell` scheduler is a plain machine
+reached over SSH: its jobs take no image and no mounts, start in `--cwd`, and
+share the machine by the CPUs and memory they ask for when the definition
+declares a `capacity`.
+
+```bash
+tack compute run --cluster testbox --cpus 32 -- cmake --build /tmp/build --parallel 32
+```
+
+runs one command on such a machine as if it ran here: it starts in the current
+directory (on storage both machines mount), with this shell's environment
+except secrets and what describes this machine, reads this stdin, streams its
+output, passes on Ctrl-C and returns its exit code. It is over when the caller
+is, so it is not in the ledger.
 
 - **Agents** call `compute_submit` (argv, image, read-only mounts, GPUs, CPUs,
   memory, time limit, or a full molq spec), `compute_status`,

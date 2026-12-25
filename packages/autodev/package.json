@@ -53,6 +53,7 @@
     }
   },
   "dependencies": {
+    "@tack/compute": "0.1.0",
     "@tack/devkit": "0.1.0",
     "@tack/lab": "0.1.0"
   },

@@ -42,6 +42,8 @@ const ConfigSchema = z
     env: z.record(z.string(), z.string()).default({}),
     /** Grace in milliseconds between termination signals at teardown. */
     disposeGraceMs: z.number().positive().max(60_000).default(3000),
+    /** How often a run whose turn died on a rate limit, an overload or a lost connection waits and goes on (0: never). */
+    retries: z.number().int().min(0).max(30).default(10),
     /**
      * Directory for one JSONL record per run: the task, the model, and every
      * command Codex ran and file it changed. Omitted, a run inside a molab
@@ -84,6 +86,7 @@ class CodexProvider implements SubagentProvider {
         stopReason: summary.stopReason,
         diagnostic: summary.diagnostic,
         usage: summary.usage?.total,
+        retries: summary.retries,
         untrustedHooks: summary.untrustedHooks,
       },
       ...summary.activity.map((entry) => ({ event: entry.kind, ...entry })),
@@ -108,6 +111,8 @@ class CodexProvider implements SubagentProvider {
       // The session the work belongs to: shell-only workers name it to `tack compute` and other Tack commands.
       env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,
+      retries: this.config.retries,
+      onRetry: (attempt, delayMs, reason) => this.ctx.logger.warn(`codex "${this.name}": retry ${attempt}/${this.config.retries} in ${Math.round(delayMs / 1000)}s: ${reason}`),
       spawn: (spec) => this.ctx.subprocess.spawn(spec),
       report: (summary) => {
         const { stopReason, model, usage, diagnostic, untrustedHooks } = summary;

@@ -2,7 +2,7 @@ import { autodevState } from "../../../scripts/plugin-viewers/state.ts";
 import type { RunProgress, ItemProgress } from "../src/progress.ts";
 import type { RunAgent } from "../src/runs.ts";
 
-const steps = ["Research", "Implement", "Port", "Verify", "Optimize", "Simplify"];
+const steps = ["Research", "Implement", "Port", "Verify", "Review", "Optimize", "Simplify"];
 export function speeds(item: ItemProgress) {
   return item.speeds.map((speed) => {
     const target = speed.than === "oracle" ? item.needs[speed.backend] : undefined;
@@ -24,6 +24,8 @@ export function board(progress: RunProgress, agents: RunAgent[]) {
       else if (index === stopped || agent?.outcome === "failed") status = "failed";
       else if ((stopped < 0 || index < stopped) && item.through.includes(title))
         status = result === "landed" && !agent && title === "Simplify" ? "skipped" : "done";
+      // Not every item is reviewed: tooling is not, nor any item of a run with review off.
+      if (title === "Review" && !agent && (item.verdict === "green" || calls.some((c) => steps.indexOf(c.phase ?? "") > index))) status = "skipped";
       return {
         title,
         status,

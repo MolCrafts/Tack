@@ -68,7 +68,7 @@ export interface BoardStore {
   save(runs: RunView[]): void;
 }
 
-const MAX_LINES = 400;
+const MAX_LINES = 4000;
 const MAX_RUNS = 50;
 
 export class RunBoard {

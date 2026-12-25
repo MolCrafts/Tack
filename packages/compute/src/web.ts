@@ -59,6 +59,8 @@ export async function computeRequest(service: ComputeService, get: (service: str
       ...(typeof body.memory_gib === "number" && { memory_gib: body.memory_gib }),
       ...(typeof body.time_limit_seconds === "number" && { time_limit_seconds: body.time_limit_seconds }),
       ...(typeof body.project_root === "string" && { projectRoot: body.project_root }),
+      ...(typeof body.cluster === "string" && { cluster: body.cluster }),
+      ...(typeof body.cwd === "string" && { cwd: body.cwd }),
       ...(typeof body.request_key === "string" && { requestKey: body.request_key }),
     });
     return Response.json({ job }, { headers: HEADERS });

@@ -25,7 +25,7 @@ export function computeTools(service: ComputeService): unknown[] {
     defineTool({
       name: "compute_submit",
       description:
-        "Submit a compute job through molq to Tack's registered cluster (Lavas; GPUs and large CPU jobs run there, never on this host). The job belongs to this session: it appears in the session's Jobs control as a background job; wait for it with job_wait on the returned job id, read progress with job_output. Give argv (the command, run in the job's own directory <project_root>/.molq/jobs/<run>/, the only directory staged back, so write results there) with image, read-only mounts (sources under the cluster's shared roots) and resources, or a full molq spec. Pass request_key so a retry after a crash finds the same job.",
+        "Submit a compute job through molq to a registered cluster (default: the one for GPUs and large jobs; never on this host). The job belongs to this session: it appears in the session's Jobs control as a background job; wait for it with job_wait on the returned job id, read progress with job_output. Give argv (the command, run in the job's own directory <project_root>/.molq/jobs/<run>/, the only directory staged back, so write results there) with image, read-only mounts (sources under the cluster's shared roots) and resources, or a full molq spec. Pass request_key so a retry after a crash finds the same job.",
       parameters: {
         label: { type: "string", required: true, description: "Short name for the job." },
         argv: { type: "array", items: { type: "string" }, description: "The command, e.g. [\"bash\", \"/job/run.sh\"]." },
@@ -38,6 +38,8 @@ export function computeTools(service: ComputeService): unknown[] {
         memory_gib: { type: "number" },
         time_limit_seconds: { type: "number" },
         project_root: { type: "string", description: "molq project root (default: a fresh directory under the run root)." },
+        cluster: { type: "string", description: "A registered cluster by name, when the job must not go to the default one." },
+        cwd: { type: "string", description: "Where the command starts, on a cluster that runs jobs on the machine itself (no image, no mounts)." },
         request_key: { type: "string", description: "Idempotency key." },
       },
       output: text,
@@ -56,6 +58,8 @@ export function computeTools(service: ComputeService): unknown[] {
           ...(args.memory_gib !== undefined && { memory_gib: Number(args.memory_gib) }),
           ...(args.time_limit_seconds !== undefined && { time_limit_seconds: Number(args.time_limit_seconds) }),
           ...(args.project_root !== undefined && { projectRoot: String(args.project_root) }),
+          ...(args.cluster !== undefined && { cluster: String(args.cluster) }),
+          ...(args.cwd !== undefined && { cwd: String(args.cwd) }),
           ...(args.request_key !== undefined && { requestKey: String(args.request_key) }),
         });
         return { text: `${describe(job)}${job.dshJobId === undefined ? "" : `\nbackground job ${job.dshJobId}: wait with job_wait.`}`, job } as never;

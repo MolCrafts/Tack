@@ -4,10 +4,10 @@
  * `tack compute` (register into molq's registry; submit bound to a session).
  */
 import { describe, expect, it } from "@rstest/core";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSpec, ComputeService, loadConfig, MemoryTable, Molq, parseReply, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
+import { buildSpec, ComputeService, loadConfig, MemoryTable, Molq, parseReply, runForeground, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
 import { run as computeCommand } from "../../packages/compute/src/command.ts";
 import type { MolqRunner } from "../../packages/compute/src/molq.ts";
 import { computeRequest } from "../../packages/compute/src/web.ts";
@@ -254,5 +254,82 @@ describe("molq errors in the ledger", () => {
     );
     expect(errorText({ message: "Lavas whoami failed" })).toBe("Lavas whoami failed");
     expect(errorText(undefined)).toBeUndefined();
+  });
+});
+
+describe("a machine without images", () => {
+  const testbox = { clusters: { testbox: { definition: "/d/testbox.json", scheduler: "shell" } } };
+
+  it("is added beside the default cluster and takes jobs by name, without an image", async () => {
+    const dir = home();
+    const definition = join(dir, "testbox.json");
+    writeFileSync(definition, JSON.stringify({ name: "testbox", scheduler: "shell" }));
+    process.env.TACK_HOME = dir;
+    try {
+      let said = "";
+      expect(await computeCommand(["register", "--extra", "--definition", definition], { out: (t: string) => (said += t), err: (t: string) => (said += t) } as never, { molq: fakeMolq().runner })).toBe(0);
+      expect(said).toContain("--cluster testbox");
+    } finally {
+      delete process.env.TACK_HOME;
+    }
+    expect(loadConfig({}, { TACK_HOME: dir })).toMatchObject({ cluster: "lavas", clusters: { testbox: { definition, scheduler: "shell" } } });
+    const t = service(dir);
+    await t.svc.submit({ label: "build", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "testbox", cwd: "/w", cpus: 8 });
+    expect(t.molq.calls[0]![2]).toBe("testbox");
+    const spec = JSON.parse(readFileSync(t.molq.calls[0]![6]!.slice(1), "utf8")) as { execution: Record<string, unknown> };
+    expect(spec.execution).toMatchObject({ cwd: "/w", env: {} });
+    expect(spec.execution).not.toHaveProperty("container");
+    await expect(t.svc.submit({ label: "x", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "nowhere" })).rejects.toThrow("no cluster nowhere");
+    await expect(t.svc.submit({ label: "x", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "testbox", image: "i@sha256:1" })).rejects.toThrow("no image");
+  });
+
+  it("runs a command in the foreground: output as it comes, its exit code, its stdin, and nothing left behind", async () => {
+    const dir = home(testbox);
+    const states = ["queued", "running", "failed"];
+    let root = "";
+    let spec: { execution: { env: Record<string, string>; units: { command: { argv: string[] } }[] } } | undefined;
+    let input = "";
+    const runner: MolqRunner = async (_config, args) => {
+      if (args[1] === "submit") {
+        root = args[4]!;
+        spec = JSON.parse(readFileSync(args[6]!.slice(1), "utf8")) as typeof spec;
+        input = readFileSync(spec!.execution.units[0]!.command.argv[3]!, "utf8");
+        mkdirSync(join(root, ".molq/jobs/r1"), { recursive: true });
+        return { ok: true, result: { ref: { run_id: "r1" } } };
+      }
+      const state = states.shift()!;
+      writeFileSync(join(root, ".molq/jobs/r1/stdout"), state === "queued" ? "" : state === "running" ? "one\n" : "one\ntwo\n");
+      return { ok: true, result: { snapshots: [{ state, terminal: state === "failed", exit_code: state === "failed" ? 3 : null, submitted_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:05Z", ended_at: "2026-01-01T00:01:05Z" }] } };
+    };
+    const config = () => loadConfig({}, { TACK_HOME: dir });
+    const out: string[] = [], err: string[] = [];
+    const deps = { config, molq: new Molq(config, runner), out: (d: Buffer) => out.push(d.toString()), err: (d: Buffer | string) => err.push(d.toString()), signal: new AbortController().signal, sleep: async () => {} };
+    const result = await runForeground({ cluster: "testbox", argv: ["make", "-j8"], cwd: "/w", cpus: 8, input: Buffer.from("print(1)"), env: { CARGO_BUILD_JOBS: "8", LAVAS_API_KEY: "s3cret", HOME: "/root", PATH: "/bin" } }, deps);
+    expect(result).toEqual({ exit: 3, queuedS: 5, ranS: 60 });
+    expect(out.join("")).toBe("one\ntwo\n");
+    expect(err.join("")).toContain("waiting for 8 free CPUs on testbox");
+    expect(spec!.execution.env).toEqual({ CARGO_BUILD_JOBS: "8", PATH: "/bin" });
+    expect(spec!.execution.units[0]!.command.argv.slice(4)).toEqual(["make", "-j8"]);
+    expect(input).toBe("print(1)");
+    expect(existsSync(root)).toBe(false);
+    await expect(runForeground({ argv: ["make"], cwd: "/w", env: {} }, deps)).rejects.toThrow("runs jobs in containers");
+  });
+
+  it("cancels the job when its caller is stopped", async () => {
+    const dir = home(testbox);
+    const calls: string[] = [];
+    const stop = new AbortController();
+    const runner: MolqRunner = async (_config, args) => {
+      calls.push(args[1]!);
+      if (args[1] === "submit") return { ok: true, result: { ref: { run_id: "r1" } } };
+      if (args[1] === "cancel") return { ok: true, result: {} };
+      const over = calls.includes("cancel");
+      stop.abort();
+      return { ok: true, result: { snapshots: [{ state: over ? "cancelled" : "running", terminal: over, exit_code: over ? 143 : null }] } };
+    };
+    const config = () => loadConfig({}, { TACK_HOME: dir });
+    const result = await runForeground({ cluster: "testbox", argv: ["sleep", "9"], cwd: "/w", env: {} }, { config, molq: new Molq(config, runner), out: () => {}, err: () => {}, signal: stop.signal, sleep: async () => {} });
+    expect(result.exit).toBe(143);
+    expect(calls).toEqual(["submit", "status", "cancel", "status"]);
   });
 });
