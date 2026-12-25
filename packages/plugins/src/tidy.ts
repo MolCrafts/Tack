@@ -32,8 +32,8 @@ export const KEPT_JOBS = 500;
 const WORK_LIMIT = 100 * 2 ** 30;
 /** Directories Tack makes in the system's temporary directory and removes itself, unless it is killed. */
 const OWN_TMP = /^(tack-(molq|patch|index)|molplot-chart)-\w+$/;
-/** What molq writes beside a job's output when the job has ended: its shell scheduler, its Lavas plugin. */
-const ENDED = ["exit", ".molq-lavas.json"];
+/** What molq writes beside a job's output when the job has ended: `exit`, or a scheduler plugin's `.molq-<plugin>.json` (its `-submit` file is there from the start). */
+const ENDED = /^(exit|\.molq-(?!.*-submit\.json$).+\.json)$/;
 
 export interface TidyRequest {
   home: string;
@@ -76,7 +76,7 @@ const older = (dir: string, before: number, depth: number, which: (name: string)
   entries(dir).filter(({ name }) => which(name)).map(({ name }) => join(dir, name)).filter((path) => changed(path, depth) < before);
 
 function dueJobs(dir: string, now: number): string[] {
-  const jobs = entries(dir).map(({ name }) => join(dir, name)).map((path) => ({ path, at: changed(path, 1), ended: ENDED.some((file) => existsSync(join(path, file))) }));
+  const jobs = entries(dir).map(({ name }) => join(dir, name)).map((path) => ({ path, at: changed(path, 1), ended: entries(path).some(({ name }) => ENDED.test(name)) }));
   const ended = jobs.filter((job) => job.ended).sort((a, b) => b.at - a.at);
   return [...ended.filter((job, i) => i >= KEPT_JOBS || job.at < now - 3 * DAY), ...jobs.filter((job) => !job.ended && job.at < now - 14 * DAY)].map(({ path }) => path);
 }

@@ -1,8 +1,7 @@
 # Compute
 
 Tack has one route to compute, `@tack/compute` (in the `web` and `research`
-profiles): molq submits every job to a registered cluster (one is the default), and one
-ledger in `tack web` records it. Every job belongs to a session.
+profiles): molq submits every job, and one ledger in `tack web` records it. Every job belongs to a session.
 
 Opening a session opens its Tack tasks: every Tack plugin task is a
 background job its session owns, the `tackTasks` session projection
@@ -15,38 +14,42 @@ The tabs, Autodev panel and `tack` commands all read the
 same backend in `tack web`; the autodev board is kept in
 `$TACK_HOME/autodev/board.json` across restarts.
 
-```bash
-tack compute register --definition ~/.tack/molq/lavas-cluster.json --molq <path to molq>
-```
+## Clusters, budgets and accounts are molq's
 
-registers the cluster once in molq's global registry
-(`~/.molcrafts/molq/registry.db`; every session and process sees it). It
-updates the cluster instead when it already exists, and makes it Tack's
-cluster in `$TACK_HOME/compute.json`. That file is the only compute
-configuration: `molq`, `cluster`, `defaultImage`, `env` / `envFiles` (scheduler keys for
-molq), `pollMs`, `maxLive` (most jobs submitted and unfinished at once, by
-cluster name, e.g. `{"lavas-gpu": 16}`: further ones wait in Tack, oldest
-first, and count as `queued`; it holds back only what Tack's plugins submit).
-
-`tack compute register --extra --definition testbox.json` adds a second cluster
-and keeps the default. A cluster with molq's `shell` scheduler is a plain
-machine reached over SSH: its jobs take no image and no mounts, and queue for
-the CPUs and memory they ask for when the definition declares a `capacity`.
-
-**Jobs are submitted with molq, and with nothing else.** `tack web` keeps one
-`molq serve` running, which alone holds the scheduler keys, and writes its
-address and token to `$TACK_HOME/molq.json` (mode 600). Any shell submits
-through it, agents included:
+Tack knows no cluster. Which clusters there are, how many GPUs jobs may use at
+once, and which account a project's jobs run on is written down once per
+machine, in molq, and holds for everybody who submits there: agents, Tack's
+plugins and you.
 
 ```bash
-M="molq --config ~/.tack/molq.json"
-$M job submit testbox --project-root "$PWD/.tack" --cpus-per-task 8 -- bash -c "cd $PWD && make -j8"
-$M job wait --ref '<.result.ref of the answer>'
+molq cluster register --definition @cluster.json                                   # a cluster
+molq rpc config.set --params '{"key":"default_cluster","value":"gpu-cluster"}'     # where a job goes that names none
+molq rpc config.set --params '{"key":"gpu_budget","value":1}'                      # GPU jobs run one after another
+molq project set gpu-cluster ~/work/repo --account chem --note "paid by grant 42"  # a project's account
+molq preset set one-gpu --value '{"resources": {...}, "note": "when to use it"}'   # a named request
 ```
+
+A job without room under `gpu_budget` or `cpu_budget` is `queued` in molq
+(`MOLQ_WAITING`) and starts when an earlier one ends. molq's own documentation
+(`docs/configuration.md` there) has the details.
+
+Tack's optional `$TACK_HOME/compute.json` holds only `molq` and `molqImage`
+(paths, if they are not on `PATH`) and `pollMs`; anything else in it is refused.
+
+**Jobs are submitted with molq, and with nothing else**, agents included:
+
+```bash
+molq job submit <cluster> --project-root "$PWD/.tack" --cpus-per-task 8 -- bash -c "cd $PWD && make -j8"
+molq job wait --ref '<.result.ref of the answer>'
+```
+
+When molq's configuration names a shared service (`serve` and `client` in
+`~/.molcrafts/molq/config.json`), `tack web` keeps `molq serve` running. Only
+that service needs the scheduler keys, and waiting jobs start only while it runs.
 
 A job with an image takes a spec, on stdin: `--spec @- <<'EOF' … EOF`. There is
 no script file and no job directory to make. Agents read the exact commands,
-clusters and default image from the `compute_guide` tool; autodev's workers have
+and what the machine's owner set in molq, from the `compute_guide` tool; autodev's workers have
 them in their instructions. These jobs are molq's: see them with `molq job list
 <cluster> --project-root <project>/.tack`.
 

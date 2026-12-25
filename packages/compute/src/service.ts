@@ -12,7 +12,7 @@ import { projectDir, report } from "@tack/devkit";
 import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, type JobState, type KvTable, stateOf, TERMINAL } from "./ledger.js";
 import type { Molq, MolqReply } from "./molq.js";
-import { buildSpec, clusterOf, type JobRequest } from "./spec.js";
+import { buildSpec, type JobRequest } from "./spec.js";
 
 interface JobHandle {
   id: string;
@@ -52,7 +52,7 @@ export interface SubmitRequest extends JobRequest {
   projectRoot?: string;
   /** Idempotency: the same key returns the job already submitted. */
   requestKey?: string;
-  /** A registered cluster; default the configured one. */
+  /** A cluster molq knows; default molq's `default_cluster`. */
   cluster?: string;
 }
 
@@ -64,8 +64,6 @@ export const KEPT = 2000;
 export class ComputeService {
   private readonly carried = new Map<string, { settle: (job: ComputeJob) => void; handle?: JobHandle }>();
   private readonly listeners = new Set<Listener>();
-  /** Jobs on their way to molq: they hold a place before molq names them. */
-  private readonly sending = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   /** Clusters with a pass over their jobs under way. */
   private readonly polling = new Set<string>();
@@ -106,12 +104,7 @@ export class ComputeService {
     return projectDir(workspace);
   }
 
-  /** The compute configuration, read now. */
-  settings(): ComputeConfig {
-    return this.deps.config();
-  }
-
-  /** Image preparation (`molq-image`) for the registered cluster. */
+  /** Image preparation (`molq-image`). */
   image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }) {
     return this.deps.molq.image(action, input);
   }
@@ -138,69 +131,26 @@ export class ComputeService {
     });
     if (TERMINAL.has(job.state)) {
       this.carried.get(job.id)?.settle(job);
-      this.release();
       await this.trim();
     }
     return job;
   }
 
   async submit(request: SubmitRequest): Promise<ComputeJob> {
-    const config = this.deps.config();
-    const cluster = clusterOf(config, request.cluster);
     const requestKey = request.requestKey ?? `tack-${randomUUID()}`;
-    // Before the look at the ledger: nothing may come between that and the job's own entry.
+    // Both before the look at the ledger: nothing may come between that and the job's own entry.
+    const cluster = request.cluster ?? (await this.deps.molq.defaultCluster());
+    if (cluster === undefined) throw new Error("name a cluster, or set molq's default_cluster (`molq cluster list` shows what is registered)");
     const projectRoot = request.projectRoot ?? (await this.projectRootOf(request.sessionId));
     const existing = this.list().find((job) => job.requestKey === requestKey);
     if (existing !== undefined) return existing;
     const id = `c-${randomUUID().slice(0, 12)}`;
     mkdirSync(projectRoot, { recursive: true });
-    const spec = buildSpec({ ...request, name: request.name ?? `tack-${request.label}`.replace(/[^\w.-]+/gu, "-").slice(0, 60) }, config.defaultImage, cluster);
+    const spec = buildSpec({ ...request, name: request.name ?? `tack-${request.label}`.replace(/[^\w.-]+/gu, "-").slice(0, 60) });
     const now = this.now();
-    const job: ComputeJob = { id, label: request.label, sessionId: request.sessionId, plugin: request.plugin, cluster: cluster.name, projectRoot, requestKey, spec, state: "submitting", submittedAt: now, updatedAt: now };
+    const job: ComputeJob = { id, label: request.label, sessionId: request.sessionId, plugin: request.plugin, cluster, projectRoot, requestKey, spec, state: "submitting", submittedAt: now, updatedAt: now };
     await this.save(job);
-    if (this.free(job.cluster) > 0 && this.held(job.cluster).length === 0) return this.send(job);
-    job.state = "queued";
-    job.rawState = `waiting in Tack: ${config.maxLive[job.cluster]} jobs at once on ${job.cluster}`;
-    await this.save(job);
-    await this.carry(job);
-    this.release();
-    return job;
-  }
-
-  /** Places left on a cluster under `maxLive`. */
-  private free(cluster: string): number {
-    const most = this.deps.config().maxLive[cluster];
-    if (most === undefined) return Number.POSITIVE_INFINITY;
-    return most - this.list().filter((job) => job.cluster === cluster && !TERMINAL.has(job.state) && (job.ref !== undefined || this.sending.has(job.id))).length;
-  }
-
-  /** Jobs waiting here for a place, oldest first. */
-  private held(cluster?: string): ComputeJob[] {
-    return this.list()
-      .filter((job) => job.state === "queued" && job.ref === undefined && !this.sending.has(job.id) && (cluster === undefined || job.cluster === cluster))
-      .reverse();
-  }
-
-  /** Submit waiting jobs while there are places. */
-  private release(): void {
-    for (const job of this.held()) {
-      if (this.free(job.cluster) <= 0) continue;
-      this.sendLater(job);
-    }
-  }
-
-  /** `send`, with nobody waiting for it. */
-  private sendLater(job: ComputeJob): void {
-    void this.send(job).catch((error: unknown) => this.deps.logger.warn(`tack-compute: submit of ${job.id} failed: ${String(error)}`));
-  }
-
-  private async send(job: ComputeJob): Promise<ComputeJob> {
-    this.sending.add(job.id);
-    try {
-      return await this.handOver(job);
-    } finally {
-      this.sending.delete(job.id);
-    }
+    return this.handOver(job);
   }
 
   private async handOver(job: ComputeJob): Promise<ComputeJob> {
@@ -327,7 +277,7 @@ export class ComputeService {
     if (job?.ref === undefined) throw new Error(`no submitted compute job ${id}`);
     const reply = await this.deps.molq.logs(job.ref, stream);
     if (!reply.ok) {
-      // Some clusters (Lavas) serve no live logs: read what molq staged back into the job directory.
+      // Some clusters serve no live logs: read what molq staged back into the job directory.
       const staged = runDir(job) === undefined ? undefined : join(runDir(job)!, stream);
       if (staged !== undefined && existsSync(staged)) return readFileSync(staged, "utf8");
       throw new Error(`${reply.error?.message ?? "molq could not read the logs"}${TERMINAL.has(job.state) ? "" : " (the output is staged back when the job ends)"}`);
@@ -338,7 +288,6 @@ export class ComputeService {
 
   /** One pass over unfinished jobs, the clusters side by side: one that hangs holds up only its own jobs. */
   async poll(): Promise<void> {
-    this.release();
     const clusters = new Map<string, ComputeJob[]>();
     for (const job of this.list()) {
       if (!TERMINAL.has(job.state) && job.ref !== undefined) clusters.set(job.cluster, [...(clusters.get(job.cluster) ?? []), job]);
@@ -384,15 +333,12 @@ export class ComputeService {
     this.stopped = false;
     const unfinished = this.list().filter((job) => !TERMINAL.has(job.state));
     // On their way to molq when the last process ended: molq may have them or not, and tells by the request key.
-    // They keep the places they had. Jobs waiting here ("queued") go out with the first poll.
     const cut = unfinished.filter((job) => job.state === "submitting" && job.ref === undefined);
-    for (const job of cut) this.sending.add(job.id);
     for (const job of unfinished) await this.carry(job);
     if (this.stopped) return;
     for (const { id } of cut) {
-      this.sending.delete(id);
       const job = this.get(id);
-      if (job?.state === "submitting") this.sendLater(job);
+      if (job?.state === "submitting") void this.handOver(job).catch((error: unknown) => this.deps.logger.warn(`tack-compute: submit of ${id} failed: ${String(error)}`));
     }
     const tick = () => void this.poll().catch((error: unknown) => this.deps.logger.warn(`tack-compute: poll failed: ${String(error)}`));
     this.timer = setInterval(tick, this.deps.config().pollMs);

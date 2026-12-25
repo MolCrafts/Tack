@@ -149,11 +149,12 @@ builds and scratch files of an item in `/tmp/tack-work/<run>/<slug>/` (or
 host and on the build machine. Workers write one JSON Lines file, not a file per
 case. `.tack/` ignores itself in git, and Tack removes what is old ([What Tack leaves on disk](usage.md#disk)).
 
-**Compute runs on Lavas.** Every backend is built, tested and timed as a molq
+**Compute runs where molq sends it.** Every backend is built, tested and timed as a molq
 job ([Compute](compute.md)), CPU included: workers submit with `molq job submit`,
 the script inside the spec, mounting the worktree read-only and asking for GPUs.
 A request key makes a resubmission after a crash find the same job. Workers hold
-no credential: `tack web`'s molq service does. CPU numbers compared with a
+no credential: molq's service does. The cluster is molq's `default_cluster` unless
+`compute.cluster` names one; the image is `compute.image`. CPU numbers compared with a
 remote GPU come from the same job.
 
 **Gates.** Correct is not enough: a capability item is delivered only if
@@ -268,7 +269,8 @@ What usually limits a run is something else, and each has its own valve:
   only counts admissions. Without `build_slots` they run here, unqueued. Workers
   are told to run independent steps at the same time and to report what keeps a
   long command on one core.
-- *The cluster.* Its definition's `max_concurrency` caps the jobs that run.
+- *The cluster.* molq's `gpu_budget` and `cpu_budget` cap what all jobs of this
+  machine use together; the rest wait in order ([Compute](compute.md)).
 - *The model service.* It serves so many requests at once and no more; agents
   beyond that only wait in its queue. A worker that hits a rate limit, an
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread

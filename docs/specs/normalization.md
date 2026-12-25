@@ -4,7 +4,7 @@
 
 ## 三条规则
 
-1. **计算统一走 molq → Lavas。** Tack 只有一个计算入口 `@tack/compute`，用 molq 把任务提交到 Lavas。集群只注册一次，存在 molq 的全局注册表 `~/.molcrafts/molq/registry.db` 里，所有会话共用，Tack 这边的配置也只有 `$TACK_HOME/compute.json` 一份。插件不能自己拼 molq 命令行，也不能自己读集群配置。
+1. **计算统一走 molq。** Tack 只有一个计算入口 `@tack/compute`，用 molq 提交任务。集群只注册一次，存在 molq 的全局注册表 `~/.molcrafts/molq/registry.db` 里，所有会话共用；额度、账号和偏好在 molq 的配置里，Tack 不保存任何集群信息。插件不能自己拼 molq 命令行，也不能自己读集群配置。
 2. **每个插件任务都绑定一个会话。** 不管 research、autodev、taskforge、superagent 还是计算任务，都属于某个 DSH 会话：从对话里调工具启动的，用调用方的会话；从网页面板或命令行启动的，新开一个带标题的会话。打开这个会话，右侧栏会自动弹出对应插件的面板。
 3. **后端驱动前端，只有一个数据源。** 所有插件只在 `tack web` 一个进程里运行，状态也只存在那里（DSH storage domain 或持久化文件）。命令行和网页都只是同一后端的客户端：命令行通过 `@tack/devkit` 访问 `tack web`，没有在跑时会自动启动。UI 只读后端推过来的数据，不读命令行进程的内存，也不自己去读磁盘。
 
@@ -21,8 +21,7 @@
 
 ### `@tack/compute`（所有 profile 都加载）
 
-- **配置**：`$TACK_HOME/compute.json` 是唯一的配置，字段有 `molq`、`molqImage`、`cluster`、`definition`（集群定义文件）、`defaultImage`、`imagePreparer`。
-- **注册**：`tack compute register` 根据定义文件执行 `molq cluster register`；集群已存在时改为 `update`，并自动递增 revision。
+- **配置**：集群、额度、排队、账号和预设都是 molq 在本机的配置，Tack 不认识任何集群，默认集群也是问 molq。`$TACK_HOME/compute.json` 只剩 `molq`、`molqImage` 两个路径和 `pollMs`。
 - **后端（运行在 tack web 里）**：
   - 账本放在 storage domain `compute` 里，每个任务一行：`{id, ref, sessionId, plugin, label, projectRoot, state, ...}`。
   - 提交统一用 `molq job submit --request-key`，同一请求重试不会重复提交。
@@ -31,8 +30,8 @@
 - **接口**：
   - 工具：`compute_guide`（告诉 agent 怎么用 molq 提交）、`compute_status`、`compute_cancel`、`compute_logs`。
   - HTTP 路由：`/api/tack/compute`。
-  - 命令行：`tack compute register|list|status|cancel|delete|logs`，是 devkit 客户端。
-  - agent 和终端提交任务只用 molq 客户端（`molq --config $TACK_HOME/molq.json job submit …`），连接 `tack web` 维护的 `molq serve`；密钥只在这个服务里。这些任务归 molq 管，不进账本；账本只记 Tack 插件自己提交的任务。
+  - 命令行：`tack compute list|status|cancel|delete|logs`，是 devkit 客户端。
+  - agent 和终端提交任务只用 molq 客户端（`molq job submit …`），连接 `tack web` 维护的 `molq serve`；密钥只在这个服务里。这些任务归 molq 管，不进账本；账本只记 Tack 插件自己提交的任务。
 - **UI**：右侧栏的 Compute 标签页，列出当前会话的任务，也可以看全部任务。
 
 ### 会话绑定与自动弹出（`@tack/devkit` + `@tack/ui`）

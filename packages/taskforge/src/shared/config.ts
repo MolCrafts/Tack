@@ -1,9 +1,7 @@
 /**
  * The taskforge plugin's configuration: the jobs' network environment, the
- * solver, accounts. The cluster, molq and their credentials are not here:
- * every job goes through \`@tack/compute\` (\`$TACK_HOME/compute.json\`,
- * docs/specs/normalization.md), which owns them. Old \`molq\`, \`cluster\`,
- * \`imagePreparer\` and \`processEnv*\` keys are ignored.
+ * solver, accounts. Clusters and their credentials are not here: every job
+ * goes through \`@tack/compute\` to molq, which owns them.
  *
  * Read from the plugin config, else the JSON file named by
  * `$TACK_TASKFORGE_CONFIG`, else `~/.tack/taskforge.json`.

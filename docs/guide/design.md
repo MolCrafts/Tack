@@ -9,11 +9,10 @@ sessions, background jobs, session projections, storage domains, the
 right sidebar. When DSH reserves an API for its own packages (for example
 `appendPluginRecord`), Tack does without it.
 
-**One route to compute.** Every job is submitted with molq, to a cluster
-registered once in molq's global registry (`tack compute register`). Tack keeps
-the one `molq serve` that holds the scheduler keys and has no way of its own to
-submit: agents and terminals use the molq client, plugins the same through
-`@tack/compute`. `$TACK_HOME/compute.json` is Tack's only compute configuration.
+**One route to compute.** Every job is submitted with molq. Clusters, budgets,
+queues, accounts and presets are molq's configuration on this machine; Tack
+names no cluster, asks molq for its defaults and holds no job back. Agents and
+terminals use the molq client, plugins the same through `@tack/compute`.
 
 **Nothing piles up.** What Tack leaves on disk is in the project's `.tack/`, in
 `/tmp` or in `$TACK_HOME`, and every kind of it has a limit in age or number that

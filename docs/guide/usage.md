@@ -28,7 +28,7 @@ tack plugin add <package|tarball|path>   # install into the default profile
 tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
 
-tack compute register --definition lavas.json      # once; see Compute
+tack compute list                                  # jobs of Tack's plugins; clusters are set in molq, see Compute
 tack tidy --dry-run                                # what Tack would clean up; see below
 tack autodev run --args-file args.json --follow   # a tack web session; see Autodev
 tack superagent status                           # see Superagent

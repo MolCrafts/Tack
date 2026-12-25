@@ -30,12 +30,12 @@ describe("tack-tidy", () => {
     const { home, project, tmp } = scene();
     const jobs = ".tack/.molq/jobs";
     const gone = [
-      put(project, `${jobs}/done/exit`, 4), put(project, `${jobs}/lavas/.molq-lavas.json`, 4), put(project, `${jobs}/silent/stdout`, 15),
+      put(project, `${jobs}/done/exit`, 4), put(project, `${jobs}/plugin/.molq-any.json`, 4), put(project, `${jobs}/silent/stdout`, 15),
       put(project, ".tack/autodev/evidence/t/old/a.txt", 31), put(project, ".tack/tmp/old/x", 3), put(tmp, "tack-work/run/old/x", 3),
       put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "autodev/journals/old.jsonl", 31), put(home, "autodev/load/gpu.jsonl", 8),
     ];
     const stay = [
-      put(project, `${jobs}/fresh/exit`, 2), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/autodev/ledgers/t.md", 400),
+      put(project, `${jobs}/fresh/exit`, 2), put(project, `${jobs}/running/stdout`, 4), put(project, `${jobs}/started/.molq-any-submit.json`, 4), put(project, ".tack/autodev/ledgers/t.md", 400),
       put(project, ".tack/autodev/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
       put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "autodev/journals/new.jsonl", 3),
     ];

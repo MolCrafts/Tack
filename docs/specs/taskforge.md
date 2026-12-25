@@ -80,7 +80,7 @@ v0.4 相对 v0.3 的变更：
 > - 批处理不再跑在独立的 `tack` 进程里，而是由 `@tack/taskforge/dsh` 在 `tack web` 里运行。
 > - 每个批处理条目绑定一个 DSH 会话，条目的每次尝试都是该会话里 kind 为 `taskforge` 的后台作业，会话右侧栏显示 Taskforge 标签页。
 > - `tack taskforge batch ...` 改成 `tack web` 的客户端（`/api/tack/taskforge`）。
-> - 计算统一走 `@tack/compute`：插件不再直接调用 molq，集群配置也只在 `compute.json` 里。
+> - 计算统一走 `@tack/compute`：插件不再直接调用 molq，集群配置只在 molq 里。
 > - 主控 agent 仍然运行在 Tack 的 harness 上（Codex 或 Claude Code），不使用 DSH 的 agent loop，所以下面"不用的部分"里关于 agent loop 的约定仍然有效。
 
 ### 用到的部分

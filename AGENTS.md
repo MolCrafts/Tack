@@ -25,7 +25,7 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/mcp/` | `@tack/mcp`: the MCP servers of `$TACK_HOME/mcp.json` (`tack mcp`), keys from the credential store or key files, each run by DSH's `dsh-mcp-client`; in every profile |
 | `packages/harness/` | `@tack/harness`: Tack's harness layer: a cordis host for plugins (`tools`/`instructions`/`roles` services) run on a switchable harness (Codex app-server, Claude Agent SDK) with plugin tools served over MCP; headless official-CLI descriptions for compute jobs; Harbor-layout records and ATIF via Harbor's converters |
 | `packages/autodev/` | `@tack/autodev`: the autodev loop, run in this process with a journal per run (`src/loop/`), each agent a small run of DSH's workflow engine; `autodev_run`, `tack autodev`, the Autodev panel |
-| `packages/compute/` | `@tack/compute`: Tack's side of compute: the one `molq serve` every job is submitted through (agents and terminals use the molq client; `compute_guide` says how), and the ledger of the jobs Tack's own plugins submit, each carried in its session as a DSH job; `tack compute` |
+| `packages/compute/` | `@tack/compute`: Tack's side of compute: it keeps molq's shared service up and names no cluster (clusters, budgets, accounts and presets are molq's; `compute_guide` shows agents what molq has), and keeps the ledger of the jobs Tack's own plugins submit, each carried in its session as a DSH job; `tack compute` |
 | `packages/footage/` | `@tack/footage`: who called what, when and for how long, in one SQLite file (`$TACK_HOME/footage.db`), and the Footage panel (swarm, calls, one agent). It hears DSH's events and `report()` of `@tack/devkit` (`src/activity.ts`), which a plugin calls for what happens inside its agents; names and times only, never arguments, prompts, paths or contents; in every profile |
 | `packages/devkit/` | `@tack/devkit`: library shared by autodev and superagent: terminal commands reach `tack web` (starting it when needed), and every run opens or joins a session there; ships the Judicious skills every worker prompt ends with (`skills/judicious`, a verbatim copy) |
 | `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace. As the `tack-lab` plugin (every profile) it is the one writer of molab Plans: `lab_plan_*`, `tack lab plan`; a Plan grows by appended segments |
@@ -57,8 +57,9 @@ an `attach.*` method, so other agents and harnesses reach it through `tack
 agent` (JSON, fixed exit codes) or `tack mcp serve`. A new session-level
 capability adds its method to `describeAgentApi` too.
 
-**Compute.** Tack does not schedule compute itself. `molab_start_execution`
-dry-runs the experiment's workflow and then asks molab to start an attempt,
+**Compute.** Tack does not schedule compute itself and knows no cluster: never
+add a cluster name, limit, queue, account or scheduler key to Tack; set it in
+molq. `molab_start_execution` dry-runs the experiment's workflow and then asks molab to start an attempt,
 on this machine by default or on a registered compute target via molq (the
 job/scheduler layer); `molab_cancel_execution` cancels the molq job too.
 After starting, the agent schedules its own check (DSH schedule tools);

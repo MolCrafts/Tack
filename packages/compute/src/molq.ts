@@ -1,14 +1,13 @@
 /**
- * molq, Tack's only route to compute: `molq job ...` and `molq cluster ...`.
- * molq prints one JSON-RPC object per call; the platform behind the cluster
- * (Lavas) is molq's business. Big arguments travel as `@file`, and the file
- * is gone when the call is.
+ * molq, Tack's only route to compute. molq prints one JSON-RPC object per
+ * call; clusters, accounts, limits and queues are its business. Big arguments
+ * travel as `@file`, and the file is gone when the call is.
  */
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ComputeConfig, molqEnv } from "./config.js";
+import type { ComputeConfig } from "./config.js";
 
 export interface MolqReply {
   ok: boolean;
@@ -32,20 +31,17 @@ export function parseReply(stdout: string, failure?: string): MolqReply {
   return { ok: false, error: { ...data, message: (data.message as string | undefined) ?? parsed.error?.message ?? failure ?? "molq printed no result" } };
 }
 
-/** molq with `options` before every command. */
-export const molqRunner = (options: readonly string[]): MolqRunner => (config, args, timeoutMs) =>
+export const execMolq: MolqRunner = (config, args, timeoutMs) =>
   new Promise((settle) => {
-    execFile(config.molq, [...options, ...args, "--json"], { env: molqEnv(config), maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
+    execFile(config.molq, [...args, "--json"], { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
       settle(parseReply(`${stdout}`, `molq ${args.slice(0, 2).join(" ")} failed: ${error?.message ?? ""} ${`${stderr}`.slice(-1500)}`.trim()));
     });
   });
 
-export const execMolq: MolqRunner = molqRunner([]);
-
 /** `molq-image <args>` (no `--json`: it always prints one JSON object). */
 export const execMolqImage: MolqRunner = (config, args, timeoutMs) =>
   new Promise((settle) => {
-    execFile(config.molqImage, [...args], { env: molqEnv(config), maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
+    execFile(config.molqImage, [...args], { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
       const reply = parseReply(`${stdout}`, `molq-image ${args[0] ?? ""} failed: ${error?.message ?? ""} ${`${stderr}`.slice(-1500)}`.trim());
       if (reply.ok || stdout.trim() === "") return settle(reply);
       // molq-image prints its result bare, not as JSON-RPC.
@@ -73,6 +69,20 @@ async function withFiles<T>(run: (file: (kind: string, value: unknown) => string
   }
 }
 
+/** What an agent's shell needs to use molq here. */
+export interface MolqClient {
+  /** How every molq command starts. */
+  command: string;
+  /** Where a job goes when nothing else is said: molq's `default_cluster`. */
+  cluster?: string;
+}
+
+export async function molqClient(config: ComputeConfig, runner: MolqRunner = execMolq): Promise<MolqClient> {
+  // A run without remote jobs needs no molq, so its absence is no error here.
+  const cluster = await new Molq(() => config, runner).defaultCluster().catch(() => undefined);
+  return { command: config.molq, ...(cluster !== undefined && { cluster }) };
+}
+
 export class Molq {
   constructor(
     private readonly config: () => ComputeConfig,
@@ -80,13 +90,15 @@ export class Molq {
     private readonly imageRunner: MolqRunner = execMolqImage,
   ) {}
 
-  /** `molq-image plan|prepare|resolve` against the registered cluster with the configured preparer. */
-  image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }) {
+  /** `molq-image plan|prepare|resolve` for the default cluster, with the one preparer molq has installed. */
+  async image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }): Promise<MolqReply> {
     const config = this.config();
-    if (config.cluster === undefined || config.imagePreparer === undefined) {
-      return Promise.resolve<MolqReply>({ ok: false, error: { message: `images need cluster and imagePreparer in ${config.path} (run \`tack compute register\`)` } });
-    }
-    const args = [action, "--preparer", config.imagePreparer, "--target", config.cluster];
+    const found = await this.imageRunner(config, ["list"], 60_000);
+    if (!found.ok) return found;
+    const preparers = (found.result?.preparers ?? []) as string[];
+    if (preparers.length !== 1) return { ok: false, error: { message: `molq has ${preparers.length === 0 ? "no image preparer" : `several image preparers (${preparers.join(", ")})`}: images need exactly one` } };
+    const cluster = await this.defaultCluster();
+    const args = [action, "--preparer", preparers[0]!, ...(cluster === undefined ? [] : ["--target", cluster])];
     return withFiles((file) => {
       if (input.profile !== undefined) args.push("--profile", file("profile", input.profile));
       if (input.lock !== undefined) args.push("--lock", file("lock", input.lock));
@@ -116,19 +128,27 @@ export class Molq {
     return this.call(["job", "logs", "--ref", JSON.stringify(ref), "--stream", stream], 300_000);
   }
 
-  clusterList() {
-    return this.call(["cluster", "list"], 120_000);
+  private setting(key: string) {
+    return this.call(["rpc", "config.get", "--params", JSON.stringify({ key })], 60_000);
   }
 
-  clusterGet(name: string) {
-    return this.call(["cluster", "get", name], 120_000);
+  /** molq's `default_cluster`: where a job goes that names none. */
+  async defaultCluster(): Promise<string | undefined> {
+    const reply = await this.setting("default_cluster");
+    if (!reply.ok) throw new Error(`molq did not say its default cluster: ${reply.error?.message ?? "?"}`);
+    const value = reply.result?.value;
+    return typeof value === "string" && value !== "" ? value : undefined;
   }
 
-  clusterRegister(definition: Record<string, unknown>) {
-    return withFiles((file) => this.call(["cluster", "register", "--definition", file("cluster", definition)], 120_000));
-  }
-
-  clusterUpdate(name: string, definition: Record<string, unknown>, revision: number) {
-    return withFiles((file) => this.call(["cluster", "update", name, "--definition", file("cluster", definition), "--revision", String(revision)], 120_000));
+  /** What this machine's owner wrote down in molq, for an agent to read before it submits. */
+  async preferences(): Promise<Record<string, unknown>> {
+    const clusters = await this.call(["cluster", "list"], 60_000);
+    if (!clusters.ok) throw new Error(`molq did not list its clusters: ${clusters.error?.message ?? "?"}`);
+    const [defaultCluster, gpuBudget, cpuBudget, presets, projects] = await Promise.all([
+      this.setting("default_cluster"), this.setting("gpu_budget"), this.setting("cpu_budget"),
+      this.call(["preset", "list"], 60_000), this.call(["project", "list"], 60_000),
+    ]);
+    const shown = (clusters.result as unknown as { name: string; scheduler: string; defaults?: unknown; capacity?: unknown }[]).map(({ name, scheduler, defaults, capacity }) => ({ name, scheduler, defaults, capacity }));
+    return { default_cluster: defaultCluster.result?.value, gpu_budget: gpuBudget.result?.value, cpu_budget: cpuBudget.result?.value, clusters: shown, presets: presets.result, projects: projects.result };
   }
 }

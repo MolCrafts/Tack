@@ -144,8 +144,8 @@ Right-click a document or run to copy its reference or choose **Quote in
 chat**. The quote is inserted on its own line in the unsent draft.
 
 Research's compute
-belongs on the registered cluster: register a molab target that points at
-molq's `lavas` cluster and name it in `target`.
+belongs on a molq cluster: register a molab target that points at it and name
+that in `target`.
 
 **Waiting on compute.** The Research preset mounts DSH's schedule tools: after
 starting an attempt the agent schedules its own check, and the web host's

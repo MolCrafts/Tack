@@ -1,14 +1,14 @@
 /**
  * @tack/compute without a runtime: the ledger and watcher against a stand-in
  * molq, each job carried in its session as a DSH job, the HTTP API, and
- * `tack compute` (register into molq's registry; submit bound to a session).
+ * `tack compute`. Clusters, limits and preferences are molq's: Tack asks.
  */
 import { describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSpec, ComputeService, KEPT, loadConfig, MemoryTable, Molq, MolqServe, parseReply, servicePath, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
+import { buildSpec, ComputeService, KEPT, loadConfig, MemoryTable, Molq, MolqServe, molqClient, parseReply, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
 import { run as computeCommand } from "../../packages/compute/src/command.ts";
 import type { MolqRunner } from "../../packages/compute/src/molq.ts";
 import { errorText } from "../../packages/compute/src/service.ts";
@@ -17,7 +17,7 @@ import { computeRequest } from "../../packages/compute/src/web.ts";
 
 function home(config: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "tack-compute-"));
-  writeFileSync(join(dir, "compute.json"), JSON.stringify({ cluster: "lavas", defaultImage: "img@sha256:1", ...config }));
+  if (Object.keys(config).length > 0) writeFileSync(join(dir, "compute.json"), JSON.stringify(config));
   return dir;
 }
 
@@ -25,11 +25,17 @@ function home(config: Record<string, unknown> = {}) {
 const given = (arg: string) => (arg.startsWith("@") ? readFileSync(arg.slice(1), "utf8") : arg);
 const tick = (ms = 20) => new Promise((next) => setTimeout(next, ms));
 
+/** molq's settings, asked for before a job that names no cluster. */
+const settings = (args: readonly string[], values: Record<string, unknown> = { default_cluster: "main" }) =>
+  args[0] === "rpc" ? { ok: true, result: { value: values[(JSON.parse(args[3]!) as { key: string }).key] ?? null } } : undefined;
+
 /** A stand-in molq: records calls, answers submit/status/cancel. */
-function fakeMolq(states: string[] = ["running", "succeeded"]) {
+function fakeMolq(states: string[] = ["running", "succeeded"], values?: Record<string, unknown>) {
   const calls: string[][] = [];
   let polls = 0;
   const runner: MolqRunner = async (_config, args) => {
+    const setting = settings(args, values);
+    if (setting !== undefined) return setting;
     calls.push(args.map(given));
     if (args[0] === "job" && args[1] === "submit") return { ok: true, result: { outcome: "accepted", ref: { run_id: "r1", native_id: "sb-1" }, snapshot: { state: "queued", raw_state: "SANDBOX_STATE_PENDING" } } };
     if (args[0] === "job" && args[1] === "status") {
@@ -37,8 +43,9 @@ function fakeMolq(states: string[] = ["running", "succeeded"]) {
       return { ok: true, result: { snapshots: [{ state, raw_state: state.toUpperCase(), terminal: state === "succeeded" || state === "failed", exit_code: state === "succeeded" ? 0 : null }] } };
     }
     if (args[0] === "job" && args[1] === "cancel") return { ok: true, result: {} };
-    if (args[0] === "cluster" && args[1] === "get") return args[2] === "lavas" ? { ok: true, result: { name: "lavas", revision: 4 } } : { ok: false, error: { message: "unknown cluster" } };
-    if (args[0] === "cluster") return { ok: true, result: { revision: 5 } };
+    if (args[0] === "cluster") return { ok: true, result: [{ name: "main", scheduler: "external", revision: 4, external: { config: { user_group: "g" } } }, { name: "box", scheduler: "shell", capacity: { cpus: 8 } }] as never };
+    if (args[0] === "preset") return { ok: true, result: [{ key: "one-gpu", value: { note: "for tests" } }] as never };
+    if (args[0] === "project") return { ok: true, result: [{ path: "/p", defaults: { scheduling: { account: "chem" } } }] as never };
     return { ok: false, error: { message: `unexpected ${args.join(" ")}` } };
   };
   return { runner, calls };
@@ -67,16 +74,16 @@ function service(dir: string, molq = fakeMolq(), jobs = fakeJobs(), live = true)
 }
 
 describe("compute ledger and watcher", () => {
-  it("submits through molq to the one cluster, records the job in its session and carries it as a DSH job until molq says it ended", async () => {
+  it("submits through molq to its default cluster, records the job in its session and carries it as a DSH job until molq says it ended", async () => {
     const dir = home();
     const t = service(dir);
-    const job = await t.svc.submit({ label: "smoke", sessionId: "session-a", plugin: "agent", argv: ["nvidia-smi"], gpus: 1 });
-    expect(job).toMatchObject({ state: "queued", cluster: "lavas", sessionId: "session-a", ref: { run_id: "r1" }, dshJobId: "compute-1" });
-    expect(t.molq.calls[0]!.slice(0, 5)).toEqual(["job", "submit", "lavas", "--project-root", join(dir, ".tack")]);
+    const job = await t.svc.submit({ label: "smoke", sessionId: "session-a", plugin: "agent", argv: ["nvidia-smi"], image: "img@sha256:1", gpus: 1 });
+    expect(job).toMatchObject({ state: "queued", cluster: "main", sessionId: "session-a", ref: { run_id: "r1" }, dshJobId: "compute-1" });
+    expect(t.molq.calls[0]!.slice(0, 5)).toEqual(["job", "submit", "main", "--project-root", join(dir, ".tack")]);
     const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: { container: { image: string } }; resources: { accelerators: unknown[] } };
     expect(spec.execution.container.image).toBe("img@sha256:1");
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
-    expect(t.jobs.started[0]).toMatchObject({ owner: "session-a", label: "smoke (lavas)" });
+    expect(t.jobs.started[0]).toMatchObject({ owner: "session-a", label: "smoke (main)" });
     await t.svc.poll();
     expect(t.svc.get(job.id)!.state).toBe("running");
     await t.svc.poll();
@@ -97,7 +104,7 @@ describe("compute ledger and watcher", () => {
     const b = await t.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"], requestKey: "k1" });
     expect(b.id).toBe(a.id);
     expect(t.molq.calls.filter((c) => c[1] === "submit")).toHaveLength(1);
-    const refusing: MolqRunner = async () => ({ ok: false, error: { message: "image not pinned" } });
+    const refusing: MolqRunner = async (_config, args) => settings(args) ?? { ok: false, error: { message: "image not pinned" } };
     const r = service(home(), { runner: refusing, calls: [] });
     const failed = await r.svc.submit({ label: "y", sessionId: "s", plugin: "cli", argv: ["true"] });
     expect(failed).toMatchObject({ state: "failed", error: "image not pinned" });
@@ -110,29 +117,22 @@ describe("compute ledger and watcher", () => {
     expect((await t.svc.cancel(job.id)).state).toBe("cancelled");
     expect(t.molq.calls.at(-1)!.slice(0, 2)).toEqual(["job", "cancel"]);
     expect((await t.jobs.started[0]!.hooks.done).status).toBe("killed");
-    const bare = service(home({ cluster: undefined }));
-    await expect(bare.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] })).rejects.toThrow(/tack compute register/);
+    const bare = service(home(), fakeMolq([], {}));
+    await expect(bare.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] })).rejects.toThrow(/default_cluster/);
   });
 
-  it("holds jobs above maxLive in its own queue and submits the oldest when one ends", async () => {
-    const t = service(home({ maxLive: { lavas: 2 } }), fakeMolq(["succeeded"]));
-    const sent = () => t.molq.calls.filter((call) => call[1] === "submit").length;
-    // Asked for at the same moment, as many workers do.
-    const jobs = await Promise.all(["a", "b", "c", "d", "e"].map((label) => t.svc.submit({ label, sessionId: "s", plugin: "agent", argv: ["true"] })));
-    expect(sent()).toBe(2);
-    expect(jobs.map((job) => job.ref !== undefined)).toEqual([true, true, false, false, false]);
-    expect(jobs[2]).toMatchObject({ state: "queued", rawState: "waiting in Tack: 2 jobs at once on lavas" });
-    // A waiting job can be cancelled; molq never hears of it.
-    await t.svc.cancel(jobs[2]!.id);
-    expect(t.molq.calls.some((call) => call[1] === "cancel")).toBe(false);
-    await t.svc.poll();
-    await tick();
-    expect(sent()).toBe(4);
-    expect(["d", "e"].map((label) => t.svc.list().find((job) => job.label === label)?.ref)).toEqual([{ run_id: "r1", native_id: "sb-1" }, { run_id: "r1", native_id: "sb-1" }]);
-    // No limit named: everything goes out.
-    const free = service(home());
-    await Promise.all(["a", "b", "c"].map((label) => free.svc.submit({ label, sessionId: "s", plugin: "agent", argv: ["true"] })));
-    expect(free.molq.calls.filter((call) => call[1] === "submit")).toHaveLength(3);
+  it("holds nothing back: a job that waits for its turn waits in molq, under the ref it keeps", async () => {
+    const calls: string[] = [];
+    const runner: MolqRunner = async (_config, args) => {
+      const setting = settings(args);
+      if (setting !== undefined) return setting;
+      calls.push(args[1]!);
+      return { ok: true, result: { ref: { run_id: `r${calls.length}`, native_id: `molq-${calls.length}` }, snapshot: { state: "queued", raw_state: "MOLQ_WAITING" } } };
+    };
+    const t = service(home(), { runner, calls: [] });
+    const jobs = await Promise.all(["a", "b", "c"].map((label) => t.svc.submit({ label, sessionId: "s", plugin: "agent", argv: ["true"] })));
+    expect(calls).toEqual(["submit", "submit", "submit"]);
+    expect(jobs.map((job) => [job.state, job.rawState, job.ref !== undefined])).toEqual(Array(3).fill(["queued", "MOLQ_WAITING", true]));
   });
 
   it("carries unfinished jobs again after a restart, and none whose session cannot be resumed", async () => {
@@ -151,54 +151,46 @@ describe("compute ledger and watcher", () => {
     expect(gone.started).toHaveLength(0);
   });
 
-  it("hands a submission that a restart cut short to molq again, with its key, and still releases the waiting ones", async () => {
-    const dir = home({ maxLive: { lavas: 1 }, pollMs: 3_600_000 });
-    // The first process ended while molq was asked: "a" has no ref, "b" waits here for a place.
-    const hanging: MolqRunner = () => new Promise(() => {});
+  it("hands a submission that a restart cut short to molq again, with its key", async () => {
+    const dir = home({ pollMs: 3_600_000 });
+    // The first process ended while molq was asked: the job has no ref.
+    const hanging: MolqRunner = async (_config, args) => settings(args) ?? new Promise(() => {});
     const first = service(dir, { runner: hanging, calls: [] });
     void first.svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["true"], requestKey: "key-a" });
-    await tick(0);
-    await first.svc.submit({ label: "b", sessionId: "s", plugin: "cli", argv: ["true"], requestKey: "key-b" });
-    expect(first.svc.list().map((job) => [job.label, job.state, job.ref]).sort()).toEqual([["a", "submitting", undefined], ["b", "queued", undefined]]);
+    await tick();
+    expect(first.svc.list().map((job) => [job.state, job.ref])).toEqual([["submitting", undefined]]);
     const molq = fakeMolq(["succeeded"]);
     const jobs = fakeJobs();
     const config = () => loadConfig({}, { TACK_HOME: dir });
     const again = new ComputeService({ config, molq: new Molq(config, molq.runner), table: first.table, jobs: () => jobs, logger: { warn: () => {} } });
-    const keys = () => molq.calls.filter((call) => call[1] === "submit").map((call) => call.at(-1));
     await again.start();
     await tick();
-    expect(keys()).toEqual(["key-a"]);
-    await again.poll();
-    await tick();
-    expect(keys()).toEqual(["key-a", "key-b"]);
+    expect(molq.calls.filter((call) => call[1] === "submit").map((call) => call.at(-1))).toEqual(["key-a"]);
     await again.poll();
     again.stop();
-    expect(again.list().map((job) => job.state)).toEqual(["completed", "completed"]);
-    expect(jobs.started).toHaveLength(2);
+    expect(again.list().map((job) => job.state)).toEqual(["completed"]);
+    expect(jobs.started).toHaveLength(1);
   });
 
   it("leaves a submission alone when its own process is stopping, so the next start hands it over", async () => {
     let answer!: (reply: { ok: boolean; error: { message: string } }) => void;
-    const t = service(home(), { runner: () => new Promise((settle) => (answer = settle)), calls: [] });
+    const t = service(home(), { runner: async (_config, args) => settings(args) ?? new Promise((settle) => (answer = settle)), calls: [] });
     const submitted = t.svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["true"] });
-    await tick(0);
+    await tick();
     t.svc.stop();
     answer({ ok: false, error: { message: "killed" } });
     expect((await submitted).state).toBe("submitting");
   });
 
-  it("marks a job failed when handing it over throws, and gives its place on", async () => {
-    let calls = 0;
-    const runner: MolqRunner = async () => {
-      if (++calls === 1) throw new Error("ENOSPC: no space left");
-      return { ok: true, result: { ref: { run_id: `r${calls}` }, snapshot: { state: "queued" } } };
+  it("marks a job failed when handing it over throws", async () => {
+    const runner: MolqRunner = async (_config, args) => {
+      const setting = settings(args);
+      if (setting === undefined) throw new Error("ENOSPC: no space left");
+      return setting;
     };
-    const t = service(home({ maxLive: { lavas: 1 } }), { runner, calls: [] });
-    const [a] = await Promise.all(["a", "b"].map((label) => t.svc.submit({ label, sessionId: "s", plugin: "cli", argv: ["true"] })));
-    expect(a).toMatchObject({ state: "failed", error: "ENOSPC: no space left" });
-    expect(a!.endedAt).toBeDefined();
-    await tick();
-    expect(t.svc.list().find((job) => job.label === "b")?.ref).toEqual({ run_id: "r2" });
+    const job = await service(home(), { runner, calls: [] }).svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["true"] });
+    expect(job).toMatchObject({ state: "failed", error: "ENOSPC: no space left" });
+    expect(job.endedAt).toBeDefined();
   });
 
   it("keeps a job cancelled that was cancelled on its way to molq, while its session opened, or while molq was asked", async () => {
@@ -207,6 +199,8 @@ describe("compute ledger and watcher", () => {
     const calls: string[] = [];
     let slow = "submit";
     const runner: MolqRunner = async (_config, args) => {
+      const setting = settings(args);
+      if (setting !== undefined) return setting;
       calls.push(args[1]!);
       if (args[1] === slow) await hold(slow);
       if (args[1] === "submit") return { ok: true, result: { ref: { run_id: "r1" }, snapshot: { state: "queued" } } };
@@ -215,7 +209,7 @@ describe("compute ledger and watcher", () => {
     const t = service(home(), { runner, calls: [] });
     const submit = () => t.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
     const onItsWay = submit();
-    await tick(0);
+    await tick();
     await t.svc.cancel(t.svc.list()[0]!.id);
     holds.submit!();
     expect((await onItsWay).state).toBe("cancelled");
@@ -224,7 +218,7 @@ describe("compute ledger and watcher", () => {
     slow = "status";
     const asked = await submit();
     const polled = t.svc.poll();
-    await tick(0);
+    await tick();
     await t.svc.cancel(asked.id);
     holds.status!();
     await polled;
@@ -235,7 +229,7 @@ describe("compute ledger and watcher", () => {
     const config = () => loadConfig({}, { TACK_HOME: home() });
     const opening = new ComputeService({ config, molq: new Molq(config, runner), table: new MemoryTable<ComputeJob>(), jobs: () => jobs, ensureSession: async () => (await hold("session"), true), workspace: async () => home(), logger: { warn: () => {} } });
     const submitted = opening.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
-    await tick(0);
+    await tick();
     await opening.cancel(opening.list()[0]!.id);
     holds.session!();
     await submitted;
@@ -244,10 +238,12 @@ describe("compute ledger and watcher", () => {
   });
 
   it("polls clusters side by side: one that hangs holds up neither the others nor their next pass", async () => {
-    const dir = home({ clusters: { stuck: { definition: "/d/s.json", scheduler: "external" } } });
+    const dir = home();
     const states = ["running", "succeeded"];
     const asked: string[] = [];
     const runner: MolqRunner = async (_config, args) => {
+      const setting = settings(args);
+      if (setting !== undefined) return setting;
       if (args[1] === "submit") return { ok: true, result: { ref: { run_id: args[2] }, snapshot: { state: "queued" } } };
       asked.push(given(args[3]!));
       return args[3]!.includes("stuck") ? new Promise(() => {}) : { ok: true, result: { snapshots: [{ state: states.shift() }] } };
@@ -265,14 +261,14 @@ describe("compute ledger and watcher", () => {
   });
 
   it("gives molq a job's ref on the command line and leaves no argument file behind", async () => {
-    const dir = home({ imagePreparer: "p" });
+    const dir = home();
     const during: string[] = [];
     const paths: string[] = [];
     const runner: MolqRunner = async (_config, args) => {
       paths.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => arg.slice(1)));
       during.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => `${args.slice(0, 2).join(" ")} ${given(arg)}`));
-      if (args[1] === "register") throw new Error("killed");
-      return { ok: true, result: {} };
+      if (args[0] === "prepare") throw new Error("killed");
+      return settings(args) ?? { ok: true, result: { preparers: ["p"] } };
     };
     const molq = new Molq(() => loadConfig({}, { TACK_HOME: dir }), runner, runner);
     const seen: string[][] = [];
@@ -282,12 +278,11 @@ describe("compute ledger and watcher", () => {
     await refs.logs({ run_id: "r1" }, "stderr");
     expect(seen.map((args) => args[3])).toEqual(Array(3).fill('{"run_id":"r1"}'));
     expect(seen[0]!.at(-1)).toBe("60000");
-    await molq.submit("lavas", dir, { a: 1 }, "k");
-    await molq.clusterUpdate("lavas", { b: 1 }, 1);
+    await molq.submit("main", dir, { a: 1 }, "k");
     await molq.image("plan", { profile: { c: 1 }, lock: { d: 1 } });
-    await expect(molq.clusterRegister({ e: 1 })).rejects.toThrow("killed");
-    expect(during).toEqual(['job submit {"a":1}', 'cluster update {"b":1}', 'plan --preparer {"c":1}', 'plan --preparer {"d":1}', 'cluster register {"e":1}']);
-    expect(paths).toHaveLength(5);
+    await expect(molq.image("prepare", { profile: { e: 1 } })).rejects.toThrow("killed");
+    expect(during).toEqual(['job submit {"a":1}', 'plan --preparer {"c":1}', 'plan --preparer {"d":1}', 'prepare --preparer {"e":1}']);
+    expect(paths).toHaveLength(4);
     for (const path of paths) expect([path.startsWith(join(tmpdir(), "tack-molq-")), existsSync(join(path, ".."))]).toEqual([true, false]);
   });
 
@@ -296,8 +291,9 @@ describe("compute ledger and watcher", () => {
     expect(stateOf({ state: "weird", terminal: true })).toBe("failed");
     expect(parseReply('noise\n{"id":1,"result":{"a":1}}')).toEqual({ ok: true, result: { a: 1 } });
     expect(parseReply('{"error":{"message":"m","data":{"kind":"K","message":"detail"}}}')).toEqual({ ok: false, error: { kind: "K", message: "detail" } });
-    expect(() => buildSpec({}, "img")).toThrow(/argv/);
-    expect(() => buildSpec({ argv: ["x"] }, undefined)).toThrow(/image/);
+    expect(() => buildSpec({})).toThrow(/argv/);
+    expect(() => buildSpec({ argv: ["x"], mounts: [{ source: "/a", target: "/b" }] })).toThrow(/image/);
+    expect(() => buildSpec({ argv: ["x"], image: "i@sha256:1", cwd: "/w" })).toThrow(/cwd/);
   });
 });
 
@@ -310,7 +306,7 @@ describe("a job's run directory", () => {
     const deps = { config, molq: new Molq(config, fakeMolq().runner), table: new MemoryTable<ComputeJob>(), logger: { warn: () => {} } };
     const job = await new ComputeService({ ...deps, workspace: async () => join(repo, "src") }).submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
     expect(job.projectRoot).toBe(join(repo, ".tack"));
-    expect(execFileSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" })).toBe("?? compute.json\n");
+    expect(execFileSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" })).toBe("");
     await expect(new ComputeService(deps).submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] })).rejects.toThrow("project root");
   });
 });
@@ -375,29 +371,14 @@ describe("compute API", () => {
 });
 
 describe("tack compute", () => {
-  it("registers the cluster in molq once (updating it when it exists) and makes it Tack's", async () => {
-    const dir = home({ cluster: undefined });
-    const definition = join(dir, "lavas.json");
-    writeFileSync(definition, JSON.stringify({ name: "lavas", scheduler: "external" }));
-    const molq = fakeMolq();
-    const out: string[] = [];
-    const previous = process.env.TACK_HOME;
-    process.env.TACK_HOME = dir;
-    try {
-      expect(await computeCommand(["register", "--definition", definition], { home: dir, out: (t) => out.push(t), err: () => {} }, { molq: molq.runner })).toBe(0);
-    } finally {
-      if (previous === undefined) delete process.env.TACK_HOME;
-      else process.env.TACK_HOME = previous;
-    }
-    expect(molq.calls.map((c) => c.slice(0, 3).join(" "))).toEqual(["cluster get lavas", "cluster update lavas"]);
-    expect(molq.calls[1]!.slice(-2)).toEqual(["--revision", "4"]);
-    expect(JSON.parse(readFileSync(join(dir, "compute.json"), "utf8"))).toMatchObject({ cluster: "lavas", definition });
-    expect(out.join("")).toContain("updated lavas");
+  it("keeps no cluster: a compute.json that still names one is refused with the place it belongs to", () => {
+    expect(() => loadConfig({}, { TACK_HOME: home({ cluster: "main", maxLive: { main: 1 } }) })).toThrow(/set in molq, not here/);
+    expect(loadConfig({}, { TACK_HOME: home() })).toEqual({ molq: "molq", molqImage: "molq-image", pollMs: 30_000 });
   });
 
   it("submits nothing: molq does", async () => {
     const err: string[] = [];
-    for (const command of ["submit", "run", "wait"]) expect(await computeCommand([command], { home: home(), out: () => {}, err: (text) => err.push(text) })).toBe(1);
+    for (const command of ["submit", "run", "wait", "register"]) expect(await computeCommand([command], { home: home(), out: () => {}, err: (text) => err.push(text) })).toBe(1);
     expect(err.join("")).toContain("unknown command: submit");
   });
 
@@ -431,31 +412,13 @@ describe("molq errors in the ledger", () => {
   });
 });
 
-describe("a machine without images", () => {
-  const testbox = { clusters: { testbox: { definition: "/d/testbox.json", scheduler: "shell" } } };
-
-  it("is added beside the default cluster and takes jobs by name, without an image", async () => {
-    const dir = home();
-    const definition = join(dir, "testbox.json");
-    writeFileSync(definition, JSON.stringify({ name: "testbox", scheduler: "shell" }));
-    process.env.TACK_HOME = dir;
-    try {
-      let said = "";
-      expect(await computeCommand(["register", "--extra", "--definition", definition], { out: (t: string) => (said += t), err: (t: string) => (said += t) } as never, { molq: fakeMolq().runner })).toBe(0);
-      expect(said).toContain("jobs may name testbox");
-    } finally {
-      delete process.env.TACK_HOME;
-    }
-    expect(loadConfig({}, { TACK_HOME: dir })).toMatchObject({ cluster: "lavas", clusters: { testbox: { definition, scheduler: "shell" } } });
-    const t = service(dir);
-    await t.svc.submit({ label: "build", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "testbox", cwd: "/w", cpus: 8 });
-    expect(t.molq.calls[0]![2]).toBe("testbox");
-    const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: Record<string, unknown> };
-    expect(spec.execution).toMatchObject({ cwd: "/w", env: {} });
-    expect(spec.execution).not.toHaveProperty("container");
-    await expect(t.svc.submit({ label: "x", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "nowhere" })).rejects.toThrow("no cluster nowhere");
-    await expect(t.svc.submit({ label: "x", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "testbox", image: "i@sha256:1" })).rejects.toThrow("no image");
-  });
+it("takes a job for a named cluster, without an image", async () => {
+  const t = service(home());
+  await t.svc.submit({ label: "build", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "box", cwd: "/w", cpus: 8 });
+  expect(t.molq.calls[0]![2]).toBe("box");
+  const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: Record<string, unknown> };
+  expect(spec.execution).toMatchObject({ cwd: "/w", env: {} });
+  expect(spec.execution).not.toHaveProperty("container");
 });
 
 describe("the molq service", () => {
@@ -463,8 +426,8 @@ describe("the molq service", () => {
   function fakeServed(dir: string) {
     const molq = join(dir, "molq");
     writeFileSync(molq, `#!/bin/bash
-[ "$1" = serve ] && { echo "$LAVAS_API_KEY" >> ${dir}/starts; echo $$ > ${dir}/pid; exec sleep 60; }
-[ "$3" = ping ] && kill -0 "$(cat ${dir}/pid 2>/dev/null)" 2>/dev/null
+[ "$1" = serve ] && { echo "$*" >> ${dir}/starts; echo $$ > ${dir}/pid; exec sleep 60; }
+[ "$1" = ping ] && kill -0 "$(cat ${dir}/pid 2>/dev/null)" 2>/dev/null
 `, { mode: 0o755 });
     return molq;
   }
@@ -473,8 +436,8 @@ describe("the molq service", () => {
     expect(done()).toBe(true);
   };
 
-  it("is started once with the scheduler's key, again when it dies, and names itself in a private file without that key", async () => {
-    const dir = home({ env: { LAVAS_API_KEY: "k3y" } });
+  it("is started once with molq's own configuration, and again when it dies", async () => {
+    const dir = home();
     const config = () => ({ ...loadConfig({}, { TACK_HOME: dir }), molq: fakeServed(dir) });
     const starts = () => (existsSync(join(dir, "starts")) ? readFileSync(join(dir, "starts"), "utf8") : "");
     const serve = new MolqServe({ config, logger: { warn: () => {} }, everyMs: 30 });
@@ -482,37 +445,35 @@ describe("the molq service", () => {
     try {
       await serve.start();
       await second.start();
-      expect(starts()).toBe("k3y\n");
-      const path = servicePath(config());
-      const { serve: listens, client } = JSON.parse(readFileSync(path, "utf8")) as { serve: { port: number; token: string }; client: { endpoint: string; token: string } };
-      expect(client).toEqual({ endpoint: `http://127.0.0.1:${listens.port}`, token: listens.token });
-      expect(statSync(path).mode & 0o777).toBe(0o600);
-      expect(readFileSync(path, "utf8")).not.toContain("k3y");
+      expect(starts()).toBe("serve\n");
       second.stop();
       process.kill(Number(readFileSync(join(dir, "pid"), "utf8")));
-      await until(() => starts() === "k3y\nk3y\n");
+      await until(() => starts() === "serve\nserve\n");
     } finally {
       serve.stop();
       second.stop();
     }
   });
 
-  it("is not started before a cluster is registered", async () => {
-    const dir = home({ cluster: undefined });
-    const serve = new MolqServe({ config: () => ({ ...loadConfig({}, { TACK_HOME: dir }), molq: fakeServed(dir) }), logger: { warn: () => {} } });
-    await serve.start();
-    serve.stop();
-    expect(existsSync(join(dir, "starts"))).toBe(false);
-  });
-
-  it("is what compute_guide tells an agent to submit through", async () => {
-    const dir = home({ clusters: { testbox: { definition: "/d", scheduler: "shell" } } });
-    const t = service(dir);
-    const tools = computeTools(t.svc, () => loadConfig({}, { TACK_HOME: dir })) as { name: string; execute(args: unknown, exec: unknown): Promise<{ text: string }> }[];
+  it("gives an agent what the machine's owner set in molq, and no scheduler secrets of a cluster", async () => {
+    const dir = home();
+    const t = service(dir, fakeMolq([], { default_cluster: "main", gpu_budget: 1 }));
+    const config = () => loadConfig({}, { TACK_HOME: dir });
+    const tools = computeTools(t.svc, new Molq(config, t.molq.runner), config) as { name: string; execute(args: unknown, exec: unknown): Promise<{ text: string }> }[];
     expect(tools.map((tool) => tool.name)).toEqual(["compute_guide", "compute_status", "compute_cancel", "compute_logs"]);
     const { text } = await tools[0]!.execute({}, { agent: { session: { id: "s" } } });
-    expect(text).toContain(`molq --config ${join(dir, "molq.json")} job submit <cluster> --project-root ${join(dir, ".tack")}`);
-    expect(text).toContain("lavas (default)");
-    expect(text).toContain("testbox: a plain machine");
+    expect(text).toContain(`molq job submit <cluster> --project-root ${join(dir, ".tack")}`);
+    expect(JSON.parse(text.split("\n")[1]!)).toEqual({
+      default_cluster: "main", gpu_budget: 1, cpu_budget: null,
+      clusters: [{ name: "main", scheduler: "external" }, { name: "box", scheduler: "shell", capacity: { cpus: 8 } }],
+      presets: [{ key: "one-gpu", value: { note: "for tests" } }],
+      projects: [{ path: "/p", defaults: { scheduling: { account: "chem" } } }],
+    });
+  });
+
+  it("is not needed to start a run: without molq there is no default cluster", async () => {
+    const config = loadConfig({}, { TACK_HOME: home() });
+    expect(await molqClient(config, fakeMolq().runner)).toEqual({ command: "molq", cluster: "main" });
+    expect(await molqClient(config, async () => ({ ok: false, error: { message: "no molq" } }))).toEqual({ command: "molq" });
   });
 });

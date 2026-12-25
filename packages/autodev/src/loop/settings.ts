@@ -159,13 +159,13 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   // scheduler's keys, so no worker does.
   const c = a.compute ?? {};
   const remoteOn = c.enabled !== false;
-  // Tack's rule: compute goes through molq to the registered cluster, CPU work
+  // Tack's rule: compute goes through molq, CPU work
   // included. Only `compute.local: true` lets a backend with a device on this
   // host build and run here.
   const localOn = !remoteOn || c.local === true;
   const compute = {
     cluster: c.cluster ?? molq.cluster ?? "",
-    image: c.image ?? molq.image ?? "",
+    image: c.image ?? "",
     gpus: c.gpus ?? 1,
     gpuModel: c.gpu_model ?? "",
     cpus: c.cpus ?? 16,
@@ -237,7 +237,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   }
   if (remoteOn) {
     law +=
-      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on the cluster ${compute.cluster || "(none is registered: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
+      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on the cluster ${compute.cluster || "(molq has no default_cluster and the run names none: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
       `${molq.command} job submit ${compute.cluster} --project-root ${jobRoot} --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'\n${JSON.stringify(
         buildSpec(
           {
@@ -250,11 +250,10 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
             time_limit_seconds: compute.timeLimit,
             name: "autodev-<slug>-<backend>-<step>",
           },
-          undefined,
         ),
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
       `The script: JOB=$PWD first (the job starts in its own directory, the only one that comes back); then rsync -a --exclude '/build*/' --exclude '/.git/' --exclude '/.tack/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Then read stdout, stderr and results.json in ${jobsDir} (run_id is in the ref). They are removed some days after the job: copy what is evidence. Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. A submit refused because the cluster is full is no failure: wait a few minutes and submit again. Never put a credential in a job. Quote the run_id and state in your summary. ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Then read stdout, stderr and results.json in ${jobsDir} (run_id is in the ref). They are removed some days after the job: copy what is evidence. Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }
   if (localOn && slots)

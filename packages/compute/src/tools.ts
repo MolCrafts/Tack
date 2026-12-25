@@ -5,9 +5,9 @@
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, listed } from "./ledger.js";
-import { molqClient } from "./serve.js";
+import type { Molq } from "./molq.js";
 import { type ComputeService, describe } from "./service.js";
-import { buildSpec, clusterOf } from "./spec.js";
+import { buildSpec } from "./spec.js";
 
 interface Exec {
   agent?: { session: { id: unknown } };
@@ -22,31 +22,33 @@ function sessionOf(exec: Exec): string {
 
 const row = (job: ComputeJob) => `${job.id}  ${job.state.padEnd(9)} ${job.label}${job.dshJobId === undefined ? "" : `  (job ${job.dshJobId})`}`;
 
-async function guide(service: ComputeService, config: ComputeConfig, exec: Exec): Promise<string> {
-  const { command, cluster, image } = molqClient(config);
-  if (cluster === undefined) return `No cluster is registered: a person runs \`tack compute register\` once (${config.path}).`;
+async function guide(service: ComputeService, molq: Molq, config: ComputeConfig, exec: Exec): Promise<string> {
+  const command = config.molq;
+  const known = await molq.preferences();
   const root = await service.projectRootOf(sessionOf(exec));
-  const clusters = [...new Set([cluster, ...Object.keys(config.clusters)])].map((name) => clusterOf(config, name));
-  const spec = (container: boolean, name: string) => JSON.stringify(buildSpec({ argv: ["bash", "-c", "<script>"], name: "<name>", ...(container ? { image: image ?? "<repo@sha256:...>", mounts: [{ source: "<dir on shared storage>", target: "/src" }], gpus: 1 } : { cwd: "<dir>" }) }, image, { name, container }));
+  const common = { argv: ["bash", "-c", "<script>"], name: "<name>" };
   return [
-    `Clusters: ${clusters.map((c) => `${c.name}${c.name === cluster ? " (default)" : ""}: ${c.container ? "jobs run in an image" : "a plain machine, no image and no mounts"}`).join("; ")}.`,
+    `What this machine's owner set in molq (clusters, budgets, presets with their notes, accounts by project). Follow it; do not work around it:`,
+    JSON.stringify(known),
     `Submit, with the script inside the spec (no script file, no job directory of your own):`,
-    `  ${command} job submit <cluster> --project-root ${root} --request-key <key> --spec @- <<'EOF'`,
-    ...clusters.map((c) => `  ${c.name}: ${spec(c.container, c.name)}`),
+    `  ${command} job submit <cluster> --project-root ${root} --request-key <key> [--preset <name>] --spec @- <<'EOF'`,
+    `  in a container image: ${JSON.stringify(buildSpec({ ...common, image: "<repo@sha256:...>", mounts: [{ source: "<dir on shared storage>", target: "/src" }], gpus: 1 }))}`,
+    `  on the machine itself (scheduler shell): ${JSON.stringify(buildSpec({ ...common, cwd: "<dir>" }))}`,
     `Build the JSON with jq (--arg script "$script") so the script is quoted right. A second submit with the same request key finds the same job. Keep .result.ref of the answer (one line of JSON): it names the job.`,
     `Wait: ${command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded). State and exit code: ${command} job status --ref '<ref>'. Stop: ${command} job cancel --ref '<ref>'. Running jobs: ${command} job list <cluster> --project-root ${root}.`,
+    `A job in state queued waits for its turn, on the cluster or under a budget: wait for it, do not submit it again.`,
     `Output: ${root}/.molq/jobs/<run_id>/ has stdout, stderr and what the job wrote in its own directory. It is removed 3 days after the job ended: copy what must stay.`,
   ].join("\n");
 }
 
-export function computeTools(service: ComputeService, config: () => ComputeConfig): unknown[] {
+export function computeTools(service: ComputeService, molq: Molq, config: () => ComputeConfig): unknown[] {
   return [
     defineTool({
       name: "compute_guide",
-      description: "How to run something on this machine's compute clusters: the exact molq commands, the clusters and the default image. Read it before the first job. Jobs are submitted with molq from the shell and in no other way.",
+      description: "How to run something on this machine's compute clusters: the exact molq commands, and the clusters, budgets, presets and accounts its owner set in molq. Read it before the first job. Jobs are submitted with molq from the shell and in no other way.",
       parameters: {},
       output: text,
-      execute: async (_args: unknown, exec: Exec) => ({ text: await guide(service, config(), exec) }) as never,
+      execute: async (_args: unknown, exec: Exec) => ({ text: await guide(service, molq, config(), exec) }) as never,
     } as never),
     defineTool({
       name: "compute_status",

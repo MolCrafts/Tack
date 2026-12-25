@@ -48,7 +48,7 @@ describe("autodev workflow", () => {
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
     // Every job is submitted with molq itself, its script inside the spec: no wrapper, no file, no job directory.
-    expect(port.prompt).toContain("molq --config /home/molq.json job submit lavas --project-root <repo>/.tack --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'");
+    expect(port.prompt).toContain("molq job submit lavas --project-root <repo>/.tack --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'");
     const spec = JSON.parse(port.prompt.split("--spec @- <<'EOF'\n")[1]!.split("\nEOF")[0]!) as { execution: Record<string, unknown>; resources: Record<string, unknown> };
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
     expect(spec.execution).toMatchObject({ container: { mounts: [{ source: "<worktree>", target: "/src", read_only: true }] }, units: [{ command: { argv: ["bash", "-c", "<script>"] } }] });
@@ -708,7 +708,7 @@ describe("autodev workflow", () => {
     expect(own).toContain("they are yours alone and nproc says how many");
     for (const prompt of [shared, own]) {
       expect(prompt).toContain("AT THE SAME TIME");
-      expect(prompt).toContain("molq --config /home/molq.json job submit testbox --project-root <repo>/.tack --name <slug>-<step> --cpus-per-task 8 --memory-bytes 34359738368 ");
+      expect(prompt).toContain("molq job submit testbox --project-root <repo>/.tack --name <slug>-<step> --cpus-per-task 8 --memory-bytes 34359738368 ");
     }
   });
 

@@ -291,9 +291,9 @@ describe("shared discovery and strategy order", () => {
     const f = fixture();
     install(f);
     const home = f.d.labRoot;
-    writeFileSync(join(home, "compute.json"), JSON.stringify({ cluster: "demo" }));
     const config = () => loadConfig({}, { TACK_HOME: home });
     const molq = new Molq(config, async (_, argv) => {
+      if (argv[0] === "rpc") return { ok: true, result: { value: "demo" } };
       expect(argv.slice(0, 3)).toEqual(["job", "submit", "demo"]);
       const dir = join(argv[4]!, ".molq", "jobs", "demo-job");
       mkdirSync(dir, { recursive: true });

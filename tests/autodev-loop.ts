@@ -44,7 +44,7 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
     },
     {
       args,
-      molq: { command: "molq --config /home/molq.json", cluster: "lavas" },
+      molq: { command: "molq", cluster: "lavas" },
       journal,
       repository,
       checkout: "engine",

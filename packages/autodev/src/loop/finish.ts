@@ -9,7 +9,7 @@
  * removed is returned, and the loop tries it again.
  */
 import { exec, execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import type { MolqClient } from "@tack/compute";
@@ -142,26 +142,13 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
     done.push(`branch ${branch}`);
   }
 
-  /** The name a job was submitted under: a cluster that renames its jobs leaves the submission in the job's directory. */
-  function nameOf(job: { name?: string | null; ref: { native_id?: string; project_root?: string | null } }): string {
-    const name = job.name ?? "";
-    const id = /^molq-([0-9a-f]+)$/.exec(name)?.[1];
-    // A job of another project has its own names.
-    if (id === undefined) return job.ref.project_root === join(cwd, ".tack") ? name : "";
-    try {
-      const { spec } = JSON.parse(readFileSync(join(cwd, ".tack", ".molq", "jobs", id, ".molq-lavas-submit.json"), "utf8")) as { spec: { scheduling?: { name?: string } } };
-      return spec.scheduling?.name ?? "";
-    } catch {
-      return "";
-    }
-  }
-
   async function cancelJobs({ items, others, clusters }: Finish, done: string[]): Promise<void> {
     const slugs = items.map(({ slug }) => slug);
+    const project = `'${join(cwd, ".tack").replaceAll("'", "'\\''")}'`;
     for (const cluster of new Set(clusters.filter(plain))) {
-      const { result } = JSON.parse(await shell(`${molq.command} job list ${cluster} --state running --state queued`)) as { result: { snapshots: { name?: string | null; ref: { native_id?: string; project_root?: string | null } }[] } };
+      const { result } = JSON.parse(await shell(`${molq.command} job list ${cluster} --project-root ${project} --state running --state queued`)) as { result: { snapshots: { name?: string | null; ref: unknown }[] } };
       for (const job of result.snapshots) {
-        const name = nameOf(job);
+        const name = job.name ?? "";
         const owner = ownerOf(name, [...slugs, ...others]);
         if (owner === undefined || !slugs.includes(owner)) continue;
         await shell(`${molq.command} job cancel --ref '${JSON.stringify(job.ref).replaceAll("'", "'\\''")}'`);

@@ -1,7 +1,7 @@
 /**
  * Compute, through Tack's one route (docs/specs/normalization.md): every job
- * goes to `@tack/compute`'s service, which submits it with molq to the
- * registered cluster, keeps it in its ledger and carries it in its DSH
+ * goes to `@tack/compute`'s service, which submits it with molq,
+ * keeps it in its ledger and carries it in its DSH
  * session. Taskforge reads job state from that ledger and never runs molq
  * itself. In tack web the service is the host's own (`ctx.get("tackCompute")`,
  * installed by ../dsh.ts); tests install one of their own with `useCompute`.
@@ -20,7 +20,7 @@ export interface MolqReply {
 }
 
 /** The slice of the compute service taskforge uses. */
-export type ComputePort = Pick<ComputeService, "submit" | "get" | "byRef" | "cancel" | "logs" | "settings" | "image">;
+export type ComputePort = Pick<ComputeService, "submit" | "get" | "byRef" | "cancel" | "logs" | "image">;
 
 /** Who a job belongs to: the flow task, and the DSH session that task is bound to. */
 export interface JobOwner {
@@ -64,12 +64,12 @@ function snapshotOf(job: ComputeJob): Record<string, unknown> {
   };
 }
 
-/** The ledger's job behind a ref: molq's, or `{compute_job}` for one the service holds for a place (`maxLive`). */
+/** The ledger's job behind molq's ref. */
 function find(ref: Record<string, unknown>): ComputeJob | undefined {
-  return typeof ref.run_id === "string" ? compute().byRef(ref) : compute().get(String(ref.compute_job));
+  return compute().byRef(ref);
 }
 
-const unknown = (ref: Record<string, unknown>): MolqReply => ({ ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id ?? ref.compute_job)}` } });
+const unknown = (ref: Record<string, unknown>): MolqReply => ({ ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id)}` } });
 
 export async function submitJob(_config: TaskforgeConfig, projectRoot: string, spec: Record<string, unknown>, requestKey: string, owner?: JobOwner): Promise<MolqReply> {
   const service = compute();
@@ -77,7 +77,6 @@ export async function submitJob(_config: TaskforgeConfig, projectRoot: string, s
   const sessionId = (owner !== undefined ? await sessionFor(owner) : undefined) ?? "";
   try {
     const job = await service.submit({ label, sessionId, plugin: "taskforge", projectRoot, spec, requestKey });
-    if (job.ref === undefined && job.state === "queued") return { ok: true, result: { ref: { compute_job: job.id }, snapshot: snapshotOf(job) } };
     if (job.ref === undefined) return { ok: false, error: { message: job.error ?? "the compute service could not submit the job" } };
     return { ok: true, result: { ref: job.ref, snapshot: snapshotOf(job) } };
   } catch (error) {
@@ -124,15 +123,6 @@ export function planImage(_config: TaskforgeConfig, profile: Record<string, unkn
 
 export function resolveImage(_config: TaskforgeConfig, reference: string): Promise<MolqReply> {
   return compute().image("resolve", { reference });
-}
-
-/** The registered cluster jobs go to (for records). */
-export function clusterName(): string | undefined {
-  try {
-    return compute().settings().cluster;
-  } catch {
-    return undefined;
-  }
 }
 
 /** A molq snapshot's state facts, from `job status` (or a snapshot list). */

@@ -62,6 +62,7 @@ if (args[0] === "job" && args[1] === "submit") {
   } else fs.writeFileSync(path.join(run, "stdout"), "computed\\n");
   out({ ref: { run_id: id, project_root: root, cluster: args[2] }, snapshot: { state: "queued", terminal: false } });
 }
+if (args[0] === "rpc") out({ value: "test-cluster" });
 if (args[0] === "job" && args[1] === "status") out({ snapshots: [{ state: "succeeded", terminal: true, exit_code: 0, native_diagnostic: { cleanup_verified: true } }] });
 console.log(JSON.stringify({ error: { code: -32000, message: "unsupported", data: { kind: "INVALID_INPUT", message: "unsupported " + args.join(" ") } } }));
 process.exit(1);
@@ -76,7 +77,7 @@ function config(dir: string, molq: string): TaskforgeConfig {
   const binary = join(dir, "codex-bin");
   writeFileSync(binary, "");
   return parseConfig({
-    stateDir: join(dir, "state"), molq, molqImage: "true", cluster: "test-cluster", imagePreparer: "test",
+    stateDir: join(dir, "state"),
     jobEnv: { HTTPS_PROXY: "http://proxy.example:1" }, defaultImage: IMAGE,
     solver: { harness: "codex", model: "model-x", provider: { baseUrl: "https://models.example/v1", apiKeyEnv: "MODEL_KEY" }, secretEnvFiles: [secrets], cliBinaries: { codex: binary } },
     watchSeconds: 1,
@@ -292,7 +293,7 @@ describe("plugin on the Tack host", () => {
     const task = taskWithPackage(dir, 2);
     const cfg = config(dir, "unused");
     // Every job goes through the compute service (as in tack web), here over a scripted molq.
-    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster" }, { TACK_HOME: join(dir, "home") });
+    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4") }, { TACK_HOME: join(dir, "home") });
     const table = new MemoryTable<ComputeJob>();
     const compute = new ComputeService({ config: () => computeSettings, molq: new Molq(() => computeSettings), table, logger: { warn: () => {} } });
     const release = useCompute(compute, async (owner) => (owner.task === task ? "dsh-session-1" : undefined));
@@ -342,16 +343,13 @@ describe("plugin on the Tack host", () => {
     release();
   });
 
-  it.each([
-    ["follows jobs that wait in Tack for a place on the cluster", 1, 0],
-    ["asks for a refused verifier again", 8, 1],
-  ])("%s", async (_title, maxLive, refusals) => {
+  it("asks for a refused verifier again", async () => {
     const dir = temp("q-held-");
     const task = taskWithPackage(dir, 2);
     const cfg = config(dir, "unused");
-    const settings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", maxLive: { "test-cluster": maxLive } }, { TACK_HOME: join(dir, "home") });
+    const settings = computeConfig({ molq: fakeMolq(dir, "0.4") }, { TACK_HOME: join(dir, "home") });
     const molq = new Molq(() => settings);
-    let refuse = refusals;
+    let refuse = 1;
     const submit = molq.submit.bind(molq);
     molq.submit = async (cluster, root, spec, key) => {
       if (String((spec.scheduling as { name: string }).name).startsWith("q-verify") && refuse-- > 0) return { ok: false, error: { kind: "UNAVAILABLE", message: "try later" } };
@@ -365,7 +363,6 @@ describe("plugin on the Tack host", () => {
     const call = async (args: Record<string, unknown>) => (await solve.execute({ task_dir: task, ...args } as never, { signal: new AbortController().signal, sessionId: "s1" })) as Record<string, unknown>;
     await call({ action: "ready" });
     expect(((await call({ action: "run", mode: "blind" })).rounds as unknown[]).length).toBe(2);
-    expect(compute.list().map((job) => job.ref === undefined).sort()).toEqual([false, maxLive === 1]);
     const notices: string[] = [];
     const errors: string[] = [];
     for (let pass = 0; pass < 100 && notices.length === 0; pass++) {
@@ -373,7 +370,7 @@ describe("plugin on the Tack host", () => {
       await new Promise((resolve) => setTimeout(resolve, 50)); // a freed place is given away on its own time
       errors.push(...(await watchOnce(cfg, (_session, text) => notices.push(text) > 0)).errors);
     }
-    expect(errors).toEqual(Array(refusals).fill(expect.stringContaining("try later")));
+    expect(errors).toEqual([expect.stringContaining("try later")]);
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("Routing: blind_resisted");
     expect(readFileSync(join(roundsRoot(task, 1, "blind"), "round-02", "verification", "verifier", "reward.txt"), "utf8")).toBe("0.4");

@@ -125,13 +125,14 @@ export function apply(ctx: Context, rawConfig: unknown): void {
             projectDir(cwd, "autodev");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
             try {
+              const molq = await molqClient(loadConfig());
               return await runLoop(steps, {
                 args: request.args as Args | undefined,
-                molq: molqClient(loadConfig()),
+                molq,
                 journal,
                 repository: repository(cwd),
                 checkout: basename(cwd),
-                finisher: finisher(cwd, molqClient(loadConfig())),
+                finisher: finisher(cwd, molq),
                 maxCalls: config.maxTotalAgents,
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });

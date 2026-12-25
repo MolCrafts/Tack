@@ -1,6 +1,5 @@
-# Compute (docs/guide/compute.md): jobs go to the clusters named in
-# $TACK_HOME/compute.json with molq and nothing else. This row keeps the one
-# `molq serve` that holds the scheduler keys, and the ledger of the jobs
+# Compute (docs/guide/compute.md): jobs are submitted with molq and nothing
+# else. This row keeps molq's shared service up, and the ledger of the jobs
 # Tack's own plugins submit. Only a long-lived host (tack web) has it.
 - insert:
     - id: tack-compute

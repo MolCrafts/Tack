@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type Finish, finisher, type Finisher, ownerOf, remoteScript } from "../../packages/autodev/src/loop/finish.ts";
 import { happy, ITEM, runAutodev } from "../autodev-loop.ts";
 
-const molq = { command: "molq --config /h/molq.json", cluster: "lavas" };
+const molq = { command: "molq", cluster: "lavas" };
 const NONE = JSON.stringify({ result: { snapshots: [] } });
 
 /** A repository on `dev` with a worktree per branch: `merged` ones are in dev, the others are not. */
@@ -67,20 +67,16 @@ describe("the last stage of an item", () => {
 
   it("cancels only the jobs of these items, by the name each was submitted under", async () => {
     const r = repo([]);
-    const root = join(r.dir, ".tack");
-    const lavas = (id: string, name: string) => {
-      mkdirSync(join(root, ".molq", "jobs", id), { recursive: true });
-      writeFileSync(join(root, ".molq", "jobs", id, ".molq-lavas-submit.json"), JSON.stringify({ spec: { scheduling: { name } } }));
-      return { name: `molq-${id}`, ref: { native_id: id } };
-    };
-    const snapshots = [lavas("aa1", "autodev-mp2-cuda-verify"), lavas("aa2", "autodev-mp2-grad-cuda-verify"), { name: "molq-bb1", ref: { native_id: "bb1" } }, { name: "mp2-build", ref: { native_id: "7", project_root: root } }, { name: "mp2-build", ref: { native_id: "8", project_root: "/elsewhere/.tack" } }];
+    const snapshots = [["1", "autodev-mp2-cuda-verify"], ["2", "autodev-mp2-grad-cuda-verify"], ["3", null], ["7", "mp2-build"]].map(([native_id, name]) => ({ name, ref: { native_id } }));
     const cancelled: string[] = [];
     const shell = async (command: string) => {
       if (command.includes("job cancel")) cancelled.push(/"native_id":"(\w+)"/.exec(command)![1]!);
+      // Other projects' jobs have names of their own: only this one's are asked for.
+      else expect(command).toContain(`job list lavas --project-root '${join(r.dir, ".tack")}' `);
       return JSON.stringify({ result: { snapshots } });
     };
     await finisher(r.dir, molq, shell).finish(ask([{ slug: "mp2" }], { others: ["mp2-grad"], clusters: ["lavas"] }));
-    expect(cancelled).toEqual(["aa1", "7"]);
+    expect(cancelled).toEqual(["1", "7"]);
     expect(ownerOf("autodev-mp2-grad-cuda", ["mp2", "mp2-grad"])).toBe("mp2-grad");
   });
 
@@ -92,7 +88,7 @@ describe("the last stage of an item", () => {
     await it.finish(ask([{ slug: "mp2" }, { slug: ".." }, { slug: "a b" }, { slug: "$(x)" }], { buildCluster: "testbox" }));
     expect([existsSync(join(r.dir, ".tack/tmp/mp2")), existsSync(join(r.dir, ".tack/tmp/ccsd"))]).toEqual([false, true]);
     expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toContain(`molq --config /h/molq.json job submit testbox --project-root '${join(r.dir, ".tack")}'`);
+    expect(jobs[0]).toContain(`molq job submit testbox --project-root '${join(r.dir, ".tack")}'`);
     expect(jobs[0]).toContain("rm -rf -- /tmp/tack-work/unit-test-none/mp2; ");
     await it.finish(ask([{ slug: "mp2" }], { root: "/tmp", buildCluster: "testbox" }));
     await it.finish(ask([{ slug: "mp2" }], { root: "/tmp/tack-work/..", buildCluster: "testbox" }));

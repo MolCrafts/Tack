@@ -16,8 +16,8 @@ task (schema 1.3). Design: `docs/specs/taskforge.md`.
   takes replies. The browser, the agent and `tack taskforge batch ...` all
   read the same batches (`/api/tack/taskforge`); see
   `docs/specs/normalization.md`.
-- All computation goes through `@tack/compute` (molq to the cluster
-  registered in `$TACK_HOME/compute.json`). Every job lands in its ledger and
+- All computation goes through `@tack/compute` (molq, to its
+  `default_cluster`). Every job lands in its ledger and
   is carried in the item's session. Taskforge reads job state from that
   ledger and runs no molq itself; images also go through the compute service
   (`molq-image` with its preparer). The plugin names no platform
@@ -57,9 +57,8 @@ an ungradable round → `needs_review`.
 `settings`): the jobs' environment (proxy), the default image, the
 solver (harness, model, provider base URL and key variable, key files, CLI
 binaries staged into jobs, CA file), the Harbor Python for ATIF, and the blind
-threshold. See `src/shared/config.ts`. The cluster, molq, the image preparer
-and molq's credentials are `@tack/compute`'s (`tack compute register`); old
-`molq`, `cluster`, `imagePreparer` and `processEnv*` keys are ignored.
+threshold. See `src/shared/config.ts`. The cluster, its
+limits, the image preparer and the credentials are molq's.
 
 Model accounts: `controllerAccount` (the batch controller session) and
 `solver.account` (blind solver jobs) each name one account — a wagent account
@@ -126,8 +125,8 @@ keeps its place. Cancelling an item stops its turn at once.
 
 One watcher in `tack web` follows the jobs of all running batches: it settles
 each job once, submits one verifier per solved round, and hands each notice to
-the session it is for. When `maxLive` in the compute configuration is reached,
-a job waits in Tack for a place and is followed the same way.
+the session it is for. A job that waits for its turn in molq
+is followed the same way.
 `GET /api/tack/taskforge?waiting=1` returns only the ids of the sessions that
 wait for a person.
 

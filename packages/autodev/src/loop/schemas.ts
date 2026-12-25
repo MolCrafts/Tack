@@ -10,7 +10,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       name: { type: "string" },
       toolchain: { type: "boolean", description: "its compiler/SDK is installed and the project can be configured for it" },
       device: { type: "boolean", description: "a device of this kind is present on this host" },
-      remote: { type: "boolean", description: "no local device, but Tack compute (the Lavas cluster) offers one (tests and timings run there)" },
+      remote: { type: "boolean", description: "no local device, but a cluster molq knows offers one (tests and timings run there)" },
       build: { type: "string", description: "scoped configure+build command for this backend" },
       test: { type: "string", description: "how this backend's tests are selected" },
       notes: { type: "string" },

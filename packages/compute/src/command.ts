@@ -1,17 +1,11 @@
 /**
- * `tack compute`: register the cluster once, and look after the ledger of the
- * jobs Tack's own plugins ran. Registration writes molq's global registry
- * (every session and process sees it) and `$TACK_HOME/compute.json`. Jobs are
- * submitted, followed and awaited with molq itself. The other commands are
- * clients of the ledger in `tack web` (@tack/devkit).
+ * `tack compute`: the ledger of the jobs Tack's own plugins ran, as a client
+ * of `tack web` (@tack/devkit). Clusters are registered, and jobs submitted,
+ * followed and awaited, with molq itself.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, webApi } from "@tack/devkit";
-import { configPath, loadConfig, readConfigFile } from "./config.js";
 import type { ComputeJob } from "./ledger.js";
-import type { MolqRunner } from "./molq.js";
 import { describe } from "./service.js";
 
 const API = "/api/tack/compute";
@@ -20,16 +14,11 @@ const PROBE = `${API}?session=none`;
 
 const USAGE = `Usage: tack compute <command> [options]
 
-Jobs go to a registered cluster with molq, and only with molq:
-  molq --config $TACK_HOME/molq.json job submit <cluster> --project-root <project>/.tack ...
-(\`tack web\` keeps the molq service that file names; agents get the exact
-commands from compute_guide.)
+Jobs are submitted with molq, and only with molq:
+  molq job submit <cluster> --project-root <project>/.tack ...
+Clusters, budgets, accounts and presets are molq's too: see molq --help.
 
 Commands:
-  register --definition <cluster.json> [--molq <path>] [--extra]
-                               register (or update) the cluster in molq's global
-                               registry once, and make it the default; --extra
-                               keeps the default and adds this one
   list [--all]                 the jobs Tack's plugins ran for this session (or all)
   status <job>                 one job: state, diagnostic, results directory
   cancel <job>                 cancel a job
@@ -45,37 +34,7 @@ Options:
 
 const row = (job: ComputeJob) => `${job.id}  ${job.state.padEnd(9)} ${job.cluster.padEnd(8)} ${job.sessionId.slice(0, 20).padEnd(20)} ${job.label}`;
 
-async function register(ctx: CommandContext, values: Record<string, unknown>, runner?: MolqRunner): Promise<number> {
-  const path = configPath();
-  const current = readConfigFile(path);
-  const definitionPath = (values.definition as string | undefined) ?? (current.definition as string | undefined);
-  if (definitionPath === undefined) throw new CommandError("register needs --definition <cluster.json> (a molq cluster definition)");
-  const definition = JSON.parse(readFileSync(resolve(definitionPath), "utf8")) as Record<string, unknown>;
-  const name = definition.name;
-  if (typeof name !== "string" || name === "") throw new CommandError(`${definitionPath} has no cluster name`);
-  const next = { ...current, ...(values.molq !== undefined && { molq: values.molq }), clusters: { ...(current.clusters as Record<string, unknown> | undefined), [name]: { definition: resolve(definitionPath), scheduler: String(definition.scheduler) } }, ...(values.extra !== true && { cluster: name, definition: resolve(definitionPath) }) };
-  const config = loadConfig(next);
-  const { Molq } = await import("./molq.js");
-  const molq = new Molq(() => config, runner);
-  const found = await molq.clusterGet(name);
-  let outcome: string;
-  if (found.ok) {
-    const revision = Number((found.result as { revision?: unknown }).revision);
-    const reply = await molq.clusterUpdate(name, definition, revision);
-    if (!reply.ok) throw new CommandError(`molq cluster update ${name}: ${reply.error?.message ?? "refused"}`);
-    outcome = `updated ${name} (revision ${revision} → ${String((reply.result as { revision?: unknown }).revision ?? revision + 1)})`;
-  } else {
-    const reply = await molq.clusterRegister(definition);
-    if (!reply.ok) throw new CommandError(`molq cluster register ${name}: ${reply.error?.message ?? "refused"}`);
-    outcome = `registered ${name}`;
-  }
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(next, null, 2) + "\n");
-  ctx.out(`${outcome} in molq's registry; ${values.extra === true ? `jobs may name ${name}` : `it is Tack's default cluster`} (${path})\n`);
-  return 0;
-}
-
-export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> & { molq?: MolqRunner } = {}): Promise<number> {
+export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> = {}): Promise<number> {
   const deps = { ...defaultWebClientDeps(), ...overrides };
   let parsed;
   try {
@@ -83,7 +42,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       args: argv,
       allowPositionals: true,
       options: {
-        definition: { type: "string" }, extra: { type: "boolean" }, molq: { type: "string" },
         stream: { type: "string" }, all: { type: "boolean" },
         session: { type: "string" }, url: { type: "string" }, "no-start": { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" },
       },
@@ -105,7 +63,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const json = values.json === true;
   const print = (value: unknown, text: string) => ctx.out(json ? `${JSON.stringify(value, null, 2)}\n` : `${text}\n`);
   try {
-    if (command === "register") return await register(ctx, values, overrides.molq);
     if (!["list", "status", "cancel", "delete", "logs"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (["status", "cancel", "logs"].includes(command) && target === undefined) throw new CommandError(`${command} needs a job id`);
     if (command === "delete" && positionals.length < 2 && values.session === undefined) throw new CommandError("delete needs job ids, or --session <id>");

@@ -1,8 +1,7 @@
 /**
  * `tack-compute`: Tack's side of compute (docs/guide/compute.md). Every job is
- * submitted with molq, to a cluster named in `$TACK_HOME/compute.json`. This
- * long-lived host keeps the one `molq serve` everybody submits through
- * (./serve.ts), and the ledger (DSH storage domain `compute`) of the jobs
+ * submitted with molq, which alone knows the clusters. This long-lived host
+ * keeps molq's shared service up (./serve.ts), and the ledger (DSH storage domain `compute`) of the jobs
  * Tack's own plugins submit, each carried in its session as a DSH job.
  */
 import { agentOf, sessionCwd, sessionExists } from "@tack/devkit";
@@ -10,7 +9,7 @@ import { z } from "zod";
 import { loadConfig } from "./config.js";
 import type { ComputeJob, KvTable } from "./ledger.js";
 import { Molq } from "./molq.js";
-import { MolqServe, servedMolq } from "./serve.js";
+import { MolqServe } from "./serve.js";
 import { ComputeService, type Jobs } from "./service.js";
 import { computeTools } from "./tools.js";
 import { COMPUTE_API, computeRequest } from "./web.js";
@@ -19,10 +18,10 @@ export const name = "tack-compute";
 export const inject = ["storageDomain"];
 
 export { loadConfig, configPath, type ComputeConfig } from "./config.js";
-export { type MolqClient, molqClient, MolqServe, servicePath } from "./serve.js";
+export { MolqServe } from "./serve.js";
 export { ComputeService, describe, KEPT, runDir } from "./service.js";
-export { Molq, parseReply } from "./molq.js";
-export { buildSpec, clusterOf } from "./spec.js";
+export { Molq, type MolqClient, molqClient, parseReply } from "./molq.js";
+export { buildSpec } from "./spec.js";
 export { MemoryTable, stateOf, type ComputeJob } from "./ledger.js";
 export { COMPUTE_API } from "./web.js";
 export { type SubmitRequest } from "./service.js";
@@ -64,9 +63,10 @@ export function domainSpec(): unknown {
 export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
   const config = () => loadConfig(rawConfig);
   const domain = await ctx.storageDomain.open(domainSpec());
+  const molq = new Molq(config);
   const service = new ComputeService({
     config,
-    molq: new Molq(config, servedMolq),
+    molq,
     table: domain.table("jobs") as KvTable<ComputeJob>,
     jobs: () => ctx.get("jobs") as Jobs | undefined,
     ensureSession: (sessionId) => sessionExists((service) => ctx.get(service), sessionId),
@@ -84,7 +84,7 @@ export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
   }, "tack-compute: watcher");
   ctx.provide(COMPUTE_SERVICE, service);
   ctx.inject(["tools"], (c) => {
-    for (const tool of computeTools(service, config)) c.effect(() => c.tools.register(tool), `tack-compute: tool ${(tool as { name?: string }).name ?? ""}`);
+    for (const tool of computeTools(service, molq, config)) c.effect(() => c.tools.register(tool), `tack-compute: tool ${(tool as { name?: string }).name ?? ""}`);
   });
   ctx.inject(["connection"], (c) => {
     c.effect(() => c.connection.fetch.register({ path: COMPUTE_API, methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => computeRequest(service, request) }), "tack-compute: API");
