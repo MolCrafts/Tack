@@ -4,6 +4,7 @@
  * gates pass, and what the run returns.
  */
 import { describe, expect, it } from "@rstest/core";
+import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { findWorkflow, PRELUDE } from "../../packages/autodev/src/index.ts";
@@ -16,6 +17,8 @@ async function runAutodev(args: Record<string, unknown>, reply: Reply) {
   const logs: string[] = [];
   const agent = async (prompt: string, opts: Record<string, unknown>) => {
     calls.push({ label: String(opts.label), prompt, opts });
+    // The engine refuses a schema outside its subset, and the item is lost.
+    assertObjectJsonSchema(opts.output_schema ?? opts.schema);
     return reply(prompt, String(opts.label));
   };
   const pipeline = async (items: unknown[], ...stages: ((prev: unknown, item: unknown, index: number) => Promise<unknown>)[]) =>
@@ -605,6 +608,13 @@ describe("autodev workflow", () => {
     expect(local.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("tack autodev slot --slots 4 --dir /slots -- cargo build");
     const remote = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy());
     expect(remote.calls.find((c) => c.label === "impl-df-mp2")!.prompt).not.toContain("BUILD SLOTS");
+    const cluster = async (whole_machine: boolean) =>
+      (await runAutodev({ optimize_rounds: 0, max_waves: 1, compute: { local: true }, build_slots: { cluster: "testbox", cpus: 8, whole_machine } }, happy()))
+        .calls.find((c) => c.label === "impl-df-mp2")!.prompt;
+    const [shared, own] = [await cluster(true), await cluster(false)];
+    expect(shared).toContain("Every command may use the WHOLE machine");
+    expect(own).toContain("they are yours alone and nproc says how many");
+    for (const prompt of [shared, own]) expect(prompt).toContain("AT THE SAME TIME");
   });
 
   it("queues for a place when the host allows fewer agents than staff, and reads an item again when its researcher died", async () => {

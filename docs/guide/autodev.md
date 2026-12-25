@@ -198,7 +198,11 @@ What usually limits a run is something else, and each has its own valve:
   slots (`build_slots: {"count": 4, "dir": "..."}`; default one per 16 cores).
   With `build_slots: {"cluster": "testbox", "cpus": 32}` they run on that
   machine instead (a [compute](compute.md) cluster without images that mounts
-  the same storage), queued by CPUs.
+  the same storage), queued by CPUs. Add `"whole_machine": true` when the
+  cluster does not bind jobs to CPUs (molq `"capacity": {"bind": false}`): every
+  command then sees all cores and `cpus` only counts admissions. Workers are
+  told to run independent steps at the same time and to report what keeps a
+  long command on one core.
 - *The cluster.* Its definition's `max_concurrency` caps the jobs that run.
 - *The model service.* It serves so many requests at once and no more; agents
   beyond that only wait in its queue. A worker that hits a rate limit, an
