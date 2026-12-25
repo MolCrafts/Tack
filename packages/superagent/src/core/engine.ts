@@ -27,11 +27,11 @@ import { isTransient, UnconfirmedWrite, type ChecksState, type IssueSnapshot, ty
 import type { WorkerDriver, WorkerEvent, WorkerSession } from "../worker/types.js";
 import { loadWorkflow, NO_WATCH, parseResult, parseWorkflow, renderPrompt, REPLY_TEMPLATE, REVIEW_TEMPLATE, stripResult, type Watch, type Workflow, type WorkerResult } from "../workflow.js";
 import { runHook, slug, type Workspaces } from "../workspace/workspaces.js";
-import { ACTIVE_STAGES, BOT_MARKER, failureBackoffMs, taskKey, type AttemptRecord, type Driver, type Effect, type EffectKind, type Task, type TaskOrigin, type TaskStage, type Trigger, type TriggerKind } from "./model.js";
+import { ACTIVE_STAGES, attemptId, BOT_MARKER, failureBackoffMs, taskKey, type AttemptRecord, type Driver, type Effect, type EffectKind, type Task, type TaskOrigin, type TaskStage, type Trigger, type TriggerKind } from "./model.js";
 import { ciForPrompt, type CiPromptEntry } from "./ci.js";
 import type { Store } from "./store.js";
 import type { AttemptLog, Recorder } from "../lab.js";
-import { judiciousGuidance } from "@tack/devkit";
+import { commandOf, judiciousGuidance, report } from "@tack/devkit";
 
 export type Disposition = "stored" | "duplicate" | "filtered";
 export type Log = (level: "info" | "warn" | "error", message: string) => void;
@@ -713,8 +713,12 @@ export class Engine {
     const consumed: string[] = [];
     let session: WorkerSession | undefined;
     let rec: AttemptLog | undefined;
+    const agent = attemptId(task, record.n);
+    let calls = 0;
     const onEvent = (event: WorkerEvent): void => {
       live.lastEventAt = this.now();
+      // Told when it is over, and not how it went.
+      if (event.type === "command" || event.type === "file") report({ id: `${agent}/${++calls}`, agent, ...(event.type === "command" ? commandOf(event.text ?? "") : { kind: "file", name: "edit" }), outcome: "ok", ms: 0 });
       if (event.type === "usage" || event.type === "turn") return;
       rec?.log(`${event.type}${event.text !== undefined ? `: ${event.text.slice(0, 500)}` : ""}`);
       live.events.push({ at: live.lastEventAt, type: event.type, ...(event.text !== undefined && { text: event.text }) });
@@ -724,7 +728,9 @@ export class Engine {
     const checkAbort = (): void => {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason));
     };
+    const said = { id: agent, kind: "agent", name: task.key, plugin: "superagent", step: "Work" } as const;
     try {
+      report(said);
       await this.update(task.key, (t) => void t.history.push(record));
       rec = this.beginRecord(task, record);
       rec?.step("checkout", "running");
@@ -862,6 +868,7 @@ export class Engine {
       await this.failAttempt(task.key, record, consumed, error);
     } finally {
       await session?.close().catch(() => undefined);
+      report({ ...said, outcome: signal.aborted ? "cancelled" : record.outcome === undefined || record.outcome === "failed" ? "failed" : "ok" });
     }
   }
 

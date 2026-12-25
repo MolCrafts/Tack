@@ -146,5 +146,6 @@ last change.
 | `/tmp/tack-work/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |
 | Tack's own temporary directories in `/tmp` | 1 day |
 | `$TACK_HOME/autodev/journals/`, `load/` | 30 days, 7 days |
+| `$TACK_HOME/footage.db` ([Footage](footage.md)) | 30 days, and 200 MB in all |
 
 `tack tidy [<project>...]` does it at once, and `--dry-run` only lists.

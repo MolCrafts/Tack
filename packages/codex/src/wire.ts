@@ -5,6 +5,7 @@
  * answers) is the one Tack shares, `@tack/harness/codex`.
  */
 import type { Readable, Writable } from "node:stream";
+import { commandOf, report } from "@tack/devkit";
 import { CodexConnection, turnErrorCode, type HooksListParams, type HooksListResponse, type JsonValue, type ThreadItem, type ThreadStartParams, type TurnError, type TurnOutcome, type TurnStartParams } from "@tack/harness/codex";
 
 export type { TurnOutcome } from "@tack/harness/codex";
@@ -74,10 +75,18 @@ export class CodexAppServer {
   /** The model Codex actually runs, from `thread/start`. */
   model?: string;
 
-  constructor(stdout: Readable, stdin: Writable) {
+  /** `agent`: the run's id, under which what it does is reported as it happens. */
+  constructor(
+    stdout: Readable,
+    stdin: Writable,
+    private readonly agent?: string,
+  ) {
     this.connection = new CodexConnection(stdout, stdin, {
       declined: (what) => void this.declined.push(what),
-      item: (event, item) => event === "completed" && this.recordItem(item),
+      item: (event, item) => {
+        this.reportItem(item, event === "completed");
+        if (event === "completed") this.recordItem(item);
+      },
     });
   }
 
@@ -147,6 +156,18 @@ export class CodexAppServer {
 
   close(): void {
     this.connection.close();
+  }
+
+  private reportItem(item: ThreadItem, over: boolean): void {
+    const { agent } = this;
+    if (agent === undefined) return;
+    const said = { id: `${agent}/${item.id}`, agent };
+    const ended = (ok: boolean, ms?: number | null) => (over ? { outcome: ok ? ("ok" as const) : ("failed" as const), ...(ms != null && { ms }) } : {});
+    if (item.type === "commandExecution") report({ ...said, ...commandOf(item.command), ...ended(item.exitCode === 0, item.durationMs) });
+    else if (item.type === "mcpToolCall") report({ ...said, kind: "tool", plugin: item.server, name: item.tool, ...ended(item.error === null, item.durationMs) });
+    else if (item.type === "fileChange" && over) {
+      item.changes.forEach((change, n) => report({ ...said, id: `${said.id}/${n}`, kind: "file", name: change.kind.type, ...ended(item.status === "completed") }));
+    }
   }
 
   private recordItem(item: ThreadItem): void {

@@ -4,6 +4,11 @@ import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
 import { autodevBoard } from "./autodev-board.ts";
 import { superagentSnapshot } from "./superagent-fakes.ts";
+import { DatabaseSync } from "node:sqlite";
+import { Footage, footageRequest } from "@tack/footage";
+import { SESSION, swarmOf } from "./footage-fixture.ts";
+const filmed = Date.now();
+const footage = swarmOf(400, 64, filmed, new Footage(new DatabaseSync(":memory:"), undefined, () => filmed));
 await browserTests("web", async ({ page, pane, button, node, capture, geometry, width, height }) => {
   const board = autodevBoard(),
     snapshot = superagentSnapshot();
@@ -419,4 +424,46 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     await check(name.toLowerCase() + "-empty");
     await button("Exit fullscreen").click();
   }
+
+  let recorded = SESSION;
+  await page.route(/\/api\/tack\/footage(\?|$)/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("session")) url.searchParams.set("session", recorded);
+    const answer = footageRequest(footage, new Request(url), () => ["lab", "compute"], filmed);
+    return route.fulfill({ status: answer.status, json: await answer.json() });
+  });
+  await button("New tab").click();
+  await page.getByRole("menuitem", { name: /Footage/ }).click();
+  const heading = pane.locator("h2");
+  await heading.getByText(/^Merge holds everyone up/).waitFor();
+  await check("footage-swarm-sidebar");
+  await button("Fullscreen").click();
+  await button("Exit fullscreen").waitFor();
+  await pane.getByText("57 busy now of 64 places", { exact: true }).waitFor();
+  await check("footage-swarm");
+  // Point at the outermost dot that waits: its card names it, and its whole story is one click away.
+  const [x, y] = await pane.locator('.fg-dots[data-tone="waiting"]').evaluate((path) => {
+    const [, left, top] = path.getAttribute("d").match(/M(\S+) (\S+)h0$/).map(Number);
+    const box = path.ownerSVGElement.getBoundingClientRect();
+    return [box.left + left, box.top + top];
+  });
+  await page.mouse.move(x, y);
+  const story = pane.locator(".fg-card");
+  await story.getByText(/^waiting /).waitFor();
+  const item = await story.locator("b").innerText();
+  await capture("footage-card");
+  await story.getByRole("button", { name: "See everything it called" }).click();
+  await heading.getByText(new RegExp("^" + item + ": .* waiting for merge$")).waitFor();
+  assert.equal(await pane.locator('[data-row="caller"]').count(), 3);
+  assert.ok((await pane.locator('[data-row="lane"] rect').count()) > 20);
+  await check("footage-one");
+  await button("Calls").click();
+  await heading.getByText(/^13,\d+ calls, \d+ failed\. 1 plugin was never used$/).waitFor();
+  await pane.locator('[data-track="tool:lab"]').getByText("nobody called it").waitFor();
+  await check("footage-calls");
+  recorded = "another";
+  await button("Swarm").click();
+  await button("Refresh").click();
+  await pane.locator(".tv-empty").getByText("No agent has run here yet").waitFor();
+  await check("footage-empty");
 });

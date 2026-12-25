@@ -170,6 +170,9 @@ class CodexSession implements Session {
       case "mcpToolCall":
         if (item.server !== BRIDGE_SERVER_NAME) this.emit({ type: "tool.after", sessionId: this.id, tool: `${item.server}.${item.tool}`, callId: item.id, ok: item.error === null, source: "native" });
         return;
+      case "fileChange":
+        this.emit({ type: "tool.after", sessionId: this.id, tool: "edit", callId: item.id, ok: item.status === "completed", source: "native" });
+        return;
       case "collabAgentToolCall":
         for (const agentId of item.receiverThreadIds) {
           if (item.tool === "spawnAgent" && !this.threads.has(agentId)) {

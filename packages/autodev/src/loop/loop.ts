@@ -69,7 +69,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const gates = gatesOf(settings);
   const schemas = schemasOf(areas);
   const past = journal.past();
-  const calls = new Calls({ call: steps.call, places: new Places(agents), journal, log, signal, wait: (ms) => deps.wait(ms, signal) });
+  const calls = new Calls({ call: steps.call, places: new Places(agents), journal, log, signal, wait: (ms) => deps.wait(ms, signal), queued: (slug, phase) => fact({ fact: "next", slug, phase }) });
 
   const ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
   if (ground.stopped !== undefined) return ground.stopped;

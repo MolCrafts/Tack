@@ -62,6 +62,9 @@ export type WaitingOn = "ci" | "review" | "human";
 
 export const ACTIVE_STAGES: readonly TaskStage[] = ["queued", "running", "waiting"];
 
+/** The id one attempt at a task is reported under. */
+export const attemptId = (task: { key: string }, n: number): string => `superagent/${task.key}/${n}`;
+
 export interface AttemptRecord {
   n: number;
   driver: Driver;

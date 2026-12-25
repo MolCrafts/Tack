@@ -64,7 +64,9 @@ export type Fact =
   /** What changed about an item. `earlier`: it happened before the run was carried on. */
   | ({ fact: "item"; slug: string; earlier?: boolean } & Partial<Omit<ItemFact, "slug" | "since" | "mergedAt">>)
   /** It could be written, but another item is changing `path`. */
-  | { fact: "waiting"; slug: string; path: string };
+  | { fact: "waiting"; slug: string; path: string }
+  /** Its next step waits for a free place. */
+  | { fact: "next"; slug: string; phase: string };
 
 /** The states in which no step of the item is going on. */
 export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed_over", "blocked", "again", "parked"]);

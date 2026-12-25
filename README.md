@@ -150,6 +150,7 @@ Tack is under active development and distributed under the
 | [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
 | [Autodev](docs/guide/autodev.md) | Develops or optimizes from shared discovery. [Pipelines](docs/guide/autodev-pipelines.md) verify evidence and request PR review. |
 | [Superagent](docs/guide/superagent.md) | Watches GitHub repositories and posts replies and PR reviews as the installed GitHub App. |
+| [Footage](docs/guide/footage.md) | Records every agent, tool call and command, and shows the whole swarm, every call, and one agent's story. |
 | [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
 | [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |
 | [Manuscript](packages/manuscript/cordis.patch.yml) | Coordinates research, figures, writing, and review from a molab project. |

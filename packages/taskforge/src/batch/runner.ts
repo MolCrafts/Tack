@@ -23,6 +23,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { report, reportNative } from "@tack/devkit";
 import { Host, isQuotaError, type Session, type Turn } from "@tack/harness";
 import { accountKey, resolveAccount } from "../shared/accounts.js";
 import * as plugin from "../index.js";
@@ -402,7 +403,15 @@ export class BatchRunner {
       this.save();
     }
     // Notices from the watcher arrive as turns too; track them.
+    session.on(reportNative(session.id, controller.harness, "taskforge"));
     session.on((event) => this.guard(state, () => {
+      if (event.type === "turn.start" || event.type === "turn.end") {
+        report({
+          id: session.id, kind: "agent", name: item.id, plugin: "taskforge",
+          ...(state.dshSessionId !== undefined && { session: state.dshSessionId }),
+          ...(event.type === "turn.end" && { outcome: event.turn.status === "completed" ? "ok" : event.turn.status === "interrupted" ? "cancelled" : "failed" }),
+        });
+      }
       if (event.type === "turn.start") {
         state.inTurn = true;
         state.status = "running";

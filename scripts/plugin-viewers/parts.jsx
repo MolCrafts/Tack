@@ -56,6 +56,7 @@ import {
   Clock,
   Shield,
   Funnel,
+  ChartNetwork,
 } from "lucide";
 import { menuKey, menuOffset } from "./menu.ts";
 import style from "./parts.css";
@@ -86,6 +87,7 @@ const icons = {
   back: ArrowLeft,
   compute: Cpu,
   taskforge: ListChecks,
+  footage: ChartNetwork,
   plus: Plus,
   minus: Minus,
   search: Search,

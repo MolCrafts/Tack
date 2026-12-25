@@ -11,5 +11,6 @@ export { CommandError, type CommandContext, type WebClientDeps, type WebConnecti
 export { projectDir, projectRoot } from "./project-dir.js";
 export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost } from "./sessions.js";
 export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
+export { type Activity, type ActivityKind, commandOf, follow, type Outcome, report, reportNative } from "./activity.js";
 export { JUDICIOUS_ROOT, judiciousGuidance } from "./judicious.js";
 export { REVIEW_SERVICE, type Reviewer, type ReviewRequest, type Finding, type Feedback } from "./review.js";

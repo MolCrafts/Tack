@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { projectDir } from "@tack/devkit";
+import { projectDir, report } from "@tack/devkit";
 import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, type JobState, type KvTable, stateOf, TERMINAL } from "./ledger.js";
 import type { Molq, MolqReply } from "./molq.js";
@@ -127,6 +127,15 @@ export class ComputeService {
     job.updatedAt = this.now();
     await this.deps.table.put(job.id, job);
     for (const listener of this.listeners) listener(job);
+    report({
+      id: job.id,
+      kind: "job",
+      name: job.plugin,
+      plugin: "compute",
+      session: job.sessionId,
+      at: Date.parse(job.endedAt ?? job.submittedAt),
+      ...(TERMINAL.has(job.state) && { outcome: job.state === "completed" ? "ok" : job.state === "cancelled" ? "cancelled" : "failed" }),
+    });
     if (TERMINAL.has(job.state)) {
       this.carried.get(job.id)?.settle(job);
       this.release();

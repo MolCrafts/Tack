@@ -17,6 +17,8 @@ export interface CallsDeps {
   /** Waits, and rejects when the run is cancelled. */
   wait(ms: number): Promise<void>;
   signal: AbortSignal;
+  /** An item's step finds no free place and waits for one. */
+  queued?(slug: string, phase: string): void;
 }
 
 export const CUT_OFF =
@@ -86,6 +88,7 @@ export class Calls {
     const { places, journal, signal } = this.deps;
     const rank = rankOf(call.phase);
     for (;;) {
+      if (places.free === 0 && call.item !== undefined) this.deps.queued?.(call.item, call.phase);
       await places.take(rank);
       try {
         signal.throwIfAborted();

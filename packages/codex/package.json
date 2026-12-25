@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@openai/codex": "^0.180.0",
+    "@tack/devkit": "0.1.0",
     "@tack/harness": "0.1.0",
     "zod": "4.6.5"
   },

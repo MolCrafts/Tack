@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reportNative } from "@tack/devkit";
 import { startBridge, type Harness, type HarnessEvent, type Permissions, type Session, type ToolBridge, type ToolDefinition } from "@tack/harness";
 
 export type Engine = "codex" | "claude-code";
@@ -151,6 +152,7 @@ export class HarnessSessions {
       await bridge?.close();
       throw error;
     }
+    native.on(reportNative(key, request.engine));
     const session = withBridgeEvents(native, listeners);
     const binding: Binding = { engine: request.engine, nativeId: session.id, ...(request.model !== undefined && { model: request.model }) };
     this.live.set(key, { binding, session, ...(request.effort !== undefined && { effort: request.effort }), ...(bridge !== undefined && { bridge }) });

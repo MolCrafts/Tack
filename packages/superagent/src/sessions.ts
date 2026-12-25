@@ -6,8 +6,9 @@
  * lists it, its output is the worker's event stream, and the `tackTasks`
  * projection makes opening the session open the Superagent tab.
  */
+import { report } from "@tack/devkit";
 import { readState, writeAtomic } from "@tack/lab";
-import type { AttemptRecord, Task } from "./core/model.js";
+import { attemptId, type AttemptRecord, type Task } from "./core/model.js";
 import type { AttemptLog, Recorder } from "./lab.js";
 
 export interface JobHandle {
@@ -76,6 +77,7 @@ export class SessionBinder implements Recorder {
       if (jobs === undefined) return;
       const sessionId = await this.ensure(task);
       if (sessionId === undefined) return;
+      report({ id: attemptId(task, attempt.n), kind: "agent", session: sessionId, rough: true });
       jobs.start({
         kind: "superagent",
         label: `${task.repo}#${task.number} attempt ${attempt.n} (${attempt.driver})`,

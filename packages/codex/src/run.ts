@@ -146,7 +146,8 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
     stderr = (stderr + chunk.toString()).slice(-STDERR_TAIL_BYTES);
   });
   child.stderr?.on("error", () => {});
-  const server = new CodexAppServer(stdout, stdin);
+  const runId = brandString<SessionId>(randomUUID());
+  const server = new CodexAppServer(stdout, stdin, runId);
   const exited = child.done.then((outcome) => {
     throw new Error(`codex: app-server exited (code ${outcome.exitCode ?? "none"}, signal ${outcome.signal ?? "none"})`);
   });
@@ -184,7 +185,6 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   const onAbort = (): void => requestCancel();
   request.signal.addEventListener("abort", onAbort, { once: true });
   const wantsStructured = request.outputSchema !== undefined;
-  const runId = brandString<SessionId>(randomUUID());
   let usage: ThreadTokenUsage | undefined;
   let retries = 0;
   let diagnostic: string | undefined;

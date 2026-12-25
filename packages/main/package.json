@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@tack/codex": "0.1.0",
+    "@tack/devkit": "0.1.0",
     "@tack/harness": "0.1.0"
   },
   "peerDependencies": {
