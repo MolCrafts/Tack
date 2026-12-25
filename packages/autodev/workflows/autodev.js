@@ -646,6 +646,7 @@ const absent = Array.isArray(a.backends) ? a.backends.map(String).filter((name) 
 if (absent.length > 0) return { status: "blocked", summary: `requested backends are not usable here: ${absent.map((name) => `${name} (${(boot.backends ?? []).find((b) => b.name === name)?.notes || "no toolchain, device or remote job reported"})`).join("; ")}` }
 const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.name)
 const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
+const localBackend = usable.find((b) => where(b) === "local")?.name
 const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (Tack compute, image ${compute.image || "Tack's default"}): ${remote.join(", ")} — their tests and timings run as Tack compute jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""
 log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, staff ${staff}, agents ${agentsAtOnce}, census rounds ≤ ${maxWaves}`)
 if (areas.length) log(`areas ${areas.map(({ id, name }) => `${id}=${name}`).join("; ")}`)
@@ -662,7 +663,7 @@ const verifier = await run(
         "Reuse the repository's own skills and scripts by reference instead of repeating them. Then features/README.md (the index) and one file per user-facing feature, the 3 to 5 this goal needs first: public entry point, state per backend, drive command, observable + tolerance + oracle, gotchas. "
       : "If there is none, report status missing and write nothing. ") +
     "If the repository already keeps a machine-readable capability catalogue or status table, it stays the source of every state: the map links to its ids and never copies them; name it in catalogue. " +
-    `Then prove the skill, found or generated: follow its own text to launch, doctor, drive ONE mapped feature through its public entry point, capture evidence under ${evidenceRoot}/verifier/ and clean up; check the evidence still exists afterwards. Fix the skill where its text was wrong and drive again. ` +
+    `Then prove the skill, found or generated: follow its own text to launch, doctor, drive ONE mapped feature through its public entry point, capture evidence under ${evidenceRoot}/verifier/ and clean up; check the evidence still exists afterwards. ${localBackend ? `Drive it on ${localBackend}, which runs here at once: the whole run waits for you, so submit no compute job; the items prove the other backends as they use them. ` : ""}Fix the skill where its text was wrong and drive again. ` +
     "status=proven only if that drive ran and its evidence is there; otherwise draft, with what stopped it in summary. Never edit product code.",
   { label: "verifier", schema: verifierSchema },
 )

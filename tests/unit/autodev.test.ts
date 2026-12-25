@@ -344,6 +344,12 @@ describe("autodev workflow", () => {
     expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("Branches that are right alone can be wrong together.");
   });
 
+  it("proves the verification skill on a backend that runs here, so that the run does not wait in a cluster's queue", async () => {
+    const verifier = async (args: object) => (await runAutodev({ max_waves: 1, ...args }, happy())).calls.find((c) => c.label === "verifier")!.prompt;
+    expect(await verifier({ compute: { local: true } })).toContain("Drive it on cpu, which runs here at once");
+    expect(await verifier({})).not.toContain("runs here at once");
+  });
+
   it("asks for a representative benchmark also when speed is no gate", async () => {
     const run = await runAutodev({ require_perf: false, max_waves: 1, benchmark_rule: "about 50,000 atoms" }, happy());
     const prompt = run.calls.find((c) => c.label === "verify-df-mp2")!.prompt;
