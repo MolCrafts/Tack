@@ -30,17 +30,28 @@ const oracle = a.oracle ?? "the reference implementation named in the project's 
 const mode = ["capability", "perf", "both"].includes(a.mode) ? a.mode : "both"
 const targetBranch = a.target_branch ?? ""
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
+const count = (name, fallback) => {
+  if (a[name] === undefined || a[name] === null) return fallback
+  if (!Number.isSafeInteger(a[name]) || a[name] < 1) throw new Error(`autodev: ${name} must be a positive whole number, got ${JSON.stringify(a[name])}`)
+  return a[name]
+}
+// How many agents work at the same time: what the caller asked for, without a ceiling here; unsaid, 16.
+// Four of them are for the census, the merge queue and the bookkeeping; the rest write and research items.
+const OFFICE = 4
+const asked = count("agents", a.staff === undefined ? 16 : undefined)
 // Items being written at the same time. A free place takes the next item at once: there are no waves to wait for.
-const staff = clamp(a.staff ?? 2, 1, 100)
+const staff = count("staff", Math.max(1, Math.round(((asked ?? 0) - OFFICE) * 2 / 3)))
 // Items researched ahead, so that a free place never waits for a plan.
-const ahead = clamp(a.research_ahead ?? Math.ceil(staff / 2), 1, 50)
+const ahead = count("research_ahead", Math.ceil(staff / 2))
+const agentsAtOnce = asked ?? staff + ahead + OFFICE
 // Branches one merge round takes together: one build and one test run for all of them.
-const mergeBatch = clamp(a.merge_batch ?? 8, 1, 20)
+const mergeBatch = count("merge_batch", Math.max(8, Math.ceil(staff / 4)))
 // Census rounds. A round only refills the pool; after the last one the picked items finish and nothing is retried.
 const maxWaves = clamp(a.max_waves ?? 3, 1, 200)
 // Files many items must add a line to (build lists, registries): exempt from the one-writer rule, additions only.
 const sharedFiles = Array.isArray(a.shared_files) ? a.shared_files.map(String) : []
-const maxAgents = Math.max(a.max_agents ?? 200, 16)
+// Agent calls the whole run may make; it grows with the number at work.
+const maxAgents = Math.max(a.max_agents ?? agentsAtOnce * 30, 16)
 // How much faster than the oracle each backend must run (t_oracle / t_backend): one number for
 // every backend, or per backend, e.g. {"cpu": 1.2, "cuda": 3, "default": 1.2}. Default 1.2.
 const speedArg = a.min_oracle_speedup
@@ -111,6 +122,7 @@ const live = new Set()
 const run = async (prompt, opts) => {
   agentsUsed += 1
   for (;;) {
+    while (live.size >= agentsAtOnce) await Promise.race(live)
     const call = agent(prompt, opts)
     const ended = call.then(() => undefined, () => undefined)
     live.add(ended)
@@ -566,7 +578,7 @@ if (absent.length > 0) return { status: "blocked", summary: `requested backends 
 const runnable = usable.filter((b) => where(b) !== "build-only").map((b) => b.name)
 const remote = usable.filter((b) => where(b) === "remote").map((b) => b.name)
 const remoteNote = remote.length > 0 ? ` REMOTE BACKENDS (Tack compute, image ${compute.image || "Tack's default"}): ${remote.join(", ")} — their tests and timings run as Tack compute jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.` : ""
-log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, staff ${staff}, census rounds ≤ ${maxWaves}`)
+log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, staff ${staff}, agents ${agentsAtOnce}, census rounds ≤ ${maxWaves}`)
 
 // ── Verifier ─────────────────────────────────────────────────────────────────
 phase("Verifier")
@@ -901,13 +913,16 @@ function finish(task, r, outcome, note) {
   settled.push({ slug: task.item.slug, outcome, note, fault: r.fault, repairs: r.repairs, research: r.research?.status, implement: r.impl?.summary, verify: r.verify?.summary, rounds: r.rounds?.map((o) => o.note), worktree: r.impl?.worktree_path })
 }
 
+// What one census can describe well in one answer; a full one is followed by the next at once.
+const CENSUS_ITEMS = 40
+
 // ── Census: refill the pool ──────────────────────────────────────────────────
 async function censusRound() {
   busy.census = true
   const round = (rounds.census += 1)
   settledSinceCensus = 0
   const waiting = [...pool, ...ready].length + researching.size
-  const wanted = clamp(staff + ahead - staffed() - (waiting - ready.filter((task) => conflict(task) !== undefined).length), 1, 40)
+  const wanted = clamp(staff + ahead - staffed() - (waiting - ready.filter((task) => conflict(task) !== undefined).length), 1, CENSUS_ITEMS)
   const census = await withLedger(() => {
     phase("Census")
     const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]

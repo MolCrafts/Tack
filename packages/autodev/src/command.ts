@@ -47,6 +47,7 @@ Options for run:
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
   --title <title>              the new session's title (default: "Autodev")
+  --agents <n>                 how many agents work at once (default: args.agents, else 16)
   --provider <provider>        subagent provider for agent() (default: the plugin's, normally codex)
   --follow                     stay and print progress until the run ends
 
@@ -141,6 +142,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         session: { type: "string" },
         title: { type: "string" },
         provider: { type: "string" },
+        agents: { type: "string" },
         follow: { type: "boolean" },
         url: { type: "string" },
         "no-start": { type: "boolean" },
@@ -200,7 +202,9 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       return 0;
     }
     if (values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
-    const args = readArgs(values, deps.cwd);
+    const given = readArgs(values, deps.cwd);
+    if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
+    const args = values.agents === undefined ? given : { ...given, agents: Number(values.agents) };
     const started = await webApi(deps, connection, API, {
       body: {
         action: "run",

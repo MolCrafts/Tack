@@ -536,6 +536,32 @@ describe("autodev workflow", () => {
     expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
   });
 
+  it("runs as many agents as the caller asks for, sixteen when nothing is said", async () => {
+    const most = async (args: Record<string, unknown>, items: number) => {
+      const files = Object.fromEntries(Array.from({ length: items }, (_, i) => [`i${i}`, [`f${i}`]]));
+      const base = crew(files, {});
+      let live = 0;
+      let peak = 0;
+      const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, ...args }, async (prompt, label) => {
+        peak = Math.max(peak, (live += 1));
+        await new Promise((next) => setTimeout(next, 1));
+        live -= 1;
+        return base(prompt, label);
+      });
+      return { peak, setup: run.logs[0], run };
+    };
+    expect((await most({}, 40)).setup).toContain("staff 8, agents 16");
+    const many = await most({ agents: 250 }, 40);
+    expect(many.setup).toContain("staff 164, agents 250");
+    expect(many.peak).toBe(40);
+    const few = await most({ agents: 3 }, 10);
+    expect(few.peak).toBeLessThanOrEqual(3);
+    expect(few.run.value.status).toBe("max_waves");
+    expect((await most({ staff: 5 }, 10)).setup).toContain("staff 5, agents 12");
+    await expect(most({ agents: 0 }, 1)).rejects.toThrow("agents must be a positive whole number, got 0");
+    await expect(most({ agents: "lots" }, 1)).rejects.toThrow("agents must be a positive whole number");
+  });
+
   it("sends heavy commands through the host's build slots, only where work runs on this host", async () => {
     const local = await runAutodev({ optimize_rounds: 0, max_waves: 1, compute: { local: true }, build_slots: { count: 4, dir: "/slots" } }, happy());
     expect(local.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("tack autodev slot --slots 4 --dir /slots -- cargo build");

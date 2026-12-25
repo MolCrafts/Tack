@@ -95,7 +95,7 @@ const LABEL_PHASE: ReadonlyMap<string, string> = new Map([
   ...ITEM_STEPS.flatMap((step) => step.prefixes.map((prefix) => [prefix, step.phase] as [string, string])),
 ]);
 
-const SETUP = /^target .+, (?:merge|pr) into \S+, backends (.+), staff \d+, (waves|census rounds) ≤ (\d+)$/;
+const SETUP = /^target .+, (?:merge|pr) into \S+, backends (.+), staff \d+,(?: agents \d+,)? (waves|census rounds) ≤ (\d+)$/;
 const CENSUS = /^census w(\d+): .* \(gaps [^,]+, taking (.*)\)$/;
 const SPEED = /(\w+) ([\d.]+)x (faster|slower) than (oracle|cpu)/g;
 /** A place taken by an item: its next attempt starts, so the last verdict no longer holds. */

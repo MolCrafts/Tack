@@ -59,6 +59,10 @@ describe("tack autodev", () => {
     const deps = { fetch, env: {}, cwd: t.home, sleep: async () => {}, startWeb: async () => { throw new Error("must not start"); } };
     expect(await run(["run", "--session", "session-2", "--args", "{\"a\":1}"], t.ctx, deps)).toBe(0);
     expect(posts).toEqual([{ action: "run", session: "session-2", args: { a: 1 } }]);
+    // The number the user names is the run's `agents`; unsaid, the loop's default applies.
+    expect(await run(["run", "--session", "session-2", "--agents", "120", "--args", "{\"a\":1}"], t.ctx, deps)).toBe(0);
+    expect(posts[1]).toEqual({ action: "run", session: "session-2", args: { a: 1, agents: 120 } });
+    expect(await run(["run", "--session", "session-2", "--agents", "many"], t.ctx, deps)).toBe(1);
     const fresh = context();
     expect(await run(["run", "--no-start"], fresh.ctx, deps)).toBe(1);
     expect(fresh.err.join("")).toContain("no `tack web` answers");

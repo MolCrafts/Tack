@@ -52,8 +52,8 @@ status, one journal task per phase and per `agent()` call, the log lines in
 ## Classic workflow
 
 **`autodev`** develops a code base against a reference implementation
-without supervision. There are no waves: `staff` items are written at the same
-time, and a free place takes the next one at once (see
+without supervision. There are no waves: many items are written at the same time,
+and a free place takes the next one at once (see
 [Many agents at once](#many-agents)):
 
 1. **Bootstrap**: the target branch, the ledger, and the backends. For each of
@@ -170,10 +170,12 @@ two repair rounds can cost nine verifications for one item, so raise it only for
 work where a wrong green is expensive. `max_agents` still bounds the run.
 
 <a id="many-agents"></a>
-**Many agents at once.** `staff` (1 to 100) is how many items are written at
-the same time; the bundle lets one run have 120 agents (`maxConcurrentAgents` in
-the `workflow-ptc` row, `maxActiveSubagents` in the `subagent` row). What usually limits a
-run is something else, and each has its own valve:
+**Many agents at once.** `agents` is how many work at the same time: say how many
+(`tack autodev run --agents 100`, `"agents": 100`, or just tell the model), or
+nothing for the default of 16. There is no ceiling in the loop. Four are for the
+census, the merge queue and the bookkeeping; of the rest, two thirds write items
+and one third researches ahead (`staff` and `research_ahead` set these by hand).
+What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits. Two items that edit the same
   one are kept apart until the first is merged; the others go ahead. List files
@@ -187,12 +189,10 @@ run is something else, and each has its own valve:
 - *The model service.* A worker that hits a rate limit, an overload or a dropped
   connection waits (15 s, doubling to 5 min) and goes on in the same thread
   (`retries`, default 10, in the `@tack/codex` row).
-- *Plans.* `research_ahead` items (default half of `staff`) are researched
-  before there is a place for them.
 
 `tack autodev stats <run-id>` shows which of these the run is waiting for:
 agents at once, time and deaths per step, and the waits for files, the merge
-queue and build slots. Raise `staff` while the merged items per hour still rise.
+queue and build slots. Raise `agents` while the merged items per hour still rise.
 
 **Representative benchmarks.** Speed is measured on a system of the size and
 shape real users run, never on the small decks that pin correctness
@@ -228,15 +228,15 @@ nothing. Items still unfinished at the end are returned as
   "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
   "compute": { "gpus": 1 },
   "target_branch": "dev",
-  "staff": 2,
+  "agents": 16,
   "max_waves": 3
 }
 ```
 
 Other arguments:
 
-- `staff`: default 2 (1 to 100); `research_ahead`, `merge_batch` (default 8),
-  `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+- `agents`: how many work at once, default 16; `staff`, `research_ahead`,
+  `merge_batch`, `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
 - `max_waves`: census rounds, default 3 (1 to 200).
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
@@ -259,7 +259,8 @@ Other arguments:
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
 - `intermediates`: extra cleanup patterns.
 - `benchmark_rule`: what a representative speed benchmark is for this target.
-- `deliver`, `handoff_label`, `max_agents`, `require_perf`, `ledger`,
+- `max_agents`: agent calls in the whole run, default 30 per agent at work.
+- `deliver`, `handoff_label`, `require_perf`, `ledger`,
   `branch_prefix`.
 
 **autodev and the superagent** share the shape of the work (a worktree per
