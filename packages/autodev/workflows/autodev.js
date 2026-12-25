@@ -812,7 +812,7 @@ const [research, ...writeSteps] = [
     )
     const suggestions = (r?.suggestions ?? []).slice(0, 6)
     const now = suggestions.filter((x) => x.when === "now").length
-    log(r === null ? `review of ${s.item.slug} gave nothing: the step died` : `review of ${s.item.slug}: ${now} for this branch, ${suggestions.length - now} for later${suggestions.length ? `: ${suggestions.map((x) => `[${x.area}] ${x.title}`).join("; ")}` : ""}`)
+    log(r === null ? `review of ${s.item.slug} gave nothing: the step died` : `review of ${s.item.slug}: ${now} for this branch, ${suggestions.length - now} for later${suggestions.length ? `: ${suggestions.map((x) => `[${x.area}] ${x.title}`).join("; ")}` : ""}. ${r.summary}`)
     return { ...s, suggestions }
   },
   async (s) => {
