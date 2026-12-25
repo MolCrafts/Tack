@@ -445,6 +445,13 @@ describe("Codex driver (fake app-server)", () => {
     await session.close();
   });
 
+  it("says how a server that died mid-turn exited", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "superagent-codex-"));
+    const session = await new CodexDriver([process.execPath, script]).open({ cwd, env: {}, signal: new AbortController().signal, onEvent: () => {} });
+    expect(await session.turn("die")).toEqual({ status: "failed", error: "codex app-server exited (code 7)" });
+    await session.close();
+  });
+
   it("does not hand GitHub credentials to the worker", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "superagent-codex-"));
     const logPath = join(cwd, "..", `${cwd.split("/").pop()}.env`);

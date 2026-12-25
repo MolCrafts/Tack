@@ -15,7 +15,9 @@ or pull request, or labels an issue `tack`. Tack then:
 
 A failed CI run on that push, or review feedback, starts the next attempt on
 the same worker session. A merge or close ends the task and removes the
-checkout. Tack merges only its own fix pull requests, after an independent
+checkout; a review's or an answer's goes as soon as it is posted. A blocked
+task keeps its checkout for the next request, until its issue or pull request
+is closed. Tack merges only its own fix pull requests, after an independent
 review found nothing to change (see below); everyone else's are merged by a
 person.
 
@@ -132,6 +134,14 @@ workspace.
   turn limit, hooks (`after_create`, `before_run`, `after_run`,
   `before_remove`), Codex sandbox and the Liquid prompt. See
   `packages/superagent/WORKFLOW.example.md`.
+- **Hooks.** A hook runs with `bash -lc` in the checkout, for at most
+  `timeout_ms` (60 s unless set). It is over when the script itself exits. A
+  daemon it starts (`server &`) is not waited for and keeps running, so stop it
+  in a later hook, such as `after_run`. On its timeout, or when the task is cancelled
+  or Tack stops, the script ends together with everything it started in its
+  process group: SIGTERM, then SIGKILL within 2 s. Cancelling a task does not
+  wait for `before_remove`, but the task's next run does. Reviews and answers
+  run no hooks at all, because their checkout may hold someone else's code.
 - **CI logs.** The worker cannot read GitHub, so before an attempt the
   orchestrator fetches the failing checks of the last push. An excerpt goes
   into the prompt, and the full Actions job logs go under the checkout's
@@ -146,6 +156,10 @@ workspace.
   same worker session. Without it (the default), those tasks are left blocked
   until someone runs them again. Issues, pull requests and comments that
   arrived meanwhile are handled either way.
+- **What is kept.** A task that ended more than 90 days ago is dropped from the
+  store. One that is blocked or waiting, has a checkout, an open pull request
+  or an unfinished GitHub write stays. A `sessions.json` that cannot be read is
+  kept as `sessions.json.bad`, with a warning in the log.
 - **Panel.** When the row is on, open **Superagent** from the pane’s
   **New tab** menu. The watch counts follow the repository picker. Each repository
   groups its active tasks and the last seven days of activity. Expand the
@@ -156,7 +170,9 @@ workspace.
   queue a new one, which is the same as commenting `@tack-bot` on the issue.
 - **Steering from a conversation or a script.** The agent tools
   `superagent_status`, `superagent_control` (pause, resume, retry, cancel) and
-  `superagent_enqueue`. The owner-only `GET/POST /api/superagent`, and from a
+  `superagent_enqueue`. The owner-only `GET/POST /api/superagent`
+  (`?waiting=1` returns only the ids of the sessions that wait for a person),
+  and from a
   terminal `tack superagent status [owner/repo#n]`, `enqueue owner/repo#n
   <instruction>`, `pause`, `resume`, `retry`, `cancel` (through
   `@tack/devkit`, like `tack autodev`).

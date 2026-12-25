@@ -4,10 +4,12 @@
  * host remembers batches across restarts, and the API serves them.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskforgeHost, taskforgeRequest } from "../../packages/taskforge/src/dsh.ts";
+import { parseConfig } from "../../packages/taskforge/src/shared/config.ts";
+import { addNotice } from "../../packages/taskforge/src/shared/jobs.ts";
 import type { BatchHooks, BatchManifest, BatchRunner, BatchState } from "../../packages/taskforge/src/batch/runner.ts";
 
 const dirs: string[] = [];
@@ -33,6 +35,9 @@ function fakeRunner(manifest: BatchManifest, hooks: BatchHooks) {
   const finished = new Promise<void>((resolve) => (release = resolve));
   const runner = {
     root: manifest.dir,
+    /** The messages of the sessions this batch has open: its first item's. */
+    notified: [] as string[],
+    host: { notify: (sessionId: string, text: string) => sessionId === `${manifest.name}-thread` && runner.notified.push(text) > 0 },
     state,
     cancelled: [] as string[],
     async run() {
@@ -175,7 +180,42 @@ describe("taskforge batches in tack web", () => {
     expect((await post({ action: "run", manifest: t.manifest })).status).toBe(409);
     expect((await post({ action: "reply", dir: t.manifest.dir, item: "q1" })).status).toBe(400);
     expect(await (await post({ action: "cancel", dir: t.manifest.dir, item: "q2" })).json()).toEqual({ cancelled: true });
+    // The shell asks this every few seconds: session ids, nothing else.
+    expect(await get("?waiting=1")).toEqual({ sessions: [] });
+    t.runners[0]!.state.items.q1!.status = "needs-user";
+    expect(await get("?waiting=1")).toEqual({ sessions: ["session-1"] });
     await host.stopAll();
     expect(existsSync(t.deps.registry)).toBe(true);
+  });
+
+  it("follows the jobs of every batch with one watcher, which hands each notice to the batch that has its session open", async () => {
+    const t = setup();
+    const config = parseConfig({ stateDir: join(t.dir, "state"), watchSeconds: 1 });
+    let passes = 0;
+    const host = new TaskforgeHost({ ...t.deps, config: () => (passes++, config) });
+    await host.start(true);
+    await host.run(t.manifest);
+    await host.run({ ...t.manifest, name: "b2", dir: join(t.dir, "batch2") });
+    addNotice(config, "b2-thread", "/task", "job ended");
+    addNotice(config, "closed-thread", "/task", "kept until it opens");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(passes).toBe(1);
+    expect(t.runners.map((runner) => runner.notified)).toEqual([[], ["job ended"]]);
+    await host.stopAll();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(passes).toBe(1);
+  });
+
+  it("keeps a registry it cannot read, says so, and starts a new one", async () => {
+    const t = setup();
+    mkdirSync(join(t.dir, "home", "taskforge"), { recursive: true });
+    writeFileSync(t.deps.registry, '{"batches": [{"dir": "/dat');
+    const warned: string[] = [];
+    const host = new TaskforgeHost({ ...t.deps, logger: { info: () => {}, warn: (message) => void warned.push(message) } });
+    expect(host.list()).toEqual([]);
+    await host.run(t.manifest);
+    expect(readFileSync(`${t.deps.registry}.bad`, "utf8")).toContain('"/dat');
+    expect(warned.join()).toContain("batches.json.bad");
+    await host.stopAll();
   });
 });

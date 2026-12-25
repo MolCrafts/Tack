@@ -5,6 +5,7 @@
  *   GET  /api/superagent            status, tasks, health
  *   GET  /api/superagent?task=KEY   one task
  *   GET  /api/superagent?session=ID the tasks of one DSH session
+ *   GET  /api/superagent?waiting=1  only `{sessions}`: the sessions whose task waits for a person (the shell asks every few seconds)
  * Every task carries `sessionId`, the DSH session it belongs to (./sessions.ts).
  *   POST /api/superagent  {action: pause|resume|retry|cancel|enqueue, ...}
  */
@@ -51,6 +52,7 @@ export async function handle(engine: Engine, request: Request, sessionOf: (key: 
   try {
     if (request.method === "GET") {
       const params = new URL(request.url).searchParams;
+      if (params.has("waiting")) return json({ sessions: engine.waitingForPerson().flatMap((key) => sessionOf(key) ?? []) });
       const snapshot = engine.snapshot();
       const tasks = snapshot.tasks.map((task) => {
         const sessionId = sessionOf(task.key);

@@ -5,9 +5,9 @@
  * signal, and the whole solver → verifier → verdict → notice chain against a
  * scripted molq CLI, all on flow tasks.
  */
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClaudeCodeHarness, CodexHarness, Host, type ToolDefinition } from "../../packages/harness/src/index.js";
@@ -20,6 +20,7 @@ import { itemRequest, itemTask, itemTaskId, launchMessage, type BatchItem } from
 import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "../../packages/taskforge/src/batch/lab.js";
 import { intakePrepare } from "../../packages/taskforge/src/flow/intake.js";
 import { stage04Results } from "../../packages/taskforge/src/solve/service.js";
+import { addNotice } from "../../packages/taskforge/src/shared/jobs.js";
 import { watchOnce } from "../../packages/taskforge/src/watch.js";
 import { useCompute } from "../../packages/taskforge/src/shared/molq.js";
 import { ComputeService, loadConfig as computeConfig, MemoryTable, Molq, type ComputeJob } from "../../packages/compute/src/index.js";
@@ -307,11 +308,13 @@ describe("plugin on the Tack host", () => {
     const notices: string[] = [];
     for (let pass = 0; pass < 4 && notices.length === 0; pass++) {
       await compute.poll();
-      await watchOnce(cfg, (session, text) => {
+      // Two watchers at once (two batches in one process): the work and the notice still happen once.
+      const notify = (session: string, text: string) => {
         expect(session).toBe("s1");
         notices.push(text);
         return true;
-      });
+      };
+      await Promise.all([watchOnce(cfg, notify), watchOnce(cfg, notify)]);
     }
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("Routing: blind_resisted");
@@ -331,7 +334,73 @@ describe("plugin on the Tack host", () => {
     const jobs = compute.list();
     expect(jobs.length).toBe(4);
     expect(jobs.every((job) => job.plugin === "taskforge" && job.sessionId === "dsh-session-1" && job.state === "completed" && job.cluster === "test-cluster")).toBe(true);
+    // What is finished is read once per process, not at every pass.
+    const finished = readdirSync(join(cfg.stateDir, "jobs"));
+    for (const name of finished) writeFileSync(join(cfg.stateDir, "jobs", name), "no longer JSON");
+    for (const name of readdirSync(join(cfg.stateDir, "notices"))) writeFileSync(join(cfg.stateDir, "notices", name), "no longer JSON");
+    expect(await watchOnce(cfg, () => true)).toEqual({ refreshed: 0, settled: 0, delivered: 0, errors: [] });
     release();
+  });
+
+  it.each([
+    ["follows jobs that wait in Tack for a place on the cluster", 1, 0],
+    ["asks for a refused verifier again", 8, 1],
+  ])("%s", async (_title, maxLive, refusals) => {
+    const dir = temp("q-held-");
+    const task = taskWithPackage(dir, 2);
+    const cfg = config(dir, "unused");
+    const settings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", runRoot: join(dir, "runs"), maxLive: { "test-cluster": maxLive } }, { TACK_HOME: join(dir, "home") });
+    const molq = new Molq(() => settings);
+    let refuse = refusals;
+    const submit = molq.submit.bind(molq);
+    molq.submit = async (cluster, root, spec, key) => {
+      if (String((spec.scheduling as { name: string }).name).startsWith("q-verify") && refuse-- > 0) return { ok: false, error: { kind: "UNAVAILABLE", message: "try later" } };
+      return submit(cluster, root, spec, key);
+    };
+    const compute = new ComputeService({ config: () => settings, molq, table: new MemoryTable<ComputeJob>(), logger: { warn: () => {} } });
+    const release = useCompute(compute, async () => "dsh-session-1");
+    const host = new Host([new CodexHarness(), new ClaudeCodeHarness()]);
+    await host.plugin(plugin as never, { watch: false, settings: { ...cfg, solver: { ...cfg.solver } } });
+    const solve = host.tools().find((tool: ToolDefinition) => tool.name === "taskforge_solve")!;
+    const call = async (args: Record<string, unknown>) => (await solve.execute({ task_dir: task, ...args } as never, { signal: new AbortController().signal, sessionId: "s1" })) as Record<string, unknown>;
+    await call({ action: "ready" });
+    expect(((await call({ action: "run", mode: "blind" })).rounds as unknown[]).length).toBe(2);
+    expect(compute.list().map((job) => job.ref === undefined).sort()).toEqual([false, maxLive === 1]);
+    const notices: string[] = [];
+    const errors: string[] = [];
+    for (let pass = 0; pass < 100 && notices.length === 0; pass++) {
+      await compute.poll();
+      await new Promise((resolve) => setTimeout(resolve, 50)); // a freed place is given away on its own time
+      errors.push(...(await watchOnce(cfg, (_session, text) => notices.push(text) > 0)).errors);
+    }
+    expect(errors).toEqual(Array(refusals).fill(expect.stringContaining("try later")));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("Routing: blind_resisted");
+    expect(readFileSync(join(roundsRoot(task, 1, "blind"), "round-02", "verification", "verifier", "reward.txt"), "utf8")).toBe("0.4");
+    release();
+  });
+
+  it("stops its watcher when the plugin is unloaded", async () => {
+    const dir = temp("q-watch-");
+    const cfg = config(dir, "unused");
+    addNotice(cfg, "s1", join(dir, "task"), "a job ended");
+    const host = new Host([]);
+    let asked = 0;
+    host.notify = () => {
+      asked++;
+      return false; // not open here: it is offered again at the next pass
+    };
+    const fiber = await host.ctx.plugin(plugin as never, { settings: { ...cfg, solver: { ...cfg.solver } } } as never);
+    const passed = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await passed(1300);
+    expect(asked).toBe(1);
+    // A watcher left behind has lost its services: every later pass would fail, and say so.
+    const errors = rs.spyOn(console, "error").mockImplementation(() => {});
+    await (fiber as unknown as { dispose(): Promise<void> }).dispose();
+    await passed(1300);
+    expect(asked).toBe(1);
+    expect(errors.mock.calls).toEqual([]);
+    errors.mockRestore();
   });
 });
 

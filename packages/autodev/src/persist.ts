@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { readState, writeAtomic } from "@tack/lab";
 import type { BoardStore, RunView } from "./runs.js";
 
 /** `$TACK_HOME/autodev/board.json`: the autodev board, kept across tack web restarts. */
@@ -13,21 +13,14 @@ export function journalDirectory(env: NodeJS.ProcessEnv = process.env): string {
   return join(dirname(boardPath(env)), "journals");
 }
 
-export function fileBoardStore(path: string = boardPath()): BoardStore {
+/** A board that cannot be read is kept beside the new one, never written over. */
+export function fileBoardStore(path: string = boardPath(), warn: (message: string) => void = () => undefined): BoardStore {
+  const holdsRuns = (data: unknown) => Array.isArray((data as { runs?: unknown } | null)?.runs);
   return {
     load(): RunView[] {
-      try {
-        const data = JSON.parse(readFileSync(path, "utf8")) as { runs?: unknown };
-        return Array.isArray(data.runs) ? data.runs.filter((run): run is RunView => typeof run === "object" && run !== null && typeof (run as RunView).id === "string") : [];
-      } catch {
-        return [];
-      }
+      const { runs = [] } = readState<{ runs: unknown[] }>(path, warn, holdsRuns) ?? {};
+      return runs.filter((run): run is RunView => typeof run === "object" && run !== null && typeof (run as RunView).id === "string");
     },
-    save(runs: RunView[]): void {
-      mkdirSync(dirname(path), { recursive: true });
-      const temp = `${path}.${process.pid}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ version: 1, runs })}\n`);
-      renameSync(temp, path);
-    },
+    save: (runs) => writeAtomic(path, `${JSON.stringify({ version: 1, runs })}\n`),
   };
 }

@@ -110,9 +110,26 @@ The runner runs Stage01 prepare itself, then starts one controller session
 per task. An item is done when Stage08 records `final_publication` or
 `final_freeze` in `inputs/input-manifest.json`. The runner keeps `state.json`
 and `events.jsonl` in the batch directory. `tack web` lists its batches in
-`$TACK_HOME/taskforge/batches.json`, and when it restarts it resumes every
-batch that was running, in the items' same sessions. A reply to a batch that
-has finished reopens it.
+`$TACK_HOME/taskforge/batches.json`. After a restart, with `resumeOnStart:
+true`, it resumes every batch that was running, in the items' same sessions;
+without it they wait to be run again. A reply to a batch that has finished
+reopens it.
+
+`concurrency` counts open controller sessions. A turn that fails on the
+service's side is retried after a growing wait, up to `maxRetries` (5) times in
+a row; then the item is `failed`. An item that makes no progress after
+`maxNudges` (3) reminders is `stalled`. Both close their session and give their
+place to the next item, so the batch can end; a reply takes the item up again
+in the same session. An item that waits for a person (`needs-user`: a decision,
+an exhausted account, or an error in the runner itself, named in its note)
+keeps its place. Cancelling an item stops its turn at once.
+
+One watcher in `tack web` follows the jobs of all running batches: it settles
+each job once, submits one verifier per solved round, and hands each notice to
+the session it is for. When `maxLive` in the compute configuration is reached,
+a job waits in Tack for a place and is followed the same way.
+`GET /api/tack/taskforge?waiting=1` returns only the ids of the sessions that
+wait for a person.
 
 Every item is also a run in molab's workspace format (`@tack/lab`), so molab's
 workbench shows the batch. The workspace is the one enclosing the batch

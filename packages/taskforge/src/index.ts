@@ -26,7 +26,7 @@ export interface PluginConfig {
   web?: boolean;
   /** Which parts to load (default: all). */
   parts?: { author?: boolean; solve?: boolean; grade?: boolean };
-  /** Run the job watcher in this host (default true). */
+  /** Run the job watcher in this host (default true). Batches in tack web share one of their host's (./web/service.ts). */
   watch?: boolean;
   /** Inline configuration instead of the config file. */
   settings?: Record<string, unknown>;
@@ -39,7 +39,7 @@ interface TaskforgeContext {
   instructions: { add(text: string): () => void };
   roles: { add(role: RoleSpec): () => void };
   harness: Pick<HarnessService, "headless" | "notify">;
-  on(event: "dispose", listener: () => void): unknown;
+  effect(execute: () => () => void, label?: string): unknown;
 }
 
 // The client module loader discovers only package-root rows. Keep the
@@ -78,8 +78,7 @@ function registerTools(ctx: TaskforgeContext, raw: PluginConfig): void {
     });
   }
   if (raw.watch !== false && (parts.solve || parts.grade || parts.author)) {
-    const stop = startWatcher(config, (sessionId, text) => ctx.harness.notify(sessionId, text), (message) => console.error(`[taskforge] watcher: ${message}`));
-    ctx.on("dispose", stop);
+    ctx.effect(() => startWatcher(() => config, (sessionId, text) => ctx.harness.notify(sessionId, text), (message) => console.error(`[taskforge] watcher: ${message}`)), "taskforge: job watcher");
   }
 }
 

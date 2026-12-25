@@ -7,7 +7,7 @@
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { basename, relative } from "node:path";
 import type { TaskforgeConfig } from "./shared/config.js";
-import { addNotice, allJobs, markDelivered, pendingNotices, runDirectory, saveJob, type JobRecord } from "./shared/jobs.js";
+import { addNotice, allJobs, markDelivered, pendingNotices, runDirectory, saveJob, unhandledJobs, type JobRecord } from "./shared/jobs.js";
 import { jobFacts, jobStatus } from "./shared/molq.js";
 import { finishBatch, settleSolver, settleVerifier } from "./grade/index.js";
 
@@ -33,6 +33,9 @@ async function refresh(config: TaskforgeConfig, job: JobRecord): Promise<void> {
   const facts = jobFacts(reply.result);
   if (facts === undefined) return;
   job.facts = facts;
+  // A job held for a place gets its molq ref only when it is sent.
+  const ref = reply.result?.ref as Record<string, unknown> | undefined;
+  if (ref !== undefined) job.ref = ref;
   if (facts.terminal && job.settledAt === undefined) job.settledAt = new Date().toISOString();
   saveJob(config, job);
 }
@@ -64,10 +67,25 @@ export interface WatchPass {
   errors: string[];
 }
 
-/** One pass. `notify` queues a message to a live session and says whether it could. */
-export async function watchOnce(config: TaskforgeConfig, notify: (sessionId: string, text: string) => boolean): Promise<WatchPass> {
+type Notify = (sessionId: string, text: string) => boolean;
+
+/** The last pass over each state directory. */
+const passes = new Map<string, Promise<unknown>>();
+
+/**
+ * One pass. `notify` queues a message to a live session and says whether it
+ * could. Passes over one state directory run one after the other: two at once
+ * would both settle the same solver job and grade its round twice.
+ */
+export function watchOnce(config: TaskforgeConfig, notify: Notify): Promise<WatchPass> {
+  const pass = (passes.get(config.stateDir) ?? Promise.resolve()).then(() => onePass(config, notify));
+  passes.set(config.stateDir, pass.catch(() => undefined));
+  return pass;
+}
+
+async function onePass(config: TaskforgeConfig, notify: Notify): Promise<WatchPass> {
   const pass: WatchPass = { refreshed: 0, settled: 0, delivered: 0, errors: [] };
-  const open = allJobs(config).filter((job) => job.handled !== true);
+  const open = unhandledJobs(config);
   const pending = open.filter((job) => job.facts?.terminal !== true);
   for (let index = 0; index < pending.length; index += PARALLEL) {
     await Promise.all(
@@ -98,19 +116,23 @@ export async function watchOnce(config: TaskforgeConfig, notify: (sessionId: str
   return pass;
 }
 
-/** Run passes every `seconds` until stopped. */
-export function startWatcher(config: TaskforgeConfig, notify: (sessionId: string, text: string) => boolean, onError: (message: string) => void = () => {}): () => void {
+/** Run a pass every `watchSeconds` until stopped; the configuration is asked for at each one, and undefined skips it. */
+export function startWatcher(config: () => TaskforgeConfig | undefined, notify: Notify, onError: (message: string) => void = () => {}): () => void {
   let stopped = false;
+  let seconds = 30;
   let timer: NodeJS.Timeout | undefined;
   const loop = async () => {
     if (stopped) return;
     try {
-      const pass = await watchOnce(config, notify);
-      for (const error of pass.errors) onError(error);
+      const current = config();
+      if (current !== undefined) {
+        seconds = current.watchSeconds;
+        for (const error of (await watchOnce(current, notify)).errors) onError(error);
+      }
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
     }
-    if (!stopped) timer = setTimeout(() => void loop(), config.watchSeconds * 1000);
+    if (!stopped) timer = setTimeout(() => void loop(), seconds * 1000);
   };
   timer = setTimeout(() => void loop(), 1000);
   return () => {

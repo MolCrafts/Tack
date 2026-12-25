@@ -21,6 +21,7 @@
  * and resumes its worker session.
  */
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { SuperagentConfig } from "../config.js";
 import { isTransient, UnconfirmedWrite, type ChecksState, type IssueSnapshot, type Tracker } from "../tracker/types.js";
 import type { WorkerDriver, WorkerEvent, WorkerSession } from "../worker/types.js";
@@ -66,6 +67,12 @@ const MAX_TRANSIENT_RETRIES = 8;
 const CI_WATCH_MS = 6 * 60 * 60_000;
 const MAX_EFFECT_TRIES = 8;
 const TRIGGER_RETENTION_MS = 30 * 24 * 3600_000;
+/** How long a finished task is kept, and how many a pass asks GitHub about (is its pull request still open?). */
+const TASK_RETENTION_MS = 90 * 24 * 3600_000;
+const PRUNE_ASKS = 20;
+/** A poll that brought nothing writes its cursor only this often: every write rewrites the store, and trigger ids dedupe what a restart reads again. */
+const CURSOR_SAVE_MS = 10 * 60_000;
+const FINISHED_STAGES: readonly TaskStage[] = ["done", "failed", "cancelled"];
 /** How often the App's installed repositories are listed again. */
 const DISCOVERY_MS = 10 * 60_000;
 /** Times the bot's own review sends its fix back for changes before the pull request waits for a person. */
@@ -108,6 +115,13 @@ export class Engine {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly live = new Map<string, Live>();
   private readonly attempts = new Set<Promise<void>>();
+  /** Checkouts being removed, by task key; the task does not run meanwhile. */
+  private readonly removing = new Map<string, Promise<void>>();
+  private readonly stopping = new AbortController();
+  /** Each repository's polling cursor, and when it was last written to the store. */
+  private readonly cursors = new Map<string, { value: string; savedAt: number }>();
+  /** Finished tasks whose pull request was still open when last asked. */
+  private readonly openPulls = new Map<string, number>();
   private lastPollAt = 0;
   private lastReconcileAt = 0;
   private lastPruneAt = 0;
@@ -255,8 +269,10 @@ export class Engine {
   /** Stop dispatching and interrupt running workers; waits for them to wind down. */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stopping.abort(new Error("host stopping"));
     for (const live of this.live.values()) live.abort.abort(new Error("host stopping"));
     await Promise.allSettled([...this.attempts]);
+    await Promise.allSettled([...this.removing.values()]);
     await this.chain;
   }
 
@@ -305,7 +321,7 @@ export class Engine {
       switch (trigger.kind) {
         case "closed":
         case "merged": {
-          if (existing === undefined || !ACTIVE_STAGES.includes(existing.stage)) return "filtered";
+          if (existing === undefined || FINISHED_STAGES.includes(existing.stage)) return "filtered";
           await this.finishLocked(existing, trigger.kind === "merged" ? "done" : "cancelled", `${trigger.isPr ? "pull request" : "issue"} ${trigger.kind}`);
           return "stored";
         }
@@ -446,7 +462,7 @@ export class Engine {
     });
   }
 
-  /** Close out a task: stop its worker, run before_remove, drop the workspace. Caller holds the lock. */
+  /** Close out a task: stop its worker and drop the workspace. Caller holds the lock. */
   private async finishLocked(task: Task, stage: TaskStage, reason: string): Promise<Task> {
     const copy = structuredClone(task);
     this.live.get(copy.key)?.abort.abort(new Cancelled(reason));
@@ -454,24 +470,44 @@ export class Engine {
     delete copy.waitingOn;
     copy.pending = [];
     copy.summary = reason;
-    const workspace = copy.workspace;
-    delete copy.workspace;
     await this.save(copy);
-    if (workspace !== undefined && !this.live.has(copy.key)) {
-      await this.removeWorkspace(copy).catch((error: unknown) => this.log("warn", `remove workspace of ${copy.key}: ${String(error)}`));
-    }
+    this.dropWorkspace(copy.key);
     this.log("info", `${copy.key} → ${stage} (${reason})`);
     return copy;
   }
 
+  /**
+   * Remove a finished task's checkout, unless its worker is still running (the
+   * attempt's end calls this again). Not awaited under the lock: before_remove
+   * may take minutes. `workspace` stays on the task until the checkout is gone,
+   * so a removal that was cut off is found again by `reconcile`.
+   */
+  private dropWorkspace(key: string): void {
+    const task = this.store.tasks.get(key);
+    if (task === undefined || !FINISHED_STAGES.includes(task.stage) || this.live.has(key) || this.removing.has(key)) return;
+    const removal = this.removeWorkspace(task)
+      .then(() => this.serial(async () => {
+        const current = this.store.tasks.get(key);
+        if (current?.workspace === undefined) return;
+        const { workspace: _removed, ...rest } = structuredClone(current);
+        await this.store.tasks.put(key, rest); // not `save`: a removal is no news of the task
+      }))
+      .catch((error: unknown) => this.log("warn", `remove workspace of ${key}: ${String(error)}`))
+      .finally(() => this.removing.delete(key));
+    this.removing.set(key, removal);
+  }
+
   private async removeWorkspace(task: Task): Promise<void> {
+    const path = this.workspaces.path(task.repo, task.number);
+    if (!existsSync(path)) return;
     let hooks: Workflow["hooks"] | undefined;
     try {
-      hooks = loadWorkflow(this.workspaces.path(task.repo, task.number)).hooks;
+      // Only the task's own branch is trusted: a review's checkout holds someone else's WORKFLOW.md.
+      if (task.branch !== undefined && (await this.workspaces.branchOf(path)) === task.branch) hooks = loadWorkflow(path).hooks;
     } catch {
       hooks = undefined;
     }
-    await this.workspaces.remove({ repo: task.repo, number: task.number, hooks, env: this.hookEnv(task) });
+    await this.workspaces.remove({ repo: task.repo, number: task.number, hooks, env: this.hookEnv(task), signal: this.stopping.signal });
   }
 
   private hookEnv(task: Task): Record<string, string> {
@@ -523,14 +559,20 @@ export class Engine {
         const watched = this.all()
           .filter((t) => t.repo === repo && ACTIVE_STAGES.includes(t.stage) && t.prNumber !== undefined)
           .map((t) => ({ number: t.number, prNumber: t.prNumber!, ...(this.awaitsCi(t) && { headSha: t.pushedSha! }) }));
-        const since = this.store.global.get().cursors[repo];
+        const known = this.cursors.get(repo);
+        const since = known?.value ?? this.store.global.get().cursors[repo];
         const { triggers, cursor } = await this.tracker.poll(repo, since, watched, await this.watchOf(repo));
-        for (const trigger of triggers) await (trigger.kind === "branch_failed" ? this.intakeRed(trigger) : this.intakeOne(trigger));
-        await this.serial(async () => {
-          const global = this.store.global.get();
-          global.cursors[repo] = cursor;
-          await this.store.global.set(global);
-        });
+        let news = known === undefined;
+        for (const trigger of triggers) if ((await (trigger.kind === "branch_failed" ? this.intakeRed(trigger) : this.intakeOne(trigger))) === "stored") news = true;
+        const save = news || this.now() - known!.savedAt >= CURSOR_SAVE_MS;
+        if (save) {
+          await this.serial(async () => {
+            const global = this.store.global.get();
+            global.cursors[repo] = cursor;
+            await this.store.global.set(global);
+          });
+        }
+        this.cursors.set(repo, { value: cursor, savedAt: save ? this.now() : known!.savedAt });
         this.health.pollFailures = 0;
         this.health.pollError = undefined;
         this.health.lastPollAt = this.now();
@@ -542,10 +584,15 @@ export class Engine {
     }
   }
 
-  /** Symphony reconciliation: refresh every active task; stop the ones that ended on GitHub. */
+  /**
+   * Symphony reconciliation: refresh every active task; stop the ones that ended
+   * on GitHub. Polling watches active tasks only, so a blocked one that keeps a
+   * checkout is asked about here too, or it would keep it for good.
+   */
   private async reconcile(): Promise<void> {
-    const active = this.all().filter((t) => ACTIVE_STAGES.includes(t.stage));
-    for (const task of active) {
+    for (const task of this.all()) if (task.workspace !== undefined) this.dropWorkspace(task.key);
+    const open = this.all().filter((t) => ACTIVE_STAGES.includes(t.stage) || (t.stage === "blocked" && t.workspace !== undefined));
+    for (const task of open) {
       let issue: IssueSnapshot | undefined;
       let pr: IssueSnapshot | undefined;
       try {
@@ -557,10 +604,11 @@ export class Engine {
       }
       await this.serial(async () => {
         const current = this.store.tasks.get(task.key);
-        if (current === undefined || !ACTIVE_STAGES.includes(current.stage)) return;
+        if (current === undefined || FINISHED_STAGES.includes(current.stage)) return;
         if (issue === undefined) return void (await this.finishLocked(current, "cancelled", "issue no longer exists"));
         if (issue.state === "closed") return void (await this.finishLocked(current, issue.merged || pr?.merged ? "done" : issue.isPr ? "cancelled" : "done", issue.merged ? "merged" : "closed"));
         if (pr?.merged) return void (await this.finishLocked(current, "done", `pull request #${pr.number} merged`));
+        if (current.stage === "blocked") return;
         const copy = structuredClone(current);
         copy.title = issue.title;
         copy.url = issue.url;
@@ -583,6 +631,36 @@ export class Engine {
       for (const [id, at] of [...this.store.triggers.entries()]) if (at < cutoff) await this.store.triggers.delete(id);
       for (const [id, effect] of [...this.store.effects.entries()]) if (effect.doneAt !== undefined && effect.doneAt < cutoff) await this.store.effects.delete(id);
     });
+    await this.pruneTasks();
+  }
+
+  /** Drop tasks finished long ago. One with a checkout, an unfinished effect or an open pull request stays (a review's `reviewedSha` is what keeps that head from being reviewed again). */
+  private async pruneTasks(): Promise<void> {
+    const now = this.now();
+    const unfinished = new Set([...this.store.effects.entries()].flatMap(([, e]) => (e.doneAt === undefined ? [e.taskKey] : [])));
+    const old = (t: Task | undefined): t is Task =>
+      t !== undefined && FINISHED_STAGES.includes(t.stage) && t.updatedAt < now - TASK_RETENTION_MS && t.workspace === undefined && !unfinished.has(t.key) && !this.live.has(t.key);
+    let asks = 0;
+    for (const task of this.all().filter(old)) {
+      if (task.isPr || task.prNumber !== undefined) {
+        // Still open a day ago or less: likely still so.
+        if (now - (this.openPulls.get(task.key) ?? -Infinity) < 24 * 3600_000 || asks >= PRUNE_ASKS) continue;
+        asks += 1;
+        try {
+          if ((await this.tracker.issue(task.repo, task.prNumber ?? task.number))?.state === "open") {
+            this.openPulls.set(task.key, now);
+            continue;
+          }
+        } catch (error) {
+          this.log("warn", `prune ${task.key}: ${String(error)}`);
+          continue;
+        }
+      }
+      await this.serial(async () => {
+        if (old(this.store.tasks.get(task.key))) await this.store.tasks.delete(task.key);
+      });
+      this.openPulls.delete(task.key);
+    }
   }
 
   private checkStalls(): void {
@@ -600,11 +678,12 @@ export class Engine {
     if (slots <= 0 || this.stopped) return;
     const now = this.now();
     const due = this.all()
-      .filter((t) => t.stage === "queued" && (t.nextRunAt ?? 0) <= now && !this.live.has(t.key))
+      .filter((t) => t.stage === "queued" && (t.nextRunAt ?? 0) <= now && !this.live.has(t.key) && !this.removing.has(t.key))
       .sort((a, b) => (a.nextRunAt ?? 0) - (b.nextRunAt ?? 0) || a.createdAt - b.createdAt)
       .slice(0, slots);
     for (const candidate of due) {
       const claimed = await this.update(candidate.key, (task) => {
+        if (task.stage !== "queued" || this.removing.has(task.key)) return; // cancelled since it was picked
         task.stage = "running";
         task.attempts += 1;
         delete task.nextRunAt;
@@ -615,14 +694,15 @@ export class Engine {
       const running = this.attempt(claimed, live).finally(() => {
         this.live.delete(claimed.key);
         this.attempts.delete(running);
+        this.dropWorkspace(claimed.key);
       });
       this.attempts.add(running);
     }
   }
 
-  /** Resolves when every attempt started so far has finished (tests, shutdown). */
+  /** Resolves when every attempt and checkout removal started so far has finished (tests, shutdown). */
   async idle(): Promise<void> {
-    while (this.attempts.size > 0) await Promise.allSettled([...this.attempts]);
+    while (this.attempts.size + this.removing.size > 0) await Promise.allSettled([...this.attempts, ...this.removing.values()]);
     await this.chain;
   }
 
@@ -672,14 +752,14 @@ export class Engine {
         branch = task.branch ?? `${this.config.branchPrefix}/${task.number}-${slug(issue.title)}`;
       }
       const env = this.hookEnv({ ...task, branch });
-      const { path, created } = await this.workspaces.ensure({ repo: task.repo, number: task.number, branch, base, env, ...(mode === "review" && { pull: issue.number }) });
+      const { path, created } = await this.workspaces.ensure({ repo: task.repo, number: task.number, branch, base, env, signal, ...(mode === "review" && { pull: issue.number }) });
       checkAbort();
       rec?.step("checkout", "completed", `${branch} (base ${base})`);
       // Read-only work trusts nothing in the checkout: no hooks, no worker settings, the built-in prompt.
       const workflow = readOnly ? parseWorkflow(undefined) : loadWorkflow(path);
       if (created && workflow.hooks.after_create) {
         try {
-          await runHook("after_create", workflow.hooks.after_create, path, workflow.hooks.timeout_ms, env, true);
+          await runHook("after_create", workflow.hooks.after_create, path, workflow.hooks.timeout_ms, env, true, signal);
         } catch (error) {
           await this.workspaces.remove({ repo: task.repo, number: task.number, hooks: undefined, env });
           throw error;
@@ -706,7 +786,7 @@ export class Engine {
         t.pending = [];
       });
       if (fresh === undefined) throw new Cancelled("task removed");
-      if (workflow.hooks.before_run) await runHook("before_run", workflow.hooks.before_run, path, workflow.hooks.timeout_ms, env, true);
+      if (workflow.hooks.before_run) await runHook("before_run", workflow.hooks.before_run, path, workflow.hooks.timeout_ms, env, true, signal);
       checkAbort();
 
       const requestsOf = (ids: readonly string[]): { kind: string; actor: string; body: string }[] =>
@@ -773,7 +853,7 @@ export class Engine {
         if (result !== undefined) break;
         text = "Continue the task. When it is done (or you need a person), end your final message with the <tack-result>{…}</tack-result> block described earlier.";
       }
-      if (workflow.hooks.after_run) await runHook("after_run", workflow.hooks.after_run, path, workflow.hooks.timeout_ms, env, false).catch(() => undefined);
+      if (workflow.hooks.after_run) await runHook("after_run", workflow.hooks.after_run, path, workflow.hooks.timeout_ms, env, false, signal).catch(() => undefined);
       if (result === undefined) throw new Error(`no result block after ${maxTurns} turns`);
       rec?.step("worker", "completed", `${record.turns} turn(s)`);
       if (readOnly) await this.finishReadOnly(task.key, record, result, answer, mode, issue.headSha);
@@ -992,9 +1072,8 @@ export class Engine {
       const copy = structuredClone(task);
       Object.assign(copy.history.find((h) => h.n === record.n && h.startedAt === record.startedAt) ?? {}, record);
       if (copy.stage !== "running") {
-        // Cancelled, closed or merged meanwhile: the stage already says why. Clean up what the attempt left.
+        // Cancelled, closed or merged meanwhile: the stage already says why.
         await this.save(copy);
-        if (copy.workspace === undefined) await this.removeWorkspace(copy).catch(() => undefined);
         return;
       }
       if (error instanceof Cancelled || this.stopped) {
@@ -1088,6 +1167,11 @@ export class Engine {
         return;
       }
     }
+  }
+
+  /** Tasks that wait for a person's answer. */
+  waitingForPerson(): string[] {
+    return this.all().flatMap((t) => (t.stage === "waiting" && t.waitingOn === "human" ? [t.key] : []));
   }
 
   // ── Views ────────────────────────────────────────────────────────────────

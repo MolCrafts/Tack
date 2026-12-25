@@ -1,5 +1,5 @@
-/** Small child-process helpers: argv-only (no shell) unless a hook asks for one. */
-import { spawn } from "node:child_process";
+/** Small child-process helpers over devkit's runner: argv-only (no shell) unless a hook asks for one. */
+import { type ProcessOptions, runProcess } from "@tack/devkit";
 
 export interface ExecResult {
   code: number | null;
@@ -8,33 +8,11 @@ export interface ExecResult {
   timedOut: boolean;
 }
 
-export function exec(argv: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; input?: string; signal?: AbortSignal }): Promise<ExecResult> {
-  return new Promise((resolve, reject) => {
-    const [cmd, ...args] = argv;
-    if (cmd === undefined) return reject(new Error("exec: empty argv"));
-    const child = spawn(cmd, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: ["pipe", "pipe", "pipe"], signal: options.signal });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const cap = (s: string, add: string): string => (s.length > 1_000_000 ? s : s + add);
-    child.stdout.on("data", (d: Buffer) => (stdout = cap(stdout, d.toString())));
-    child.stderr.on("data", (d: Buffer) => (stderr = cap(stderr, d.toString())));
-    const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, options.timeoutMs);
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code, stdout, stderr, timedOut });
-    });
-    // A command that exits without reading its input closes the pipe; its exit is the result.
-    child.stdin.on("error", () => {});
-    child.stdin.end(options.input ?? "");
-  });
+/** An abort rejects with the signal's reason (which says why the attempt ends), not with a failed command. */
+export async function exec(argv: readonly string[], options: Pick<ProcessOptions, "cwd" | "env" | "timeoutMs" | "input" | "signal">): Promise<ExecResult> {
+  const { stopped, ...result } = await runProcess(argv, options);
+  if (stopped === "aborted") options.signal?.throwIfAborted();
+  return { ...result, timedOut: stopped === "timeout" };
 }
 
 /** Run and require exit 0; the error names the command but never its credentials. */

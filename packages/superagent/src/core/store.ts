@@ -7,8 +7,8 @@
  * lacks the storage domain, `FileStore` keeps the same shape in one JSON file
  * under the state directory, written atomically.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { writeAtomic } from "@tack/lab";
 import type { Effect, Task } from "./model.js";
 
 export interface KvTable<V> {
@@ -113,10 +113,7 @@ export class FileStore implements Store {
         triggers: Object.fromEntries(this.triggers.map),
         effects: Object.fromEntries(this.effects.map),
       };
-      mkdirSync(dirname(path), { recursive: true });
-      const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(shape));
-      renameSync(tmp, path);
+      writeAtomic(path, JSON.stringify(shape));
     });
     return this.chain;
   }

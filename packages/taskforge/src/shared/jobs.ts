@@ -26,6 +26,7 @@ export interface RoundRef {
 }
 
 export interface JobRecord {
+  /** The job's id here: molq's run id, or the compute ledger's id when it was held for a place on submission. */
   runId: string;
   ref: Record<string, unknown>;
   kind: JobKind;
@@ -43,6 +44,8 @@ export interface JobRecord {
   facts?: JobFacts;
   settledAt?: string;
   handled?: boolean;
+  /** solver: how many times its verifier job was refused (part of the next request's key). */
+  verifierRefused?: number;
   copiedTo?: string;
 }
 
@@ -72,24 +75,52 @@ export function allJobs(config: TaskforgeConfig): JobRecord[] {
   return readdirSync(dir).filter((name) => name.endsWith(".json")).map((name) => readJson<JobRecord>(join(dir, name))).filter((job): job is JobRecord => job !== undefined);
 }
 
-export function runDirectory(job: Pick<JobRecord, "projectRoot" | "runId">): string {
-  return join(job.projectRoot, ".molq", "jobs", job.runId);
+/**
+ * Records that will not change again (handled jobs, delivered notices), by
+ * path. The watcher passes every few seconds and these files only accumulate,
+ * so each is read once per process.
+ */
+const closed = new Set<string>();
+
+function openRecords<T>(dir: string, isClosed: (record: T) => boolean): T[] {
+  if (!existsSync(dir)) return [];
+  const open: T[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (!name.endsWith(".json") || closed.has(path)) continue;
+    const record = readJson<T>(path);
+    if (record === undefined) continue;
+    if (isClosed(record)) closed.add(path);
+    else open.push(record);
+  }
+  return open;
 }
 
-/** Submit one job spec and record it; throws with molq's own error when refused. */
+/** The jobs the watcher still has to move forward. */
+export function unhandledJobs(config: TaskforgeConfig): JobRecord[] {
+  return openRecords<JobRecord>(jobsDir(config), (job) => job.handled === true);
+}
+
+export function runDirectory(job: Pick<JobRecord, "projectRoot" | "runId" | "ref">): string {
+  return join(job.projectRoot, ".molq", "jobs", typeof job.ref.run_id === "string" ? job.ref.run_id : job.runId);
+}
+
+/** Submit one job spec and record it; throws with molq's own error when refused. The same `requestKey` again returns the same job. */
 export async function submit(
   config: TaskforgeConfig,
   base: Omit<JobRecord, "runId" | "ref" | "submittedAt" | "facts">,
   spec: Record<string, unknown>,
+  requestKey = `q-${randomUUID()}`,
 ): Promise<JobRecord> {
   mkdirSync(base.projectRoot, { recursive: true });
-  const reply = await submitJob(config, base.projectRoot, spec, `q-${randomUUID()}`, { label: base.name, task: base.task, ...(base.sessionId !== undefined && { harnessSessionId: base.sessionId }) });
+  const reply = await submitJob(config, base.projectRoot, spec, requestKey, { label: base.name, task: base.task, ...(base.sessionId !== undefined && { harnessSessionId: base.sessionId }) });
   const ref = reply.result?.ref as Record<string, unknown> | undefined;
-  if (!reply.ok || ref === undefined || typeof ref.run_id !== "string") {
+  const runId = ref?.run_id ?? ref?.compute_job;
+  if (!reply.ok || ref === undefined || typeof runId !== "string") {
     throw new Error(`molq refused the ${base.kind} job ${base.name}: ${JSON.stringify(reply.error ?? reply.result).slice(0, 2000)}`);
   }
   const facts = jobFacts(reply.result);
-  const record: JobRecord = { ...base, runId: ref.run_id, ref, submittedAt: new Date().toISOString(), ...(facts !== undefined && { facts }) };
+  const record: JobRecord = { ...base, runId, ref, submittedAt: new Date().toISOString(), ...(facts !== undefined && { facts }) };
   saveJob(config, record);
   return record;
 }
@@ -111,13 +142,7 @@ export function addNotice(config: TaskforgeConfig, sessionId: string | undefined
 }
 
 export function pendingNotices(config: TaskforgeConfig): Notice[] {
-  const dir = noticesDir(config);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => readJson<Notice>(join(dir, name)))
-    .filter((notice): notice is Notice => notice !== undefined && notice.deliveredAt === undefined)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return openRecords<Notice>(noticesDir(config), (notice) => notice.deliveredAt !== undefined).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export function markDelivered(config: TaskforgeConfig, notice: Notice): void {
@@ -126,7 +151,7 @@ export function markDelivered(config: TaskforgeConfig, notice: Notice): void {
 
 /** Jobs of one task that have not reached a terminal state. */
 export function openJobs(config: TaskforgeConfig, task: string): JobRecord[] {
-  return allJobs(config).filter((job) => job.task === task && job.facts?.terminal !== true);
+  return unhandledJobs(config).filter((job) => job.task === task && job.facts?.terminal !== true);
 }
 
 /** The jobs of one blind/oracle batch of a task. */

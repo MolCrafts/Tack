@@ -69,7 +69,7 @@ function itemLine(item: ItemState, batch?: string): string {
 /** `batch ...`: a client of the batches in tack web. */
 async function batch(sub: string | undefined, rest: string[], context: CommandContext, print: (text: string) => void): Promise<number> {
   const deps = { ...defaultWebClientDeps(), ...clientDeps };
-  const connect = () => connectWeb(context, deps, { probe: API, plugin: "@tack/taskforge", start: true, cwd: deps.cwd });
+  const connect = () => connectWeb(context, deps, { probe: `${API}?waiting=1`, plugin: "@tack/taskforge", start: true, cwd: deps.cwd });
   if (sub === "run" && rest[0] !== undefined) {
     const connection = await connect();
     const reply = await webApi(deps, connection, API, { body: { action: "run", manifestPath: resolve(rest[0]) } });

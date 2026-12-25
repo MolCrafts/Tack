@@ -3,7 +3,7 @@
  * return for the same inputs (computed with molab's Python), and the writer's
  * records are checked for the fields molab's models require.
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
@@ -17,11 +17,13 @@ import {
   openWorkspace,
   readDoc,
   readRunView,
+  readState,
   resolveWorkspaceRoot,
   runDefinitionHash,
   runSlug,
   slugify,
   uuid7,
+  writeAtomic,
 } from "../../packages/lab/src/index.js";
 
 const temp = (): string => mkdtempSync(join(tmpdir(), "tack-lab-"));
@@ -169,5 +171,32 @@ it("reads only the requested item, its latest execution, document roles and pack
     execution: "e02", task_configs: [{ task_id: "grade", status: "running" }],
     docs: [{ file: "brief.md", links: [{ role: "derived_from", target: run.ref }] }],
     assets: [{ title: "package v1", execution: "e02" }],
+  });
+});
+
+describe("state files", () => {
+  it("a missing file is undefined; one that cannot be used is kept beside a new one, never over an earlier one", () => {
+    const dir = temp();
+    const path = join(dir, "sessions.json");
+    const warned: string[] = [];
+    const warn = (message: string) => void warned.push(message);
+    expect(readState(path, warn)).toBeUndefined();
+    expect(warned).toEqual([]);
+    writeAtomic(path, '{"a":"1"}');
+    expect(readState(path, warn)).toEqual({ a: "1" });
+    writeAtomic(path, '{"a":"1');
+    expect(readState(path, warn)).toBeUndefined();
+    writeAtomic(path, "[]");
+    expect(readState(path, warn, (value) => !Array.isArray(value))).toBeUndefined();
+    expect(readdirSync(dir).sort()).toEqual(["sessions.json.bad", "sessions.json.bad-2"]);
+    expect(readFileSync(`${path}.bad`, "utf8")).toBe('{"a":"1');
+    expect(readFileSync(`${path}.bad-2`, "utf8")).toBe("[]");
+    expect(warned).toEqual([expect.stringContaining(`${path}.bad`), expect.stringContaining("expected shape")]);
+  });
+
+  it("writes a private file with the mode asked for", () => {
+    const path = join(temp(), "deep", "review.json");
+    writeAtomic(path, "{}", 0o600);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 });

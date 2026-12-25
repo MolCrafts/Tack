@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { exportAtif } from "@tack/harness";
 import type { TaskforgeConfig } from "../shared/config.js";
-import { addNotice, batchJobsOf, copyRun, saveJob, submit, type JobRecord } from "../shared/jobs.js";
+import { addNotice, batchJobsOf, copyRun, loadJob, saveJob, submit, type JobRecord } from "../shared/jobs.js";
 import { appendJsonl, readJson, writeJson } from "../shared/task.js";
 import { roundDirs, roundPackage, roundResult, roundsRoot, serviceDir, verifierSpec, writeRound, type RoundResult } from "../solve/index.js";
 import { RESULT_FILE, writeStage04Results } from "../solve/service.js";
@@ -72,7 +72,10 @@ export function platformFailure(runDir: string, solver: { termination?: string; 
 /** The solver job ended: keep its outputs and logs, then grade it in a separate verifier job. */
 export async function settleSolver(config: TaskforgeConfig, job: JobRecord): Promise<void> {
   const round = job.round!;
-  const result = roundResult(round.dir) ?? { round: round.index, mode: round.mode, version: round.version, batch: round.batch, status: "running" as const };
+  const known = roundResult(round.dir);
+  // Already sent to its verifier by a pass that ended before it could say so.
+  if (known?.status === "grading" && known.verifier_run !== undefined && loadJob(config, known.verifier_run) !== undefined) return;
+  const result = known ?? { round: round.index, mode: round.mode, version: round.version, batch: round.batch, status: "running" as const };
   copyRun(job, round.dir);
   const solver = readJson<{ exit_code?: number; elapsed_sec?: number; termination?: string; mode?: string }>(join(round.dir, "solver.json"));
   if (solver === undefined) {
@@ -87,7 +90,13 @@ export async function settleSolver(config: TaskforgeConfig, job: JobRecord): Pro
   }
   const frozen = roundPackage(job.task, round.version).frozen;
   const plan = verifierSpec(config, job.task, frozen, round.dir);
-  const verifier = await submit(config, { kind: "verifier", task: job.task, projectRoot: join(round.dir, "verifier-job"), name: String((plan.spec.scheduling as { name: string }).name), round, summary: plan.summary, ...(job.sessionId !== undefined && { sessionId: job.sessionId }) }, plan.spec);
+  // The key names the solver job, so asking again cannot start a second verifier; after a refusal it is a new request.
+  const refused = job.verifierRefused ?? 0;
+  const verifier = await submit(config, { kind: "verifier", task: job.task, projectRoot: join(round.dir, "verifier-job"), name: String((plan.spec.scheduling as { name: string }).name), round, summary: plan.summary, ...(job.sessionId !== undefined && { sessionId: job.sessionId }) }, plan.spec, `q-verify-${job.runId}-${refused}`).catch((error: unknown) => {
+    job.verifierRefused = refused + 1;
+    saveJob(config, job);
+    throw error;
+  });
   writeRound(round.dir, { ...base, status: "grading", verifier_run: verifier.runId });
 }
 
@@ -99,7 +108,8 @@ export function settleVerifier(job: JobRecord): void {
   copyRun(job, target);
   const reward = readReward(join(target, "verifier"));
   if (reward.reward === undefined) {
-    writeRound(round.dir, { ...result, status: "grading_failed", reason: `${reward.reason ?? "no reward"} (verifier job ${job.facts?.state ?? "?"}; see verification/test.stderr)` });
+    const reason = job.ref.run_id === undefined ? "the cluster did not take the verifier job once it had a place; regrade the round" : `${reward.reason ?? "no reward"} (verifier job ${job.facts?.state ?? "?"}; see verification/test.stderr)`;
+    writeRound(round.dir, { ...result, status: "grading_failed", reason });
     return;
   }
   writeRound(round.dir, { ...result, status: "scored", reward: reward.reward });

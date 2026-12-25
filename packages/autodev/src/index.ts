@@ -83,7 +83,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       return [];
     }
   };
-  const board = new RunBoard(undefined, labRecorder(workspaceDirs), config.persist ? fileBoardStore() : undefined);
+  const board = new RunBoard(undefined, labRecorder(workspaceDirs), config.persist ? fileBoardStore(undefined, (message) => ctx.logger.warn(`tack-autodev: ${message}`)) : undefined);
   board.listen(events.taps);
   ctx.effect(() => () => board.flush(), "tack-autodev: keep the board");
   const followers = new Followers(events.taps, ctx.logger);

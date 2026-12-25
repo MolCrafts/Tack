@@ -101,7 +101,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       body = { action: command, task: rest[0] };
     } else if (command === "pause" || command === "resume") body = { action: command };
     if (command === "status" && rest[0] !== undefined) parseKey(rest[0]);
-    const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/superagent", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: deps.cwd });
+    const connection = await connectWeb(ctx, deps, { probe: `${API}?waiting=1`, plugin: "@tack/superagent", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: deps.cwd });
     if (body !== undefined) {
       const result = await webApi(deps, connection, API, { body });
       print(result, Object.entries(result).map(([key, value]) => `${key}: ${String(value)}`).join("\n"));

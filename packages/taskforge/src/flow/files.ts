@@ -3,11 +3,13 @@
  * file listings (path, size, sha256) ordered by path segments, and the
  * refusal of symbolic links anywhere in an input tree.
  */
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { realpathSync } from "node:fs";
 import { sha256Hex } from "./json.js";
+
+export { writeAtomic } from "@tack/lab";
 
 export class FlowError extends Error {}
 
@@ -82,12 +84,4 @@ export function copySnapshot(source: string, target: string): void {
 
 export function removeTree(path: string): void {
   rmSync(path, { recursive: true, force: true });
-}
-
-/** Write a file through a temporary sibling and a rename. */
-export function writeAtomic(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, text);
-  renameSync(temporary, path);
 }

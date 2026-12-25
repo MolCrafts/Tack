@@ -1,8 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { spawn } from "node:child_process";
+import { runProcess } from "@tack/devkit";
+
+const STOPPED = { aborted: "cancelled", timeout: "timed out", overflow: "output exceeded limit" };
 
 /** Host commands use argv only. Bound diagnostics and stop the full build tree on cancellation. */
-export function command(
+export async function command(
   program: string,
   argv: string[],
   options: {
@@ -13,52 +15,11 @@ export function command(
     timeout?: number;
   },
 ): Promise<string> {
-  options.signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const grouped = process.platform !== "win32";
-    const child = spawn(program, argv, { cwd: options.cwd, env: options.env, detached: grouped, stdio: "pipe" });
-    let output = "";
-    let error = "";
-    let stopped = "";
-    const kill = (reason: string) => {
-      stopped = reason;
-      if (!child.pid) return;
-      try {
-        if (grouped) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        /* already exited */
-      }
-    };
-    const abort = () => kill("cancelled");
-    options.signal.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(() => kill("timed out"), options.timeout ?? 120000);
-    child.stdout.setEncoding("utf8").on("data", (s: string) => {
-      output += s;
-      if (output.length > 8 * 1024 * 1024) kill("output exceeded limit");
-    });
-    child.stderr.setEncoding("utf8").on("data", (s: string) => {
-      error = (error + s).slice(-4096);
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(options.input);
-    child.on("error", reject);
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      options.signal.removeEventListener("abort", abort);
-      if (code === 0 && !stopped) resolve(output);
-      else
-        reject(
-          new Error(
-            program.split("/").pop() +
-              " " +
-              (stopped || "failed") +
-              " " +
-              error.replace(/https?:\/\/\S+@/g, "[redacted]@").trim(),
-          ),
-        );
-    });
-  });
+  const { timeout = 120000, ...rest } = options;
+  const { code, stdout, stderr, stopped } = await runProcess([program, ...argv], { ...rest, timeoutMs: timeout, maxOutput: 8 * 1024 * 1024, killOnOverflow: true });
+  if (code === 0 && stopped === undefined) return stdout;
+  const why = stopped === undefined ? "failed" : STOPPED[stopped];
+  throw new Error(`${program.split("/").pop()} ${why} ${stderr.slice(-4096).replace(/https?:\/\/\S+@/g, "[redacted]@").trim()}`);
 }
 
 /** Only retry idempotent reads on transient transport errors. */

@@ -3,6 +3,7 @@
  * the browser's Taskforge tab and for `tack taskforge batch ...`.
  *
  *   GET  ?session=ID           the items bound to that session
+ *   GET  ?waiting=1            only {sessions}: the sessions whose item waits for a person (the shell asks every few seconds)
  *   GET                        every batch
  *   POST {action: "run", manifest | manifestPath}
  *   POST {action: "reply", dir, item, text, decision?}
@@ -21,6 +22,7 @@ export async function taskforgeRequest(host: TaskforgeHost, request: Request): P
   try {
     if (request.method === "GET") {
       const params = new URL(request.url).searchParams;
+      if (params.has("waiting")) return json({ sessions: host.waiting() });
       const session = params.get("session");
       if (params.has("journal")) {
         const batch = host.list().find((row) => row.dir === params.get("dir"));

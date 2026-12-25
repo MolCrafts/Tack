@@ -4,7 +4,7 @@
  * the autodev board survives a restart.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyEvent, definition, view } from "../../packages/ui/src/index.ts";
@@ -51,6 +51,19 @@ class Engine implements WorkflowEvents {
 }
 
 describe("autodev board persistence", () => {
+  it("keeps a board it cannot read beside the new one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tack-board-"));
+    dirs.push(dir);
+    const path = join(dir, "board.json");
+    writeFileSync(path, '{"runs": [');
+    const said: string[] = [];
+    const store = fileBoardStore(path, (message) => void said.push(message));
+    expect(store.load()).toEqual([]);
+    store.save([]);
+    expect(readFileSync(`${path}.bad`, "utf8")).toBe('{"runs": [');
+    expect(said).toHaveLength(1);
+  });
+
   it("keeps runs across a restart and marks a run cut off by it", () => {
     const dir = mkdtempSync(join(tmpdir(), "tack-board-"));
     dirs.push(dir);

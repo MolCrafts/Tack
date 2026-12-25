@@ -127,6 +127,7 @@ describe("engine: feedback loop", () => {
 
     await engine.intake([{ id: "merged:100:x", source: "webhook", kind: "merged", repo: REPO, number: 100, isPr: true, actor: "alice", receivedAt: 0 }]);
     expect(engine.task(`${REPO}#1`)!.stage).toBe("done");
+    await engine.idle(); // the checkout goes outside the lock
     expect(existsSync(join(stateDir, "work", "acme__demo", "1"))).toBe(false);
   });
 

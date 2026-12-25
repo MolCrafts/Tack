@@ -33,7 +33,7 @@ import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
 import { LabRecorder, repoHome, repoWorkspace, type Recorder } from "./lab.js";
 import { recorders, SessionBinder, type Jobs } from "./sessions.js";
-import { openSession, REVIEW_SERVICE, type Reviewer } from "@tack/devkit";
+import { openSession, REVIEW_SERVICE, sessionExists, type Reviewer } from "@tack/devkit";
 import { ReviewOnly } from "./core/review-only.js";
 import { CodexDriver } from "./worker/codex.js";
 import { ClaudeDriver } from "./worker/claude.js";
@@ -206,11 +206,7 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
   const binder = new SessionBinder({
     path: join(config.stateDir, "sessions.json"),
     jobs: () => ctx.get("jobs") as Jobs | undefined,
-    exists: async (sessionId) => {
-      const controller = ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
-      const found = await controller?.resolveAgent(sessionId).catch(() => undefined);
-      return found !== undefined && "agent" in found;
-    },
+    exists: (sessionId) => sessionExists((name) => ctx.get(name), sessionId),
     open: async (task) => {
       if (ctx.get("sessionController") === undefined) return undefined;
       const { sessionId } = await openSession((name) => ctx.get(name), workspaceOf(task.repo) ?? config.stateDir, `Superagent: ${task.repo}#${task.number} ${task.title}`.slice(0, 120));

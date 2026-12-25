@@ -11,7 +11,9 @@
  * or final_freeze in inputs/input-manifest.json) · an open taskforge_decide request
  * (answered with the recommendation when the policy is accept-recommendation,
  * otherwise needs-user until `batch reply`) · waiting-jobs (jobs in progress: their notice wakes
- * the session) · idle (nudged a bounded number of times, then stalled).
+ * the session) · idle (nudged a bounded number of times, then stalled). A
+ * failed or stalled item gives its place to the next one; a reply takes it up
+ * again on the same session.
  *
  * Every item is a run in molab's workspace format (./lab.ts): the workspace
  * enclosing the batch directory, else the one enclosing the working
@@ -185,10 +187,13 @@ export interface BatchHooks {
 }
 
 export class BatchRunner {
-  readonly host = new Host();
   config: TaskforgeConfig;
   state: BatchState;
   private readonly sessions = new Map<string, Session>();
+  /** Items whose session is being opened: they hold their place already. */
+  private readonly opening = new Set<string>();
+  /** Turns to send again after a service error, by item. */
+  private readonly retries = new Map<string, NodeJS.Timeout>();
   private readonly attempts = new Map<string, { run: Run; execution: Execution; stopAlive: () => void }>();
   /** The workspace the items' runs are written to. */
   readonly root: string;
@@ -198,6 +203,7 @@ export class BatchRunner {
   constructor(
     readonly manifest: BatchManifest,
     private readonly hooks: BatchHooks = {},
+    readonly host: Host = new Host(),
   ) {
     this.config = loadConfig();
     mkdirSync(manifest.dir, { recursive: true });
@@ -260,12 +266,40 @@ export class BatchRunner {
     this.hook(() => this.hooks.attemptEnded?.(id, status, error));
   }
 
+  /** The tools only: one watcher serves every batch of the process (../web/service.ts). */
   async init(): Promise<void> {
-    await this.host.plugin(plugin as never, {});
+    await this.host.plugin(plugin as never, { watch: false });
   }
 
   private active(): number {
-    return Object.values(this.state.items).filter((item) => this.sessions.has(item.id)).length;
+    return new Set([...this.sessions.keys(), ...this.opening]).size;
+  }
+
+  /**
+   * Run what a timer or a session event asks for. An error there has no caller:
+   * unhandled, it would end `tack web` with every other batch, so it stops this
+   * item only, and a person decides.
+   */
+  private guard(state: ItemState, work: () => void | Promise<void>): void {
+    void (async () => work())().catch((error: unknown) => this.fault(state, error));
+  }
+
+  private fault(state: ItemState, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    try {
+      const session = this.sessions.get(state.id);
+      if (session !== undefined) {
+        state.inTurn = false;
+        state.status = "needs-user";
+        state.note = `the batch runner failed on this item: ${message}; reply to it to continue`;
+        // A dead session cannot take the reply: without one, the reply resumes it.
+        if (dead(session)) this.guard(state, () => this.close(state.id, "failed", { force: true, error: message }));
+      }
+      this.save();
+      this.log(state.id, { type: "runner-error", error: message });
+    } catch (failure) {
+      console.error(`[taskforge] ${this.manifest.name}/${state.id}: ${message}; and it could not be recorded: ${String(failure)}`);
+    }
   }
 
   /** Start or resume items up to the concurrency limit. */
@@ -274,19 +308,47 @@ export class BatchRunner {
     for (const item of this.manifest.items) {
       if (this.stopped || this.active() >= limit) return;
       const state = this.state.items[item.id]!;
-      if (this.sessions.has(item.id) || SETTLED.includes(state.status)) continue;
+      if (this.sessions.has(item.id) || this.opening.has(item.id) || SETTLED.includes(state.status)) continue;
       try {
         await this.open(item, state);
       } catch (error) {
-        state.status = "failed";
-        state.note = error instanceof Error ? error.message : String(error);
-        this.log(item.id, { type: "open-failed", error: state.note });
-        this.save();
+        this.openFailed(state, error);
       }
     }
   }
 
+  private openFailed(state: ItemState, error: unknown): void {
+    state.status = "failed";
+    state.note = error instanceof Error ? error.message : String(error);
+    this.log(state.id, { type: "open-failed", error: state.note });
+    this.save();
+  }
+
+  /** Close the item's session and resume it (on the account the config names now); the item keeps its place. */
+  private async reopen(item: BatchItem, state: ItemState): Promise<boolean> {
+    this.opening.add(item.id);
+    try {
+      await this.close(item.id, "interrupted", { force: true });
+      await this.open(item, state);
+      return this.sessions.has(item.id);
+    } catch (error) {
+      this.openFailed(state, error);
+      return false;
+    } finally {
+      this.opening.delete(item.id);
+    }
+  }
+
   private async open(item: BatchItem, state: ItemState): Promise<void> {
+    this.opening.add(item.id);
+    try {
+      await this.openSession(item, state);
+    } finally {
+      this.opening.delete(item.id);
+    }
+  }
+
+  private async openSession(item: BatchItem, state: ItemState): Promise<void> {
     // Stage01 prepare, once: a restarted runner finds the task's question config and leaves its snapshots alone.
     const run = itemRun(this.root, this.manifest.name, item.id);
     state.run = run.dir;
@@ -323,6 +385,8 @@ export class BatchRunner {
       permissions: "full",
       ...(resume !== undefined && { resume }),
     });
+    // Stopped or cancelled while it was starting.
+    if (this.stopped || state.status === "failed") return session.close({ force: true });
     this.sessions.set(item.id, session);
     const execution = startAttempt(run, { batch: this.manifest.name, item: item.id, task_dir: task, harness: controller.harness, harness_session_id: session.id });
     this.attempts.set(item.id, { run, execution, stopAlive: execution.keepAlive() });
@@ -338,15 +402,15 @@ export class BatchRunner {
       this.save();
     }
     // Notices from the watcher arrive as turns too; track them.
-    session.on((event) => {
+    session.on((event) => this.guard(state, () => {
       if (event.type === "turn.start") {
         state.inTurn = true;
         state.status = "running";
         delete state.note; // a note explains a stop; a new turn ends it
         this.save();
       }
-      if (event.type === "turn.end") void this.afterTurn(item, state, event.turn);
-    });
+      if (event.type === "turn.end") return this.afterTurn(item, state, event.turn);
+    }));
   }
 
   /** Send one message (the session queues it behind a running turn). */
@@ -357,7 +421,17 @@ export class BatchRunner {
     state.status = "running";
     this.save();
     this.log(item.id, { type: "send", text: text.slice(0, 400) });
-    session.send(text).catch((error: unknown) => this.log(item.id, { type: "send-failed", error: String(error) }));
+    session.send(text).catch((error: unknown) => {
+      if (this.sessions.get(item.id) === session) this.fault(state, error); // else it was closed under the message
+    });
+  }
+
+  /** The turn failed on the service's side: go on where it stopped, on a resumed session when this one died with it. */
+  private async retry(item: BatchItem, state: ItemState): Promise<void> {
+    const session = this.sessions.get(item.id);
+    if (session === undefined) return;
+    if (!dead(session)) this.turn(item, state, "[operator] 上一轮因服务错误中断。请继续当前步骤。");
+    else await this.reopen(item, state);
   }
 
   private async afterTurn(item: BatchItem, state: ItemState, turn: Turn): Promise<void> {
@@ -383,15 +457,17 @@ export class BatchRunner {
         this.save();
         const wait = Math.min(600, 30 * 2 ** state.retries);
         this.log(item.id, { type: "retry", in_seconds: wait });
-        setTimeout(() => this.turn(item, state, "[operator] 上一轮因服务错误中断。请继续当前步骤。"), wait * 1000);
+        this.retries.set(item.id, setTimeout(() => this.guard(state, () => this.retry(item, state)), wait * 1000));
         return;
       }
       state.status = "failed";
       state.note = turn.error;
       this.save();
-      this.endAttempt(item.id, "failed", turn.error);
+      await this.close(item.id, "failed", { force: true, ...(turn.error !== undefined && { error: turn.error }) });
+      await this.fill();
       return;
     }
+    if (turn.status === "completed") state.retries = 0; // the limit is on failures in a row
     if (session.status() === "running") return; // a queued message (e.g. a notice) is already being handled
     const task = state.task!;
     const delivery = finalDelivery(task);
@@ -443,7 +519,11 @@ export class BatchRunner {
       return;
     }
     state.status = "stalled";
+    state.note = `no progress after ${policy.maxNudges} reminders; reply to it to continue`;
     this.save();
+    this.log(item.id, { type: "stalled" });
+    await this.close(item.id, "failed", { error: state.note });
+    await this.fill();
   }
 
   /**
@@ -465,8 +545,9 @@ export class BatchRunner {
     for (const item of this.manifest.items) {
       const state = this.state.items[item.id];
       if (state === undefined || state.accountKey === undefined || state.accountKey === key) continue;
-      if (["done", "pending"].includes(state.status)) continue;
+      if (["done", "pending"].includes(state.status) || this.opening.has(item.id)) continue;
       const session = this.sessions.get(item.id);
+      if (session === undefined && SETTLED.includes(state.status)) continue; // it opens on the new account if it is taken up again
       if (session !== undefined && session.status() === "running") continue; // at the turn's end
       const stopped = state.status === "needs-user" && (state.note ?? "").includes("out of quota");
       const from = state.account;
@@ -475,15 +556,7 @@ export class BatchRunner {
         state.accountKey = key;
         continue;
       }
-      await this.close(item.id);
-      try {
-        await this.open(item, state);
-      } catch (error) {
-        state.status = "failed";
-        state.note = `could not resume on the new account: ${error instanceof Error ? error.message : String(error)}`;
-        this.save();
-        continue;
-      }
+      if (!(await this.reopen(item, state))) continue;
       this.log(item.id, { type: "account-switched", from: from ?? "login", to: state.account ?? "login" });
       if (stopped) {
         state.retries = 0;
@@ -524,11 +597,13 @@ export class BatchRunner {
   }
 
   /** Close the item's session and seal its attempt (interrupted unless the item finished). */
-  private async close(id: string, status: TerminalStatus = "interrupted"): Promise<void> {
+  private async close(id: string, status: TerminalStatus = "interrupted", options: { force?: boolean; error?: string } = {}): Promise<void> {
+    clearTimeout(this.retries.get(id));
+    this.retries.delete(id);
     const session = this.sessions.get(id);
     this.sessions.delete(id);
-    await session?.close().catch(() => undefined);
-    this.endAttempt(id, status);
+    await session?.close({ force: options.force === true }).catch(() => undefined);
+    this.endAttempt(id, status, options.error);
   }
 
   /** Stop one item for good (its owner cancelled it): the session closes, the item fails. */
@@ -540,37 +615,48 @@ export class BatchRunner {
     state.finishedAt = new Date().toISOString();
     this.save();
     this.log(id, { type: "cancelled", reason });
-    await this.close(id);
+    await this.close(id, "interrupted", { force: true }); // now, not after the running turn
     return true;
   }
 
   done(): boolean {
-    return Object.values(this.state.items).every((item) => SETTLED.includes(item.status) && !this.sessions.has(item.id));
+    return this.active() === 0 && Object.values(this.state.items).every((item) => SETTLED.includes(item.status));
   }
 
   async run(pollSeconds = 15): Promise<void> {
-    await this.init();
-    await this.fill();
-    while (!this.stopped) {
-      await new Promise((resolve) => setTimeout(resolve, pollSeconds * 1000));
-      await this.followConfig().catch((error: unknown) => this.log("*", { type: "config-error", error: String(error) }));
-      await this.inbox().catch((error: unknown) => this.log("*", { type: "inbox-error", error: String(error) }));
+    try {
+      await this.init();
       await this.fill();
-      if (this.done() && !existsSync(join(this.manifest.dir, "inbox"))) break;
-      if (this.done() && readdirSync(join(this.manifest.dir, "inbox")).length === 0) break;
+      while (!this.stopped) {
+        await new Promise((resolve) => setTimeout(resolve, pollSeconds * 1000));
+        await this.followConfig().catch((error: unknown) => this.log("*", { type: "config-error", error: String(error) }));
+        await this.inbox().catch((error: unknown) => this.log("*", { type: "inbox-error", error: String(error) }));
+        await this.fill();
+        if (this.done() && !existsSync(join(this.manifest.dir, "inbox"))) break;
+        if (this.done() && readdirSync(join(this.manifest.dir, "inbox")).length === 0) break;
+      }
+    } finally {
+      // Sessions are left only when the loop itself failed; nothing would follow them.
+      for (const id of [...this.sessions.keys()]) await this.close(id, "interrupted", { force: true });
     }
-    for (const id of [...this.sessions.keys()]) await this.close(id);
   }
 
   /** Stop without waiting for turns: harness processes end now; sessions resume on the next start. */
   async stop(): Promise<void> {
     this.stopped = true;
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
     await Promise.all([...this.sessions.values()].map((session) => session.close({ force: true }).catch(() => undefined)));
     this.sessions.clear();
     for (const id of [...this.attempts.keys()]) this.endAttempt(id, "interrupted", "the batch runner was stopped");
   }
 }
 
-export function readState(dir: string): BatchState | undefined {
+/** A session whose harness process is gone: it takes no more messages. */
+function dead(session: Session): boolean {
+  return ["failed", "closed"].includes(session.status());
+}
+
+export function batchState(dir: string): BatchState | undefined {
   return readJson<BatchState>(join(dir, "state.json"));
 }

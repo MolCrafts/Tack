@@ -33,6 +33,7 @@ describe("tack superagent", () => {
     const t = setup();
     expect(await run(["status"], t.ctx, t.deps)).toBe(0);
     expect(t.out.join("")).toMatch(/active, 1\/2 workers busy; repos o\/r\n.*o\/r#7 .*running .*Fix it {2}\(PR #9\)/su);
+    expect(t.gets).toEqual(["?waiting=1", ""]); // finding tack web asks for as little as there is
     expect(await run(["status", "o/r#7", "--json"], t.ctx, t.deps)).toBe(0);
     expect(t.gets.at(-1)).toBe("?task=o%2Fr%237");
   });

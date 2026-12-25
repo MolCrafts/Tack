@@ -41,6 +41,11 @@ export async function agentOf<A>(get: SessionHost, sessionId: string): Promise<A
   return resolved.agent;
 }
 
+/** Whether a session still opens here: it may have been deleted, or this host has no sessions. */
+export async function sessionExists(get: SessionHost, sessionId: string): Promise<boolean> {
+  return agentOf(get, sessionId).then(() => true, () => false);
+}
+
 /** A new native session in `workspace` (an absolute directory), titled `title`, in the default mode. */
 export async function openSession<A>(get: SessionHost, workspace: string, title: string): Promise<{ sessionId: string; agent: A }> {
   const controller = controllerOf<A>(get);

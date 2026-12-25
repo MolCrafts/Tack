@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, renameSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { writeAtomic } from "@tack/lab";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { judiciousGuidance, type Reviewer, type ReviewRequest, type Feedback } from "@tack/devkit";
@@ -200,8 +201,7 @@ export class ReviewOnly implements Reviewer {
     if (!posted?.id || !posted.url || posted.author?.toLowerCase() !== this.tracker.identity.name.toLowerCase())
       throw new Error("GitHub did not confirm a review by the expected GitHub App");
     const feedback = { ...req, ...result, reviewId: String(posted.id), url: posted.url, author: posted.author };
-    writeFileSync(cache + ".tmp", JSON.stringify(feedback), { mode: 0o600 });
-    renameSync(cache + ".tmp", cache);
+    writeAtomic(cache, JSON.stringify(feedback), 0o600);
     await requireHead();
     return feedback;
   }

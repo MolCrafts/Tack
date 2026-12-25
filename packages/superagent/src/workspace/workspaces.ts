@@ -11,6 +11,7 @@
  * worker's commits there.
  */
 import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { Hooks } from "../workflow.js";
 import { exec, run, workerEnv } from "../util/exec.js";
@@ -75,7 +76,7 @@ export class Workspaces {
   }
 
   /** Bring the mirror's branches up to date with the remote. */
-  syncMirror(repo: string): Promise<void> {
+  syncMirror(repo: string, signal?: AbortSignal): Promise<void> {
     return this.serial(repo, async () => {
       const mirror = this.mirror(repo);
       if (!existsSync(mirror)) {
@@ -84,13 +85,19 @@ export class Workspaces {
       }
       const url = await this.source.gitUrl(repo);
       // Pull request heads too, so a review can check out one that lives in a fork.
-      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*", "+refs/pull/*/head:refs/pull/*/head"], { cwd: this.home(repo), timeoutMs: 10 * 60_000, redact: [url] });
+      await run(["git", "-C", mirror, "fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/heads/*", "+refs/pull/*/head:refs/pull/*/head"], { cwd: this.home(repo), timeoutMs: 10 * 60_000, redact: [url], signal });
     });
   }
 
   async hasBranch(repo: string, branch: string): Promise<boolean> {
     const result = await exec(["git", "-C", this.mirror(repo), "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: this.home(repo) });
     return result.code === 0;
+  }
+
+  /** The branch a checkout is on; undefined when it has none. */
+  async branchOf(path: string): Promise<string | undefined> {
+    const result = await exec(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd: path });
+    return result.code === 0 ? result.stdout.trim() : undefined;
   }
 
   /**
@@ -102,33 +109,33 @@ export class Workspaces {
    * The caller runs `after_create` once it has read WORKFLOW.md from the new
    * checkout.
    */
-  async ensure(spec: { repo: string; number: number; branch: string; base: string; env: Record<string, string>; pull?: number }): Promise<{ path: string; created: boolean }> {
-    await this.syncMirror(spec.repo);
+  async ensure(spec: { repo: string; number: number; branch: string; base: string; env: Record<string, string>; pull?: number; signal?: AbortSignal }): Promise<{ path: string; created: boolean }> {
+    const { signal } = spec;
+    await this.syncMirror(spec.repo, signal);
     const path = this.path(spec.repo, spec.number);
     const mirror = this.mirror(spec.repo);
     const pullRef = spec.pull === undefined ? undefined : `origin/pull/${spec.pull}`;
     const fetchPull = async (): Promise<void> => {
-      if (spec.pull !== undefined) await run(["git", "fetch", "--quiet", "origin", `+refs/pull/${spec.pull}/head:refs/remotes/origin/pull/${spec.pull}`], { cwd: path });
+      if (spec.pull !== undefined) await run(["git", "fetch", "--quiet", "origin", `+refs/pull/${spec.pull}/head:refs/remotes/origin/pull/${spec.pull}`], { cwd: path, signal });
     };
     const remoteBranch = pullRef ?? ((await this.hasBranch(spec.repo, spec.branch)) ? `origin/${spec.branch}` : `origin/${spec.base}`);
     if (existsSync(join(path, ".git"))) {
-      await run(["git", "fetch", "--quiet", "origin"], { cwd: path });
+      await run(["git", "fetch", "--quiet", "origin"], { cwd: path, signal });
       await fetchPull();
       if (pullRef !== undefined) {
-        await run(["git", "checkout", "-q", "-f", "-B", spec.branch, pullRef], { cwd: path });
+        await run(["git", "checkout", "-q", "-f", "-B", spec.branch, pullRef], { cwd: path, signal });
         return { path, created: false };
       }
-      const current = (await run(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd: path })).trim();
-      if (current !== spec.branch) await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
-      else if (remoteBranch === `origin/${spec.branch}`) await exec(["git", "merge", "--ff-only", "-q", remoteBranch], { cwd: path });
+      if ((await this.branchOf(path)) !== spec.branch) await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path, signal });
+      else if (remoteBranch === `origin/${spec.branch}`) await exec(["git", "merge", "--ff-only", "-q", remoteBranch], { cwd: path, signal });
       return { path, created: false };
     }
     rmSync(path, { recursive: true, force: true });
     mkdirSync(path, { recursive: true });
     try {
-      await run(["git", "clone", "-q", "--no-checkout", mirror, path], { cwd: this.home(spec.repo), timeoutMs: 10 * 60_000 });
+      await run(["git", "clone", "-q", "--no-checkout", mirror, path], { cwd: this.home(spec.repo), timeoutMs: 10 * 60_000, signal });
       await fetchPull();
-      await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path });
+      await run(["git", "checkout", "-q", "-B", spec.branch, remoteBranch], { cwd: path, signal });
       await run(["git", "config", "user.name", this.source.identity.name], { cwd: path });
       await run(["git", "config", "user.email", this.source.identity.email], { cwd: path });
     } catch (error) {
@@ -168,17 +175,22 @@ export class Workspaces {
     return sha;
   }
 
-  async remove(spec: { repo: string; number: number; hooks: Hooks | undefined; env: Record<string, string> }): Promise<void> {
+  async remove(spec: { repo: string; number: number; hooks: Hooks | undefined; env: Record<string, string>; signal?: AbortSignal }): Promise<void> {
     const path = this.path(spec.repo, spec.number);
     if (!existsSync(path)) return;
-    if (spec.hooks?.before_remove) await runHook("before_remove", spec.hooks.before_remove, path, spec.hooks.timeout_ms, spec.env, false).catch(() => undefined);
-    rmSync(path, { recursive: true, force: true });
+    if (spec.hooks?.before_remove) await runHook("before_remove", spec.hooks.before_remove, path, spec.hooks.timeout_ms, spec.env, false, spec.signal).catch(() => undefined);
+    await rm(path, { recursive: true, force: true });
   }
 }
 
-/** Symphony hook semantics: `bash -lc` in the workspace, bounded; `fatal` decides whether failure throws. */
-export async function runHook(name: string, script: string, cwd: string, timeoutMs: number, env: Record<string, string>, fatal: boolean): Promise<void> {
-  const result = await exec(["bash", "-lc", script], { cwd, timeoutMs, env: workerEnv(env) });
+/**
+ * Symphony hook semantics: `bash -lc` in the workspace, bounded; `fatal` decides
+ * whether failure throws. It is over when the script exits: a daemon it leaves
+ * running is neither waited for nor killed. Its timeout, or the attempt's
+ * `signal`, ends the script with everything it started.
+ */
+export async function runHook(name: string, script: string, cwd: string, timeoutMs: number, env: Record<string, string>, fatal: boolean, signal?: AbortSignal): Promise<void> {
+  const result = await exec(["bash", "-lc", script], { cwd, timeoutMs, env: workerEnv(env), signal });
   if (result.code === 0) return;
   const message = `hook ${name} failed (exit ${result.code}${result.timedOut ? ", timed out" : ""}): ${(result.stderr || result.stdout).trim().slice(-2000)}`;
   if (fatal) throw new Error(message);

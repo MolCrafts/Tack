@@ -6,8 +6,7 @@
  * lists it, its output is the worker's event stream, and the `tackTasks`
  * projection makes opening the session open the Superagent tab.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readState, writeAtomic } from "@tack/lab";
 import type { AttemptRecord, Task } from "./core/model.js";
 import type { AttemptLog, Recorder } from "./lab.js";
 
@@ -42,34 +41,27 @@ const OUTCOME: Record<NonNullable<AttemptRecord["outcome"]>, "completed" | "kill
 };
 
 export class SessionBinder implements Recorder {
-  constructor(private readonly deps: SessionBinderDeps) {}
+  /** The file's content, written through: this is its only writer, and the panel asks for every task's session. */
+  private readonly sessions: Map<string, string>;
 
-  private read(): Record<string, string> {
-    try {
-      const data = JSON.parse(readFileSync(this.deps.path, "utf8")) as unknown;
-      return typeof data === "object" && data !== null ? (data as Record<string, string>) : {};
-    } catch {
-      return {};
-    }
-  }
-
-  private write(map: Record<string, string>): void {
-    mkdirSync(dirname(this.deps.path), { recursive: true });
-    const temp = `${this.deps.path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(map, null, 2)}\n`);
-    renameSync(temp, this.deps.path);
+  constructor(private readonly deps: SessionBinderDeps) {
+    const known = readState<Record<string, string>>(deps.path, deps.warn, (value) => typeof value === "object" && value !== null && !Array.isArray(value));
+    this.sessions = new Map(Object.entries(known ?? {}));
   }
 
   /** The task's session, opened on first use. */
   sessionOf(key: string): string | undefined {
-    return this.read()[key];
+    return this.sessions.get(key);
   }
 
   async ensure(task: Task): Promise<string | undefined> {
-    const known = this.read()[task.key];
+    const known = this.sessions.get(task.key);
     if (known !== undefined && (await this.deps.exists(known))) return known;
     const opened = await this.deps.open(task);
-    if (opened !== undefined) this.write({ ...this.read(), [task.key]: opened });
+    if (opened !== undefined) {
+      this.sessions.set(task.key, opened);
+      writeAtomic(this.deps.path, `${JSON.stringify(Object.fromEntries(this.sessions), null, 2)}\n`);
+    }
     return opened;
   }
 

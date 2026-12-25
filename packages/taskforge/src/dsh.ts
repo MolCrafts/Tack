@@ -7,7 +7,7 @@
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { openSession } from "@tack/devkit";
+import { openSession, sessionExists } from "@tack/devkit";
 import type { ComputePort } from "./shared/molq.js";
 import { useCompute } from "./shared/molq.js";
 import { taskforgeRequest, TASKFORGE_API } from "./web/api.js";
@@ -25,15 +25,11 @@ interface Context {
 
 export function apply(ctx: Context, options: { resumeOnStart: boolean }): void {
   const home = process.env.TACK_HOME?.trim() || join(homedir(), ".tack");
-  const controller = () => ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
   const host = new TaskforgeHost({
     registry: join(home, "taskforge", "batches.json"),
     jobs: () => ctx.get("jobs") as Jobs | undefined,
-    exists: async (sessionId) => {
-      const found = await controller()?.resolveAgent(sessionId).catch(() => undefined);
-      return found !== undefined && "agent" in found;
-    },
-    open: async (workspace, title) => (controller() === undefined ? undefined : (await openSession((service) => ctx.get(service), workspace, title)).sessionId),
+    exists: (sessionId) => sessionExists((service) => ctx.get(service), sessionId),
+    open: async (workspace, title) => (ctx.get("sessionController") === undefined ? undefined : (await openSession((service) => ctx.get(service), workspace, title)).sessionId),
     logger: ctx.logger,
   });
   // Batches run once the host's compute service is up: every taskforge job goes through it.

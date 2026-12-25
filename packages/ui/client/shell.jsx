@@ -15,14 +15,9 @@ function useViews(tabs) {
 }
 function useWaiting(views) {
   const enabled = (kind) => views.some((v) => v.kind === kind);
-  const agent = useJson(enabled("superagent") ? "api/superagent" : null, null, 5000);
-  const forge = useJson(enabled("taskforge") ? "api/tack/taskforge" : null, null, 5000);
-  const waiting = new Set();
-  for (const task of agent.data?.tasks ?? [])
-    if (task.stage === "waiting" && task.waitingOn === "human") waiting.add(task.sessionId);
-  for (const batch of forge.data?.batches ?? [])
-    for (const item of batch.items) if (item.status === "needs-user") waiting.add(item.dshSessionId);
-  return waiting;
+  const agent = useJson(enabled("superagent") ? "api/superagent?waiting=1" : null, null, 5000);
+  const forge = useJson(enabled("taskforge") ? "api/tack/taskforge?waiting=1" : null, null, 5000);
+  return new Set([...(agent.data?.sessions ?? []), ...(forge.data?.sessions ?? [])]);
 }
 function relative(time, now) {
   const minutes = Math.floor((now - time) / 60000);
