@@ -17,7 +17,7 @@ import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, ty
 import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
 import { readSlotLog, slotDirectory, withSlot } from "./slot.js";
-import { renderStats, runStats } from "./stats.js";
+import { renderStats, runStats, together } from "./stats.js";
 
 const API = "/api/tack/autodev";
 
@@ -33,8 +33,10 @@ Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
   cancel <run-id>              cancel a run
-  stats <run-id>               where the run's time went: agents at once, time and
-                               failures per step, waits for files, merges and builds
+  stats [<run-id>...]          agents at once, agent time per feature, time and
+                               failures per step, waits for files, merges and
+                               builds; without an id, every run that is going, and
+                               several also added together
   slot [--slots <n>] [--dir <dir>] -- <command...>
                                run a heavy command when one of n slots of this
                                host is free (default: one per 16 cores)
@@ -183,7 +185,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       return report.ok ? 0 : 2;
     }
     if (!["run", "status", "stats", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
-    if (command !== "run" && target === undefined) throw new CommandError(`${command} needs a run id`);
+    if (!["run", "stats"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
     const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
     if (command === "status") {
@@ -193,9 +195,12 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       return 0;
     }
     if (command === "stats") {
-      const run = (await webApi(deps, connection, API, { query: { run: target! } })).run as RunView;
-      const stats = runStats(run, readSlotLog(slotDirectory(values.dir)));
-      ctx.out(json ? `${JSON.stringify(stats, null, 2)}\n` : renderStats(stats));
+      const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
+      if (ids.length === 0) throw new CommandError("no run is going; name one");
+      const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
+      const uses = readSlotLog(slotDirectory(values.dir));
+      const reports = [...runs.map((run) => ({ title: `run ${run.id}`, stats: runStats(run, uses) })), ...(runs.length > 1 ? [{ title: `all ${runs.length} runs together`, stats: runStats(together(runs), uses) }] : [])];
+      ctx.out(json ? `${JSON.stringify(reports.length === 1 ? reports[0]!.stats : reports, null, 2)}\n` : reports.map(({ title, stats }) => (reports.length === 1 ? "" : `== ${title}\n`) + renderStats(stats)).join("\n"));
       return 0;
     }
     if (command === "cancel") {

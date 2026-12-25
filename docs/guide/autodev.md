@@ -84,24 +84,33 @@ and a free place takes the next one at once (see
    oracle, a drive of the public entry point on every backend that runs, and a
    negative control. A red result is repaired and verified afresh, up to
    `max_repair_rounds` times.
-8. **Optimize**: profile, make one change per round, and keep it only if
-   accuracy holds and it gains `min_round_gain` (default 1.03×). Otherwise it
-   is reverted.
-9. **Simplify**: shrink the diff and rerun the same commands. If the branch
-   moved since Verify, a fresh agent replays the evidence on its final commit.
-10. **Deliver**: a merge queue takes all branches that are green by then, up to
+8. **Review**, by another agent with a fresh context: it gets the task and the
+   verified diff, not the author's plan, and proposes architecture and speed
+   improvements, each with its place, change and gain. What fits this branch goes
+   to the next two steps; larger ideas and those turned down with a reason go to
+   the ledger as items a later census may pick. It advises and blocks nothing;
+   `"review": false` leaves it out.
+9. **Optimize**: starts from the review's speed suggestions, one round each
+   within `max_optimize_rounds`: profile, make one change per round, and keep it
+   only if accuracy holds and it gains `min_round_gain` (default 1.03×).
+   Otherwise it is reverted.
+10. **Simplify**: apply the review's design suggestions that are right and fit
+    this diff, say why for the others, shrink the diff and rerun the same
+    commands. If the branch moved since Verify, a fresh agent replays the
+    evidence on its final commit.
+11. **Deliver**: a merge queue takes all branches that are green by then, up to
     `merge_batch`, merges and tests them together on `autodev/merge-queue`, and
     moves the target branch forward to the tested commit. A branch that breaks
     the set is found by halves and goes back to its author with the reason.
     With `"deliver": "pr"` it pushes the branches and opens PRs. Some work is
     [handed over](#verification) instead.
-11. **Retro**: what went wrong or was done twice goes to the ledger's
+12. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
     static check, or a skill edit) becomes an ordinary item, one at a time beside the staff.
     The feature map is corrected here too.
-12. **Cleanup** of finished items: worktrees, merged branches, build directories,
+13. **Cleanup** of finished items: worktrees, merged branches, build directories,
     profiler output, and molq run directories and jobs.
-13. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
+14. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
     it. The ledger lives outside the repository
     (`<repo>/../.tack-autodev-ledgers/<target>.md`, or the `ledger` argument)
     and is never committed, so no branch or PR carries it. Workers also never
@@ -196,9 +205,10 @@ What usually limits a run is something else, and each has its own valve:
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
   (`retries`, default 10, in the `@tack/codex` row).
 
-`tack autodev stats <run-id>` shows which of these the run is waiting for:
-agents at once, time and deaths per step, and the waits for files, the merge
-queue and build slots. Raise `agents` while the merged items per hour still rise.
+`tack autodev stats` (every run that is going, or the ids given) shows which of
+these a run is waiting for: agents at once (whole run and last hour), the agent
+time each merged feature took with every attempt and the average over them, time
+and deaths per step, and the waits for files, the merge queue and build slots. Raise `agents` while the merged items per hour still rise.
 
 **Representative benchmarks.** Speed is measured on a system of the size and
 shape real users run, never on the small decks that pin correctness

@@ -81,6 +81,7 @@ const ITEM_STEPS: readonly { phase: string; prefixes: readonly string[] }[] = [
   { phase: "Implement", prefixes: ["impl"] },
   { phase: "Port", prefixes: ["port"] },
   { phase: "Verify", prefixes: ["verify", "repair"] },
+  { phase: "Review", prefixes: ["review"] },
   { phase: "Optimize", prefixes: ["optimize", "revert"] },
   { phase: "Simplify", prefixes: ["simplify", "confirm"] },
 ];

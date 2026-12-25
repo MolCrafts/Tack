@@ -84,7 +84,7 @@ describe("runProgress", () => {
     expect(phase(progress, "Deliver")).toMatchObject({ wave: 2, current: 0, total: 1, status: "pending" });
     // Per item: the steps it is through, and its own calls (wave 1's do not count for wave 2).
     const mp2 = progress.items.find((i) => i.slug === "mp2-df" && i.wave === 2)!;
-    expect(mp2.through).toEqual(["Research", "Implement", "Port", "Verify"]);
+    expect(mp2.through).toEqual(["Research", "Implement", "Port", "Verify", "Review"]);
     expect(mp2.calls).toEqual([21]);
     expect(progress.items.find((i) => i.slug === "ccsd-t")!.through).toEqual([]);
     expect(progress.items.find((i) => i.slug === "mp2-df" && i.wave === 1)!.calls).toEqual([4, 6, 8, 10, 12, 13, 15]);

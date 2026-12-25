@@ -45,12 +45,12 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
   const { items, tallies } = board(run.progress, run.agents);
   expect(tallies.map((t) => t.count)).toEqual([3, 2, 1]);
   const row = items.find((r) => r.item.continued)!;
-  expect(row.trail.map((t) => t.status)).toEqual(["done", "done", "done", "done", "running", "pending"]);
+  expect(row.trail.map((t) => t.status)).toEqual(["done", "done", "done", "done", "skipped", "running", "pending"]);
   expect(speeds(row.item).map((s) => s.met)).toEqual([true, false, undefined]);
   expect(
     items
       .at(-1)
-      ?.trail.slice(4)
+      ?.trail.slice(5)
       .map((s) => s.status),
   ).toEqual(["failed", "pending"]);
 });

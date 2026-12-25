@@ -57,6 +57,7 @@ function happy(overrides: Record<string, (prompt: string) => unknown> = {}, cens
         backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }],
       };
     if (label === "verifier") return PROVEN;
+    if (label.startsWith("review")) return { summary: "sound", suggestions: [] };
     if (label.startsWith("confirm")) return { status: "green", summary: "", evidence: EVIDENCE.evidence };
     if (label.startsWith("retro")) return { summary: "", findings: [], map_files: [], regressions: [] };
     if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
@@ -113,7 +114,7 @@ describe("autodev workflow", () => {
   it("takes a gap through every stage, ports to a remote GPU backend through Tack compute, merges and stops when no gaps remain", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
-      "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
+      "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "review-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
       "confirm-df-mp2", "deliver-w1", "retro-w1", "cleanup-w1", "census-w2", "ledger-w1",
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
@@ -459,6 +460,31 @@ describe("autodev workflow", () => {
     const beside = await runAutodev({ optimize_rounds: 0, max_waves: 6, staff: 1 }, happy({ retro: retro(2), census: picks }));
     expect(beside.calls.find((c) => c.label === "census-w2")!.prompt).toMatch(/Pick at most [12] items/);
     expect(beside.labels).toEqual(expect.arrayContaining(["impl-fix-stale-build-dir", "impl-rpa"]));
+  });
+
+  it("has another agent review the verified branch, gives each step its suggestions, and leaves the larger ones to the ledger", async () => {
+    const idea = (title: string, area: string, when: string) => ({ title, area, when, where: "src/mp2.cpp:10", problem: "p", change: "c", benefit: "b" });
+    const suggestions = [idea("share the kernel", "architecture", "now"), idea("one table", "architecture", "now"), idea("tile the loop", "performance", "now"), idea("move to core", "architecture", "later")];
+    const simplify = () => ({ status: "green", summary: "", test_commands: "ctest -R dfmp2", review: [{ title: "share the kernel", taken: true, why: "" }, { title: "one table", taken: false, why: "changes the public API" }] });
+    const run = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 4, max_waves: 1, require_perf: false }, happy({ review: () => ({ summary: "", suggestions }), simplify }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(run.labels.indexOf("review-df-mp2")).toBeGreaterThan(run.labels.indexOf("verify-df-mp2"));
+    const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
+    // It judges the code, not the author's account of it.
+    expect(prompt("review-df-mp2")).toContain("without its author's plan");
+    expect(prompt("optimize-df-mp2-1")).toContain("tile the loop");
+    expect(run.labels).not.toContain("optimize-df-mp2-2");
+    expect(prompt("simplify-df-mp2")).toContain("share the kernel");
+    expect(prompt("simplify-df-mp2")).not.toContain("move to core");
+    expect(prompt("ledger-w1")).toContain("move to core");
+    expect(prompt("ledger-w1")).toContain("changes the public API");
+    expect(prompt("ledger-w1")).not.toContain("share the kernel");
+
+    // It advises: a review that dies stops nothing, and it can be left out.
+    const dead = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ review: () => null }));
+    expect(dead.value.landed).toEqual(["df-mp2"]);
+    const off = await runAutodev({ optimize_rounds: 0, max_waves: 1, review: false }, happy());
+    expect(off.labels).not.toContain("review-df-mp2");
   });
 
   /** Items by slug, each with the files its research says it writes; `hold` names agent calls that wait for a release. */
