@@ -12,9 +12,9 @@
  * repository (its git remote names it), else DSH's first workspace. Plugins
  * keep no root of their own.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { findWorkspaceRoot, openWorkspace, readDoc, type Execution, type Project, type Run, type TaskStatus, type TerminalStatus } from "@tack/lab";
+import { hideRecords, findWorkspaceRoot, openWorkspace, readDoc, type Execution, type Project, type Run, type TaskStatus, type TerminalStatus } from "@tack/lab";
 import type { AttemptRecord, Task } from "./core/model.js";
 
 const AUTHOR = { id: "tack-superagent", type: "software" as const, name: "Tack superagent" };
@@ -65,24 +65,8 @@ export function repoWorkspace(repo: string, workspaces: readonly string[]): stri
   return undefined;
 }
 
-/** Keep the records out of `git status` when the workspace is itself a checkout (local exclude, never committed). */
-function excludeFromGit(root: string): void {
-  const git = join(root, ".git");
-  try {
-    if (!statSync(git).isDirectory()) return;
-  } catch {
-    return;
-  }
-  const path = join(git, "info", "exclude");
-  const text = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const missing = ["/index.md", "/projects/"].filter((line) => !text.split("\n").includes(line));
-  if (missing.length === 0) return;
-  mkdirSync(join(git, "info"), { recursive: true });
-  appendFileSync(path, `${text === "" || text.endsWith("\n") ? "" : "\n"}# Tack superagent records (molab workspace format)\n${missing.join("\n")}\n`);
-}
-
 function project(root: string): Project {
-  excludeFromGit(root);
+  hideRecords(root);
   return openWorkspace(root).project("superagent", { description: "GitHub issues and pull requests worked by the coding agent" });
 }
 

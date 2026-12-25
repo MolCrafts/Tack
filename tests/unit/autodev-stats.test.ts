@@ -1,11 +1,10 @@
-/** `tack autodev stats` and `slot`: where a run's time went, and the host's build slots it waits for. */
+/** `tack autodev stats` and `report`: where a run's time went. */
 import { describe, expect, it } from "@rstest/core";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, type Fact, noFacts } from "../../packages/autodev/src/facts.ts";
 import type { RunView } from "../../packages/autodev/src/runs.ts";
-import { readSlotLog, withSlot } from "../../packages/autodev/src/slot.ts";
 import { machineLoad, readLoad } from "../../packages/autodev/src/load.ts";
 import { renderReport, runReport, table } from "../../packages/autodev/src/report.ts";
 import { renderStats, runStats, together } from "../../packages/autodev/src/stats.ts";
@@ -33,16 +32,12 @@ describe("autodev run statistics", () => {
         [14, item("a", "green")], [20, item("a", "merged")], [20, item("c", "writing")],
       ]),
     };
-    const use = { cwd: "/w", command: "cargo build" };
-    const slots = [{ ...use, at: at(5), waitedS: 60, ranS: 600, exit: 0 }, { ...use, at: at(6), waitedS: 180, ranS: 300, exit: 1 }, { ...use, at: at(-90), waitedS: 9999, ranS: 1, exit: 0 }];
-    const stats = runStats(run, slots, Date.parse(at(30)));
+    const stats = runStats(run, Date.parse(at(30)));
     expect(stats.agents).toEqual({ started: 5, failed: 1, average: 1.7, lastHour: 1.7, callMin: 10, peak: 2, now: 1 });
     expect(stats.items).toEqual({ merged: 1, mergedPerHour: 2, retries: 0 });
     expect(stats.steps[0]).toMatchObject({ step: "impl", calls: 3, running: 1, failed: 1, totalMin: 40 });
     expect(stats.files).toMatchObject({ count: 2, still: 1, totalMin: 45, hot: [{ path: "src/mod.rs", items: 2 }] });
     expect(stats.merge).toMatchObject({ count: 1, medianMin: 6 });
-    // The use from before the run is another run's.
-    expect(stats.builds).toMatchObject({ count: 2, totalMin: 4, ranMin: 15, averageAtOnce: 0.5, failed: 1 });
     expect(renderStats(stats)).toContain("waiting now 1");
   });
 
@@ -59,15 +54,15 @@ describe("autodev run statistics", () => {
       lines: [],
       facts: factsOf([[60, item("pair", "merged")], [60, item("pair-dpd", "merged")]]),
     };
-    const { features } = runStats(run, [], Date.parse(at(60)));
+    const { features } = runStats(run, Date.parse(at(60)));
     // pair-dpd is not counted as an attempt of pair.
     expect(features.merged).toEqual([{ slug: "pair-dpd", agentMin: 50, agents: 3, elapsedMin: 55 }, { slug: "pair", agentMin: 40, agents: 5, elapsedMin: 55 }]);
     expect(features).toMatchObject({ averageAgentMin: 45, averageAgents: 4, averageElapsedMin: 55, allInAgentMin: 70, unfinished: { items: 1, agentMin: 40 } });
-    expect(renderStats(runStats(run, [], Date.parse(at(60))))).toContain("agent time per feature: 45 min on average");
+    expect(renderStats(runStats(run, Date.parse(at(60))))).toContain("agent time per feature: 45 min on average");
     // Two runs side by side, with items of the same names: twice the agents at once, twice the features.
     const other = { ...run, id: "s" };
-    const both = runStats(together([run, other]), [], Date.parse(at(60)));
-    expect(both.agents.average).toBeCloseTo(2 * runStats(run, [], Date.parse(at(60))).agents.average, 0);
+    const both = runStats(together([run, other]), Date.parse(at(60)));
+    expect(both.agents.average).toBeCloseTo(2 * runStats(run, Date.parse(at(60))).agents.average, 0);
     expect(both.items.merged).toBe(4);
   });
 });
@@ -87,7 +82,7 @@ describe("autodev report", () => {
   const gpu = (minute: number, machine: string, busy: number) => JSON.stringify({ at: at(minute), kind: "gpu", machine, units: 1, busy, seconds: 1800 });
 
   it("sets the last stretch beside the whole run, and counts each area", () => {
-    const report = runReport(run, [], [], 60, Date.parse(at(120)));
+    const report = runReport(run, [], 60, Date.parse(at(120)));
     expect(report.recent.agents).toMatchObject({ average: 2, peak: 3, now: 1 });
     // b merged in the last hour, and counts with all of its work, also what came before.
     expect(report.recent.features).toMatchObject({ averageAgentMin: 80, averageElapsedMin: 80 });
@@ -109,35 +104,11 @@ describe("autodev report", () => {
     const samples = readLoad(dir);
     expect(samples).toHaveLength(5);
     expect(machineLoad(samples, Date.parse(at(60)), Date.parse(at(120)))).toEqual([{ kind: "cpu", machine: "box", units: 751, busy: 40, peak: 40 }, { kind: "gpu", machine: "5090", units: 1.5, busy: 60, peak: 100 }]);
-    expect(renderReport(runReport(run, [], samples, 60, Date.parse(at(120))), "t")).toContain("CPU busy, box (751 threads)");
+    expect(renderReport(runReport(run, samples, 60, Date.parse(at(120))), "t")).toContain("CPU busy, box (751 threads)");
     expect(readLoad(join(dir, "none"))).toEqual([]);
   });
 
   it("draws a table whose lines are equally long", () => {
     expect(new Set(table(["", "n"], [["long name", "1"], null, ["b", "1000"]]).split("\n").map((line) => line.length)).size).toBe(1);
-  });
-});
-
-describe("autodev build slots", () => {
-  const err: string[] = [];
-  const ctx = { err: (text: string) => void err.push(text) };
-
-  it("runs at most n commands at once, passes the exit code on, and records wait and run time", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "slots-"));
-    const trace = join(dir, "trace");
-    writeFileSync(trace, "");
-    const job = (exit: number) => withSlot(["--slots", "1", "--dir", dir, "--", "bash", "-c", `echo in >> ${trace}; sleep 0.3; echo out >> ${trace}; exit ${exit}`], ctx);
-    expect((await Promise.all([job(0), job(3)])).sort()).toEqual([0, 3]);
-    expect(readFileSync(trace, "utf8")).toBe("in\nout\nin\nout\n");
-    const log = readSlotLog(dir);
-    expect(log.map((use) => use.exit).sort()).toEqual([0, 3]);
-    expect(Math.max(...log.map((use) => use.waitedS))).toBeGreaterThan(0);
-    expect(err.join("")).toContain("all 1 slots are taken, waiting");
-  });
-
-  it("refuses a call without a command or with a bad option", async () => {
-    expect(await withSlot(["--slots", "2"], ctx)).toBe(2);
-    expect(await withSlot(["--slots", "0", "--", "true"], ctx)).toBe(2);
-    expect(await withSlot(["--jobs", "2", "--", "true"], ctx)).toBe(2);
   });
 });

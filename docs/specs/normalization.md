@@ -29,10 +29,10 @@
   - watcher 用 `molq job status` 轮询所有未结束的任务。
   - 每个 molq 任务同时登记成该会话的一个 DSH job，这样带来三点好处：会话的 Jobs 控件能直接看到它；agent 可以用 `job_wait` / `job_output` 等它；任务结束时会话会自动收到通知。`tack web` 重启后，按账本把还没结束的任务重新登记成 DSH job。
 - **接口**：
-  - 工具：`compute_submit`、`compute_status`、`compute_cancel`、`compute_logs`，自动绑定调用方的会话。
+  - 工具：`compute_guide`（告诉 agent 怎么用 molq 提交）、`compute_status`、`compute_cancel`、`compute_logs`。
   - HTTP 路由：`/api/tack/compute`。
-  - 命令行：`tack compute register|list|status|submit|cancel|delete|logs`，是 devkit 客户端。
-  - 只能用 shell 的 Codex worker（比如 autodev 的 worker）调 `tack compute submit`。Codex provider 会把 `TACK_SESSION_ID`（父会话 id）和 `TACK_WEB_URL` 放进 worker 的环境变量，所以 worker 提交的任务也会记到同一个账本、同一个会话下。
+  - 命令行：`tack compute register|list|status|cancel|delete|logs`，是 devkit 客户端。
+  - agent 和终端提交任务只用 molq 客户端（`molq --config $TACK_HOME/molq.json job submit …`），连接 `tack web` 维护的 `molq serve`；密钥只在这个服务里。这些任务归 molq 管，不进账本；账本只记 Tack 插件自己提交的任务。
 - **UI**：右侧栏的 Compute 标签页，列出当前会话的任务，也可以看全部任务。
 
 ### 会话绑定与自动弹出（`@tack/devkit` + `@tack/ui`）

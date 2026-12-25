@@ -6,7 +6,6 @@
 import { noFacts } from "./facts.js";
 import { type LoadSample, machineLoad, type MachineLoad } from "./load.js";
 import type { RunView } from "./runs.js";
-import type { SlotUse } from "./slot.js";
 import { runStats, type RunStats } from "./stats.js";
 
 export interface AreaProgress {
@@ -35,12 +34,12 @@ export interface RunReport {
 
 const MIN = 60_000;
 
-export function runReport(run: RunView, slots: readonly SlotUse[], samples: readonly LoadSample[], windowMin: number, now: number = Date.now()): RunReport {
+export function runReport(run: RunView, samples: readonly LoadSample[], windowMin: number, now: number = Date.now()): RunReport {
   const start = Date.parse(run.startedAt);
   const end = run.endedAt === undefined ? now : Date.parse(run.endedAt);
   const from = Math.max(start, end - windowMin * MIN);
-  const whole = runStats(run, slots, now);
-  const recent = runStats(run, slots, now, from);
+  const whole = runStats(run, now);
+  const recent = runStats(run, now, from);
 
   const { areas: named, items } = run.facts ?? noFacts();
   const done = new Map(whole.features.merged.map((f) => [f.slug, f]));
@@ -99,8 +98,6 @@ export function renderReport(r: RunReport, title: string): string {
     both("first agent to merge, average", perFeature((s) => s.features.averageElapsedMin)),
     both("verified to merged, median", (s) => (s.merge.count === 0 ? "-" : `${Math.round(s.merge.medianMin)} min`)),
     null,
-    both("builds at once, average", (s) => String(s.builds.averageAtOnce)),
-    both("wait for a build slot, p90", (s) => (s.builds.count === 0 ? "-" : `${s.builds.p90Min} min`)),
     ...(loads.length === 0 ? [["CPU and GPU load", "no samples", "no samples"]] : loads),
   ]);
   const backends = [...new Set(r.areas.flatMap((area) => Object.keys(area.backends)))].sort();

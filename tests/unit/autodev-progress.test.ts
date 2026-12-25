@@ -140,6 +140,6 @@ describe("what the loop reports about itself", () => {
     for (let i = 0; i < 5000; i += 1) emit("log", `line ${i}`);
     const run = board.get("r")!;
     expect(run.lines.length).toBeLessThan(5000);
-    expect(runReport(run, [], [], 60)).toMatchObject({ whole: { items: { merged: 500 } }, areas: [{ id: "H", merged: 500, waiting: 0 }] });
+    expect(runReport(run, [], 60)).toMatchObject({ whole: { items: { merged: 500 } }, areas: [{ id: "H", merged: 500, waiting: 0 }] });
   });
 });

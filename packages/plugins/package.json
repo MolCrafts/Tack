@@ -7,6 +7,7 @@
   "exports": {
     "./headless-startup": "./lib/headless-startup.js",
     "./job-wait": "./lib/job-wait.js",
+    "./tidy": "./lib/tidy.js",
     "./tool-mask": "./lib/tool-mask.js",
     "./web-instance": "./lib/web-instance.js",
     "./package.json": "./package.json"
@@ -20,7 +21,16 @@
   "scripts": {
     "build": "rslib build"
   },
+  "tack": {
+    "commands": {
+      "tidy": {
+        "description": "remove what Tack left on disk and nobody needs any more (`tack web` does it every six hours)",
+        "module": "./lib/tidy.js"
+      }
+    }
+  },
   "dependencies": {
+    "@tack/devkit": "0.1.0",
     "commander": "15.0.0"
   }
 }

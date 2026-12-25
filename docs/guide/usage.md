@@ -29,7 +29,7 @@ tack plugin list | enable | disable | remove
 tack plugin add <package> --profile supervise  # plugins for delegated execution
 
 tack compute register --definition lavas.json      # once; see Compute
-tack compute submit --label smoke --gpus 1 -- nvidia-smi -L
+tack tidy --dry-run                                # what Tack would clean up; see below
 tack autodev run --args-file args.json --follow   # a tack web session; see Autodev
 tack superagent status                           # see Superagent
 ```
@@ -127,3 +127,23 @@ profile gets, MCP tools included.
 | `DEEPSEEK_BASE_URL` | Optional provider base URL. |
 
 A `.env` file in the working directory or in `$TACK_HOME` is also read.
+
+<a id="disk"></a>
+## What Tack leaves on disk
+
+Tack writes to a project's `.tack/` (which git ignores), to `/tmp`, and to
+`$TACK_HOME`; nowhere else. `tack web` removes what is old when it starts and
+every six hours, over every project in its workspace list. Ages count from the
+last change.
+
+| What | Kept |
+| --- | --- |
+| `.tack/.molq/jobs/` finished jobs | 3 days, and the newest 500 |
+| `.tack/.molq/jobs/` jobs that never said they ended | 14 days |
+| `.tack/worktrees/` | 7 idle days; never one with uncommitted work, and the branch always stays |
+| `.tack/autodev/evidence/` | 30 days |
+| `.tack/tmp/`, `/tmp/tack-work/` | 2 days |
+| Tack's own temporary directories in `/tmp` | 1 day |
+| `$TACK_HOME/autodev/journals/`, `load/` | 30 days, 7 days |
+
+`tack tidy [<project>...]` does it at once, and `--dry-run` only lists.

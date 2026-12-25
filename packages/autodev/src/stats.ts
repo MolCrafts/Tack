@@ -1,13 +1,12 @@
 /**
  * Where a run's time went, to see what keeps it from going faster: how many
  * agents worked at once, what each step costs and how often it fails, and
- * how long items waited for a file another item was changing, for the merge
- * queue, and for a build slot. And what a feature costs: the working time of
+ * how long items waited for a file another item was changing and for the merge
+ * queue. And what a feature costs: the working time of
  * all agents that worked on it, every attempt included. Read from the run's facts and agent calls; nothing is stored.
  */
 import { noFacts, type RunFacts } from "./facts.js";
 import type { RunView } from "./runs.js";
-import type { SlotUse } from "./slot.js";
 
 export interface StepStats {
   step: string;
@@ -60,7 +59,6 @@ export interface RunStats {
   files: WaitStats & { still: number; hot: { path: string; items: number }[] };
   /** From an item's green verdict to the end of the merge round that took it. */
   merge: WaitStats;
-  builds: WaitStats & { ranMin: number; averageAtOnce: number; failed: number };
 }
 
 const MIN = 60_000;
@@ -122,7 +120,7 @@ function featureStats(spans: readonly { item?: string; from: number; to: number;
 }
 
 /** With `since`, what happened from then on; an item merged in that time counts with all the work it ever took. */
-export function runStats(run: RunView, slots: readonly SlotUse[] = [], now: number = Date.now(), since?: number): RunStats {
+export function runStats(run: RunView, now: number = Date.now(), since?: number): RunStats {
   const start = Math.max(Date.parse(run.startedAt), since ?? 0);
   const end = run.endedAt === undefined ? now : Date.parse(run.endedAt);
   const hours = Math.max(end - start, 1) / (60 * MIN);
@@ -154,10 +152,6 @@ export function runStats(run: RunView, slots: readonly SlotUse[] = [], now: numb
   const inWindow = (wait: (typeof waits)[number]) => wait.to === undefined || Date.parse(wait.to) >= start;
   const hot = Map.groupBy(files, (wait) => wait.path!);
 
-  // The slot log is the host's: other runs of the same time share it, and compete for the same slots.
-  const uses = slots.filter((use) => Date.parse(use.at) >= start && Date.parse(use.at) <= end);
-  const ranS = uses.reduce((sum, use) => sum + use.ranS, 0);
-
   const merged = [...mergedAt.values()].filter((at) => at >= start).length;
   const atOnce = (from: number) => round(spans.reduce((sum, s) => sum + Math.max(0, Math.min(s.to, end) - Math.max(s.from, from)), 0) / Math.max(end - from, 1));
   const over = inTime.filter((s) => s.outcome !== "running");
@@ -169,7 +163,6 @@ export function runStats(run: RunView, slots: readonly SlotUse[] = [], now: numb
     steps: steps.sort((a, b) => b.totalMin - a.totalMin),
     files: { ...spread(files.filter(inWindow).map(lasted)), still: files.filter((wait) => wait.to === undefined).length, hot: [...hot].map(([path, own]) => ({ path, items: own.length })).sort((a, b) => b.items - a.items).slice(0, 8) },
     merge: spread(waits.filter((wait) => wait.kind === "merge" && inWindow(wait)).map(lasted)),
-    builds: { ...spread(uses.map((use) => use.waitedS / 60)), ranMin: round(ranS / 60), averageAtOnce: round((ranS * 1000) / Math.max(end - start, 1)), failed: uses.filter((use) => use.exit !== 0).length },
   };
 }
 
@@ -191,7 +184,6 @@ export function renderStats(s: RunStats): string {
     `files another item was changing: ${wait(s.files)}; waiting now ${s.files.still}`,
     ...s.files.hot.map((h) => `  ${h.items} x ${h.path}`),
     `green to merged: ${wait(s.merge)}`,
-    `build slots (this host): ${wait(s.builds)}; ran ${s.builds.ranMin} min, ${s.builds.averageAtOnce} at once, ${s.builds.failed} failed`,
     "",
   ].join("\n");
 }

@@ -1,11 +1,13 @@
 /**
- * The agent tools. Each binds the job to the calling agent's session; the
- * job then shows in that session's Jobs control, and job_wait / job_output
- * follow it like any background job.
+ * The agent tools: how to submit with molq, and a look at the jobs Tack's own
+ * plugins ran for the calling agent's session.
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, listed } from "./ledger.js";
+import { molqClient } from "./serve.js";
 import { type ComputeService, describe } from "./service.js";
+import { buildSpec, clusterOf } from "./spec.js";
 
 interface Exec {
   agent?: { session: { id: unknown } };
@@ -20,50 +22,31 @@ function sessionOf(exec: Exec): string {
 
 const row = (job: ComputeJob) => `${job.id}  ${job.state.padEnd(9)} ${job.label}${job.dshJobId === undefined ? "" : `  (job ${job.dshJobId})`}`;
 
-export function computeTools(service: ComputeService): unknown[] {
+async function guide(service: ComputeService, config: ComputeConfig, exec: Exec): Promise<string> {
+  const { command, cluster, image } = molqClient(config);
+  if (cluster === undefined) return `No cluster is registered: a person runs \`tack compute register\` once (${config.path}).`;
+  const root = await service.projectRootOf(sessionOf(exec));
+  const clusters = [...new Set([cluster, ...Object.keys(config.clusters)])].map((name) => clusterOf(config, name));
+  const spec = (container: boolean, name: string) => JSON.stringify(buildSpec({ argv: ["bash", "-c", "<script>"], name: "<name>", ...(container ? { image: image ?? "<repo@sha256:...>", mounts: [{ source: "<dir on shared storage>", target: "/src" }], gpus: 1 } : { cwd: "<dir>" }) }, image, { name, container }));
+  return [
+    `Clusters: ${clusters.map((c) => `${c.name}${c.name === cluster ? " (default)" : ""}: ${c.container ? "jobs run in an image" : "a plain machine, no image and no mounts"}`).join("; ")}.`,
+    `Submit, with the script inside the spec (no script file, no job directory of your own):`,
+    `  ${command} job submit <cluster> --project-root ${root} --request-key <key> --spec @- <<'EOF'`,
+    ...clusters.map((c) => `  ${c.name}: ${spec(c.container, c.name)}`),
+    `Build the JSON with jq (--arg script "$script") so the script is quoted right. A second submit with the same request key finds the same job. Keep .result.ref of the answer (one line of JSON): it names the job.`,
+    `Wait: ${command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded). State and exit code: ${command} job status --ref '<ref>'. Stop: ${command} job cancel --ref '<ref>'. Running jobs: ${command} job list <cluster> --project-root ${root}.`,
+    `Output: ${root}/.molq/jobs/<run_id>/ has stdout, stderr and what the job wrote in its own directory. It is removed 3 days after the job ended: copy what must stay.`,
+  ].join("\n");
+}
+
+export function computeTools(service: ComputeService, config: () => ComputeConfig): unknown[] {
   return [
     defineTool({
-      name: "compute_submit",
-      description:
-        "Submit a compute job through molq to a registered cluster (default: the one for GPUs and large jobs; never on this host). The job belongs to this session: it appears in the session's Jobs control as a background job; wait for it with job_wait on the returned job id, read progress with job_output. Give argv (the command, run in the job's own directory <project_root>/.molq/jobs/<run>/, the only directory staged back, so write results there) with image, read-only mounts (sources under the cluster's shared roots) and resources, or a full molq spec. Pass request_key so a retry after a crash finds the same job.",
-      parameters: {
-        label: { type: "string", required: true, description: "Short name for the job." },
-        argv: { type: "array", items: { type: "string" }, description: "The command, e.g. [\"bash\", \"/job/run.sh\"]." },
-        spec: { type: "json", description: "A full molq job spec instead of argv and the fields below." },
-        image: { type: "string", description: "repo@sha256:... (default: compute.json defaultImage)." },
-        mounts: { type: "array", items: { type: "object", properties: { source: { type: "string" }, target: { type: "string" } }, required: ["source", "target"] }, description: "Read-only bind mounts." },
-        env: { type: "object", additionalProperties: true, description: "Environment variables in the job." },
-        gpus: { type: "number" },
-        cpus: { type: "number" },
-        memory_gib: { type: "number" },
-        time_limit_seconds: { type: "number" },
-        project_root: { type: "string", description: "molq project root (default: a fresh directory in .tack/jobs of this session's project)." },
-        cluster: { type: "string", description: "A registered cluster by name, when the job must not go to the default one." },
-        cwd: { type: "string", description: "Where the command starts, on a cluster that runs jobs on the machine itself (no image, no mounts)." },
-        request_key: { type: "string", description: "Idempotency key." },
-      },
+      name: "compute_guide",
+      description: "How to run something on this machine's compute clusters: the exact molq commands, the clusters and the default image. Read it before the first job. Jobs are submitted with molq from the shell and in no other way.",
+      parameters: {},
       output: text,
-      execute: async (args: Record<string, unknown>, exec: Exec) => {
-        const job = await service.submit({
-          label: String(args.label),
-          sessionId: sessionOf(exec),
-          plugin: "agent",
-          ...(args.argv !== undefined && { argv: args.argv as string[] }),
-          ...(args.spec !== undefined && { spec: args.spec as Record<string, unknown> }),
-          ...(args.image !== undefined && { image: String(args.image) }),
-          ...(args.mounts !== undefined && { mounts: args.mounts as { source: string; target: string }[] }),
-          ...(args.env !== undefined && { env: args.env as Record<string, string> }),
-          ...(args.gpus !== undefined && { gpus: Number(args.gpus) }),
-          ...(args.cpus !== undefined && { cpus: Number(args.cpus) }),
-          ...(args.memory_gib !== undefined && { memory_gib: Number(args.memory_gib) }),
-          ...(args.time_limit_seconds !== undefined && { time_limit_seconds: Number(args.time_limit_seconds) }),
-          ...(args.project_root !== undefined && { projectRoot: String(args.project_root) }),
-          ...(args.cluster !== undefined && { cluster: String(args.cluster) }),
-          ...(args.cwd !== undefined && { cwd: String(args.cwd) }),
-          ...(args.request_key !== undefined && { requestKey: String(args.request_key) }),
-        });
-        return { text: `${describe(job)}${job.dshJobId === undefined ? "" : `\nbackground job ${job.dshJobId}: wait with job_wait.`}`, job } as never;
-      },
+      execute: async (_args: unknown, exec: Exec) => ({ text: await guide(service, config(), exec) }) as never,
     } as never),
     defineTool({
       name: "compute_status",

@@ -9,13 +9,15 @@ sessions, background jobs, session projections, storage domains, the
 right sidebar. When DSH reserves an API for its own packages (for example
 `appendPluginRecord`), Tack does without it.
 
-**One route to compute.** Every computation goes through molq to one
-registered cluster (Lavas). `tack compute register` registers that cluster
-once in molq's global registry, so every session and process sees it.
-`$TACK_HOME/compute.json` is Tack's only compute configuration. Plugins and
-the workers they start submit with `@tack/compute`: the `compute_*` tools
-or `tack compute submit`. They never build molq command lines, read cluster
-definitions, or run work on the local machine.
+**One route to compute.** Every job is submitted with molq, to a cluster
+registered once in molq's global registry (`tack compute register`). Tack keeps
+the one `molq serve` that holds the scheduler keys and has no way of its own to
+submit: agents and terminals use the molq client, plugins the same through
+`@tack/compute`. `$TACK_HOME/compute.json` is Tack's only compute configuration.
+
+**Nothing piles up.** What Tack leaves on disk is in the project's `.tack/`, in
+`/tmp` or in `$TACK_HOME`, and every kind of it has a limit in age or number that
+`tack-tidy` keeps ([Usage](usage.md#disk)).
 
 **Every task belongs to a session.** A compute job, an autodev run, a
 superagent task, a taskforge item or a research execution is a background job

@@ -108,7 +108,7 @@ class CodexProvider implements SubagentProvider {
       ...(this.config.model !== undefined && { model: this.config.model }),
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
       permissionMode: this.config.permissionMode,
-      // The session the work belongs to: shell-only workers name it to `tack compute` and other Tack commands.
+      // The session the work belongs to: shell-only workers name it to Tack commands.
       env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,
       retries: this.config.retries,

@@ -32,12 +32,15 @@ export function parseReply(stdout: string, failure?: string): MolqReply {
   return { ok: false, error: { ...data, message: (data.message as string | undefined) ?? parsed.error?.message ?? failure ?? "molq printed no result" } };
 }
 
-export const execMolq: MolqRunner = (config, args, timeoutMs) =>
+/** molq with `options` before every command. */
+export const molqRunner = (options: readonly string[]): MolqRunner => (config, args, timeoutMs) =>
   new Promise((settle) => {
-    execFile(config.molq, [...args, "--json"], { env: molqEnv(config), maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
+    execFile(config.molq, [...options, ...args, "--json"], { env: molqEnv(config), maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
       settle(parseReply(`${stdout}`, `molq ${args.slice(0, 2).join(" ")} failed: ${error?.message ?? ""} ${`${stderr}`.slice(-1500)}`.trim()));
     });
   });
+
+export const execMolq: MolqRunner = molqRunner([]);
 
 /** `molq-image <args>` (no `--json`: it always prints one JSON object). */
 export const execMolqImage: MolqRunner = (config, args, timeoutMs) =>

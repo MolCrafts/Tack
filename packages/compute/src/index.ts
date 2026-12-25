@@ -1,18 +1,16 @@
 /**
- * `tack-compute`: Tack's one route to compute (docs/specs/normalization.md).
- *
- * Every job goes through molq to the one registered cluster named in
- * `$TACK_HOME/compute.json`, into one ledger (DSH storage domain `compute`)
- * in this long-lived host, and belongs to a session. It is carried in that
- * session as a DSH job. Agents submit with the compute_* tools; terminals and
- * shell-only workers with `tack compute` against `/api/tack/compute`; the
- * browser reads the same ledger.
+ * `tack-compute`: Tack's side of compute (docs/guide/compute.md). Every job is
+ * submitted with molq, to a cluster named in `$TACK_HOME/compute.json`. This
+ * long-lived host keeps the one `molq serve` everybody submits through
+ * (./serve.ts), and the ledger (DSH storage domain `compute`) of the jobs
+ * Tack's own plugins submit, each carried in its session as a DSH job.
  */
 import { agentOf, sessionCwd, sessionExists } from "@tack/devkit";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
 import type { ComputeJob, KvTable } from "./ledger.js";
 import { Molq } from "./molq.js";
+import { MolqServe, servedMolq } from "./serve.js";
 import { ComputeService, type Jobs } from "./service.js";
 import { computeTools } from "./tools.js";
 import { COMPUTE_API, computeRequest } from "./web.js";
@@ -21,10 +19,10 @@ export const name = "tack-compute";
 export const inject = ["storageDomain"];
 
 export { loadConfig, configPath, type ComputeConfig } from "./config.js";
+export { type MolqClient, molqClient, MolqServe, servicePath } from "./serve.js";
 export { ComputeService, describe, KEPT, runDir } from "./service.js";
 export { Molq, parseReply } from "./molq.js";
 export { buildSpec, clusterOf } from "./spec.js";
-export { foreground, portableEnv, runForeground, type ForegroundResult } from "./foreground.js";
 export { MemoryTable, stateOf, type ComputeJob } from "./ledger.js";
 export { COMPUTE_API } from "./web.js";
 export { type SubmitRequest } from "./service.js";
@@ -68,25 +66,27 @@ export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
   const domain = await ctx.storageDomain.open(domainSpec());
   const service = new ComputeService({
     config,
-    molq: new Molq(config),
+    molq: new Molq(config, servedMolq),
     table: domain.table("jobs") as KvTable<ComputeJob>,
     jobs: () => ctx.get("jobs") as Jobs | undefined,
     ensureSession: (sessionId) => sessionExists((service) => ctx.get(service), sessionId),
     workspace: async (sessionId) => sessionCwd((service) => ctx.get(service), await agentOf((service) => ctx.get(service), sessionId)),
     logger: ctx.logger,
   });
+  const serve = new MolqServe({ config, logger: ctx.logger });
   ctx.effect(() => {
-    void service.start().catch((error: unknown) => ctx.logger.warn(`tack-compute: start failed: ${String(error)}`));
+    void serve.start().then(() => service.start()).catch((error: unknown) => ctx.logger.warn(`tack-compute: start failed: ${String(error)}`));
     return async () => {
       service.stop();
+      serve.stop();
       await domain.close();
     };
   }, "tack-compute: watcher");
   ctx.provide(COMPUTE_SERVICE, service);
   ctx.inject(["tools"], (c) => {
-    for (const tool of computeTools(service)) c.effect(() => c.tools.register(tool), `tack-compute: tool ${(tool as { name?: string }).name ?? ""}`);
+    for (const tool of computeTools(service, config)) c.effect(() => c.tools.register(tool), `tack-compute: tool ${(tool as { name?: string }).name ?? ""}`);
   });
   ctx.inject(["connection"], (c) => {
-    c.effect(() => c.connection.fetch.register({ path: COMPUTE_API, methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => computeRequest(service, (name) => ctx.get(name), request) }), "tack-compute: API");
+    c.effect(() => c.connection.fetch.register({ path: COMPUTE_API, methods: ["GET", "POST"], requestBody: "buffered", fetch: (request) => computeRequest(service, request) }), "tack-compute: API");
   });
 }

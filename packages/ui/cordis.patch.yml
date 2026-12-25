@@ -12,3 +12,8 @@
 - insert:
     - id: tack-web-instance
       name: '@tack/plugins/web-instance'
+# What Tack leaves on disk stays bounded: old job output, worktrees, evidence
+# and temporary directories are removed every six hours (`tack tidy` by hand).
+- insert:
+    - id: tack-tidy
+      name: '@tack/plugins/tidy'

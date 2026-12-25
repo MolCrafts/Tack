@@ -21,16 +21,17 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
   const boot = await ask<Boot>(
     law +
       `BOOTSTRAP. Report the repository root and the branch work merges into${targetBranch ? ` (requested: ${targetBranch}; it must exist)` : " (the current branch unless the rules name one)"}. ` +
-      `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked, ## handed_over, ## findings; it is outside the repository and is never committed). ` +
+      `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked, ## handed_over, ## findings; git ignores it and it is never committed). ` +
       (localOn
         ? `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. `
-        : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE Tack compute smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
+        : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE molq smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
       (remoteOn && localOn
-        ? "Remote compute: if a backend has no device on this host (its toolchain may be missing here too: the job image brings one), check that Tack's compute answers (`tack compute list`; it fails when no cluster is registered: then the backend is build-only and you say so). " +
-          `Image: ${compute.image ? `use ${compute.image}` : "Tack's default image (omit --image)"}. ` +
+        ? "Remote compute: if a backend has no device on this host (its toolchain may be missing here too: the job image brings one), check that the cluster answers (" +
+          `${settings.molq.command} cluster get ${compute.cluster || "<none registered>"}; when it does not, the backend is build-only and you say so). ` +
+          `Image: ${compute.image || "none is configured, so name one the project gives"}. ` +
           "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi, without copying /src) and wait for it: only a job that saw the device makes the backend remote=true. Report the job's cluster and image. "
         : remoteOn
-          ? `Image: ${compute.image ? `use ${compute.image}` : "Tack's default image (omit --image)"}. The smoke job follows the recipe in REMOTE COMPUTE but only queries toolchains and devices, without copying /src; \`tack compute list\` failing means no cluster is registered: then report status blocked. Report the job's cluster and image. `
+          ? `Image: ${compute.image || "none is configured, so name one the project gives"}. The smoke job follows the recipe in REMOTE COMPUTE but only queries toolchains and devices, without copying /src; when ${settings.molq.command} cluster get ${compute.cluster || "<none registered>"} fails there is no cluster: then report status blocked. Report the job's cluster and image. `
           : "") +
       "List leftover worktrees and branches under " +
       branchPrefix +
@@ -59,7 +60,7 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
   const localBackend = usable.find((b) => where(b) === "local")?.name;
   const remoteNote =
     remote.length > 0
-      ? ` REMOTE BACKENDS (Tack compute, image ${compute.image || "Tack's default"}): ${remote.join(", ")} — their tests and timings run as Tack compute jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.`
+      ? ` REMOTE BACKENDS (molq jobs, image ${compute.image}): ${remote.join(", ")} — their tests and timings run as molq jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.`
       : "";
   log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, agents ${agents}, census rounds ${maxWaves === Infinity ? "unlimited" : `≤ ${maxWaves}`}`);
   if (areas.length) log(`areas ${areas.map(({ id, name }) => `${id}=${name}`).join("; ")}`);
@@ -90,7 +91,7 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
       ? `VERIFICATION SKILL: ${skillPath} (SKILL.md, features/) says how to launch, check, drive and clean up this target; it drove ${proof.feature} in this run. Follow it instead of rediscovering those steps. ${verifier!.catalogue ? `Feature states come from ${verifier!.catalogue}. ` : ""}`
       : `VERIFICATION SKILL: ${skillPath} is a DRAFT that has not driven anything: a hint only. Check each step and each state it lists before relying on it. `;
   }
-  law += `EVIDENCE: ${evidenceRoot}/<slug>/ holds what a verification captured. It is outside the repository, never committed, and no step deletes it. `;
+  law += `EVIDENCE: ${evidenceRoot}/<slug>/ holds what a verification captured. Git ignores it, it is never committed, and no step deletes it (Tack does, after 30 days). `;
   log(`verifier: ${proven ? `proven on ${verifier!.proof!.feature}` : verifier?.status === "missing" || !skillPath ? "no verification skill" : "draft, not trusted"}`);
 
   return { branch, usable, usableNames, where, runnable, remote, remoteNote, law, compute, verifier, proven, skillPath };

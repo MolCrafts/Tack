@@ -11,7 +11,7 @@ describe("autodev workflow", () => {
     const remote = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 0 }, happy());
     const boot = remote.calls.find((c) => c.label === "bootstrap")!;
     expect(boot.prompt).toContain("NO LOCAL COMPUTE");
-    expect(boot.prompt).toContain("inside ONE Tack compute smoke job (not on this host)");
+    expect(boot.prompt).toContain("inside ONE molq smoke job (not on this host)");
     expect(boot.prompt).not.toContain("whether a device is present (nvidia-smi");
     const port = remote.calls.find((c) => c.label === "port-df-mp2-cuda")!;
     expect(port.prompt).toContain("never on this host");
@@ -39,7 +39,7 @@ describe("autodev workflow", () => {
     expect(unasked.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }] });
   });
 
-  it("takes a gap through every stage, ports to a remote GPU backend through Tack compute, merges and stops when no gaps remain", async () => {
+  it("takes a gap through every stage, ports to a remote GPU backend through molq, merges and stops when no gaps remain", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
       "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "review-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
@@ -47,20 +47,20 @@ describe("autodev workflow", () => {
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
-    // Every job goes through Tack compute (molq behind it), recorded in the run's session; workers never call molq.
-    expect(port.prompt).toContain("tack compute submit --label autodev-");
-    expect(port.prompt).toContain("--gpus 1");
-    expect(port.prompt).toContain("never call molq directly");
-    // molq runs the command in its own job directory: run.sh comes in through a mount, results go back from .molq/jobs/<run_id>.
-    expect(port.prompt).toContain("--mount <run directory>:/job --json -- bash /job/run.sh");
-    expect(port.prompt).toContain(".molq/jobs/<ref.run_id from job.json>/");
+    // Every job is submitted with molq itself, its script inside the spec: no wrapper, no file, no job directory.
+    expect(port.prompt).toContain("molq --config /home/molq.json job submit lavas --project-root <repo>/.tack --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'");
+    const spec = JSON.parse(port.prompt.split("--spec @- <<'EOF'\n")[1]!.split("\nEOF")[0]!) as { execution: Record<string, unknown>; resources: Record<string, unknown> };
+    expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
+    expect(spec.execution).toMatchObject({ container: { mounts: [{ source: "<worktree>", target: "/src", read_only: true }] }, units: [{ command: { argv: ["bash", "-c", "<script>"] } }] });
+    expect(port.prompt).toContain("<repo>/.tack/.molq/jobs/<run_id>/");
+    for (const { prompt } of run.calls) expect(prompt).not.toMatch(/tack compute|autodev slot|run\.sh/);
     expect(port.prompt).toContain("--exclude '/build*/'");
-    expect(port.prompt).toContain("REMOTE BACKENDS (Tack compute, image harbor.will/x/cuda@sha256:");
+    expect(port.prompt).toContain("REMOTE BACKENDS (molq jobs, image harbor.will/x/cuda@sha256:");
     expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["research-df-mp2"]);
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("design it yourself");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("fixes the observable and the tolerance, not the method");
     expect(run.calls.filter((c) => c.opts.worktree).map((c) => c.label)).toEqual(["impl-df-mp2"]);
-    expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("tack compute cancel <id>");
+    expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("job cancel --ref '<ref>'");
   });
 
   it("reverts an optimize round that is not fast enough, and blocks an item whose GPU path is off", async () => {
@@ -276,7 +276,7 @@ describe("autodev workflow", () => {
 
   it("adds the configured read-only mounts to every compute job", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
-    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("--mount /mdata/fc:/opt/fc --json");
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain('{"source":"/mdata/fc","target":"/opt/fc","read_only":true}');
   });
 
   it("keeps a backend with no device anywhere as build-only, and delivers as a PR labeled for the superagent", async () => {
@@ -291,7 +291,7 @@ describe("autodev workflow", () => {
       }),
     );
     expect(run.value).toMatchObject({ backends: [{ name: "cpu", where: "local" }, { name: "cuda", where: "build-only" }], compute: null, landed: ["df-mp2"] });
-    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).not.toContain("tack compute submit");
+    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).not.toContain("job submit");
     const deliver = run.calls.find((c) => c.label === "deliver-w1")!.prompt;
     expect(deliver).toContain("OPEN PULL REQUESTS");
     expect(deliver).toContain("label tack");
@@ -698,18 +698,19 @@ describe("autodev workflow", () => {
     await expect(most({ agents: "lots" }, 1)).rejects.toThrow("agents must be a positive whole number");
   });
 
-  it("sends heavy commands through the host's build slots, only where work runs on this host", async () => {
-    const local = await runAutodev({ optimize_rounds: 0, max_waves: 1, compute: { local: true }, build_slots: { count: 4, dir: "/slots" } }, happy());
-    expect(local.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("tack autodev slot --slots 4 --dir /slots -- cargo build");
-    const remote = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy());
-    expect(remote.calls.find((c) => c.label === "impl-df-mp2")!.prompt).not.toContain("BUILD SLOTS");
+  it("sends heavy commands to the build machine as molq jobs, only where work runs on this host", async () => {
+    const remote = await runAutodev({ optimize_rounds: 0, max_waves: 1, build_slots: { cluster: "testbox" } }, happy());
+    expect(remote.calls.find((c) => c.label === "impl-df-mp2")!.prompt).not.toContain("HEAVY COMMANDS");
     const cluster = async (whole_machine: boolean) =>
       (await runAutodev({ optimize_rounds: 0, max_waves: 1, compute: { local: true }, build_slots: { cluster: "testbox", cpus: 8, whole_machine } }, happy()))
         .calls.find((c) => c.label === "impl-df-mp2")!.prompt;
     const [shared, own] = [await cluster(true), await cluster(false)];
     expect(shared).toContain("Every command may use the WHOLE machine");
     expect(own).toContain("they are yours alone and nproc says how many");
-    for (const prompt of [shared, own]) expect(prompt).toContain("AT THE SAME TIME");
+    for (const prompt of [shared, own]) {
+      expect(prompt).toContain("AT THE SAME TIME");
+      expect(prompt).toContain("molq --config /home/molq.json job submit testbox --project-root <repo>/.tack --name <slug>-<step> --cpus-per-task 8 --memory-bytes 34359738368 ");
+    }
   });
 
   it("queues for a place when the host allows fewer agents than the run was given, and reads an item again when its researcher died", async () => {

@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 /** The git checkout `cwd` is in, or `cwd` itself when it is in none. */
-function checkoutOf(cwd: string): string {
+export function projectRoot(cwd: string): string {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir;
     if (dir === dirname(dir)) return resolve(cwd);
@@ -18,7 +18,7 @@ function checkoutOf(cwd: string): string {
 
 /** `<project>/.tack/<parts>` of the project `cwd` is in, made when missing. */
 export function projectDir(cwd: string, ...parts: string[]): string {
-  const root = join(checkoutOf(cwd), ".tack");
+  const root = join(projectRoot(cwd), ".tack");
   const dir = join(root, ...parts);
   mkdirSync(dir, { recursive: true });
   const ignore = join(root, ".gitignore");

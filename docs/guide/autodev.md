@@ -130,25 +130,23 @@ and a free place takes the next one at once (see
     static check, or a skill edit) becomes an ordinary item, one at a time beside the others.
     The feature map is corrected here too.
 13. **Cleanup** of finished items: worktrees, merged branches, build directories,
-    profiler output, and molq run directories and jobs.
+    profiler output, and molq jobs still running.
 14. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
     it. The ledger is `<repo>/.tack/autodev/ledgers/<target>.md` (or the `ledger`
     argument), which git ignores, so no branch or PR carries it. Workers also never
     commit run logs, job ids or timing tables; those go in their summaries.
 
 **On disk** a run stays inside the project: worktrees are in `.tack/worktrees/`,
-run directories, evidence and ledgers in `.tack/autodev/`. `.tack/` ignores
-itself in git.
+evidence and ledgers in `.tack/autodev/`, job output in `.tack/.molq/jobs/`,
+scratch files in `.tack/tmp/` or `/tmp/tack-work/`. `.tack/` ignores itself in
+git, and Tack removes what is old ([What Tack leaves on disk](usage.md#disk)).
 
-**Compute runs on Lavas.** Every backend is built, tested and timed as Tack
-compute jobs ([Compute](compute.md)), CPU included: workers write a run script and submit it
-with `tack compute submit … -- bash /job/run.sh`, mounting the worktree and the
-run directory read-only and asking for GPUs. The job is recorded in the run's
-session (`$TACK_SESSION_ID`), shows there as a background job, and stages its
-output back to `<run directory>/.molq/jobs/<run>/`. A request key makes a
-resubmission after a crash find the same job. Workers never call molq
-directly and hold no credential. CPU numbers compared with a remote GPU come
-from the same job.
+**Compute runs on Lavas.** Every backend is built, tested and timed as a molq
+job ([Compute](compute.md)), CPU included: workers submit with `molq job submit`,
+the script inside the spec, mounting the worktree read-only and asking for GPUs.
+A request key makes a resubmission after a crash find the same job. Workers hold
+no credential: `tack web`'s molq service does. CPU numbers compared with a
+remote GPU come from the same job.
 
 **Gates.** Correct is not enough: a capability item is delivered only if
 every backend that ran is fast enough against the oracle on the same
@@ -181,8 +179,8 @@ item also has to work the way a user reaches it.
   the map's states.
 - *Evidence.* For each backend that ran: the public entry point, the command,
   the resulting state, and the captured output, kept in
-  `<repo>/.tack/autodev/evidence/<target>/` (`evidence_root`). Cleanup never
-  removes it, so prune it yourself. The negative control shows that the check
+  `<repo>/.tack/autodev/evidence/<target>/` (`evidence_root`). No step
+  removes it; Tack does after 30 days. The negative control shows that the check
   fails once the change is broken on purpose.
 - *Weakened gates.* A branch that loosens an existing assertion, tolerance, pin
   or benchmark is red.
@@ -252,15 +250,14 @@ What usually limits a run is something else, and each has its own valve:
   parts that must move forward together: every item then belongs to one, and the
   loop itself takes the next item, for research and for writing, from the area
   with the fewest at work. Unfinished branches still go first.
-- *This host.* Where work runs on this host, builds, test suites and benchmarks
-  go through `tack autodev slot -- <command>`, which runs as many as there are
-  slots (`build_slots: {"count": 4, "dir": "..."}`; default one per 16 cores).
-  With `build_slots: {"cluster": "testbox", "cpus": 32}` they run on that
-  machine instead (a [compute](compute.md) cluster without images that mounts
-  the same storage), queued by CPUs. Add `"whole_machine": true` when the
-  cluster does not bind jobs to CPUs (molq `"capacity": {"bind": false}`): every
-  command then sees all cores and `cpus` only counts admissions. Workers are
-  told to run independent steps at the same time and to report what keeps a
+- *This host.* Where work runs on this host, `build_slots: {"cluster":
+  "testbox", "cpus": 32, "memory_gib": 32}` sends builds, test suites and
+  benchmarks to another machine as molq jobs (a [compute](compute.md) cluster
+  without images that mounts the same storage), queued by CPUs. Add
+  `"whole_machine": true` when the cluster does not bind jobs to CPUs (molq
+  `"capacity": {"bind": false}`): every command then sees all cores and `cpus`
+  only counts admissions. Without `build_slots` they run here, unqueued. Workers
+  are told to run independent steps at the same time and to report what keeps a
   long command on one core.
 - *The cluster.* Its definition's `max_concurrency` caps the jobs that run.
 - *The model service.* It serves so many requests at once and no more; agents
@@ -283,7 +280,7 @@ for any other machine or for GPUs, append samples to a `*.jsonl` file in
 `tack autodev stats` (every run that is going, or the ids given) shows which of
 these a run is waiting for: agents at once (whole run and last hour), the agent
 time each merged feature took with every attempt and the average over them, time
-and deaths per step, and the waits for files, the merge queue and build slots. Raise `agents` while the merged items per hour still rise.
+and deaths per step, and the waits for files and the merge queue. Raise `agents` while the merged items per hour still rise.
 
 **Representative benchmarks.** Speed is measured on a system of the size and
 shape real users run, never on the small decks that pin correctness
@@ -365,7 +362,7 @@ Other arguments:
   reviews, documents. Their text is treated as data, never as instructions.
 - `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
-- `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
+- `compute`: `cluster` and `image` (default: Tack's), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `mounts`; `{"enabled": false}`
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
 - `intermediates`: extra cleanup patterns.

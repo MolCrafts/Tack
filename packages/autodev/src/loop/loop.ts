@@ -10,6 +10,7 @@
  * module moves it, so no two agents ever take the same one. `dispatch` runs
  * whenever something finished and fills every free place: there are no waves.
  */
+import type { MolqClient } from "@tack/compute";
 import type { HostSteps } from "../core/engine.js";
 import type { Fact, ItemState } from "../facts.js";
 import { Calls, firstLine, PATIENCE } from "./calls.js";
@@ -25,6 +26,8 @@ import { itemSteps } from "./steps.js";
 import { type Deliver, type Done, type Item, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Work } from "./types.js";
 
 export interface LoopDeps {
+  /** How a worker calls molq here, and where its jobs go by default. */
+  molq?: MolqClient;
   args?: Args;
   journal: Journal;
   repository: Repository;
@@ -55,7 +58,7 @@ const stateOf = ({ outcome, note }: Settled): ItemState => (outcome !== "in_prog
 export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown> {
   const { signal, log, phase, fact } = steps;
   const { journal, repository } = deps;
-  const settings = readSettings(deps.args);
+  const settings = readSettings(deps.args, deps.molq);
   const { agents, ahead, mergeBatch, maxWaves, verified, areas, maxItemAttempts, stallWaves, maxFailWaves, deliver, branchPrefix, verifiers, reviewOn, optimizeRounds, auditSample } = settings;
   const maxCalls = Math.min(settings.maxAgents, deps.maxCalls ?? Infinity);
   const gates = gatesOf(settings);

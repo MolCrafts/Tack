@@ -18,14 +18,14 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | Path | What |
 |---|---|
 | `packages/tack/` | the `tack` CLI (`src/bin.ts`, `cli.ts`, `plugin-commands.ts`, `profiles.ts`, `doctor.ts`, `runtime/`; `agent.ts` for `tack agent`, `serve.ts` for `tack mcp serve`) and `runtime-closure.json` |
-| `packages/plugins/` | `@tack/plugins`: Tack's own runtime plugins (tool mask, job wait, approval fail-closed, subagent turn notice, …) |
+| `packages/plugins/` | `@tack/plugins`: Tack's own runtime plugins (tool mask, job wait, approval fail-closed, subagent turn notice, `tack tidy`, …) |
 | `packages/attach/` | `@tack/attach`: owner-only `attach.*` Remote methods (sessions, tasks, plan mode, answers, jobs, a session's tools, `describeAgentApi`) behind `tack run --attach`, `tack agent` and `tack mcp serve` |
 | `packages/main/` | `@tack/main`: the main harness — the session's agent runs on Codex or Claude Code as LLM routes `codex/…`, `claude-code/…` (one native turn per step, DSH tools over a per-session MCP bridge); DeepSeek's routes are off |
 | `packages/codex/` | `@tack/codex`: Codex as a DSH subagent provider over the official `codex app-server` protocol |
 | `packages/mcp/` | `@tack/mcp`: the MCP servers of `$TACK_HOME/mcp.json` (`tack mcp`), keys from the credential store or key files, each run by DSH's `dsh-mcp-client`; in every profile |
 | `packages/harness/` | `@tack/harness`: Tack's harness layer: a cordis host for plugins (`tools`/`instructions`/`roles` services) run on a switchable harness (Codex app-server, Claude Agent SDK) with plugin tools served over MCP; headless official-CLI descriptions for compute jobs; Harbor-layout records and ATIF via Harbor's converters |
 | `packages/autodev/` | `@tack/autodev`: the autodev loop, run in this process with a journal per run (`src/loop/`), each agent a small run of DSH's workflow engine; `autodev_run`, `tack autodev`, the Autodev panel |
-| `packages/compute/` | `@tack/compute`: the one route to compute: molq to the registered cluster (Lavas), one ledger in tack web, each job bound to a session and carried as a DSH job; `compute_*` tools, `tack compute` |
+| `packages/compute/` | `@tack/compute`: Tack's side of compute: the one `molq serve` every job is submitted through (agents and terminals use the molq client; `compute_guide` says how), and the ledger of the jobs Tack's own plugins submit, each carried in its session as a DSH job; `tack compute` |
 | `packages/devkit/` | `@tack/devkit`: library shared by autodev and superagent: terminal commands reach `tack web` (starting it when needed), and every run opens or joins a session there; ships the Judicious skills every worker prompt ends with (`skills/judicious`, a verbatim copy) |
 | `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace. As the `tack-lab` plugin (every profile) it is the one writer of molab Plans: `lab_plan_*`, `tack lab plan`; a Plan grows by appended segments |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`); every execution a session starts kept in a ledger and carried as a `research` job there (`src/session/`); the Research canvas (`client/`) |
@@ -95,6 +95,10 @@ are specified in `docs/specs/taskforge.md`.
   that project's `.tack/`, which git ignores (`projectDir` in `@tack/devkit`);
   files read once go in the system's temporary directory and are removed.
   Tack's own state stays in `$TACK_HOME`, in few files, never one per call.
+- **Jobs are submitted with molq only.** No Tack command, tool or queue submits
+  for an agent, and no job gets a script file or a directory made for it.
+- **Everything on disk has a limit.** A new kind of file Tack leaves behind gets
+  its rule in `packages/plugins/src/tidy.ts` and in `docs/guide/usage.md`.
 - **Approvals fail closed.** In web mode an approval with no connected page
   is denied at once, and after a bounded wait when one is connected.
 

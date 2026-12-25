@@ -1,11 +1,9 @@
 /**
- * `tack compute`: register the cluster once, and submit, list, follow and
- * cancel compute jobs. Registration writes molq's own global registry
- * (every session and process sees it) and `$TACK_HOME/compute.json`. Every
- * other command is a client of the ledger in `tack web` (@tack/devkit), so a
- * job submitted here is the same job the browser and the agents see. A job
- * belongs to `--session`, else `$TACK_SESSION_ID` (set for Tack's shell
- * workers), else a new session opened in the current directory.
+ * `tack compute`: register the cluster once, and look after the ledger of the
+ * jobs Tack's own plugins ran. Registration writes molq's global registry
+ * (every session and process sees it) and `$TACK_HOME/compute.json`. Jobs are
+ * submitted, followed and awaited with molq itself. The other commands are
+ * clients of the ledger in `tack web` (@tack/devkit).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -20,53 +18,28 @@ const API = "/api/tack/compute";
 /** A small answer that says the route is there: the jobs of no session, not the whole ledger. */
 const PROBE = `${API}?session=none`;
 
-/** The longest one request is held for `wait`, in seconds (the server's own limit). */
-const HOLD_S = 50;
-const RETRY_MS = 15_000;
-/** Requests in a row that got no answer before `wait` gives up: five minutes, enough for `tack web` to restart. */
-const LOST = 20;
-
 const USAGE = `Usage: tack compute <command> [options]
 
-Tack's one route to compute: molq to a registered cluster. Jobs live
-in one ledger in \`tack web\` (started in the background when none answers);
-each belongs to a session and shows there as a background job.
+Jobs go to a registered cluster with molq, and only with molq:
+  molq --config $TACK_HOME/molq.json job submit <cluster> --project-root <project>/.tack ...
+(\`tack web\` keeps the molq service that file names; agents get the exact
+commands from compute_guide.)
 
 Commands:
   register --definition <cluster.json> [--molq <path>] [--extra]
                                register (or update) the cluster in molq's global
                                registry once, and make it the default; --extra
-                               keeps the default and adds this one, for --cluster
-  list [--all]                 this session's jobs (or every job)
+                               keeps the default and adds this one
+  list [--all]                 the jobs Tack's plugins ran for this session (or all)
   status <job>                 one job: state, diagnostic, results directory
-  submit --label <l> [options] -- <argv...>
-                               submit a job
-  run [--cluster <name>] [--cpus N --memory-gib N --time-limit <s>] -- <argv...>
-                               run a command there as if it ran here: starts in
-                               this directory (which that machine must mount
-                               too), with this environment (never secrets), its
-                               output and its exit code; not in the ledger
   cancel <job>                 cancel a job
   delete <job...> | --session <id>
                                remove finished jobs from the ledger (all of a
                                session's with --session); staged results stay
   logs <job> [--stream stderr] read a job's output
-  wait <job> [--timeout <s>]   wait until a job ends; exit 0 when it completed
 
-Options for submit:
-  --cluster <name>             default: the cluster in compute.json
-  --cwd <dir>                  where the command starts (a cluster without images)
-  --image <repo@sha256:...>    default: defaultImage in compute.json
-  --mount <src>:<dst>          read-only mount (repeatable)
-  --env KEY=VALUE              (repeatable)
-  --gpus N --cpus N --memory-gib N --time-limit <seconds>
-  --spec <file>                a full molq spec instead of argv and the above
-  --project-root <dir>         molq project root (default: a fresh run directory)
-  --request-key <key>          a retry with the same key finds the same job
-
-Common options:
-  --session <id>               the session the job belongs to (default: $TACK_SESSION_ID,
-                               else a new session in the current directory)
+Options:
+  --session <id>               default: $TACK_SESSION_ID
   --url <origin>  --no-start  --json
 `;
 
@@ -98,26 +71,20 @@ async function register(ctx: CommandContext, values: Record<string, unknown>, ru
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(next, null, 2) + "\n");
-  ctx.out(`${outcome} in molq's registry; ${values.extra === true ? `jobs go there with --cluster ${name}` : `it is Tack's default cluster`} (${path})\n`);
+  ctx.out(`${outcome} in molq's registry; ${values.extra === true ? `jobs may name ${name}` : `it is Tack's default cluster`} (${path})\n`);
   return 0;
 }
 
 export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> & { molq?: MolqRunner } = {}): Promise<number> {
   const deps = { ...defaultWebClientDeps(), ...overrides };
-  const dash = argv.indexOf("--");
-  const head = dash === -1 ? argv : argv.slice(0, dash);
-  const command_argv = dash === -1 ? [] : argv.slice(dash + 1);
   let parsed;
   try {
     parsed = parseArgs({
-      args: head,
+      args: argv,
       allowPositionals: true,
       options: {
-        definition: { type: "string" }, extra: { type: "boolean" }, cluster: { type: "string" }, cwd: { type: "string" }, molq: { type: "string" },
-        label: { type: "string" }, image: { type: "string" }, mount: { type: "string", multiple: true }, env: { type: "string", multiple: true },
-        gpus: { type: "string" }, cpus: { type: "string" }, "memory-gib": { type: "string" }, "time-limit": { type: "string" },
-        spec: { type: "string" }, "project-root": { type: "string" }, "request-key": { type: "string" },
-        stream: { type: "string" }, timeout: { type: "string" }, all: { type: "boolean" },
+        definition: { type: "string" }, extra: { type: "boolean" }, molq: { type: "string" },
+        stream: { type: "string" }, all: { type: "boolean" },
         session: { type: "string" }, url: { type: "string" }, "no-start": { type: "boolean" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" },
       },
     });
@@ -139,61 +106,11 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const print = (value: unknown, text: string) => ctx.out(json ? `${JSON.stringify(value, null, 2)}\n` : `${text}\n`);
   try {
     if (command === "register") return await register(ctx, values, overrides.molq);
-    if (!["list", "status", "submit", "run", "cancel", "delete", "logs", "wait"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
-    if (["status", "cancel", "logs", "wait"].includes(command) && target === undefined) throw new CommandError(`${command} needs a job id`);
+    if (!["list", "status", "cancel", "delete", "logs"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (["status", "cancel", "logs"].includes(command) && target === undefined) throw new CommandError(`${command} needs a job id`);
     if (command === "delete" && positionals.length < 2 && values.session === undefined) throw new CommandError("delete needs job ids, or --session <id>");
     const session = values.session ?? deps.env.TACK_SESSION_ID;
-    let body: Record<string, unknown> | undefined;
-    const number = (flag: string, value: string | undefined) => {
-      if (value === undefined) return undefined;
-      const parsedNumber = Number(value);
-      if (!Number.isFinite(parsedNumber) || parsedNumber < 0) throw new CommandError(`${flag} must be a number`);
-      return parsedNumber;
-    };
-    if (command === "run") {
-      if (command_argv.length === 0) throw new CommandError("run needs the command after --");
-      const cpus = number("--cpus", values.cpus), memoryGib = number("--memory-gib", values["memory-gib"]), timeLimitSeconds = number("--time-limit", values["time-limit"]);
-      const { foreground } = await import("./foreground.js");
-      const result = await foreground({ argv: command_argv, cwd: resolve(deps.cwd, values.cwd ?? "."), ...(values.cluster !== undefined && { cluster: values.cluster }), ...(cpus !== undefined && { cpus }), ...(memoryGib !== undefined && { memoryGib }), ...(timeLimitSeconds !== undefined && { timeLimitSeconds }) }, overrides.molq);
-      return result.exit;
-    }
-    if (command === "submit") {
-      if (values.label === undefined) throw new CommandError("submit needs --label");
-      if (values.spec === undefined && command_argv.length === 0) throw new CommandError("submit needs the command after --, or --spec <file>");
-      const mounts = (values.mount ?? []).map((value) => {
-        const at = value.lastIndexOf(":");
-        if (at <= 0) throw new CommandError(`--mount takes <source>:<target>, got ${value}`);
-        return { source: resolve(deps.cwd, value.slice(0, at)), target: value.slice(at + 1) };
-      });
-      const env = Object.fromEntries((values.env ?? []).map((value) => {
-        const at = value.indexOf("=");
-        if (at <= 0) throw new CommandError(`--env takes KEY=VALUE, got ${value}`);
-        return [value.slice(0, at), value.slice(at + 1)];
-      }));
-      const gpus = number("--gpus", values.gpus), cpus = number("--cpus", values.cpus), memory = number("--memory-gib", values["memory-gib"]), limit = number("--time-limit", values["time-limit"]);
-      body = {
-        action: "submit",
-        label: values.label,
-        ...(session !== undefined ? { session } : { workspace: deps.cwd }),
-        ...(command_argv.length > 0 && { argv: command_argv }),
-        ...(values.spec !== undefined && { spec: JSON.parse(readFileSync(resolve(deps.cwd, values.spec), "utf8")) as unknown }),
-        ...(values.cluster !== undefined && { cluster: values.cluster }),
-        ...(values.cwd !== undefined && { cwd: resolve(deps.cwd, values.cwd) }),
-        ...(values.image !== undefined && { image: values.image }),
-        ...(mounts.length > 0 && { mounts }),
-        ...(Object.keys(env).length > 0 && { env }),
-        ...(gpus !== undefined && { gpus }), ...(cpus !== undefined && { cpus }), ...(memory !== undefined && { memory_gib: memory }), ...(limit !== undefined && { time_limit_seconds: limit }),
-        ...(values["project-root"] !== undefined && { project_root: resolve(deps.cwd, values["project-root"]) }),
-        ...(values["request-key"] !== undefined && { request_key: values["request-key"] }),
-        plugin: deps.env.TACK_SESSION_ID !== undefined && values.session === undefined ? "worker" : "cli",
-      };
-    }
     const connection = await connectWeb(ctx, deps, { probe: PROBE, plugin: "@tack/compute", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: deps.cwd });
-    if (command === "submit") {
-      const { job } = (await webApi(deps, connection, API, { body })) as { job: ComputeJob };
-      print(job, `${describe(job)}\nsession ${job.sessionId}${job.dshJobId === undefined ? "" : `, background job ${job.dshJobId}`}`);
-      return job.state === "failed" ? 1 : 0;
-    }
     if (command === "list") {
       const query: Record<string, string> = values.all === true || session === undefined ? {} : { session };
       const { jobs } = (await webApi(deps, connection, API, { query })) as { jobs: ComputeJob[] };
@@ -216,38 +133,11 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       print(result, [`deleted ${result.deleted.length} job${result.deleted.length === 1 ? "" : "s"}${result.deleted.length > 0 ? `: ${result.deleted.join(" ")}` : ""}`, ...result.refused.map((r) => `kept ${r.id}: ${r.reason}`)].join("\n"));
       return result.refused.length > 0 ? 1 : 0;
     }
-    if (command === "logs") {
-      const { text } = (await webApi(deps, connection, API, { body: { action: "logs", job: target, stream: values.stream === "stderr" ? "stderr" : "stdout" } })) as { text: string };
-      ctx.out(text.endsWith("\n") ? text : `${text}\n`);
-      return 0;
-    }
-    const deadline = Date.now() + (number("--timeout", values.timeout) ?? Number.POSITIVE_INFINITY) * 1000;
-    let lost = 0;
-    for (;;) {
-      // The server holds the request until the job ends, so its end is known at once.
-      const asked = Date.now();
-      const hold = Math.max(0, Math.min(HOLD_S, Math.ceil((deadline - asked) / 1000)));
-      let job: ComputeJob;
-      try {
-        ({ job } = (await webApi(deps, connection, API, { query: { job: target!, ...(hold > 0 && { wait: String(hold) }) } })) as { job: ComputeJob });
-        lost = 0;
-      } catch (error) {
-        // No answer at all: `tack web` is restarting, or something between dropped the connection. An answer that refuses is final.
-        if (error instanceof CommandError) throw error;
-        lost += 1;
-        if (lost >= LOST || Date.now() >= deadline) throw new CommandError(`lost \`tack web\` at ${connection.origin} while waiting for ${target!}; the job goes on (${error instanceof Error ? error.message : String(error)})`);
-        await deps.sleep(Math.min(RETRY_MS, deadline - Date.now()));
-        continue;
-      }
-      if (["completed", "failed", "cancelled", "lost"].includes(job.state) || Date.now() >= deadline) {
-        print(job, describe(job));
-        return job.state === "completed" ? 0 : job.state === "failed" || job.state === "cancelled" || job.state === "lost" ? 1 : 3;
-      }
-      // A server that is stopping lets go of the requests it holds: give it a moment to be gone.
-      if (Date.now() - asked < 1000) await deps.sleep(1000);
-    }
+    const { text } = (await webApi(deps, connection, API, { body: { action: "logs", job: target, stream: values.stream === "stderr" ? "stderr" : "stdout" } })) as { text: string };
+    ctx.out(text.endsWith("\n") ? text : `${text}\n`);
+    return 0;
   } catch (error) {
-    if (command !== "run" && !(error instanceof CommandError) && !(error instanceof SyntaxError)) throw error;
+    if (!(error instanceof CommandError) && !(error instanceof SyntaxError)) throw error;
     ctx.err(`tack compute: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }

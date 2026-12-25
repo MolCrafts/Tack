@@ -26,48 +26,39 @@ cluster in `$TACK_HOME/compute.json`. That file is the only compute
 configuration: `molq`, `cluster`, `defaultImage`, `env` / `envFiles` (scheduler keys for
 molq), `pollMs`, `maxLive` (most jobs submitted and unfinished at once, by
 cluster name, e.g. `{"lavas-gpu": 16}`: further ones wait in Tack, oldest
-first, and count as `queued`; `tack compute run` is not held back).
+first, and count as `queued`; it holds back only what Tack's plugins submit).
 
 `tack compute register --extra --definition testbox.json` adds a second cluster
-and keeps the default; a job goes there with `--cluster testbox` (`cluster` in
-`compute_submit`). A cluster with molq's `shell` scheduler is a plain machine
-reached over SSH: its jobs take no image and no mounts, start in `--cwd`, and
-share the machine by the CPUs and memory they ask for when the definition
-declares a `capacity`.
+and keeps the default. A cluster with molq's `shell` scheduler is a plain
+machine reached over SSH: its jobs take no image and no mounts, and queue for
+the CPUs and memory they ask for when the definition declares a `capacity`.
+
+**Jobs are submitted with molq, and with nothing else.** `tack web` keeps one
+`molq serve` running, which alone holds the scheduler keys, and writes its
+address and token to `$TACK_HOME/molq.json` (mode 600). Any shell submits
+through it, agents included:
 
 ```bash
-tack compute run --cluster testbox --cpus 32 -- cmake --build /tmp/build --parallel 32
+M="molq --config ~/.tack/molq.json"
+$M job submit testbox --project-root "$PWD/.tack" --cpus-per-task 8 -- bash -c "cd $PWD && make -j8"
+$M job wait --ref '<.result.ref of the answer>'
 ```
 
-runs one command on such a machine as if it ran here: it starts in the current
-directory (it must be on storage both machines mount), with this shell's environment
-except secrets and what describes this machine, reads this stdin, streams its
-output, passes on Ctrl-C and returns its exit code. It is over when the caller
-is, so it is not in the ledger.
+A job with an image takes a spec, on stdin: `--spec @- <<'EOF' … EOF`. There is
+no script file and no job directory to make. Agents read the exact commands,
+clusters and default image from the `compute_guide` tool; autodev's workers have
+them in their instructions. These jobs are molq's: see them with `molq job list
+<cluster> --project-root <project>/.tack`.
 
-- **Agents** call `compute_submit` (argv, image, read-only mounts, GPUs, CPUs,
-  memory, time limit, or a full molq spec), `compute_status`,
-  `compute_cancel` and `compute_logs`. The job belongs to the calling session
-  and appears in its Jobs control as a background job: `job_wait` waits for
-  it, `job_output` follows it, and the session is told when it ends.
-- **Terminals and shell-only workers** run `tack compute submit --label … [--gpus
-  N --mount src:dst …] -- <argv>`, `list`, `status`, `wait`, `logs`, `cancel`
-  against the same ledger (starting `tack web` when none answers);
-  `delete <job…>` or `delete --session <id>` removes finished jobs from it
-  (their staged results stay; the Compute tab's Delete does the same). `wait`
-  returns as soon as the job ends (exit 0 completed, 1 failed, cancelled or
-  lost, 3 when `--timeout` seconds pass first). `list --json` has of each
-  job's spec only its `resources`; `status <job> --json` has all of it. A job
-  belongs to `--session`, else `$TACK_SESSION_ID` (Tack sets it for Codex
-  workers), else a new session titled `Compute: <label>` in the current
-  directory.
-- The ledger (DSH storage domain `compute`, one file,
-  `$TACK_HOME/storages/compute.json`) holds every unfinished job and the last
-  2,000 finished ones, and survives restarts: unfinished jobs
-  are polled again and carried in their sessions again, and one that was on its
-  way to molq is handed over again with the same request key, which molq
-  submits at most once. Output is staged back
-  to `.tack/jobs/<job>/.molq/jobs/<run>/` in the session's project (git ignores
-  `.tack/`; the project must lie under the cluster's shared roots) (`stdout`, `stderr`, and whatever the
-  job wrote there). `tack compute logs` reads it when the cluster serves no
-  live logs.
+**Output** is in `<project>/.tack/.molq/jobs/<run>/` (git ignores `.tack/`; the
+project must lie under the cluster's shared roots) and is removed three days
+after the job ended, sooner when a project has more than 500 finished jobs.
+
+**The ledger** (DSH storage domain `compute`, one file,
+`$TACK_HOME/storages/compute.json`) has the jobs Tack's own plugins submit
+through molq (taskforge, autodev's independent checks): every unfinished one and
+the last 2,000 finished ones, each carried in its session as a background job.
+The Compute tab, `compute_status`, `compute_cancel`, `compute_logs` and `tack
+compute list | status | cancel | delete | logs` read it. After a restart
+unfinished jobs are polled again, and one that was on its way to molq is handed
+over again with the same request key, which molq submits at most once.

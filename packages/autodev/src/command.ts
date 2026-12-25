@@ -18,7 +18,6 @@ import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
 import { loadDirectory, readLoad, sampleHost } from "./load.js";
 import { renderReport, runReport } from "./report.js";
-import { readSlotLog, slotDirectory, withSlot } from "./slot.js";
 import { renderStats, runStats, together } from "./stats.js";
 
 const API = "/api/tack/autodev";
@@ -39,19 +38,14 @@ Commands:
                                carry on a run that was cancelled, cut off or
                                ended early: finished steps are not done again
   stats [<run-id>...]          agents at once, agent time per feature, time and
-                               failures per step, waits for files, merges and
-                               builds; without an id, every run that is going, and
+                               failures per step, waits for files and merges;
+                               without an id, every run that is going, and
                                several also added together
   report [<run-id>...] [--window <min>] [--every <min>] [--out <file>]
                                the same in short, as tables: the last minutes
                                (default 30) beside the whole run, CPU and GPU
                                load, and progress per area; --every repeats it
                                until the runs end, --out also writes it to a file
-  slot [--slots <n>] [--dir <dir>] -- <command...>
-                               run a heavy command when one of n slots of this
-                               host is free (default: one per 16 cores)
-  slot --cluster <name> [--cpus N] [--memory-gib N] [--time-limit <s>] -- <command...>
-                               run it on that machine instead, queued by CPUs
   audit <evidence.json> --contract <contract.json> --sha256 <digest> --head <commit>
                                verify a performance record offline
 
@@ -141,7 +135,6 @@ function readArgs(values: { args?: string; "args-file"?: string }, cwd: string):
 
 export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> = {}): Promise<number> {
   const deps = { ...defaultWebClientDeps(), ...overrides };
-  if (argv[0] === "slot") return withSlot(argv.slice(1), ctx);
   let parsed;
   try {
     parsed = parseArgs({
@@ -162,7 +155,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         url: { type: "string" },
         "no-start": { type: "boolean" },
         json: { type: "boolean" },
-        dir: { type: "string" },
         window: { type: "string" },
         every: { type: "string" },
         out: { type: "string" },
@@ -212,8 +204,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
       if (ids.length === 0) throw new CommandError("no run is going; name one");
       const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
-      const uses = readSlotLog(slotDirectory(values.dir));
-      const reports = [...runs.map((run) => ({ title: `run ${run.id}`, stats: runStats(run, uses) })), ...(runs.length > 1 ? [{ title: `all ${runs.length} runs together`, stats: runStats(together(runs), uses) }] : [])];
+      const reports = [...runs.map((run) => ({ title: `run ${run.id}`, stats: runStats(run) })), ...(runs.length > 1 ? [{ title: `all ${runs.length} runs together`, stats: runStats(together(runs)) }] : [])];
       ctx.out(json ? `${JSON.stringify(reports.length === 1 ? reports[0]!.stats : reports, null, 2)}\n` : reports.map(({ title, stats }) => (reports.length === 1 ? "" : `== ${title}\n`) + renderStats(stats)).join("\n"));
       return 0;
     }
@@ -232,7 +223,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
           const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
           const going = runs.some((run) => run.status === "running");
           const views = runs.length === 1 ? runs : [...runs, together(runs)];
-          const reports = views.map((run, i) => ({ title: i === runs.length ? `All ${runs.length} runs` : `autodev ${run.id.slice(0, 8)}`, report: runReport(run, readSlotLog(slotDirectory(values.dir)), readLoad(loadDirectory()), windowMin) }));
+          const reports = views.map((run, i) => ({ title: i === runs.length ? `All ${runs.length} runs` : `autodev ${run.id.slice(0, 8)}`, report: runReport(run, readLoad(loadDirectory()), windowMin) }));
           const text = json ? `${JSON.stringify(reports, null, 2)}\n` : reports.map(({ title, report }) => renderReport(report, title)).join("\n");
           ctx.out(text);
           if (values.out !== undefined) writeFileSync(resolve(deps.cwd, values.out), text);

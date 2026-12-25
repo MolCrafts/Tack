@@ -1,8 +1,7 @@
-# Tack's one route to compute (docs/specs/normalization.md): jobs go through
-# molq to the cluster named in $TACK_HOME/compute.json, into one ledger in
-# this process, each bound to the session that asked and shown there as a
-# DSH job. Only a long-lived host (tack web) keeps the ledger; terminals and
-# shell-only workers reach it with `tack compute`.
+# Compute (docs/guide/compute.md): jobs go to the clusters named in
+# $TACK_HOME/compute.json with molq and nothing else. This row keeps the one
+# `molq serve` that holds the scheduler keys, and the ledger of the jobs
+# Tack's own plugins submit. Only a long-lived host (tack web) has it.
 - insert:
     - id: tack-compute
       name: '@tack/compute'

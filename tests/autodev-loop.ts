@@ -43,6 +43,7 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
     },
     {
       args,
+      molq: { command: "molq --config /home/molq.json", cluster: "lavas" },
       journal,
       repository,
       wait: async (ms) => {

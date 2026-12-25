@@ -10,7 +10,7 @@ import type { Ground } from "./setup.js";
 import { type Census, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask }) {
-  const { target, oracle, mode, areas, deliver, handoffLabel, ledger, branchPrefix, feedback, intermediates, evidenceRoot, runRoot } = settings;
+  const { target, oracle, mode, areas, deliver, handoffLabel, ledger, branchPrefix, feedback, intermediates, evidenceRoot, jobRoot, molq, compute } = settings;
   const { branch, usableNames, runnable, remote, law, verifier, proven, skillPath } = ground;
   return {
     /** The gaps to take next. `known` are not to be named again, `mine` are at work, `parked` wait for others, `taken` are files being restructured. */
@@ -101,7 +101,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
           (deliver === "merge"
             ? `2) git branch -d ${branchPrefix}<slug> only for merged ones (never -D); keep unmerged branches for later${held.length ? `, and ${held.map((h) => h.branch).join(", ")} for a person` : ""}. `
             : "2) Keep every branch (PRs and blocked items need them). ") +
-          `3) In the main checkout, remove untracked intermediates these items produced: build directories, and files matching ${JSON.stringify(intermediates)} — list them with git status --ignored --porcelain first and delete only untracked or ignored paths, never a tracked file and nothing under .tack/ (worktrees, evidence and ledgers of every item). 4) git worktree prune. ${remote.length > 0 ? `5) For every compute job of these items still live (job.json under ${runRoot}/<slug>-*), tack compute cancel <id>; keep each results.json, then delete those run directories. ` : ""}Never touch ${evidenceRoot}, the ${branchPrefix}verification or ${branchPrefix}merge-queue branch and worktree, or the worktree of any item not named here. No feature work. Return status and summary with the space freed.`,
+          `3) In the main checkout, remove untracked intermediates these items produced: build directories, and files matching ${JSON.stringify(intermediates)} — list them with git status --ignored --porcelain first and delete only untracked or ignored paths, never a tracked file and nothing under .tack/ (worktrees, evidence and ledgers of every item). 4) git worktree prune. ${remote.length > 0 ? `5) For every compute job of these items still live (${molq.command} job list ${compute.cluster} --project-root ${jobRoot}; a job's name starts with autodev-<slug>-), ${molq.command} job cancel --ref '<ref>'. ` : ""}Never touch ${evidenceRoot}, the ${branchPrefix}verification or ${branchPrefix}merge-queue branch and worktree, or the worktree of any item not named here. No feature work. Return status and summary with the space freed.`,
         { label: `cleanup-w${round}`, phase: "Cleanup", schema: schemas.simple },
       ),
 

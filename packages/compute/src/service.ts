@@ -48,7 +48,7 @@ export interface SubmitRequest extends JobRequest {
   label: string;
   sessionId: string;
   plugin: string;
-  /** molq project root (the job's run directory parent); default `.tack/jobs/<id>` of the session's project. */
+  /** molq project root (the job's run directory parent); default `.tack` of the session's project. */
   projectRoot?: string;
   /** Idempotency: the same key returns the job already submitted. */
   requestKey?: string;
@@ -69,8 +69,6 @@ export class ComputeService {
   private timer: ReturnType<typeof setInterval> | undefined;
   /** Clusters with a pass over their jobs under way. */
   private readonly polling = new Set<string>();
-  /** Ends every `waitFor` still held. */
-  private readonly waits = new Set<() => void>();
   private stopped = false;
 
   constructor(private readonly deps: ServiceDeps) {}
@@ -95,32 +93,17 @@ export class ComputeService {
     return this.deps.table.get(id);
   }
 
-  /** The job once it has ended, or as it is after `ms`, or when `signal` says the asker is gone. */
-  async waitFor(id: string, ms: number, signal?: AbortSignal): Promise<ComputeJob | undefined> {
-    const job = this.get(id);
-    if (job === undefined || TERMINAL.has(job.state) || signal?.aborted === true || this.stopped) return job;
-    await new Promise<void>((settle) => {
-      const over = () => {
-        clearTimeout(timer);
-        unlisten();
-        signal?.removeEventListener("abort", over);
-        this.waits.delete(over);
-        settle();
-      };
-      const timer = setTimeout(over, ms);
-      const unlisten = this.onChange((changed) => {
-        if (changed.id === id && TERMINAL.has(changed.state)) over();
-      });
-      signal?.addEventListener("abort", over);
-      this.waits.add(over);
-    });
-    return this.get(id);
-  }
-
   /** The job molq knows by this ref (its `run_id`). */
   byRef(ref: Record<string, unknown>): ComputeJob | undefined {
     const runId = ref.run_id;
     return typeof runId === "string" ? this.list().find((job) => job.ref?.run_id === runId) : undefined;
+  }
+
+  /** Where a session's jobs keep their output: molq's project root. */
+  async projectRootOf(sessionId: string): Promise<string> {
+    const workspace = await this.deps.workspace?.(sessionId);
+    if (workspace === undefined) throw new Error("name the job's project root: this host knows no directory of the session");
+    return projectDir(workspace);
   }
 
   /** The compute configuration, read now. */
@@ -157,12 +140,10 @@ export class ComputeService {
     const cluster = clusterOf(config, request.cluster);
     const requestKey = request.requestKey ?? `tack-${randomUUID()}`;
     // Before the look at the ledger: nothing may come between that and the job's own entry.
-    const workspace = request.projectRoot === undefined ? await this.deps.workspace?.(request.sessionId) : undefined;
+    const projectRoot = request.projectRoot ?? (await this.projectRootOf(request.sessionId));
     const existing = this.list().find((job) => job.requestKey === requestKey);
     if (existing !== undefined) return existing;
     const id = `c-${randomUUID().slice(0, 12)}`;
-    const projectRoot = request.projectRoot ?? (workspace === undefined ? undefined : projectDir(workspace, "jobs", id));
-    if (projectRoot === undefined) throw new Error("name the job's project_root: this host knows no directory of the session");
     mkdirSync(projectRoot, { recursive: true });
     const spec = buildSpec({ ...request, name: request.name ?? `tack-${request.label}`.replace(/[^\w.-]+/gu, "-").slice(0, 60) }, config.defaultImage, cluster);
     const now = this.now();
@@ -414,7 +395,6 @@ export class ComputeService {
     this.stopped = true;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
-    for (const end of [...this.waits]) end();
   }
 }
 

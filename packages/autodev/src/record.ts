@@ -16,7 +16,7 @@
  * working directory, else the DSH workspace containing it.
  */
 import { join } from "node:path";
-import { openWorkspace, resolveWorkspaceRoot, writeAtomic, type Execution, type TaskStatus, type TerminalStatus } from "@tack/lab";
+import { hideRecords, openWorkspace, resolveWorkspaceRoot, writeAtomic, type Execution, type TaskStatus, type TerminalStatus } from "@tack/lab";
 import { runProgress } from "./progress.js";
 import type { RunAgent, RunView } from "./runs.js";
 
@@ -43,6 +43,7 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
     if (saved === undefined) return undefined;
     const root = saved.labRoot ?? resolveWorkspaceRoot(saved.cwd, workspaces());
     if (root === undefined) return undefined;
+    hideRecords(root);
     const target = openWorkspace(root)
       .project("autodev", { description: "Autodev runs on DSH's workflow engine" })
       .experiment(run.name, { description: run.description })

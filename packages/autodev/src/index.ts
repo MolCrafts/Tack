@@ -13,6 +13,7 @@
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { realpathSync } from "node:fs";
+import { loadConfig, molqClient } from "@tack/compute";
 import { agentOf, projectDir, REVIEW_SERVICE, type Reviewer, sessionCwd } from "@tack/devkit";
 import { deployments, planFor } from "./core/config.js";
 import { stages } from "./core/pipeline.js";
@@ -116,12 +117,13 @@ export function apply(ctx: Context, rawConfig: unknown): void {
             }),
           )
         : events.engine(ctx.workflowEngine, async (steps) => {
-            // Ledger, evidence, run directories and worktrees go here (loop/settings.ts, core/prompt.ts).
+            // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
             projectDir(cwd, "autodev");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
             try {
               return await runLoop(steps, {
                 args: request.args as Args | undefined,
+                molq: molqClient(loadConfig()),
                 journal,
                 repository: repository(cwd),
                 maxCalls: config.maxTotalAgents,

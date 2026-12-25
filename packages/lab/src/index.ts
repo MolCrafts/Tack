@@ -7,6 +7,7 @@
  * the `lab_plan_*` tools (./plugin.ts).
  * @module @tack/lab
  */
+export { hideRecords } from "./hide.js";
 export * from "./protocol.js";
 export * from "./workspace.js";
 export * from "./plan.js";

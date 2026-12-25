@@ -2,6 +2,7 @@
  * An autodev run's arguments, read once: the numbers that steer the loop, and
  * `law`, the rules every worker's prompt starts with.
  */
+import { buildSpec, type MolqClient } from "@tack/compute";
 import type { Item } from "./types.js";
 
 export interface Args {
@@ -39,6 +40,8 @@ export interface Args {
   forbidden_commands?: string[];
   branch_prefix?: string;
   compute?: {
+    /** Default: the cluster Tack registered. */
+    cluster?: string;
     enabled?: boolean;
     local?: boolean;
     image?: string;
@@ -57,7 +60,8 @@ export interface Args {
   max_repair_rounds?: number;
   audit_sample?: number;
   feedback?: unknown;
-  build_slots?: false | { count?: number; dir?: string; cluster?: string; cpus?: number; memory_gib?: number; whole_machine?: boolean; shared_root?: string; max_cpus?: number };
+  /** The machine that takes heavy commands as molq jobs, where work runs on this host at all. */
+  build_slots?: { cluster: string; cpus?: number; memory_gib?: number; time_limit_seconds?: number; whole_machine?: boolean; shared_root?: string; max_cpus?: number };
   law?: string;
   benchmark_rule?: string;
   gap_sources?: string;
@@ -82,7 +86,7 @@ export interface Verified {
 
 export type Settings = ReturnType<typeof readSettings>;
 
-export function readSettings(a: Args = {}) {
+export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }) {
   const target = a.target ?? "this repository";
   const goal = a.goal ?? "close the largest capability, backend or performance gap against the oracle";
   const oracle = a.oracle ?? "the reference implementation named in the project's docs";
@@ -149,10 +153,9 @@ export function readSettings(a: Args = {}) {
   const ledger = a.ledger ?? `<repo>/.tack/autodev/ledgers/${targetSlug}.md`;
   const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : [];
   const branchPrefix = a.branch_prefix ?? "autodev/";
-  // Compute: a backend with no device on this host runs as a Tack compute job:
-  // `tack compute` submits it through molq to the cluster Tack registered once
-  // (Lavas GPU sandboxes) and records it in this run's session. The workflow
-  // holds no credential and names no cluster.
+  // Compute: a backend with no device on this host runs as a molq job:
+  // the worker submits it with the molq client. The service behind it holds the
+  // scheduler's keys, so no worker does.
   const c = a.compute ?? {};
   const remoteOn = c.enabled !== false;
   // Tack's rule: compute goes through molq to the registered cluster, CPU work
@@ -160,7 +163,8 @@ export function readSettings(a: Args = {}) {
   // host build and run here.
   const localOn = !remoteOn || c.local === true;
   const compute = {
-    image: c.image ?? "",
+    cluster: c.cluster ?? molq.cluster ?? "",
+    image: c.image ?? molq.image ?? "",
     gpus: c.gpus ?? 1,
     gpuModel: c.gpu_model ?? "",
     cpus: c.cpus ?? 16,
@@ -168,8 +172,7 @@ export function readSettings(a: Args = {}) {
     timeLimit: c.time_limit_seconds ?? 7200,
   };
   // Extra read-only inputs every job gets, e.g. pre-fetched build dependencies: [{source, target}].
-  const extraMounts = (Array.isArray(c.mounts) ? c.mounts : []).map((m) => ` --mount ${m.source}:${m.target}`).join("");
-  const runRoot = "<repo>/.tack/autodev/runs";
+  const extraMounts = Array.isArray(c.mounts) ? c.mounts : [];
   const intermediates =
     Array.isArray(a.intermediates) && a.intermediates.length > 0
       ? a.intermediates
@@ -189,9 +192,11 @@ export function readSettings(a: Args = {}) {
   // The outer loop: issues, PR reviews and documents the census reads besides the oracle.
   const feedback = a.feedback === undefined ? [] : [a.feedback].flat().map((f) => (typeof f === "string" ? f : JSON.stringify(f)));
 
-  // Agents are many, cores are few: heavy commands on this host queue for a slot, and the wait is on record.
-  const slots = a.build_slots || {};
-  const slotCommand = `tack autodev slot${slots.cluster ? ` --cluster ${slots.cluster} --cpus ${slots.cpus ?? 16}${slots.memory_gib ? ` --memory-gib ${slots.memory_gib}` : ""}` : ""}${slots.count ? ` --slots ${slots.count}` : ""}${slots.dir ? ` --dir ${slots.dir}` : ""} --`;
+  const slots = a.build_slots;
+  // Everything a job leaves is in one place, which Tack cleans up.
+  const jobRoot = "<repo>/.tack";
+  const jobsDir = `${jobRoot}/.molq/jobs/<run_id>/`;
+  const following = `Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'.`;
 
   let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `;
   law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. ";
@@ -221,22 +226,42 @@ export function readSettings(a: Args = {}) {
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
   law +=
-    "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. Files you need for a while go in /tmp or in <repo>/.tack/ (git ignores it); never make a directory beside the repository or elsewhere for them. ";
+    "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. Scratch files go in /tmp/tack-work/<slug>/, or in <repo>/.tack/tmp/<slug>/ when another machine must see them (git ignores it), and you delete them when your step ends; Tack removes what is left there after two days. Never make a file or directory for them anywhere else: not in the repository, not beside it, not in a home directory. ";
   if (remoteOn && !localOn) {
     law +=
-      "NO LOCAL COMPUTE: never configure, build, test, run the oracle, benchmark or probe hardware on this host, for any backend, CPU included. Every such step is a Tack compute job per REMOTE COMPUTE; on this host you only edit, use git, write run.sh, submit, wait and read results. ";
+      "NO LOCAL COMPUTE: never configure, build, test, run the oracle, benchmark or probe hardware on this host, for any backend, CPU included. Every such step is a molq job per REMOTE COMPUTE; on this host you only edit, use git, submit, wait and read results. ";
   }
   if (remoteOn) {
     law +=
-      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as Tack compute jobs (\`tack compute\`: molq to Tack's registered Lavas cluster; the job is recorded in this session through $TACK_SESSION_ID, so never pass --session). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (<repo> is the main checkout, never a worktree) and write run.sh there: JOB=$PWD first (the job runs in its own job directory, the only directory staged back); then rsync -a --exclude '/build*/' --exclude '/.git/' --exclude '/.tack/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
-      `Submit: tack compute submit --label autodev-<slug>-<backend>-<step> --request-key autodev-<slug>-<backend>-<step> --project-root <run directory>${compute.image ? ` --image ${compute.image}` : ""} --gpus ${compute.gpus} --cpus ${compute.cpus} --memory-gib ${compute.memoryGib} --time-limit ${compute.timeLimit} --mount <worktree>:/src --mount <run directory>:/job${extraMounts} --json -- bash /job/run.sh > job.json (omitting --image uses Tack's default image); wait: tack compute wait <id from job.json> --timeout <seconds>; then read stdout, stderr and results.json from <run directory>/.molq/jobs/<ref.run_id from job.json>/ (tack compute logs <id> also prints stdout). Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh, and never call molq directly. On your own failure or abort: tack compute cancel <id>. Quote the run directory, job id and state in your summary. ` +
+      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on the cluster ${compute.cluster || "(none is registered: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
+      `${molq.command} job submit ${compute.cluster} --project-root ${jobRoot} --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'\n${JSON.stringify(
+        buildSpec(
+          {
+            argv: ["bash", "-c", "<script>"],
+            image: compute.image || "<image>",
+            mounts: [{ source: "<worktree>", target: "/src" }, ...extraMounts],
+            ...(compute.gpus > 0 && { gpus: compute.gpus }),
+            cpus: compute.cpus,
+            memory_gib: compute.memoryGib,
+            time_limit_seconds: compute.timeLimit,
+            name: "autodev-<slug>-<backend>-<step>",
+          },
+          undefined,
+        ),
+      )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
+      `The script: JOB=$PWD first (the job starts in its own directory, the only one that comes back); then rsync -a --exclude '/build*/' --exclude '/.git/' --exclude '/.tack/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Then read stdout, stderr and results.json in ${jobsDir} (run_id is in the ref). They are removed some days after the job: copy what is evidence. Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. A submit refused because the cluster is full is no failure: wait a few minutes and submit again. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }
-  if (localOn && a.build_slots !== false)
+  if (localOn && slots)
     law +=
-      `BUILD SLOTS: many agents share this host. Start every configure, build, test-suite, oracle and benchmark command with \`${slotCommand}\` (e.g. \`${slotCommand} cargo build\`, or \`${slotCommand} bash -c '...'\` for a sequence); it waits for a free slot and then runs the command unchanged.${slots.cluster ? ` The command runs on ANOTHER MACHINE (${slots.cluster}): the same ${slots.shared_root ?? "repository"} storage, toolchains and your exported environment, but its own /tmp, so a build directory under /tmp exists only there: read it, run its binaries and clean it up with the same prefix. ${slots.whole_machine ? `Every command may use the WHOLE machine: nproc shows all its cores, --cpus only counts how many commands it takes at once. Others use it too, so time a benchmark against its counterpart in alternation (A B A B), never one after the other hours apart.` : `Ask for the CPUs the command uses (--cpus N, before --; default ${slots.cpus ?? 16}, never more than ${slots.max_cpus ?? 64}): they are yours alone and nproc says how many. Time a benchmark with as many as it has threads.`} No device there.` : ""} ` +
-      "USE THE CORES: an idle core is lost time. Build with --parallel $(nproc), run test suites with all their workers, and run every step that does not need another's result AT THE SAME TIME (lint, unit tests, binding tests, docs, builds of different targets, each with a build directory and environment of its own), never one after another in a loop. When a command runs long at one core, look what it waits for: a lock, a serial compiler setting, one worker. Report it, with the cause, as a finding. " +
-      `Never nest it, never hold a slot while editing or thinking, and give the command the timeout it needs including the wait. `;
+      `HEAVY COMMANDS: many agents share this host, so every configure, build, test suite, oracle run and benchmark is a molq job on ANOTHER MACHINE, ${slots.cluster}, which queues them; submit with molq and in no other way: ` +
+      `${molq.command} job submit ${slots.cluster} --project-root ${jobRoot} --name <slug>-<step> --cpus-per-task ${slots.cpus ?? 16} --memory-bytes ${(slots.memory_gib ?? 32) * 1024 ** 3} --time-limit-seconds ${slots.time_limit_seconds ?? 7200} -- bash -c 'cd <worktree> && <commands>'. ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Output: stdout and stderr in ${jobsDir} (run_id is in the ref). ` +
+      `It has the same ${slots.shared_root ?? "repository"} storage and toolchains, but none of your shell's variables (set PATH and whatever else the command needs in it) and its own /tmp: a build directory under /tmp exists only there, so read it, run its binaries and remove it with further jobs. ${slots.whole_machine ? "Every command may use the WHOLE machine: nproc shows all its cores, --cpus-per-task only counts how many commands it takes at once. Others use it too, so time a benchmark against its counterpart in alternation (A B A B), never one after the other hours apart." : `Ask for the CPUs the command uses (never more than ${slots.max_cpus ?? 64}): they are yours alone and nproc says how many. Time a benchmark with as many as it has threads.`} No device there. `;
+  if (localOn)
+    law +=
+      "USE THE CORES: an idle core is lost time. Build with --parallel $(nproc), run test suites with all their workers, and run every step that does not need another's result AT THE SAME TIME (lint, unit tests, binding tests, docs, builds of different targets, each with a build directory and environment of its own), never one after another in a loop. When a command runs long at one core, look what it waits for: a lock, a serial compiler setting, one worker. Report it, with the cause, as a finding. ";
   law += `PARALLEL WORK: other agents are changing this repository in their own worktrees right now, sometimes the same files, and every branch is merged with git. Change only the lines your item needs, put new code in files of its own where the layout allows, and never reorder, reformat or tidy code you did not have to change.${sharedFiles.length ? ` SHARED FILES (${sharedFiles.join(", ")}): only add the lines your item needs, next to related ones; never reorder, reformat or rewrite them, because others add to them too.` : ""} `;
   law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. ";
 
@@ -280,7 +305,8 @@ export function readSettings(a: Args = {}) {
     verificationSkill,
     createSkill,
     evidenceRoot,
-    runRoot,
+    jobRoot,
+    molq,
     verifiers,
     reviewOn,
     maxRepairRounds,
