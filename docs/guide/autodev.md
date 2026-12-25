@@ -183,7 +183,10 @@ work where a wrong green is expensive. `max_agents` still bounds the run.
 (`tack autodev run --agents 100`, `"agents": 100`, or just tell the model), or
 nothing for the default of 16. There is no ceiling in the loop. Four are for the
 census, the merge queue and the bookkeeping; of the rest, two thirds write items
-and one third researches ahead (`staff` and `research_ahead` set these by hand).
+and one third researches ahead. When enough is planned, the research places write
+too, so no agent idles beside a planned item. `research_ahead` sets the number of
+planned items by hand, and `staff` a ceiling on the items written at once: leave
+it out unless you want that ceiling.
 What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits (`touches`) and those whose

@@ -595,6 +595,26 @@ describe("autodev workflow", () => {
     const many = await most({ agents: 250 }, 40);
     expect(many.setup).toContain("staff 164, agents 250");
     expect(many.peak).toBe(40);
+    // Planned items take the places research leaves empty; a staff set by hand stays a ceiling.
+    const writing = async (args: Record<string, unknown>) => {
+      const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`i${i}`, [`f${i}`]]));
+      const all = Promise.withResolvers<unknown>();
+      const base = crew(files, {});
+      let at = 0;
+      let top = 0;
+      setTimeout(() => all.resolve(undefined), 200);
+      await runAutodev({ optimize_rounds: 0, max_waves: 1, ...args }, async (prompt, label) => {
+        if (label.startsWith("impl-")) {
+          top = Math.max(top, (at += 1));
+          await all.promise;
+          at -= 1;
+        }
+        return base(prompt, label);
+      });
+      return top;
+    };
+    expect(await writing({ agents: 34 })).toBe(30);
+    expect(await writing({ agents: 34, staff: 20 })).toBe(20);
     const few = await most({ agents: 3 }, 10);
     expect(few.peak).toBeLessThanOrEqual(3);
     expect(few.run.value.status).toBe("max_waves");

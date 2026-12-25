@@ -45,6 +45,9 @@ const staff = count("staff", Math.max(1, Math.round(((asked ?? 0) - OFFICE) * 2 
 // Items researched ahead, so that a free place never waits for a plan.
 const ahead = count("research_ahead", Math.ceil(staff / 2))
 const agentsAtOnce = asked ?? staff + ahead + OFFICE
+// Most items written at once. A `staff` set by hand is a ceiling; the default share only says how much research to keep ahead,
+// and once that is done its places write too: a planned item never waits beside an idle agent.
+const writers = a.staff === undefined ? Math.max(staff, agentsAtOnce - OFFICE) : staff
 // Branches one merge round takes together: one build and one test run for all of them.
 const mergeBatch = count("merge_batch", Math.max(8, Math.ceil(staff / 4)))
 // Census rounds. A round only refills the pool; after the last one the picked items finish and nothing is retried.
@@ -708,6 +711,9 @@ let halt
 
 const isTooling = (task) => task.item.kind === "tooling"
 const staffed = () => [...writing.values()].filter((task) => !isTooling(task)).length
+const reading = () => [...researching.values()].filter((task) => !isTooling(task)).length
+/** Items that may be written right now: the places research does not use. */
+const places = () => Math.max(staff, writers - reading())
 // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
 const conflict = (task) => {
   for (const [slug, other] of claims) {
@@ -1009,7 +1015,7 @@ function finish(task, r, outcome, note) {
 // What one census can describe well in one answer; a full one is followed by the next at once.
 const CENSUS_ITEMS = 40
 /** Items the run could take on now: free places and research ahead, less what already waits for them. */
-const room = () => staff + ahead - staffed() - (pool.length + researching.size + ready.filter((task) => conflict(task) === undefined).length)
+const room = () => writers + ahead - staffed() - (pool.length + researching.size + ready.filter((task) => conflict(task) === undefined).length)
 
 // ── Census: refill the pool ──────────────────────────────────────────────────
 async function censusRound() {
@@ -1203,7 +1209,7 @@ function dispatch() {
     const { slug } = task.item
     // After the last census round the run winds down: a kept branch waits for the next run.
     if (task.retry && rounds.census >= maxWaves) continue
-    if (isTooling(task) ? [...writing.values()].some(isTooling) : staffed() >= staff) continue
+    if (isTooling(task) ? [...writing.values()].some(isTooling) : staffed() >= places()) continue
     const clash = conflict(task)
     if (clash !== undefined) {
       if (!waits.has(slug)) log(`waiting ${slug}: ${clash.slug} is changing ${clash.path}`)
@@ -1218,15 +1224,14 @@ function dispatch() {
     ready.splice(ready.indexOf(task), 1)
     claims.set(slug, { touches: task.touches, rewrites: task.rewrites })
     writing.set(slug, task)
-    log(`writing ${slug}${task.retry ? ` (attempt ${task.retry.attempt + 1})` : ""}: ${staffed()}/${staff} places taken`)
+    log(`writing ${slug}${task.retry ? ` (attempt ${task.retry.attempt + 1})` : ""}: ${staffed()}/${places()} places taken`)
     spawn(writeTask(task))
   }
 
   // Research: enough for the free places, and `ahead` more.
   const startable = () => ready.filter((task) => !isTooling(task) && !(task.retry && rounds.census >= maxWaves) && conflict(task) === undefined).length
-  const reading = () => [...researching.values()].filter((task) => !isTooling(task)).length
   for (const task of [...pool.filter((task) => task.item.continue_branch), ...evenly(pool.filter((task) => !task.item.continue_branch), [...writing.values(), ...ready, ...researching.values()])]) {
-    if (!isTooling(task) && reading() + startable() >= staff - staffed() + ahead) continue
+    if (!isTooling(task) && (reading() + startable() >= Math.max(staff - staffed(), 0) + ahead || reading() + staffed() >= Math.max(staff + ahead, writers))) continue
     if (!affordable()) {
       short = true
       break
