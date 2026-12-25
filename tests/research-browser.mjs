@@ -7,7 +7,6 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await page.locator(".tack-presets").getByRole("button", { name: "Research", exact: true }).click();
   await node("goal").waitFor();
   if (await button("Back beside the chat").isVisible()) await button("Back beside the chat").click();
-  await page.getByText(/Unable to create default workspace/).waitFor({ state: "hidden" });
   await pane.getByText("Polymer", { exact: true }).waitFor();
   const zoom = () => page.locator(".tv-zoom output").evaluate((el) => parseInt(el.textContent));
   const overview = async () => {

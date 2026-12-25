@@ -56,6 +56,15 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       if (body.action === "pause" || body.action === "resume") snapshot.paused = body.action === "pause";
       return route.fulfill({ json: { text: "Simulation started." } });
     }
+    // The shell's poll: only the sessions that wait for a person.
+    if (url.searchParams.has("waiting") && !off)
+      return route.fulfill({
+        json: {
+          sessions: url.pathname.endsWith("superagent")
+            ? snapshot.tasks.flatMap((t) => (t.stage === "waiting" && t.waitingOn === "human" && t.sessionId) || [])
+            : batches.flatMap((b) => b.items.flatMap((i) => (i.status === "needs-user" && i.dshSessionId) || [])),
+        },
+      });
     if (url.pathname.endsWith("superagent")) return route.fulfill(off ? { status: 404, json: {} } : { json: snapshot });
     if (url.pathname.endsWith("autodev")) {
       if (url.searchParams.has("session")) {
@@ -125,8 +134,6 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     }
     await page.setViewportSize({ width, height });
   };
-  await page.locator(".tack-new").waitFor();
-  await page.getByText(/Unable to create default workspace/).waitFor({ state: "hidden" });
   assert.equal(await page.locator(".tack-presets button").count(), 3);
   assert.equal((await page.locator(".tack-compose").boundingBox()).width, 680);
   await page.getByLabel("Agent preset", { exact: true }).waitFor();
@@ -144,7 +151,6 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await page.getByRole("menuitem", { name: /Autodev/ }).waitFor();
   await page.getByText("Autodev", { exact: true }).last().click();
   await node("ccsd").waitFor();
-  await page.getByText(/Unable to create default workspace/).waitFor({ state: "hidden" });
   await check("07-autodev");
   const headers = await page.locator(".tack-header").evaluateAll((els) =>
     els.map((e) => {
@@ -190,11 +196,11 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   const stage = pane.locator(".tv-stage");
   await stage.hover();
   await page.mouse.wheel(0, 1000);
-  await page.waitForFunction(
-    () =>
-      document.querySelector('[data-id="next"]').getBoundingClientRect().bottom <=
-      document.querySelector(".tack-chat").getBoundingClientRect().top,
-  );
+  await page.waitForFunction(() => {
+    const chat = document.querySelector(".tack-chat").getBoundingClientRect();
+    const nodes = [...document.querySelectorAll(".tv-node")].map((el) => el.getBoundingClientRect().bottom);
+    return nodes.length > 0 && Math.max(...nodes) <= chat.top;
+  });
   await button("Zoom to fit").click();
   await sizes("autodev", "ccsd");
   for (const [name, file] of [

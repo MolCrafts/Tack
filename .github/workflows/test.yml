@@ -38,7 +38,7 @@ jobs:
       - run: npm run build
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
+      - run: npx rstest run
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
 

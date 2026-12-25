@@ -15,27 +15,37 @@ export async function browserTests(profile, run) {
     ["dark", 2560, 1291],
   ]) {
     const home = mkdtempSync(join(tmpdir(), "tack-browser-"));
-    mkdirSync(join(home, "work"));
-    const fake = await startFakeMolab(home);
-    const browser = await chromium.launch();
-    const server = spawn(
-      process.execPath,
-      [
-        "packages/tack/lib/bin.js",
-        "web",
-        "--profile",
-        profile,
-        ...(profile === "web" ? ["--patch", "tests/browser.patch.yml"] : []),
-        "--port",
-        "0",
-        "--no-open",
-      ],
-      {
-        env: { ...process.env, HOME: join(home, "work"), TACK_HOME: join(home, "host"), MOLAB_URL: fake.url },
-        stdio: ["ignore", "pipe", "inherit"],
-      },
-    );
+    let fake, browser, server;
+    // Everything started here is stopped below, also when a later start fails.
     try {
+      mkdirSync(join(home, "work"));
+      fake = await startFakeMolab(home);
+      browser = await chromium.launch();
+      server = spawn(
+        process.execPath,
+        [
+          "packages/tack/lib/bin.js",
+          "web",
+          "--profile",
+          profile,
+          "--patch",
+          "tests/browser-home.patch.yml",
+          ...(profile === "web" ? ["--patch", "tests/browser.patch.yml"] : []),
+          "--port",
+          "0",
+          "--no-open",
+        ],
+        {
+          env: {
+            ...process.env,
+            HOME: join(home, "work"),
+            TACK_HOME: join(home, "host"),
+            TACK_TEST_DOCUMENTS: join(home, "documents"),
+            MOLAB_URL: fake.url,
+          },
+          stdio: ["ignore", "pipe", "inherit"],
+        },
+      );
       const url = await new Promise((resolve, reject) => {
         server.once("exit", (code) => reject(new Error("Web host exited " + code)));
         server.stdout.on("data", (data) => {
@@ -44,7 +54,7 @@ export async function browserTests(profile, run) {
         });
       });
       const errors = [];
-
+      const warnings = [];
       const context = await browser.newContext({ reducedMotion: "reduce" });
       const page = await context.newPage();
       await page.setViewportSize({ width, height });
@@ -52,6 +62,7 @@ export async function browserTests(profile, run) {
       page.setDefaultTimeout(10000);
       page.on("console", (message) => {
         if (message.text().includes("slot entry crashed")) errors.push(message.text());
+        if (["warning", "error"].includes(message.type())) warnings.push(message.text());
       });
       page.on("pageerror", (e) => {
         errors.push(e.message);
@@ -65,16 +76,20 @@ export async function browserTests(profile, run) {
       await run.seed?.(fake);
       await page.goto(url);
       await button("Continue").click();
-      await page
-        .getByText("Choose workspace", { exact: true })
-        .or(page.locator(".tv[data-full]:visible"))
-        .or(button("Open right sidebar"))
+      // The page opens on a new session in the default workspace, or says why it cannot. The host's first
+      // session loads its lock library through a Node report, which can take many seconds on a machine
+      // that is slow to describe its processors.
+      const opened = page.locator(".tack-new");
+      const failed = page.getByText(/Unable to create default workspace|New session failed/).first();
+      await opened
+        .or(failed)
         .first()
-        .waitFor();
-      if (await button("Choose workspace").isVisible()) {
-        await button("Choose workspace").click();
-        await button("Open").click();
-      }
+        .waitFor({ timeout: 60000 })
+        .catch(async (error) => {
+          const shown = await page.locator("body").innerText();
+          throw new Error(["No new session opened. The page shows:", shown.slice(0, 2000), "Its console:", ...warnings].join("\n"), { cause: error });
+        });
+      if (await failed.isVisible()) throw new Error("No new session opened: " + (await failed.innerText()));
       const pane = page.locator(".tv[data-full]:visible");
       async function geometry(label, expectedWidth) {
         const issues = await pane.evaluate(
@@ -186,10 +201,10 @@ export async function browserTests(profile, run) {
       await page.close();
       assert.deepEqual(errors, []);
     } finally {
-      server.kill();
-      if (server.exitCode === null && !server.signalCode) await once(server, "exit");
-      await browser.close();
-      await fake.close();
+      server?.kill();
+      if (server && server.exitCode === null && !server.signalCode) await once(server, "exit");
+      await browser?.close();
+      await fake?.close();
       rmSync(home, { recursive: true, force: true });
     }
   }

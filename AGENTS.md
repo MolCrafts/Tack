@@ -81,8 +81,11 @@ are specified in `docs/specs/taskforge.md`.
   are runtime-neutral `ToolSpec`s behind a `dsh/` adapter.
 - **Delegation goes through DSH's own subagent tools.** Claude Code and the
   in-process subagent are DSH's plugins; `@tack/codex` is the only place that
-  implements DSH's subagent contract or touches `@openai/*`, and its vendored
-  protocol must match the installed Codex release. Tack drives no subagent
+  implements DSH's subagent contract or depends on `@openai/*`. There is one
+  client of `codex app-server` and one vendored copy of its protocol,
+  `@tack/harness/codex`; the copy must match the installed Codex release
+  (`tests/unit/runtime-pins.test.ts`; `packages/harness/scripts/codex-protocol.mjs`
+  regenerates it). Tack drives no subagent
   itself and wraps no SDK outside the harness layer. `@tack/harness` is the one place that
   runs agents for Tack's own plugins (Codex by spawning the CLI's app-server,
   Claude Code through `@anthropic-ai/claude-agent-sdk`); plugins never import
@@ -101,8 +104,8 @@ decorators are enabled for `@tack/attach`.
   need the built `tack` run short commands such as `tack config dump`.
 - Tests never drive a model or install from source.
 - **No key needed.** molab is faked (`tests/fake-molab.ts`).
-- Guard tests (`isolation`, `closure`, `architecture`) enforce the design
-  rules above; a runtime update must keep them green.
+- Guard tests (`closure`, `runtime-pins`) enforce the runtime rules above; a
+  runtime update must keep them green.
 
 ## Build and gates
 
@@ -117,11 +120,12 @@ node scripts/runtime-closure.ts diff     # unreviewed / stale / forbidden runtim
 
 CI (`.github/workflows/test.yml`, MolCrafts CI pinned at `f545bed`) runs on
 every push and on PRs to `dev` and `master`: build, lint, typecheck and
-`npm test`; and the workflow policy check. Lint config is
+the tests (`npx rstest run`, on that build); and the workflow policy check. Lint config is
 `rslint.config.ts` (recommended JS/TS rules, `packages/*/lib/**` ignored);
 TypeScript is strict with `noUncheckedIndexedAccess` and
 `verbatimModuleSyntax`. A new package's `src` must be added to the root
-`tsconfig.json` and to the root `build` script.
+`tsconfig.json`; the root `build` runs every workspace's own `build` script, in
+any order.
 
 ## Runtime updates
 
