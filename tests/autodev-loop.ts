@@ -6,6 +6,7 @@ import type { Repository } from "../packages/autodev/src/loop/git.ts";
 import { Journal } from "../packages/autodev/src/loop/journal.ts";
 import { runLoop } from "../packages/autodev/src/loop/loop.ts";
 import type { Args } from "../packages/autodev/src/loop/settings.ts";
+import type { ClearWork } from "../packages/autodev/src/loop/work.ts";
 
 export type Reply = (prompt: string, label: string) => unknown;
 
@@ -20,7 +21,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal }: { journal?: Journal; repository?: Repository; signal?: AbortSignal } = {}) {
+export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, clear }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; clear?: ClearWork } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -46,6 +47,8 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
       molq: { command: "molq --config /home/molq.json", cluster: "lavas" },
       journal,
       repository,
+      checkout: "engine",
+      ...(clear && { clear }),
       wait: async (ms) => {
         pauses.push(ms);
         await new Promise((next) => setTimeout(next, 0));

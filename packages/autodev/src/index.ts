@@ -10,6 +10,7 @@
  * `tack autodev run` opens a new session in its workspace (@tack/devkit). The
  * Autodev panel in Tack's browser UI follows every run.
  */
+import { basename } from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { realpathSync } from "node:fs";
@@ -29,6 +30,7 @@ import { fileBoardStore, journalDirectory } from "./persist.js";
 import { repository } from "./loop/git.js";
 import { hasJournal, Journal } from "./loop/journal.js";
 import { runLoop } from "./loop/loop.js";
+import { clearWork } from "./loop/work.js";
 import { LOOP } from "./loop/meta.js";
 import type { Args } from "./loop/settings.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -126,6 +128,8 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 molq: molqClient(loadConfig()),
                 journal,
                 repository: repository(cwd),
+                checkout: basename(cwd),
+                clear: clearWork(cwd, molqClient(loadConfig())),
                 maxCalls: config.maxTotalAgents,
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });

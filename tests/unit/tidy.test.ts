@@ -31,12 +31,12 @@ describe("tack-tidy", () => {
     const jobs = ".tack/.molq/jobs";
     const gone = [
       put(project, `${jobs}/done/exit`, 4), put(project, `${jobs}/lavas/.molq-lavas.json`, 4), put(project, `${jobs}/silent/stdout`, 15),
-      put(project, ".tack/autodev/evidence/t/old/a.txt", 31), put(project, ".tack/tmp/old/x", 3), put(tmp, "tack-work/old/x", 3),
+      put(project, ".tack/autodev/evidence/t/old/a.txt", 31), put(project, ".tack/tmp/old/x", 3), put(tmp, "tack-work/run/old/x", 3),
       put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "autodev/journals/old.jsonl", 31), put(home, "autodev/load/gpu.jsonl", 8),
     ];
     const stay = [
       put(project, `${jobs}/fresh/exit`, 2), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/autodev/ledgers/t.md", 400),
-      put(project, ".tack/autodev/evidence/t/new/a.txt", 20), put(project, "src/main.c", 400), put(tmp, "tack-work/new/x", 1),
+      put(project, ".tack/autodev/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
       put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "autodev/journals/new.jsonl", 3),
     ];
     const dry = await tidy({ home, projects: [project], tmp, now, dryRun: true });
@@ -57,6 +57,27 @@ describe("tack-tidy", () => {
     expect(left).toHaveLength(KEPT_JOBS);
     expect(left).toContain("j0");
     expect(left).not.toContain(`j${KEPT_JOBS}`);
+  });
+
+  it("makes one archive of an item's evidence once it is idle, and that goes after 30 days", async () => {
+    const { home, project, tmp } = scene();
+    for (const name of ["a.log", "b.log", "c.log"]) put(project, `.tack/autodev/evidence/t/mp2/${name}`, 5);
+    const dir = join(project, ".tack/autodev/evidence/t");
+    const { removed, packed } = await tidy({ home, projects: [project], tmp, now });
+    expect([removed, packed]).toEqual([[], [join(dir, "mp2")]]);
+    expect(readdirSync(dir)).toEqual(["mp2.tar.gz"]);
+    expect(execFileSync("tar", ["-xOf", join(dir, "mp2.tar.gz"), "mp2/b.log"], { encoding: "utf8" })).toBe("x");
+    expect((await tidy({ home, projects: [project], tmp, now: now + 24 * DAY })).removed).toEqual([]);
+    expect((await tidy({ home, projects: [project], tmp, now: now + 26 * DAY })).removed).toEqual([join(dir, "mp2.tar.gz")]);
+  });
+
+  it("holds work directories under their limit: the longest idle go first, none in use", async () => {
+    const { home, project, tmp } = scene();
+    const dir = (name: string) => join(tmp, "tack-work", "run", name);
+    for (const [name, days] of [["idle", 0.5], ["later", 0.25], ["busy", 0]] as const) put(tmp, `tack-work/run/${name}/x`, days);
+    expect((await tidy({ home, projects: [project], tmp, now })).removed).toEqual([]);
+    expect((await tidy({ home, projects: [project], tmp, now, workLimit: 0 })).removed.sort()).toEqual([dir("idle"), dir("later")]);
+    expect(existsSync(dir("busy"))).toBe(true);
   });
 
   it("removes an idle worktree but not its branch, and none with uncommitted work", async () => {

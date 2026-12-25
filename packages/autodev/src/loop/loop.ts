@@ -21,6 +21,7 @@ import { office as officeOf } from "./office.js";
 import { Places } from "./places.js";
 import { schemas as schemasOf } from "./schemas.js";
 import { type Args, readSettings } from "./settings.js";
+import type { ClearWork } from "./work.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
 import { type Deliver, type Done, type Item, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Work } from "./types.js";
@@ -31,6 +32,10 @@ export interface LoopDeps {
   args?: Args;
   journal: Journal;
   repository: Repository;
+  /** The checkout's name, for the work directories of a run without a target. */
+  checkout?: string;
+  /** Removes the work directories of items that ended. */
+  clear?: ClearWork;
   /** A ceiling on agent calls set by the deployment, under the run's own. */
   maxCalls?: number;
   /** Waits; rejects when `signal` aborts. */
@@ -58,7 +63,7 @@ const stateOf = ({ outcome, note }: Settled): ItemState => (outcome !== "in_prog
 export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown> {
   const { signal, log, phase, fact } = steps;
   const { journal, repository } = deps;
-  const settings = readSettings(deps.args, deps.molq);
+  const settings = readSettings(deps.args, deps.molq, deps.checkout);
   const { agents, ahead, mergeBatch, maxWaves, verified, areas, maxItemAttempts, stallWaves, maxFailWaves, deliver, branchPrefix, verifiers, reviewOn, optimizeRounds, auditSample } = settings;
   const maxCalls = Math.min(settings.maxAgents, deps.maxCalls ?? Infinity);
   const gates = gatesOf(settings);
@@ -546,7 +551,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const cleanup = async () => {
       if (gone.length === 0) return;
       phase("Cleanup");
-      await calls.insist(() => office.cleanup({ round, gone, merged: mergedSlugs, held: handed }));
+      await Promise.all([
+        calls.insist(() => office.cleanup({ round, gone, merged: mergedSlugs, held: handed })),
+        deps.clear?.({ root: settings.workRoot, slugs: gone, cluster: settings.buildCluster }).catch((error: unknown) => log(`cleanup w${round}: work directories stay for now: ${String(error)}`)),
+      ]);
     };
     const record = () =>
       withLedger(() => {

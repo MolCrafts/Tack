@@ -2,6 +2,7 @@
  * An autodev run's arguments, read once: the numbers that steer the loop, and
  * `law`, the rules every worker's prompt starts with.
  */
+import { WORK } from "./work.js";
 import { buildSpec, type MolqClient } from "@tack/compute";
 import type { Item } from "./types.js";
 
@@ -86,7 +87,7 @@ export interface Verified {
 
 export type Settings = ReturnType<typeof readSettings>;
 
-export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }) {
+export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }, checkout = "this-repository") {
   const target = a.target ?? "this repository";
   const goal = a.goal ?? "close the largest capability, backend or performance gap against the oracle";
   const oracle = a.oracle ?? "the reference implementation named in the project's docs";
@@ -195,6 +196,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const slots = a.build_slots;
   // Everything a job leaves is in one place, which Tack cleans up.
   const jobRoot = "<repo>/.tack";
+  /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./work.ts). */
+  const workRoot = `${WORK}/${a.target ? targetSlug : checkout.replace(/[^\w.-]+/g, "-").replace(/^[.-]+/, "") || "run"}`;
   const jobsDir = `${jobRoot}/.molq/jobs/<run_id>/`;
   const following = `Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'.`;
 
@@ -226,7 +229,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
   law +=
-    "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. Scratch files go in /tmp/tack-work/<slug>/, or in <repo>/.tack/tmp/<slug>/ when another machine must see them (git ignores it), and you delete them when your step ends; Tack removes what is left there after two days. Never make a file or directory for them anywhere else: not in the repository, not beside it, not in a home directory. ";
+`DISK: every build directory, environment (venv, node_modules) and scratch file of an item goes in ${workRoot}/<slug>/ and nowhere else, or in ${jobRoot}/tmp/<slug>/ when another machine must see it; never in the repository, beside it or in a home directory. Tack deletes both the moment the item ends, whatever is in them. Keep them small: one build directory per configuration, reused by every later step of the item; no debug info and no incremental state unless you are debugging (CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0; CMake: no -g). ` +
+    "FEW FILES: write what many cases or runs produce into ONE file, a line per case (JSON Lines, or an SQLite database when it is searched), never a file per case, per run or per poll. Evidence is what a reader needs to check a claim: the numbers in one JSON Lines file, the command, and the end of a failed log; no copies of sources, builds or inputs. The evidence of an item that ended days ago is one archive, <slug>.tar.gz: read a file of it with tar -xOf. Never delete sources, tests, specs, pins or .git. ";
   if (remoteOn && !localOn) {
     law +=
       "NO LOCAL COMPUTE: never configure, build, test, run the oracle, benchmark or probe hardware on this host, for any backend, CPU included. Every such step is a molq job per REMOTE COMPUTE; on this host you only edit, use git, submit, wait and read results. ";
@@ -306,6 +310,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     createSkill,
     evidenceRoot,
     jobRoot,
+    workRoot,
+    buildCluster: localOn ? slots?.cluster : undefined,
     molq,
     verifiers,
     reviewOn,

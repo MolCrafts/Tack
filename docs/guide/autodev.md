@@ -138,8 +138,10 @@ and a free place takes the next one at once (see
 
 **On disk** a run stays inside the project: worktrees are in `.tack/worktrees/`,
 evidence and ledgers in `.tack/autodev/`, job output in `.tack/.molq/jobs/`,
-scratch files in `.tack/tmp/` or `/tmp/tack-work/`. `.tack/` ignores itself in
-git, and Tack removes what is old ([What Tack leaves on disk](usage.md#disk)).
+builds and scratch files of an item in `/tmp/tack-work/<run>/<slug>/` (or
+`.tack/tmp/<slug>/`), which the loop itself removes when the item ends, on this
+host and on the build machine. Workers write one JSON Lines file, not a file per
+case. `.tack/` ignores itself in git, and Tack removes what is old ([What Tack leaves on disk](usage.md#disk)).
 
 **Compute runs on Lavas.** Every backend is built, tested and timed as a molq
 job ([Compute](compute.md)), CPU included: workers submit with `molq job submit`,
@@ -179,8 +181,9 @@ item also has to work the way a user reaches it.
   the map's states.
 - *Evidence.* For each backend that ran: the public entry point, the command,
   the resulting state, and the captured output, kept in
-  `<repo>/.tack/autodev/evidence/<target>/` (`evidence_root`). No step
-  removes it; Tack does after 30 days. The negative control shows that the check
+  `<repo>/.tack/autodev/evidence/<target>/` (`evidence_root`). Tack
+  packs an item's evidence into `<slug>.tar.gz` after two idle days and removes
+  that after 30. The negative control shows that the check
   fails once the change is broken on purpose.
 - *Weakened gates.* A branch that loosens an existing assertion, tolerance, pin
   or benchmark is red.
