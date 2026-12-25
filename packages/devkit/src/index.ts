@@ -8,7 +8,8 @@
  * through ./process.ts.
  */
 export { CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, discoverWeb, startWeb, webApi, webInstances, type WebInstance, webLogPath } from "./web-client.js";
-export { agentOf, openSession, sessionExists, type SessionHost } from "./sessions.js";
+export { projectDir } from "./project-dir.js";
+export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost } from "./sessions.js";
 export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
 export { JUDICIOUS_ROOT, judiciousGuidance } from "./judicious.js";
 export { REVIEW_SERVICE, type Reviewer, type ReviewRequest, type Finding, type Feedback } from "./review.js";

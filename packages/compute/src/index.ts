@@ -8,7 +8,7 @@
  * shell-only workers with `tack compute` against `/api/tack/compute`; the
  * browser reads the same ledger.
  */
-import { sessionExists } from "@tack/devkit";
+import { agentOf, sessionCwd, sessionExists } from "@tack/devkit";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
 import type { ComputeJob, KvTable } from "./ledger.js";
@@ -72,6 +72,7 @@ export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
     table: domain.table("jobs") as KvTable<ComputeJob>,
     jobs: () => ctx.get("jobs") as Jobs | undefined,
     ensureSession: (sessionId) => sessionExists((service) => ctx.get(service), sessionId),
+    workspace: async (sessionId) => sessionCwd((service) => ctx.get(service), await agentOf((service) => ctx.get(service), sessionId)),
     logger: ctx.logger,
   });
   ctx.effect(() => {

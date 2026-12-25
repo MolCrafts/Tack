@@ -48,7 +48,6 @@ export interface Args {
     memory_gib?: number;
     time_limit_seconds?: number;
     mounts?: { source: string; target: string }[];
-    run_root?: string;
   };
   intermediates?: string[];
   verification?: { skill?: string; create?: boolean };
@@ -143,12 +142,11 @@ export function readSettings(a: Args = {}) {
   const allowBuildOnly = a.allow_build_only ?? true;
   const deliver = a.deliver === "pr" ? "pr" : "merge";
   const handoffLabel = a.handoff_label ?? "";
-  // The ledger lives outside the repository so no branch or PR ever carries it.
-  const ledger =
-    a.ledger ??
-    `<repo>/../.tack-autodev-ledgers/${String(target)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")}.md`;
+  const targetSlug = String(target)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-");
+  // What a run leaves on disk is in the project's .tack/, which git ignores: no branch or PR ever carries it.
+  const ledger = a.ledger ?? `<repo>/.tack/autodev/ledgers/${targetSlug}.md`;
   const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : [];
   const branchPrefix = a.branch_prefix ?? "autodev/";
   // Compute: a backend with no device on this host runs as a Tack compute job:
@@ -171,7 +169,7 @@ export function readSettings(a: Args = {}) {
   };
   // Extra read-only inputs every job gets, e.g. pre-fetched build dependencies: [{source, target}].
   const extraMounts = (Array.isArray(c.mounts) ? c.mounts : []).map((m) => ` --mount ${m.source}:${m.target}`).join("");
-  const runRoot = c.run_root ?? "<repo>/../.tack-autodev-runs";
+  const runRoot = "<repo>/.tack/autodev/runs";
   const intermediates =
     Array.isArray(a.intermediates) && a.intermediates.length > 0
       ? a.intermediates
@@ -181,11 +179,8 @@ export function readSettings(a: Args = {}) {
   // target, with a feature map. `verification.skill` names it; else it is discovered or generated.
   const verificationSkill = a.verification?.skill ?? "";
   const createSkill = a.verification?.create !== false;
-  const targetSlug = String(target)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-");
   // Evidence outlives worktrees and run directories, so it lives beside the ledger, not in them.
-  const evidenceRoot = a.evidence_root ?? `<repo>/../.tack-autodev-evidence/${targetSlug}`;
+  const evidenceRoot = a.evidence_root ?? `<repo>/.tack/autodev/evidence/${targetSlug}`;
   const verifiers = Math.min(Math.max(a.verifiers ?? 1, 1), 3);
   const reviewOn = a.review !== false;
   // One round repairs a branch and has it checked again; a census gives every item its own number, up to this one.
@@ -225,14 +220,15 @@ export function readSettings(a: Args = {}) {
   law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. ";
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
-  law += "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. ";
+  law +=
+    "DISK: wipe build directories and profiler output you created when your step ends; never delete sources, tests, specs, pins or .git. Files you need for a while go in /tmp or in <repo>/.tack/ (git ignores it); never make a directory beside the repository or elsewhere for them. ";
   if (remoteOn && !localOn) {
     law +=
       "NO LOCAL COMPUTE: never configure, build, test, run the oracle, benchmark or probe hardware on this host, for any backend, CPU included. Every such step is a Tack compute job per REMOTE COMPUTE; on this host you only edit, use git, write run.sh, submit, wait and read results. ";
   }
   if (remoteOn) {
     law +=
-      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as Tack compute jobs (\`tack compute\`: molq to Tack's registered Lavas cluster; the job is recorded in this session through $TACK_SESSION_ID, so never pass --session). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (outside the repo, below a root the cluster stages from) and write run.sh there: JOB=$PWD first (the job runs in its own job directory, the only directory staged back); then rsync -a --exclude '/build*/' --exclude '/.git/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
+      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as Tack compute jobs (\`tack compute\`: molq to Tack's registered Lavas cluster; the job is recorded in this session through $TACK_SESSION_ID, so never pass --session). Recipe: make a run directory ${runRoot}/<slug>-<backend>-<step> (<repo> is the main checkout, never a worktree) and write run.sh there: JOB=$PWD first (the job runs in its own job directory, the only directory staged back); then rsync -a --exclude '/build*/' --exclude '/.git/' --exclude '/.tack/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
       `Submit: tack compute submit --label autodev-<slug>-<backend>-<step> --request-key autodev-<slug>-<backend>-<step> --project-root <run directory>${compute.image ? ` --image ${compute.image}` : ""} --gpus ${compute.gpus} --cpus ${compute.cpus} --memory-gib ${compute.memoryGib} --time-limit ${compute.timeLimit} --mount <worktree>:/src --mount <run directory>:/job${extraMounts} --json -- bash /job/run.sh > job.json (omitting --image uses Tack's default image); wait: tack compute wait <id from job.json> --timeout <seconds>; then read stdout, stderr and results.json from <run directory>/.molq/jobs/<ref.run_id from job.json>/ (tack compute logs <id> also prints stdout). Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh, and never call molq directly. On your own failure or abort: tack compute cancel <id>. Quote the run directory, job id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }

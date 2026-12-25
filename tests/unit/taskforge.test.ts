@@ -292,7 +292,7 @@ describe("plugin on the Tack host", () => {
     const task = taskWithPackage(dir, 2);
     const cfg = config(dir, "unused");
     // Every job goes through the compute service (as in tack web), here over a scripted molq.
-    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", runRoot: join(dir, "runs") }, { TACK_HOME: join(dir, "home") });
+    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster" }, { TACK_HOME: join(dir, "home") });
     const table = new MemoryTable<ComputeJob>();
     const compute = new ComputeService({ config: () => computeSettings, molq: new Molq(() => computeSettings), table, logger: { warn: () => {} } });
     const release = useCompute(compute, async (owner) => (owner.task === task ? "dsh-session-1" : undefined));
@@ -349,7 +349,7 @@ describe("plugin on the Tack host", () => {
     const dir = temp("q-held-");
     const task = taskWithPackage(dir, 2);
     const cfg = config(dir, "unused");
-    const settings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", runRoot: join(dir, "runs"), maxLive: { "test-cluster": maxLive } }, { TACK_HOME: join(dir, "home") });
+    const settings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", maxLive: { "test-cluster": maxLive } }, { TACK_HOME: join(dir, "home") });
     const molq = new Molq(() => settings);
     let refuse = refusals;
     const submit = molq.submit.bind(molq);

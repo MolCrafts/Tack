@@ -132,10 +132,13 @@ and a free place takes the next one at once (see
 13. **Cleanup** of finished items: worktrees, merged branches, build directories,
     profiler output, and molq run directories and jobs.
 14. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
-    it. The ledger lives outside the repository
-    (`<repo>/../.tack-autodev-ledgers/<target>.md`, or the `ledger` argument)
-    and is never committed, so no branch or PR carries it. Workers also never
+    it. The ledger is `<repo>/.tack/autodev/ledgers/<target>.md` (or the `ledger`
+    argument), which git ignores, so no branch or PR carries it. Workers also never
     commit run logs, job ids or timing tables; those go in their summaries.
+
+**On disk** a run stays inside the project: worktrees are in `.tack/worktrees/`,
+run directories, evidence and ledgers in `.tack/autodev/`. `.tack/` ignores
+itself in git.
 
 **Compute runs on Lavas.** Every backend is built, tested and timed as Tack
 compute jobs ([Compute](compute.md)), CPU included: workers write a run script and submit it
@@ -178,7 +181,7 @@ item also has to work the way a user reaches it.
   the map's states.
 - *Evidence.* For each backend that ran: the public entry point, the command,
   the resulting state, and the captured output, kept in
-  `<repo>/../.tack-autodev-evidence/<target>/` (`evidence_root`). Cleanup never
+  `<repo>/.tack/autodev/evidence/<target>/` (`evidence_root`). Cleanup never
   removes it, so prune it yourself. The negative control shows that the check
   fails once the change is broken on purpose.
 - *Weakened gates.* A branch that loosens an existing assertion, tolerance, pin
@@ -363,7 +366,7 @@ Other arguments:
 - `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
-  `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
+  `memory_gib`, `time_limit_seconds`, `mounts`; `{"enabled": false}`
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
 - `intermediates`: extra cleanup patterns.
 - `benchmark_rule`: what a representative speed benchmark is for this target.

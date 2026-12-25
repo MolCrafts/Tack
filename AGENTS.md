@@ -90,6 +90,11 @@ are specified in `docs/specs/taskforge.md`.
   runs agents for Tack's own plugins (Codex by spawning the CLI's app-server,
   Claude Code through `@anthropic-ai/claude-agent-sdk`); plugins never import
   a harness SDK (docs/specs/taskforge.md §3).
+- **Tack writes in the project or in `/tmp`, nowhere else.** What it leaves on
+  disk for a project (job run directories, worktrees, evidence, ledgers) is in
+  that project's `.tack/`, which git ignores (`projectDir` in `@tack/devkit`);
+  files read once go in the system's temporary directory and are removed.
+  Tack's own state stays in `$TACK_HOME`, in few files, never one per call.
 - **Approvals fail closed.** In web mode an approval with no connected page
   is denied at once, and after a bounded wait when one is connected.
 

@@ -224,7 +224,7 @@ describe("autodev workflow", () => {
     expect(run.logs).toContain("writing df-mp2 (attempt 2): 1/2 places taken");
     expect(run.calls.find((c) => c.label === "ledger-w1")!.prompt).toContain("under ## in_progress");
     expect(run.calls.find((c) => c.label === "ledger-w1")!.prompt).toContain("The ledger itself is outside the repository and is never committed");
-    expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("<repo>/../.tack-autodev-ledgers/");
+    expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("<repo>/.tack/autodev/ledgers/");
     expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("commit nothing in this step");
     expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("Never commit run logs, Tack job ids");
     expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("BENCHMARK: every speed number comes from a representative benchmark");

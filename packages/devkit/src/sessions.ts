@@ -46,6 +46,18 @@ export async function sessionExists(get: SessionHost, sessionId: string): Promis
   return agentOf(get, sessionId).then(() => true, () => false);
 }
 
+/** The directory a session works in: DSH's working-directory service, else the session's original project. */
+export function sessionCwd(get: SessionHost, agent: unknown): string {
+  const { session } = agent as { session: { header?: { cwd?: unknown } } };
+  try {
+    const service = get("workingDirectory") as { get(session: unknown): string } | undefined;
+    if (service !== undefined) return service.get(session);
+  } catch {
+    // fall through to the header
+  }
+  return typeof session.header?.cwd === "string" ? session.header.cwd : process.cwd();
+}
+
 /** A new native session in `workspace` (an absolute directory), titled `title`, in the default mode. */
 export async function openSession<A>(get: SessionHost, workspace: string, title: string): Promise<{ sessionId: string; agent: A }> {
   const controller = controllerOf<A>(get);

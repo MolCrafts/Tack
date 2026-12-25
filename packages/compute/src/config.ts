@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 
 export const ComputeConfigSchema = z.object({
@@ -23,8 +23,6 @@ export const ComputeConfigSchema = z.object({
   defaultImage: z.string().min(1).optional(),
   /** molq-image preparer name. */
   imagePreparer: z.string().min(1).optional(),
-  /** Where run directories (molq project roots) are made for jobs that name none. */
-  runRoot: z.string().min(1).optional(),
   /** Extra environment for molq (scheduler keys such as LAVAS_API_KEY), and KEY=VALUE files to read it from. */
   env: z.record(z.string(), z.string()).default({}),
   envFiles: z.array(z.string()).default([]),
@@ -34,7 +32,7 @@ export const ComputeConfigSchema = z.object({
   pollMs: z.number().int().min(1000).default(30_000),
 });
 
-export type ComputeConfig = z.infer<typeof ComputeConfigSchema> & { home: string; runRoot: string; path: string };
+export type ComputeConfig = z.infer<typeof ComputeConfigSchema> & { home: string; path: string };
 
 export function tackHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.TACK_HOME ?? join(homedir(), ".tack");
@@ -56,8 +54,7 @@ export function loadConfig(overrides: unknown = {}, env: NodeJS.ProcessEnv = pro
   const merged = { ...readConfigFile(path), ...(typeof overrides === "object" && overrides !== null ? (overrides as Record<string, unknown>) : {}) };
   const parsed = ComputeConfigSchema.parse(merged);
   const home = tackHome(env);
-  const runRoot = parsed.runRoot === undefined ? join(home, "compute", "runs") : isAbsolute(parsed.runRoot) ? parsed.runRoot : resolve(home, parsed.runRoot);
-  return { ...parsed, home, runRoot, path };
+  return { ...parsed, home, path };
 }
 
 /** KEY=VALUE lines (`#` comments, optional `export `, optional quotes). */

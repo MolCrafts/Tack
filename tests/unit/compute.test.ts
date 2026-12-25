@@ -4,7 +4,8 @@
  * `tack compute` (register into molq's registry; submit bound to a session).
  */
 import { describe, expect, it } from "@rstest/core";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSpec, ComputeService, KEPT, loadConfig, MemoryTable, Molq, parseReply, runForeground, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
@@ -15,7 +16,7 @@ import { computeRequest } from "../../packages/compute/src/web.ts";
 
 function home(config: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "tack-compute-"));
-  writeFileSync(join(dir, "compute.json"), JSON.stringify({ cluster: "lavas", defaultImage: "img@sha256:1", runRoot: join(dir, "runs"), ...config }));
+  writeFileSync(join(dir, "compute.json"), JSON.stringify({ cluster: "lavas", defaultImage: "img@sha256:1", ...config }));
   return dir;
 }
 
@@ -60,7 +61,7 @@ function service(dir: string, molq = fakeMolq(), jobs = fakeJobs(), live = true)
   const config = () => loadConfig({}, { TACK_HOME: dir });
   const table = new MemoryTable<ComputeJob>();
   const warnings: string[] = [];
-  const svc = new ComputeService({ config, molq: new Molq(config, molq.runner), table, jobs: () => jobs, ensureSession: async () => live, logger: { warn: (m) => warnings.push(m) } });
+  const svc = new ComputeService({ config, molq: new Molq(config, molq.runner), table, jobs: () => jobs, ensureSession: async () => live, workspace: async () => dir, logger: { warn: (m) => warnings.push(m) } });
   return { svc, table, molq, jobs, warnings };
 }
 
@@ -70,7 +71,7 @@ describe("compute ledger and watcher", () => {
     const t = service(dir);
     const job = await t.svc.submit({ label: "smoke", sessionId: "session-a", plugin: "agent", argv: ["nvidia-smi"], gpus: 1 });
     expect(job).toMatchObject({ state: "queued", cluster: "lavas", sessionId: "session-a", ref: { run_id: "r1" }, dshJobId: "compute-1" });
-    expect(t.molq.calls[0]!.slice(0, 5)).toEqual(["job", "submit", "lavas", "--project-root", join(dir, "runs", job.id)]);
+    expect(t.molq.calls[0]!.slice(0, 5)).toEqual(["job", "submit", "lavas", "--project-root", join(dir, ".tack", "jobs", job.id)]);
     const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: { container: { image: string } }; resources: { accelerators: unknown[] } };
     expect(spec.execution.container.image).toBe("img@sha256:1");
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
@@ -81,11 +82,11 @@ describe("compute ledger and watcher", () => {
     expect(t.svc.get(job.id)!.state).toBe("completed");
     const outcome = await t.jobs.started[0]!.hooks.done;
     expect(outcome.status).toBe("completed");
-    expect(outcome.result).toContain(`results: ${join(dir, "runs", job.id, ".molq", "jobs", "r1")}`);
+    expect(outcome.result).toContain(`results: ${join(dir, ".tack", "jobs", job.id, ".molq", "jobs", "r1")}`);
     expect(t.jobs.started[0]!.progress).toEqual(["queued", "running", "completed"]);
     // molq serves no logs here: the staged stdout is read instead.
-    mkdirSync(join(dir, "runs", job.id, ".molq", "jobs", "r1"), { recursive: true });
-    writeFileSync(join(dir, "runs", job.id, ".molq", "jobs", "r1", "stdout"), "GPU 0: A100\n");
+    mkdirSync(join(dir, ".tack", "jobs", job.id, ".molq", "jobs", "r1"), { recursive: true });
+    writeFileSync(join(dir, ".tack", "jobs", job.id, ".molq", "jobs", "r1", "stdout"), "GPU 0: A100\n");
     expect(await t.svc.logs(job.id)).toBe("GPU 0: A100\n");
   });
 
@@ -231,7 +232,7 @@ describe("compute ledger and watcher", () => {
     slow = "";
     const jobs = fakeJobs();
     const config = () => loadConfig({}, { TACK_HOME: home() });
-    const opening = new ComputeService({ config, molq: new Molq(config, runner), table: new MemoryTable<ComputeJob>(), jobs: () => jobs, ensureSession: async () => (await hold("session"), true), logger: { warn: () => {} } });
+    const opening = new ComputeService({ config, molq: new Molq(config, runner), table: new MemoryTable<ComputeJob>(), jobs: () => jobs, ensureSession: async () => (await hold("session"), true), workspace: async () => home(), logger: { warn: () => {} } });
     const submitted = opening.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
     await tick(0);
     await opening.cancel(opening.list()[0]!.id);
@@ -265,8 +266,9 @@ describe("compute ledger and watcher", () => {
   it("gives molq a job's ref on the command line and leaves no argument file behind", async () => {
     const dir = home({ imagePreparer: "p" });
     const during: string[] = [];
-    const requests = join(dir, "runs", ".requests");
+    const paths: string[] = [];
     const runner: MolqRunner = async (_config, args) => {
+      paths.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => arg.slice(1)));
       during.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => `${args.slice(0, 2).join(" ")} ${given(arg)}`));
       if (args[1] === "register") throw new Error("killed");
       return { ok: true, result: {} };
@@ -279,13 +281,13 @@ describe("compute ledger and watcher", () => {
     await refs.logs({ run_id: "r1" }, "stderr");
     expect(seen.map((args) => args[3])).toEqual(Array(3).fill('{"run_id":"r1"}'));
     expect(seen[0]!.at(-1)).toBe("60000");
-    expect(existsSync(requests)).toBe(false);
     await molq.submit("lavas", dir, { a: 1 }, "k");
     await molq.clusterUpdate("lavas", { b: 1 }, 1);
     await molq.image("plan", { profile: { c: 1 }, lock: { d: 1 } });
     await expect(molq.clusterRegister({ e: 1 })).rejects.toThrow("killed");
     expect(during).toEqual(['job submit {"a":1}', 'cluster update {"b":1}', 'plan --preparer {"c":1}', 'plan --preparer {"d":1}', 'cluster register {"e":1}']);
-    expect(readdirSync(requests)).toEqual([]);
+    expect(paths).toHaveLength(5);
+    for (const path of paths) expect([path.startsWith(join(tmpdir(), "tack-molq-")), existsSync(join(path, ".."))]).toEqual([true, false]);
   });
 
   it("maps molq's states and parses its replies", () => {
@@ -295,6 +297,21 @@ describe("compute ledger and watcher", () => {
     expect(parseReply('{"error":{"message":"m","data":{"kind":"K","message":"detail"}}}')).toEqual({ ok: false, error: { kind: "K", message: "detail" } });
     expect(() => buildSpec({}, "img")).toThrow(/argv/);
     expect(() => buildSpec({ argv: ["x"] }, undefined)).toThrow(/image/);
+  });
+});
+
+describe("a job's run directory", () => {
+  it("is in the .tack of the session's project, which git ignores", async () => {
+    const repo = home();
+    execFileSync("git", ["init", "-q", repo]);
+    mkdirSync(join(repo, "src"));
+    const config = () => loadConfig({}, { TACK_HOME: repo });
+    const deps = { config, molq: new Molq(config, fakeMolq().runner), table: new MemoryTable<ComputeJob>(), logger: { warn: () => {} } };
+    const job = await new ComputeService({ ...deps, workspace: async () => join(repo, "src") }).submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
+    expect(job.projectRoot).toBe(join(repo, ".tack", "jobs", job.id));
+    expect(existsSync(job.projectRoot)).toBe(true);
+    expect(execFileSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" })).toBe("?? compute.json\n");
+    await expect(new ComputeService(deps).submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] })).rejects.toThrow("project_root");
   });
 });
 
@@ -569,15 +586,16 @@ describe("a machine without images", () => {
     const config = () => loadConfig({}, { TACK_HOME: dir });
     const out: string[] = [], err: string[] = [];
     const deps = { config, molq: new Molq(config, runner), out: (d: Buffer) => out.push(d.toString()), err: (d: Buffer | string) => err.push(d.toString()), signal: new AbortController().signal, sleep: async () => {} };
-    const result = await runForeground({ cluster: "testbox", argv: ["make", "-j8"], cwd: "/w", cpus: 8, input: Buffer.from("print(1)"), env: { CARGO_BUILD_JOBS: "8", LAVAS_API_KEY: "s3cret", HOME: "/root", PATH: "/bin" } }, deps);
+    const result = await runForeground({ cluster: "testbox", argv: ["make", "-j8"], cwd: dir, cpus: 8, input: Buffer.from("print(1)"), env: { CARGO_BUILD_JOBS: "8", LAVAS_API_KEY: "s3cret", HOME: "/root", PATH: "/bin" } }, deps);
     expect(result).toEqual({ exit: 3, queuedS: 5, ranS: 60 });
     expect(out.join("")).toBe("one\ntwo\n");
     expect(err.join("")).toContain("waiting for 8 free CPUs on testbox");
     expect(spec!.execution.env).toEqual({ CARGO_BUILD_JOBS: "8", PATH: "/bin" });
     expect(spec!.execution.units[0]!.command.argv.slice(4)).toEqual(["make", "-j8"]);
     expect(input).toBe("print(1)");
+    expect(root.startsWith(join(dir, ".tack", "foreground"))).toBe(true);
     expect(existsSync(root)).toBe(false);
-    await expect(runForeground({ argv: ["make"], cwd: "/w", env: {} }, deps)).rejects.toThrow("runs jobs in containers");
+    await expect(runForeground({ argv: ["make"], cwd: home(), env: {} }, deps)).rejects.toThrow("runs jobs in containers");
   });
 
   it("asks less often about a job that waits for its CPUs, and each second about one that runs", async () => {
@@ -589,7 +607,7 @@ describe("a machine without images", () => {
     };
     const config = () => loadConfig({}, { TACK_HOME: home(testbox) });
     const slept: number[] = [];
-    await runForeground({ cluster: "testbox", argv: ["make"], cwd: "/w", env: {} }, { config, molq: new Molq(config, runner), out: () => {}, err: () => {}, signal: new AbortController().signal, sleep: async (ms) => void slept.push(ms) });
+    await runForeground({ cluster: "testbox", argv: ["make"], cwd: home(), env: {} }, { config, molq: new Molq(config, runner), out: () => {}, err: () => {}, signal: new AbortController().signal, sleep: async (ms) => void slept.push(ms) });
     expect(slept).toEqual([1000, 2000, 3000, 4000, 5000, 5000, 5000, 1000, 1000]);
   });
 
@@ -606,7 +624,7 @@ describe("a machine without images", () => {
       return { ok: true, result: { snapshots: [{ state: over ? "cancelled" : "running", terminal: over, exit_code: over ? 143 : null }] } };
     };
     const config = () => loadConfig({}, { TACK_HOME: dir });
-    const result = await runForeground({ cluster: "testbox", argv: ["sleep", "9"], cwd: "/w", env: {} }, { config, molq: new Molq(config, runner), out: () => {}, err: () => {}, signal: stop.signal, sleep: async () => {} });
+    const result = await runForeground({ cluster: "testbox", argv: ["sleep", "9"], cwd: dir, env: {} }, { config, molq: new Molq(config, runner), out: () => {}, err: () => {}, signal: stop.signal, sleep: async () => {} });
     expect(result.exit).toBe(143);
     expect(calls).toEqual(["submit", "status", "cancel", "status"]);
   });

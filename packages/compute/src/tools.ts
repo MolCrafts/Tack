@@ -37,7 +37,7 @@ export function computeTools(service: ComputeService): unknown[] {
         cpus: { type: "number" },
         memory_gib: { type: "number" },
         time_limit_seconds: { type: "number" },
-        project_root: { type: "string", description: "molq project root (default: a fresh directory under the run root)." },
+        project_root: { type: "string", description: "molq project root (default: a fresh directory in .tack/jobs of this session's project)." },
         cluster: { type: "string", description: "A registered cluster by name, when the job must not go to the default one." },
         cwd: { type: "string", description: "Where the command starts, on a cluster that runs jobs on the machine itself (no image, no mounts)." },
         request_key: { type: "string", description: "Idempotency key." },

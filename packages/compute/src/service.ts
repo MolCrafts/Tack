@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { projectDir } from "@tack/devkit";
 import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, type JobState, type KvTable, stateOf, TERMINAL } from "./ledger.js";
 import type { Molq, MolqReply } from "./molq.js";
@@ -37,6 +38,8 @@ export interface ServiceDeps {
   jobs?: () => Jobs | undefined;
   /** Make the session's agent live (so it can own a job); false when it cannot be resumed. */
   ensureSession?: (sessionId: string) => Promise<boolean>;
+  /** The directory a session works in. */
+  workspace?: (sessionId: string) => Promise<string>;
   logger: { warn(message: string): void; info?(message: string): void };
   now?: () => Date;
 }
@@ -45,7 +48,7 @@ export interface SubmitRequest extends JobRequest {
   label: string;
   sessionId: string;
   plugin: string;
-  /** molq project root (the job's run directory parent); default `<runRoot>/<id>`. */
+  /** molq project root (the job's run directory parent); default `.tack/jobs/<id>` of the session's project. */
   projectRoot?: string;
   /** Idempotency: the same key returns the job already submitted. */
   requestKey?: string;
@@ -153,10 +156,13 @@ export class ComputeService {
     const config = this.deps.config();
     const cluster = clusterOf(config, request.cluster);
     const requestKey = request.requestKey ?? `tack-${randomUUID()}`;
+    // Before the look at the ledger: nothing may come between that and the job's own entry.
+    const workspace = request.projectRoot === undefined ? await this.deps.workspace?.(request.sessionId) : undefined;
     const existing = this.list().find((job) => job.requestKey === requestKey);
     if (existing !== undefined) return existing;
     const id = `c-${randomUUID().slice(0, 12)}`;
-    const projectRoot = request.projectRoot ?? join(config.runRoot, id);
+    const projectRoot = request.projectRoot ?? (workspace === undefined ? undefined : projectDir(workspace, "jobs", id));
+    if (projectRoot === undefined) throw new Error("name the job's project_root: this host knows no directory of the session");
     mkdirSync(projectRoot, { recursive: true });
     const spec = buildSpec({ ...request, name: request.name ?? `tack-${request.label}`.replace(/[^\w.-]+/gu, "-").slice(0, 60) }, config.defaultImage, cluster);
     const now = this.now();

@@ -21,7 +21,7 @@
 
 ### `@tack/compute`（所有 profile 都加载）
 
-- **配置**：`$TACK_HOME/compute.json` 是唯一的配置，字段有 `molq`、`molqImage`、`cluster`、`definition`（集群定义文件）、`defaultImage`、`imagePreparer`、`runRoot`。
+- **配置**：`$TACK_HOME/compute.json` 是唯一的配置，字段有 `molq`、`molqImage`、`cluster`、`definition`（集群定义文件）、`defaultImage`、`imagePreparer`。
 - **注册**：`tack compute register` 根据定义文件执行 `molq cluster register`；集群已存在时改为 `update`，并自动递增 revision。
 - **后端（运行在 tack web 里）**：
   - 账本放在 storage domain `compute` 里，每个任务一行：`{id, ref, sessionId, plugin, label, projectRoot, state, ...}`。

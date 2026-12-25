@@ -29,24 +29,8 @@ export function parseConfig(raw: unknown): WorkflowsConfig {
   return { provider, maxResultChars, persist, resumeOnStart, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
 }
 
-interface WorkingDirectory {
-  get(session: Agent["session"]): string;
-}
-
 interface SubagentRuntime {
   list(): string[];
-}
-
-/** The directory a session works in: DSH's working-directory service, else the session's original project. */
-export function sessionCwd(get: (name: string) => unknown, agent: Agent): string {
-  const service = get("workingDirectory") as WorkingDirectory | undefined;
-  try {
-    if (service !== undefined) return service.get(agent.session);
-  } catch {
-    // fall through to the header
-  }
-  const header = (agent.session as unknown as { header?: { cwd?: unknown } }).header;
-  return typeof header?.cwd === "string" ? header.cwd : process.cwd();
 }
 
 /** What the loop is, for the panel. */

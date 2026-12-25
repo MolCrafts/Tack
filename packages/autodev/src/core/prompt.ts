@@ -7,7 +7,7 @@ import { judiciousGuidance } from "@tack/devkit";
 
 const WORKTREE_NOTE =
   "\n\nISOLATION: do this work in a git worktree of your own, never in the main checkout. Create it with " +
-  "`git worktree add -b <branch> <repo>/../.tack-worktrees/<branch-slug>` from the current HEAD (pick a branch named after this task), " +
+  "`git worktree add -b <branch> <repo>/.tack/worktrees/<branch-slug>` from the current HEAD (pick a branch named after this task), " +
   "edit, build, test and commit only there, and name the worktree path and branch in your answer. Do not merge, push or remove it; the workflow does that in a later step.";
 
 const READ_ONLY_NOTE = "READ-ONLY: inspect only. Do not edit, create or delete files, and do not commit.\n\n";

@@ -13,14 +13,14 @@
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { realpathSync } from "node:fs";
-import { REVIEW_SERVICE, type Reviewer } from "@tack/devkit";
+import { agentOf, projectDir, REVIEW_SERVICE, type Reviewer, sessionCwd } from "@tack/devkit";
 import { deployments, planFor } from "./core/config.js";
 import { stages } from "./core/pipeline.js";
 import { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
 import { SeriesEvents } from "./core/engine.js";
 import { runSeries } from "./core/series.js";
 import type { Compute } from "./benchmark/execute.js";
-import { parseConfig, providers, sessionCwd, type Workflows } from "./host.js";
+import { parseConfig, providers, type Workflows } from "./host.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { labRecorder } from "./record.js";
@@ -32,7 +32,6 @@ import { LOOP } from "./loop/meta.js";
 import type { Args } from "./loop/settings.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { resumeInterrupted } from "./resume.js";
-import { agentOf } from "@tack/devkit";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
 
 export { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
@@ -50,7 +49,7 @@ const HEADLESS_SERVICE = "headlessStartup";
 export { LOOP } from "./loop/meta.js";
 export { JUDICIOUS_NOTE, workerPrompt } from "./core/prompt.js";
 export { RunBoard } from "./runs.js";
-export { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows, type WorkflowsConfig } from "./host.js";
+export { describeWorkflow, parseConfig, providers, type Workflows, type WorkflowsConfig } from "./host.js";
 
 type Context = WorkflowEvents & Taps & Partial<AutodevWebContext> & {
   tools: { register(definition: unknown): () => void };
@@ -117,6 +116,8 @@ export function apply(ctx: Context, rawConfig: unknown): void {
             }),
           )
         : events.engine(ctx.workflowEngine, async (steps) => {
+            // Ledger, evidence, run directories and worktrees go here (loop/settings.ts, core/prompt.ts).
+            projectDir(cwd, "autodev");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
             try {
               return await runLoop(steps, {

@@ -23,8 +23,7 @@ registers the cluster once in molq's global registry
 (`~/.molcrafts/molq/registry.db`; every session and process sees it). It
 updates the cluster instead when it already exists, and makes it Tack's
 cluster in `$TACK_HOME/compute.json`. That file is the only compute
-configuration: `molq`, `cluster`, `defaultImage`, `runRoot` (run directories,
-under the cluster's shared roots), `env` / `envFiles` (scheduler keys for
+configuration: `molq`, `cluster`, `defaultImage`, `env` / `envFiles` (scheduler keys for
 molq), `pollMs`, `maxLive` (most jobs submitted and unfinished at once, by
 cluster name, e.g. `{"lavas-gpu": 16}`: further ones wait in Tack, oldest
 first, and count as `queued`; `tack compute run` is not held back).
@@ -41,7 +40,7 @@ tack compute run --cluster testbox --cpus 32 -- cmake --build /tmp/build --paral
 ```
 
 runs one command on such a machine as if it ran here: it starts in the current
-directory (on storage both machines mount), with this shell's environment
+directory (it must be on storage both machines mount), with this shell's environment
 except secrets and what describes this machine, reads this stdin, streams its
 output, passes on Ctrl-C and returns its exit code. It is over when the caller
 is, so it is not in the ledger.
@@ -68,6 +67,7 @@ is, so it is not in the ledger.
   are polled again and carried in their sessions again, and one that was on its
   way to molq is handed over again with the same request key, which molq
   submits at most once. Output is staged back
-  to `<run root>/<job>/.molq/jobs/<run>/` (`stdout`, `stderr`, and whatever the
+  to `.tack/jobs/<job>/.molq/jobs/<run>/` in the session's project (git ignores
+  `.tack/`; the project must lie under the cluster's shared roots) (`stdout`, `stderr`, and whatever the
   job wrote there). `tack compute logs` reads it when the cluster serves no
   live logs.

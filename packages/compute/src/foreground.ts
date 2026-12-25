@@ -6,9 +6,10 @@
  * job's own files. Such a job is over when its caller is, so it has no entry
  * in the ledger and its run directory is removed.
  */
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { projectDir } from "@tack/devkit";
 import type { ComputeConfig } from "./config.js";
 import { loadConfig } from "./config.js";
 import { Molq, type MolqRunner } from "./molq.js";
@@ -87,8 +88,7 @@ export async function runForeground(request: ForegroundRequest, deps: Foreground
   const config = deps.config();
   const cluster = clusterOf(config, request.cluster);
   if (cluster.container) throw new Error(`${cluster.name} runs jobs in containers; \`run\` needs a cluster whose jobs run on the machine itself`);
-  const root = join(config.runRoot, "foreground", randomUUID().slice(0, 13));
-  mkdirSync(root, { recursive: true });
+  const root = projectDir(request.cwd, "foreground", randomUUID().slice(0, 13));
   try {
     let argv = [...request.argv];
     if (request.input !== undefined) {
@@ -144,6 +144,7 @@ export async function runForeground(request: ForegroundRequest, deps: Foreground
       }
       if (job.terminal !== true) continue;
       drain();
+      if (!existsSync(directory)) deps.err(`tack compute: no output came back: ${request.cwd} is not on storage that ${cluster.name} mounts too\n`);
       if (job.state === "timed_out") deps.err(`tack compute: stopped after the time limit\n`);
       const exit = typeof job.exit_code === "number" ? job.exit_code : job.state === "succeeded" ? 0 : 1;
       return { exit, queuedS: Math.round(seconds(job.submitted_at, job.started_at)), ranS: Math.round(seconds(job.started_at, job.ended_at)) };
