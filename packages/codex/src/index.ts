@@ -16,6 +16,7 @@ import { NO_START_CAPABILITIES, assertUsableCwd, type ResolvedSubagentStartReque
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordTarget } from "./record.js";
+import { codexCredentialEnv } from "./credentials.js";
 import { CODEX_VERSION, startCodexRun, type RunSpec } from "./run.js";
 import { PERMISSION_MODES, type PermissionMode } from "./wire.js";
 
@@ -105,7 +106,7 @@ class CodexProvider implements SubagentProvider {
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
       permissionMode: this.config.permissionMode,
       // The session the work belongs to: shell-only workers name it to `tack compute` and other Tack commands.
-      env: { ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
+      env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,
       spawn: (spec) => this.ctx.subprocess.spawn(spec),
       report: (summary) => {
