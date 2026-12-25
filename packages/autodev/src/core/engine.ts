@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { compatScript } from "../compat.js";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
 import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
 import type { WorkflowEvents } from "../runs.js";
 import type { Decide } from "./pipeline.js";
+import { workerPrompt } from "./prompt.js";
 
-const ONE_AGENT = compatScript("return await agent(args.prompt, args.options)");
+const ONE_AGENT = "return await agent(args.prompt, args.options)";
 
 type Info = { id: unknown; meta: WorkflowMeta };
 interface Member {
@@ -111,14 +111,8 @@ export class SeriesEvents {
               maxTotalAgents: 1,
               meta: { name, description: step.phase, phases: [{ title: step.phase }] },
               args: {
-                prompt: step.prompt,
-                options: {
-                  label: step.label,
-                  phase: step.phase,
-                  schema: step.schema,
-                  ...(step.readOnly && { capability_mode: "read-only" }),
-                  ...(step.worktree && { isolation: "worktree" }),
-                },
+                prompt: workerPrompt(step),
+                options: { label: step.label, phase: step.phase, schema: step.schema },
               },
               script: ONE_AGENT,
             });

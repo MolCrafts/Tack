@@ -14,7 +14,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { FlowError, bySegments, fileSha256, writeAtomic } from "./files.js";
 import { Real, canonicalSha256, fileText, sha256Hex } from "./json.js";
-import { inquiryRequired, packageDigest, requireInquiry, verifiedJournal } from "./research.js";
+import { packageDigest, requireInquiry, verifiedJournal } from "./research.js";
 import { checkResourceJson } from "./author.js";
 import { now, readRegularJson } from "./experience.js";
 import { isObject, type Obj } from "./stage-inputs.js";
@@ -30,7 +30,7 @@ const LAYOUT = ["problem", "source_materials", "trace"];
 const REQUIRED_FILES = ["instruction.md", "instruction_ch.md", "instruction_en.md", "interpretation.md", "task.toml", "environment/resources.yaml", "environment/resource.json", "tests/test.sh"];
 const REQUIRED_DIRECTORIES = ["environment", "tests"];
 const DIFFICULTY_DIRS = ["high", "medium", "midium", "miduem", "low"];
-const INSTRUCTION = "Read the Stage08 Skill and source package. Rewrite the statement for non-specialists without changing scientific design, difficulty, formulas, parameters or submission rules. Organize reader-navigable sections as appropriate; preserve meaning, not wording or paragraph order. Assess readability from the actual candidate first, citing specific passages or sections; author records and interpretation.md cannot compensate for a confusing statement. Keep all files except instruction files and interpretation.md byte-identical. If a historical source lacks environment/resource.json, add only a guide to its existing public resources under contracts/external-resources.md; review that addition for equivalence. New tools or scientific conditions require design revision. Write a plain-language scientific question explanation to interpretation.md in the candidate package, delivered as problem/interpretation.md, covering the research problem, research value, prior work, remaining limitations, task objectives, evaluation and what the results can establish. Explain baselines, reproduction or performance improvements only when the actual task includes them; do not add research requirements or claim unperformed experiments to fill the explanation. Record equivalence and readability reviews in inputs/publish/editorial-review.json bound to source and candidate digests. Then use freeze for author-only scope, or finalize for the validated publication route, delivering the complete bundle to the requested delivery_path.";
+const INSTRUCTION = "Read the Stage08 Skill and source package. Rewrite the statement for non-specialists without changing scientific design, difficulty, formulas, parameters or submission rules. Organize reader-navigable sections as appropriate; preserve meaning, not wording or paragraph order. Assess readability from the actual candidate first, citing specific passages or sections; author records and interpretation.md cannot compensate for a confusing statement. Keep all files except instruction files and interpretation.md byte-identical. New tools or scientific conditions require design revision. Write a plain-language scientific question explanation to interpretation.md in the candidate package, delivered as problem/interpretation.md, covering the research problem, research value, prior work, remaining limitations, task objectives, evaluation and what the results can establish. Explain baselines, reproduction or performance improvements only when the actual task includes them; do not add research requirements or claim unperformed experiments to fill the explanation. Record equivalence and readability reviews in inputs/publish/editorial-review.json bound to source and candidate digests. Then use freeze for author-only scope, or finalize for the validated publication route, delivering the complete bundle to the requested delivery_path.";
 
 type Mode = "publish" | "freeze";
 
@@ -81,19 +81,15 @@ function terminalValidation(source: PublishSource, mode: Mode): Obj {
   const execution = source.config.execution as Obj;
   if (mode === "freeze") {
     if (execution.mode !== "author-only") fail("author freeze requires execution.mode=author-only");
-    if (inquiryRequired(source.task)) {
-      const stage = basename(source.revisionRoot) === "v1" ? "author" : "difficulty";
-      const inputs = stage === "author"
-        ? { brief_json: fileSha256(join(source.task, "inputs", "brief", "QuestionDesignBrief.json")), brief_markdown: fileSha256(join(source.task, "inputs", "brief", "QuestionDesignBrief.md")) }
-        : ("recorded" as const);
-      const receipt = requireInquiry(source.task, stage, inputs, [source.sourceRoot])!;
-      const journal = verifiedJournal(source.task) as { runs: { stage: string; events: { kind: string; data: Obj }[] }[] };
-      const run = [...journal.runs].reverse().find((candidate) => candidate.stage === stage)!;
-      const review = [...run.events].reverse().find((event) => event.kind === "review")!;
-      return { kind: "author-review-only", round: null, review: { decision: "accept", text: review.data.text }, research_process: receipt, validation_status: "not_performed" };
-    }
-    if (!existsSync(join(source.task, "inputs", "authoring-loop", "state.json"))) fail("author freeze requires a current accepted review");
-    return fail("legacy authoring-loop freeze evidence is not supported by this implementation");
+    const stage = basename(source.revisionRoot) === "v1" ? "author" : "difficulty";
+    const inputs = stage === "author"
+      ? { brief_json: fileSha256(join(source.task, "inputs", "brief", "QuestionDesignBrief.json")), brief_markdown: fileSha256(join(source.task, "inputs", "brief", "QuestionDesignBrief.md")) }
+      : ("recorded" as const);
+    const receipt = requireInquiry(source.task, stage, inputs, [source.sourceRoot]);
+    const journal = verifiedJournal(source.task) as { runs: { stage: string; events: { kind: string; data: Obj }[] }[] };
+    const run = [...journal.runs].reverse().find((candidate) => candidate.stage === stage)!;
+    const review = [...run.events].reverse().find((event) => event.kind === "review")!;
+    return { kind: "author-review-only", round: null, review: { decision: "accept", text: review.data.text }, research_process: receipt, validation_status: "not_performed" };
   }
   const validation = isObject(source.config.validation) ? source.config.validation : {};
   if ((validation.workflow ?? "research-loop-v2") !== "research-loop-v2") fail("validation.workflow must be research-loop-v2");
@@ -185,9 +181,7 @@ function proseFile(root: string, name: string): string {
 
 function editorial(source: PublishSource, candidate: string, candidateSha256: string): Obj {
   const editable = new Set(PROSE);
-  const legacyResource = !existsSync(join(source.sourceRoot, "environment", "resource.json"));
-  if (legacyResource) editable.add("environment/resource.json");
-  if (canonicalSha256(fixedFiles(source.sourceRoot, editable)) !== canonicalSha256(fixedFiles(candidate, editable))) fail("editorial stage may only change prose or add a missing legacy resource guide");
+  if (canonicalSha256(fixedFiles(source.sourceRoot, editable)) !== canonicalSha256(fixedFiles(candidate, editable))) fail("editorial stage may only change prose");
   for (const name of PROSE) proseFile(candidate, name);
   const reviewRel = "inputs/publish/editorial-review.json";
   const reviewPath = join(source.task, reviewRel);
@@ -195,7 +189,7 @@ function editorial(source: PublishSource, candidate: string, candidateSha256: st
   if (review.decision !== "accept") fail("editorial review has not accepted the candidate");
   if (review.source_package_sha256 !== source.sourceSha256) fail("stale editorial review: source_package_sha256");
   if (review.candidate_package_sha256 !== candidateSha256) fail("stale editorial review: candidate_package_sha256");
-  for (const key of ["equivalence_review", "readability_review", ...(legacyResource ? ["resource_addition_review"] : [])]) {
+  for (const key of ["equivalence_review", "readability_review"]) {
     if (typeof review[key] !== "string" || (review[key] as string).trim() === "") fail(`editorial review missing ${key}`);
   }
   return { path: reviewRel, sha256: fileSha256(reviewPath), review };
@@ -284,7 +278,7 @@ function complete(taskDir: string, packageDir: string, outputDir: string, mode: 
   checkPackage(candidate);
   for (const name of LANGUAGES) proseFile(candidate, name);
   proseFile(candidate, "interpretation.md");
-  if (inquiryRequired(source.task)) writeAtomic(join(source.task, source.revisionRoot, "trace", "research-process.json"), fileText(verifiedJournal(source.task)));
+  writeAtomic(join(source.task, source.revisionRoot, "trace", "research-process.json"), fileText(verifiedJournal(source.task)));
   const deliverySha256 = deliver(source, candidate, delivery);
   const signal = mode === "freeze" ? "frozen" : "published";
   const record = {

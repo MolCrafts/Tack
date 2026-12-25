@@ -280,7 +280,7 @@ export function authorFinalize(taskDir: string, packageDir: string): Obj {
   const destination = join(task, "artifacts", questionId, "v1", "problems");
   publishCopy(source, destination);
   checkRequiredPaths(destination);
-  if (receipt !== undefined) writeAtomic(join(task, "artifacts", questionId, "v1", "trace", "research-process.json"), fileText(verifiedJournal(task)));
+  writeAtomic(join(task, "artifacts", questionId, "v1", "trace", "research-process.json"), fileText(verifiedJournal(task)));
   const digest = stagePackageDigest(destination);
   const next: Obj = { ...manifest };
   delete next.manifest_sha256;
@@ -292,7 +292,7 @@ export function authorFinalize(taskDir: string, packageDir: string): Obj {
     skill: { root: "skillbank", digest: skillDigest(task), loaded_for_stage: "author" },
     stage_skill: skill,
     difficulty_layout: "none-at-initial-authoring",
-    research_process: receipt ?? null,
+    research_process: receipt,
   };
   next.updated_at = nowIso();
   if (isObject(next.validation) && typeof next.validation.analysis_threshold === "number") next.validation = { ...next.validation, analysis_threshold: new Real(next.validation.analysis_threshold) };

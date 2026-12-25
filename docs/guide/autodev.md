@@ -233,8 +233,7 @@ loop. No place is kept for a kind of work. Planned items are written first, rese
 takes every place that is left, and a free place goes to the call that matters most:
 a merge, then a census, then the later steps of items before the earlier ones. The
 next census starts while about a third as many items as agents still wait
-(`research_ahead` sets that number), so the places do not run dry. `staff`, from
-older argument files, only sets `agents` where that is missing.
+(`research_ahead` sets that number), so the places do not run dry.
 What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits (`touches`) and those whose

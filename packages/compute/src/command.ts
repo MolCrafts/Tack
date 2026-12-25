@@ -243,8 +243,8 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         print(job, describe(job));
         return job.state === "completed" ? 0 : job.state === "failed" || job.state === "cancelled" || job.state === "lost" ? 1 : 3;
       }
-      // Answered at once with the job unfinished: an older server that does not hold requests.
-      if (Date.now() - asked < 1000) await deps.sleep(Math.min(RETRY_MS, deadline - Date.now()));
+      // A server that is stopping lets go of the requests it holds: give it a moment to be gone.
+      if (Date.now() - asked < 1000) await deps.sleep(1000);
     }
   } catch (error) {
     if (command !== "run" && !(error instanceof CommandError) && !(error instanceof SyntaxError)) throw error;

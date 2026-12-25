@@ -129,7 +129,7 @@ workspace.
 - **Credentials stay with the orchestrator.** Workers get no GitHub
   credentials: they are removed from the worker's environment, and the
   checkout's `origin` is a local mirror. The bot ignores its own login and
-  comments containing the hidden Superagent marker, including legacy posts.
+  comments containing the hidden Superagent marker.
 - **Repository policy.** A repository's `WORKFLOW.md` sets the worker, model,
   turn limit, hooks (`after_create`, `before_run`, `after_run`,
   `before_remove`), Codex sandbox and the Liquid prompt. See
@@ -217,7 +217,7 @@ returns its ID, URL, verified author, verdict and findings to AutoDev. The verdi
 application-level assessment. It does not set GitHub's approval state.
 The on-disk receipt and review marker prevent duplicate submissions.
 A changed PR head, different evidence or a receipt without a matching App
-author requires reconciliation. A legacy review remains on GitHub.
+author requires reconciliation.
 
 AutoDev owns any edits, validation and updates to the original PR.
 The normal label-based handoff described above stays available to the

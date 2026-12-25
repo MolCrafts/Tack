@@ -68,8 +68,8 @@ export function briefFiles(task: string): { json: string; markdown: string } {
   return { json, markdown };
 }
 
-/** The skill digest: the legacy skillbank manifest when present, else the snapshot manifest, else null. */
+/** The digest of the task's skillbank snapshot, null without one. */
 export function skillDigest(task: string): string | null {
-  for (const path of [join(task, "inputs", "skillbank-manifest.json"), join(task, "skillbank", "manifest.json")]) if (existsSync(path)) return fileSha256(path);
-  return null;
+  const manifest = join(task, "skillbank", "manifest.json");
+  return existsSync(manifest) ? fileSha256(manifest) : null;
 }

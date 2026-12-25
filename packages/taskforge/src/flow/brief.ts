@@ -120,7 +120,7 @@ export function briefFinalize(taskDir: string, briefJson: string, briefMarkdown:
     json_sha256: fileSha256(targetJson),
     markdown: "inputs/brief/QuestionDesignBrief.md",
     markdown_sha256: fileSha256(targetMarkdown),
-    ...(receipt !== undefined && { research_process: receipt }),
+    research_process: receipt,
   };
   next.skill = { digest: skillDigest(task), loaded_for_stage: "brief", root: "skillbank" };
   next.updated_at = new Date().toISOString().replace("Z", "000+00:00");

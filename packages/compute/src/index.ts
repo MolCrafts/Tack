@@ -21,7 +21,7 @@ export const name = "tack-compute";
 export const inject = ["storageDomain"];
 
 export { loadConfig, configPath, type ComputeConfig } from "./config.js";
-export { ComputeService, describe, runDir } from "./service.js";
+export { ComputeService, describe, KEPT, runDir } from "./service.js";
 export { Molq, parseReply } from "./molq.js";
 export { buildSpec, clusterOf } from "./spec.js";
 export { foreground, portableEnv, runForeground, type ForegroundResult } from "./foreground.js";
@@ -33,7 +33,6 @@ export { type SubmitRequest } from "./service.js";
 export const COMPUTE_SERVICE = "tackCompute";
 
 interface Domain {
-  global: { get(): { layout?: unknown }; set(value: { layout?: unknown }): Promise<void> };
   table(name: string): unknown;
   close(): Promise<void>;
 }
@@ -57,27 +56,16 @@ export function domainSpec(): unknown {
   return {
     name: "compute",
     version: 1,
-    // A file per job: a change of one job writes that job, not the whole ledger. Records of the
-    // single file this was (compute.json) are taken over by DSH the first time; the file stays.
-    layout: "per-record",
+    layout: "single",
     invalidRecords: "backup-and-skip",
     global: { schema: z.looseObject({}), initial: {} },
     tables: { jobs: { valueSchema: z.looseObject({}) } },
   };
 }
 
-/** Open the ledger. */
-export async function openLedger(storage: Context["storageDomain"]): Promise<Domain> {
-  const domain = await storage.open(domainSpec());
-  // DSH takes the old single file over whenever the per-job tree is empty; this mark keeps the tree from
-  // ever being empty again, or a ledger whose jobs were all deleted would have the old ones back.
-  if (domain.global.get().layout !== "per-record") await domain.global.set({ layout: "per-record" });
-  return domain;
-}
-
 export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
   const config = () => loadConfig(rawConfig);
-  const domain = await openLedger(ctx.storageDomain);
+  const domain = await ctx.storageDomain.open(domainSpec());
   const service = new ComputeService({
     config,
     molq: new Molq(config),

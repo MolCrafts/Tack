@@ -55,6 +55,9 @@ export interface SubmitRequest extends JobRequest {
 
 type Listener = (job: ComputeJob) => void;
 
+/** Finished jobs the ledger keeps. It is one file, written whole on every change, so it must not grow for ever. */
+export const KEPT = 2000;
+
 export class ComputeService {
   private readonly carried = new Map<string, { settle: (job: ComputeJob) => void; handle?: JobHandle }>();
   private readonly listeners = new Set<Listener>();
@@ -127,6 +130,13 @@ export class ComputeService {
     return this.deps.molq.image(action, input);
   }
 
+  /** Drop the oldest finished jobs beyond `KEPT`; what molq staged back stays on disk. */
+  private async trim(): Promise<void> {
+    const ended = (job: ComputeJob) => job.endedAt ?? job.updatedAt;
+    const finished = this.list().filter((job) => TERMINAL.has(job.state)).sort((a, b) => ended(b).localeCompare(ended(a)));
+    for (const { id } of finished.slice(KEPT)) await this.deps.table.delete(id);
+  }
+
   private async save(job: ComputeJob): Promise<ComputeJob> {
     job.updatedAt = this.now();
     await this.deps.table.put(job.id, job);
@@ -134,6 +144,7 @@ export class ComputeService {
     if (TERMINAL.has(job.state)) {
       this.carried.get(job.id)?.settle(job);
       this.release();
+      await this.trim();
     }
     return job;
   }

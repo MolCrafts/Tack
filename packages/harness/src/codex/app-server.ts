@@ -13,8 +13,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { LineRpc, RpcError, raceAbort, type Params, type RequestOptions } from "../rpc.js";
-import type { ApplyPatchApprovalResponse } from "./protocol/ApplyPatchApprovalResponse.js";
-import type { ExecCommandApprovalResponse } from "./protocol/ExecCommandApprovalResponse.js";
 import type { InitializeParams } from "./protocol/InitializeParams.js";
 import type { ServerRequest } from "./protocol/ServerRequest.js";
 import type { CommandExecutionRequestApprovalResponse } from "./protocol/v2/CommandExecutionRequestApprovalResponse.js";
@@ -99,9 +97,7 @@ type Answer =
   | PermissionsRequestApprovalResponse
   | ToolRequestUserInputResponse
   | McpServerElicitationRequestResponse
-  | DynamicToolCallResponse
-  | ApplyPatchApprovalResponse
-  | ExecCommandApprovalResponse;
+  | DynamicToolCallResponse;
 
 /** The answer to a server request nobody is there for: decline it, and say what was declined. */
 export function answerUnattended(request: ServerRequest): { declined: string; answer: Answer } {
@@ -118,10 +114,6 @@ export function answerUnattended(request: ServerRequest): { declined: string; an
       return { declined: `MCP input (${request.params.serverName})`, answer: { action: "decline", content: null, _meta: null } };
     case "item/tool/call":
       return { declined: `client tool ${request.params.tool}`, answer: { contentItems: [{ type: "inputText", text: "This client provides no tools." }], success: false } };
-    case "applyPatchApproval":
-      return { declined: "patch", answer: { decision: "abort" } };
-    case "execCommandApproval":
-      return { declined: `command: ${request.params.command.join(" ")}`, answer: { decision: "abort" } };
     default:
       throw new RpcError(`unsupported app-server request ${request.method}`, -32601);
   }

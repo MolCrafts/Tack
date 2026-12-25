@@ -139,7 +139,7 @@ export interface Effect {
   error?: string;
 }
 
-/** Ignore the bot's own output even across login changes and legacy comments. */
+/** Ignore the bot's own output even when its login changes. */
 export const BOT_MARKER = "<!-- tack-superagent -->";
 
 export function fromBot(body: string | null | undefined): boolean {

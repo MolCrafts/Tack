@@ -175,21 +175,12 @@ function basisOf(task: string, inputs: Obj): Obj {
   };
 }
 
-/** Whether a task runs live inquiry: its config says so, or a journal already exists. */
-export function inquiryRequired(task: string): boolean {
-  if (existsSync(join(task, JOURNAL))) return true;
-  const config = join(task, "inputs", "question-config.json");
-  if (!existsSync(config)) return false;
-  return (JSON.parse(readFileSync(config, "utf8")) as Obj).research_process === PROTOCOL;
-}
-
 function latestRun(journal: Journal, stage: string): Run | undefined {
   return [...journal.runs].reverse().find((run) => run.stage === stage);
 }
 
 /** Called by a stage's prepare: open (or resume) the stage's research run on the current basis. */
 export function prepareInquiry(task: string, stage: string, inputs: Obj): Obj {
-  if (!inquiryRequired(task)) return { required: false, legacy: true };
   return withLock(task, () => {
     const journal = readJournal(task);
     const basis = basisOf(task, inputs);
@@ -564,15 +555,14 @@ export function researchHelp(action?: string): Obj {
  * basis (with `inputs`, or the inputs the run recorded when `inputs` is
  * "recorded") and its finish bound these deliverables.
  */
-export function requireInquiry(task: string, stage: string, inputs: Obj | "recorded", deliverables: string[]): Obj | undefined {
-  if (!inquiryRequired(task)) return undefined;
+export function requireInquiry(task: string, stage: string, inputs: Obj | "recorded", deliverables: string[]): Obj {
   for (const path of deliverables) {
     const rel = relative(task, resolve(path));
     if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) fail("inquiry evidence and deliverables must be inside the task");
   }
   const journal = readJournal(task);
   const run = latestRun(journal, stage);
-  if (run === undefined || run.status !== "complete") fail(`${stage} requires live inquiry before handoff; Markdown or empty legacy interview is not evidence`);
+  if (run === undefined || run.status !== "complete") fail(`${stage} requires live inquiry before handoff; Markdown is not evidence`);
   if (run!.execution_mode !== MODE) fail("self-recorded historical inquiry cannot satisfy real-turn handoff; prepare and investigate again");
   const turns = run!.execution?.turns ?? [];
   for (const event of run!.events.filter((candidate) => candidate.kind === "answer")) {

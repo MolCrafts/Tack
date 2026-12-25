@@ -62,12 +62,12 @@ is, so it is not in the ledger.
   belongs to `--session`, else `$TACK_SESSION_ID` (Tack sets it for Codex
   workers), else a new session titled `Compute: <label>` in the current
   directory.
-- The ledger (DSH storage domain `compute`, a file per job under
-  `$TACK_HOME/storages/compute/`) survives restarts: unfinished jobs
+- The ledger (DSH storage domain `compute`, one file,
+  `$TACK_HOME/storages/compute.json`) holds every unfinished job and the last
+  2,000 finished ones, and survives restarts: unfinished jobs
   are polled again and carried in their sessions again, and one that was on its
   way to molq is handed over again with the same request key, which molq
-  submits at most once. The first start copies the jobs of the older single file,
-  `$TACK_HOME/storages/compute.json`, and leaves that file alone. Output is staged back
+  submits at most once. Output is staged back
   to `<run root>/<job>/.molq/jobs/<run>/` (`stdout`, `stderr`, and whatever the
   job wrote there). `tack compute logs` reads it when the cluster serves no
   live logs.

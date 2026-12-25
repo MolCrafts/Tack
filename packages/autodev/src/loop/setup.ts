@@ -21,7 +21,7 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
   const boot = await ask<Boot>(
     law +
       `BOOTSTRAP. Report the repository root and the branch work merges into${targetBranch ? ` (requested: ${targetBranch}; it must exist)` : " (the current branch unless the rules name one)"}. ` +
-      `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked, ## handed_over, ## findings; it is outside the repository and is never committed; if the repository tracks an older autodev ledger under .tack/autodev/, copy its content there first). ` +
+      `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked, ## handed_over, ## findings; it is outside the repository and is never committed). ` +
       (localOn
         ? `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. `
         : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE Tack compute smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +

@@ -290,7 +290,7 @@ export function experienceFinalize(taskDir: string, cardPath: string, revision?:
   if (!isObject(draft.content)) fail("experience card content must be an object");
   if (!Array.isArray(draft.evidence) || draft.evidence.length === 0 || !draft.evidence.every((item) => typeof item === "string" && item.trim() !== "")) fail("experience card requires evidence references");
   const content: Obj = { ...(draft.content as Obj) };
-  if (receipt !== undefined) content.research_process = receipt;
+  content.research_process = receipt;
   const traceDir = join(task, source.revisionRoot, "trace", "experience");
   if (dialogue !== undefined) {
     const archive = `${source.revisionRoot}/trace/experience/dialogue-${String(dialogue.reference.sha256).slice(0, 24)}.json`;
@@ -315,7 +315,7 @@ export function experienceFinalize(taskDir: string, cardPath: string, revision?:
       card = existing;
     }
   }
-  if (receipt !== undefined) writeAtomic(join(task, source.revisionRoot, "trace", "research-process.json"), fileText(verifiedJournal(task)));
+  writeAtomic(join(task, source.revisionRoot, "trace", "research-process.json"), fileText(verifiedJournal(task)));
   writeAtomic(cardFull, fileText(card));
   const reference = cardReference(card, cardRel);
   writeAtomic(join(task, source.revisionRoot, "changelog", "experience.json"), fileText({

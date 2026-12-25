@@ -615,7 +615,7 @@ describe("autodev workflow", () => {
 
   it("keeps a file that one item rewrites from every other item until it is merged; shared files do not count", async () => {
     const files = { a: ["src/mp2.cpp", "tests/CMakeLists.txt"], b: ["./src/mp2.cpp"], c: ["src/rpa.cpp", "tests/CMakeLists.txt"], d: ["src/new/"], e: ["src/new/x.cpp"] };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 5, shared_files: ["tests/CMakeLists.txt"] }, crew(files, {}, {}, { a: ["src/mp2.cpp", "tests/CMakeLists.txt"], d: ["src/new/"] }));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 12, shared_files: ["tests/CMakeLists.txt"] }, crew(files, {}, {}, { a: ["src/mp2.cpp", "tests/CMakeLists.txt"], d: ["src/new/"] }));
     expect(run.logs).toContain("waiting b: a is changing src/mp2.cpp");
     expect(run.logs).toContain("waiting e: d is changing src/new/x.cpp");
     expect(run.logs.some((l) => l.startsWith("waiting c"))).toBe(false);
@@ -672,7 +672,7 @@ describe("autodev workflow", () => {
     const many = await most({ agents: 250 }, 40);
     expect(many.setup).toContain("agents 250, census rounds");
     expect(many.peak).toBe(40);
-    // Every place writes once the research is done; `staff` of older argument files caps nothing.
+    // Every place writes once the research is done.
     const writing = async (args: Record<string, unknown>) => {
       const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`i${i}`, [`f${i}`]]));
       const all = Promise.withResolvers<unknown>();
@@ -691,11 +691,9 @@ describe("autodev workflow", () => {
       return top;
     };
     expect(await writing({ agents: 34 })).toBe(34);
-    expect(await writing({ agents: 34, staff: 20 })).toBe(34);
     const few = await most({ agents: 3 }, 10);
     expect(few.peak).toBeLessThanOrEqual(3);
     expect(few.run.value.status).toBe("max_waves");
-    expect((await most({ staff: 5 }, 10)).setup).toContain("agents 12, census rounds");
     await expect(most({ agents: 0 }, 1)).rejects.toThrow("agents must be a positive whole number, got 0");
     await expect(most({ agents: "lots" }, 1)).rejects.toThrow("agents must be a positive whole number");
   });

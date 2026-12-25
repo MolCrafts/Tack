@@ -12,7 +12,6 @@ export interface Args {
   target_branch?: string;
   /** How many agents work at the same time. */
   agents?: number;
-  staff?: number;
   research_ahead?: number;
   merge_batch?: number;
   /** Census rounds; null for no limit: until no gap is left or no new item is found. */
@@ -91,18 +90,15 @@ export function readSettings(a: Args = {}) {
   const mode = a.mode === "capability" || a.mode === "perf" ? a.mode : "both";
   const targetBranch = a.target_branch ?? "";
   const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
-  const count = (name: "agents" | "staff" | "research_ahead" | "merge_batch"): number | undefined => {
+  const count = (name: "agents" | "research_ahead" | "merge_batch"): number | undefined => {
     const value = a[name] ?? undefined;
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new Error(`autodev: ${name} must be a positive whole number, got ${JSON.stringify(value)}`);
     return value;
   };
-  // How many agents work at the same time: the one number that sets the scale; unsaid, 16. `staff` (items written
-  // at once) is how older argument files said it: it only sets `agents` where that is missing, and never caps it.
-  const staff = count("staff");
+  // How many agents work at the same time: the one number that sets the scale; unsaid, 16.
+  const agents = count("agents") ?? 16;
   // Items kept waiting beyond those at work: below that the next census starts, so that a free place always finds one.
-  const planned = count("research_ahead");
-  const agents = count("agents") ?? (staff === undefined ? 16 : staff + (planned ?? Math.ceil(staff / 2)) + 4);
-  const ahead = planned ?? Math.ceil(agents / 3);
+  const ahead = count("research_ahead") ?? Math.ceil(agents / 3);
   // Branches one merge round takes together: one build and one test run for all of them.
   const mergeBatch = count("merge_batch") ?? Math.max(8, Math.ceil(agents / 6));
   // Census rounds. A round only refills the pool; after the last one the picked items finish and nothing is retried.

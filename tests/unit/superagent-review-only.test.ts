@@ -103,7 +103,7 @@ describe("Superagent review-only service", () => {
     expect(sessions.length).toBe(1);
     expect(writes.length).toBe(1);
   });
-  it("does not reuse or repost a legacy or differently signed review", async () => {
+  it("does not reuse or repost an unsigned or differently signed review", async () => {
     const { dir, writes, instance, sessions } = reviewFixture();
     const receipt = await instance().review(req, signal);
     const root = join(dir, "review-only");

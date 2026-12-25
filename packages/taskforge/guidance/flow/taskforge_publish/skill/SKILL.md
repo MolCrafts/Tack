@@ -9,7 +9,7 @@ description: 在保持科学设计和评价契约的前提下，编辑双语题�
 
 ## 路径
 
-- 新任务的只出题冻结复用Stage03的实时研究及实际题包复核凭据，不再初始化空访谈来登记接受。历史任务的记录按原依据读取。
+- 新任务的只出题冻结复用Stage03的实时研究及实际题包复核凭据，不再初始化空访谈来登记接受。
 
 只出题任务使用 `freeze-prepare` → 双语编辑与审阅 → `freeze`，记录 `frozen`。
 - 完成盲解和整题科学审核的任务使用 `prepare` → 双语编辑与审阅 → `finalize`，记录 `published`。
@@ -36,7 +36,7 @@ description: 在保持科学设计和评价契约的前提下，编辑双语题�
 
 `problem/` 是唯一运行和评分边界，包含完整双语题面、环境、数据、脚本和测试。除三个题面文件和 `interpretation.md` 外，题包文件与阶段八绑定的源题包保持逐字节一致。
 
-交付前核对 [resource.json 规范](../../contracts/external-resources.md)。仅当历史源包缺少该文件时，允许在 `environment/resource.json` 补录已有公开资源的来源与用法；将科学条件未变的依据写入 `resource_addition_review`。新增工具、改变版本或科研条件须返回设计修订。已有资源文件保持原字节，不在本阶段安装或实现工具。
+交付前核对 [resource.json 规范](../../contracts/external-resources.md)。新增工具、改变版本或科研条件须返回设计修订。已有资源文件保持原字节，不在本阶段安装或实现工具。
 
 `trace/` 保存解题过程中产生的追踪记录。
 

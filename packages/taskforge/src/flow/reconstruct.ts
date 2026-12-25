@@ -143,7 +143,7 @@ export function reconstructFinalize(taskDir: string, packageDir: string, designP
   const packageSha256 = packageDigest(destination);
   if (packageSha256 !== candidateSha256) fail("copied package differs from the candidate");
   const designRecord: Obj = { ...design };
-  if (receipt !== undefined) designRecord.research_process = receipt;
+  designRecord.research_process = receipt;
   if (dialogue !== undefined) {
     const archive = `${next.root}/trace/difficulty/dialogue.json`;
     writeAtomic(join(task, archive), fileText(dialogue.state));
@@ -164,7 +164,7 @@ export function reconstructFinalize(taskDir: string, packageDir: string, designP
   };
   writeAtomic(join(task, next.root, "changelog", "difficulty.json"), fileText(revision));
   writeAtomic(join(task, next.root, "trace", "difficulty", "revision.json"), fileText(revision));
-  if (receipt !== undefined) writeAtomic(join(task, next.root, "trace", "research-process.json"), fileText(verifiedJournal(task)));
+  writeAtomic(join(task, next.root, "trace", "research-process.json"), fileText(verifiedJournal(task)));
   const manifest: Obj = { ...source.manifest };
   delete manifest.manifest_sha256;
   manifest.current_package = {

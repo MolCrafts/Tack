@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JUDICIOUS_NOTE, LOOP, PRELUDE, RunBoard } from "../../packages/autodev/src/index.ts";
+import { JUDICIOUS_NOTE, LOOP, RunBoard, workerPrompt } from "../../packages/autodev/src/index.ts";
 import { SeriesEvents } from "../../packages/autodev/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/autodev/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
@@ -37,21 +37,11 @@ function bus() {
   };
 }
 
-describe("compat prelude", () => {
-  it("maps Claude and Grok agent options onto the engine's and keeps the engine's own", async () => {
-    const seen: { prompt: string; opts: unknown }[] = [];
-    const run = new Function("hook", `return (async () => { const globalThis = { agent: hook }; ${PRELUDE}
-      await agent("p1", { label: "a", isolation: "worktree", effort: "high", agentType: "x" });
-      await agent("p2", { capability_mode: "read-only", output_schema: { type: "object" }, isolation_worktree: true, provider: "codex", model: "m", phase: "P" });
-      await agent("p3"); })()`);
-    await run(async (prompt: string, opts: unknown) => void seen.push({ prompt, opts }));
-    expect(seen[0]!.opts).toEqual({ label: "a" });
-    expect(seen[0]!.prompt).toMatch(/^p1\n\nISOLATION: /);
-    expect(seen[1]!.opts).toEqual({ schema: { type: "object" }, provider: "codex", model: "m", phase: "P" });
-    expect(seen[1]!.prompt).toMatch(/^READ-ONLY: [\s\S]*p2\n\nISOLATION: /);
-    expect(seen[2]).toEqual({ prompt: `p3${JUDICIOUS_NOTE}`, opts: undefined });
-    // Every worker, read-only or not, ends its prompt with Judicious and the skill files it names.
-    for (const call of seen) expect(call.prompt.endsWith(JUDICIOUS_NOTE)).toBe(true);
+describe("a worker's prompt", () => {
+  it("says what a read-only or worktree step may do, and always ends with Judicious and the skill files it names", () => {
+    expect(workerPrompt({ prompt: "p1", worktree: true })).toMatch(/^p1\n\nISOLATION: /);
+    expect(workerPrompt({ prompt: "p2", readOnly: true })).toBe(`READ-ONLY: inspect only. Do not edit, create or delete files, and do not commit.\n\np2${JUDICIOUS_NOTE}`);
+    expect(workerPrompt({ prompt: "p3" })).toBe(`p3${JUDICIOUS_NOTE}`);
     // Every skill file the note names is shipped.
     const files = [...JUDICIOUS_NOTE.matchAll(/^- \w+: (\/\S+SKILL\.md)$/gm)].map((m) => m[1]!);
     expect(files).not.toEqual([]);

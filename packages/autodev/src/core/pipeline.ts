@@ -1,4 +1,4 @@
-/** Ordered strategies. Existing callers without a pipeline keep the classic workflow. */
+/** Ordered strategies. Without `pipeline` a run is the classic workflow. */
 export type StrategyName = "dev" | "opt";
 export type Pipeline = ["dev"] | ["opt"] | ["dev", "opt"];
 

@@ -7,9 +7,7 @@ import { describe, expect, it } from "@rstest/core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DomainFacility } from "@deepseek-ai/dsh-storage-domain";
-import { JsonStorageBackend } from "@deepseek-ai/dsh-storage-json";
-import { buildSpec, ComputeService, loadConfig, MemoryTable, Molq, openLedger, parseReply, runForeground, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
+import { buildSpec, ComputeService, KEPT, loadConfig, MemoryTable, Molq, parseReply, runForeground, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
 import { run as computeCommand } from "../../packages/compute/src/command.ts";
 import type { MolqRunner } from "../../packages/compute/src/molq.ts";
 import { errorText } from "../../packages/compute/src/service.ts";
@@ -300,38 +298,20 @@ describe("compute ledger and watcher", () => {
   });
 });
 
-describe("the ledger on disk", () => {
-  it("is a file per job, takes the old single file over once and leaves that as it was", async () => {
-    const root = mkdtempSync(join(tmpdir(), "tack-ledger-"));
-    const record = (id: string) => ({ id, label: id, sessionId: "s", plugin: "cli", cluster: "lavas", projectRoot: "/r", requestKey: id, spec: {}, state: "completed", submittedAt: "2026-01-01", updatedAt: "2026-01-01" });
-    const old = JSON.stringify({ unit: { name: "compute", version: 1 }, global: {}, tables: { jobs: { "c-1": record("c-1"), "c-2": record("c-2") } } }, null, 2);
-    writeFileSync(join(root, "compute.json"), old);
-    // DSH's own storage, as `tack web` runs it.
-    const open = async () => {
-      const backend = new JsonStorageBackend(root);
-      const facility = new DomainFacility({ storage: { backend: { get: () => backend } }, emit: () => {}, logger: { warn: () => {}, error: () => {} } } as never, { backend: "json", routes: {} });
-      const domain = await openLedger(facility as never);
-      return { domain, table: domain.table("jobs") as MemoryTable<ComputeJob> };
-    };
-    const first = await open();
-    expect([...first.table.entries()].map(([id, job]) => [id, job.state])).toEqual([["c-1", "completed"], ["c-2", "completed"]]);
-    const files = () => readdirSync(join(root, "compute", "jobs")).sort();
-    expect(files()).toEqual(["c-1.json", "c-2.json"]);
-    const untouched = readFileSync(join(root, "compute", "jobs", "c-1.json"), "utf8");
-    await first.table.put("c-2", { ...first.table.get("c-2")!, label: "changed" });
-    await first.table.delete("c-1");
-    await first.table.put("c-1", JSON.parse(untouched).value ?? record("c-1"));
-    await first.domain.close();
-    const second = await open();
-    expect(second.table.get("c-2")!.label).toBe("changed");
-    // Everything deleted: the next start has an empty ledger, not the old file's jobs again.
-    await second.table.delete("c-1");
-    await second.table.delete("c-2");
-    await second.domain.close();
-    const third = await open();
-    expect([...third.table.entries()]).toEqual([]);
-    await third.domain.close();
-    expect(readFileSync(join(root, "compute.json"), "utf8")).toBe(old);
+describe("the ledger's size", () => {
+  it("keeps the last finished jobs and every unfinished one", async () => {
+    const table = new MemoryTable<ComputeJob>();
+    const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString();
+    const add = (id: string, state: ComputeJob["state"], n: number) =>
+      table.put(id, { id, label: id, sessionId: "s", plugin: "cli", cluster: "lavas", projectRoot: "/r", requestKey: id, spec: {}, state, submittedAt: at(n), updatedAt: at(n) });
+    await add("going", "running", 0);
+    for (let n = 1; n <= KEPT; n += 1) await add(`c-${n}`, "completed", n);
+    const service = new ComputeService({ config: () => loadConfig({}, { TACK_HOME: home() }), molq: {} as never, table, logger: { info: () => {}, warn: () => {} } });
+    await add("last", "queued", KEPT + 1);
+    await service.cancel("last");
+    expect(table.get("c-1")).toBeUndefined();
+    for (const id of ["c-2", "last", "going"]) expect(table.get(id)?.id).toBe(id);
+    expect([...table.entries()]).toHaveLength(KEPT + 1);
   });
 });
 
@@ -520,8 +500,8 @@ describe("tack compute wait", () => {
     expect(late.asked.slice(1)).toEqual(["?job=c-1&wait=50", "?job=c-1&wait=20"]);
   });
 
-  it("asks every 15 s where the server does not hold requests, and outlives a dropped connection but not a server that stays away", async () => {
-    expect(await wait(["queued", "running", "completed"])).toMatchObject({ exit: 0, slept: [15_000, 15_000] });
+  it("gives a stopping server a moment, and outlives a dropped connection but not a server that stays away", async () => {
+    expect(await wait(["queued", "running", "completed"])).toMatchObject({ exit: 0, slept: [1000, 1000] });
     const dropped = new TypeError("fetch failed");
     expect(await wait(["running", dropped, dropped, dropped, "completed"])).toMatchObject({ exit: 0, err: "" });
     const away = await wait([dropped]);

@@ -48,7 +48,7 @@ export const inject = ["tools", "workflowEngine"];
 const HEADLESS_SERVICE = "headlessStartup";
 
 export { LOOP } from "./loop/meta.js";
-export { compatScript, JUDICIOUS_NOTE, PRELUDE } from "./compat.js";
+export { JUDICIOUS_NOTE, workerPrompt } from "./core/prompt.js";
 export { RunBoard } from "./runs.js";
 export { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows, type WorkflowsConfig } from "./host.js";
 

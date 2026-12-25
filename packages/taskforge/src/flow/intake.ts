@@ -82,9 +82,8 @@ function parseRequest(raw: unknown): Request {
   if (!isNonEmpty(execution.question_type)) fail("execution.question_type must be a non-empty string");
   const profileRaw = execution.profile ?? "default";
   if (!isNonEmpty(profileRaw)) fail("execution.profile must be a non-empty string");
-  const requirementsRaw = raw.requirements ?? {};
-  if (!isObject(requirementsRaw)) fail("requirements must be an object");
-  const { require_author_oracle: _oracle, ...requirements } = requirementsRaw;
+  const requirements = raw.requirements ?? {};
+  if (!isObject(requirements)) fail("requirements must be an object");
   const validationRaw = raw.validation ?? {};
   if (!isObject(validationRaw)) fail("validation must be an object");
   const workflow = validationRaw.workflow ?? "research-loop-v2";
