@@ -35,6 +35,9 @@ Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
   cancel <run-id>              cancel a run
+  resume <run-id> [--agents <n>]
+                               carry on a run that was cancelled, cut off or
+                               ended early: finished steps are not done again
   stats [<run-id>...]          agents at once, agent time per feature, time and
                                failures per step, waits for files, merges and
                                builds; without an id, every run that is going, and
@@ -58,7 +61,8 @@ Options for run:
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
   --title <title>              the new session's title (default: "Autodev")
-  --agents <n>                 how many agents work at once (default: args.agents, else 16)
+  --agents <n>                 how many agents work at once (default: args.agents, else 16;
+                               for resume: as before)
   --provider <provider>        subagent provider for agent() (default: the plugin's, normally codex)
   --follow                     stay and print progress until the run ends
 
@@ -194,7 +198,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(JSON.stringify(report, null, 2) + "\n");
       return report.ok ? 0 : 2;
     }
-    if (!["run", "status", "stats", "report", "cancel"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (!["run", "status", "stats", "report", "cancel", "resume"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
     const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
@@ -244,21 +248,24 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(json ? `${JSON.stringify({ cancelled: target })}\n` : `cancelled ${target}\n`);
       return 0;
     }
-    if (values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
-    const given = readArgs(values, deps.cwd);
     if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
-    const args = values.agents === undefined ? given : { ...given, agents: Number(values.agents) };
+    const agents = values.agents === undefined ? {} : { agents: Number(values.agents) };
+    if (command === "run" && values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
+    const given = command === "run" ? readArgs(values, deps.cwd) : undefined;
     const started = await webApi(deps, connection, API, {
-      body: {
-        action: "run",
-        ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),
-        ...(args !== undefined && { args }),
-        ...(values.provider !== undefined && { provider: values.provider }),
-      },
+      body:
+        command === "resume"
+          ? { action: "resume", run: target, ...agents }
+          : {
+              action: "run",
+              ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),
+              ...((given !== undefined || values.agents !== undefined) && { args: { ...given, ...agents } }),
+              ...(values.provider !== undefined && { provider: values.provider }),
+            },
     });
     if (json && !values.follow) ctx.out(`${JSON.stringify({ ...started, web: connection.origin }, null, 2)}\n`);
     else if (!json) {
-      ctx.out(`started autodev: run ${String(started.runId)} in session ${String(started.sessionId)}${started.jobId === null ? "" : ` (job ${String(started.jobId)})`}\n`);
+      ctx.out(`${command === "resume" ? "carrying on as" : "started autodev:"} run ${String(started.runId)} in session ${String(started.sessionId)}${started.jobId === null ? "" : ` (job ${String(started.jobId)})`}\n`);
       ctx.out(`  watch it in ${connection.origin}: open the session, or the Autodev panel; or: tack autodev status ${String(started.runId)} --follow\n`);
     }
     return values.follow ? await follow(deps, connection, String(started.runId), ctx, json) : 0;

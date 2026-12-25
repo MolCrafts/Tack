@@ -60,7 +60,7 @@ describe("autodev board persistence", () => {
     board.listen(engine);
     const info = (id: string) => ({ id, meta: { name: "autodev", description: "d" } });
     engine.emit("workflow/start", info("w-1"));
-    board.adopt("w-1", { path: "p", origin: "bundled", provider: "codex", sessionId: "s-1", cwd: "/x" }, () => {});
+    board.adopt("w-1", { provider: "codex", sessionId: "s-1", cwd: "/x" }, () => {});
     engine.emit("workflow/phase", info("w-1"), "Bootstrap");
     engine.emit("workflow/start", info("w-2"));
     engine.emit("workflow/end", info("w-2"), { stopReason: "completed", agentsStarted: 0 });

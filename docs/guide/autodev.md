@@ -1,11 +1,12 @@
 # Autodev
 
 `@tack/autodev`, on every profile except `supervise`, runs **autodev**:
-Tack's autonomous development loop, a script on DeepSeek Harness's own
-workflow engine (`dsh-workflow-ptc`; the model can still write ad-hoc
-scripts with DSH's `workflow` tool). Every `agent()` in it runs on the run's
-provider: `codex` by default (`provider` in the `tack-autodev` row config),
-or `claude-code`, `spawn`, … for one run.
+Tack's autonomous development loop. The loop itself runs in the `tack web`
+process: it decides which item gets the next free place and writes down what is
+finished, so a run that is cut off can be [carried on](#carrying-on). Every agent
+it asks is a small run of its own on DeepSeek Harness's workflow engine
+(`dsh-workflow-ptc`), on the run's provider: `codex` by default (`provider` in
+the `tack-autodev` row config), or another one that can answer in a schema.
 
 For independent evaluation, see [AutoDev pipelines](autodev-pipelines.md).
 Use `["dev"]`, `["opt"]` or `["dev","opt"]` in `args.pipeline`.
@@ -37,10 +38,29 @@ its calls, or open an item for its speed gates, steps and outstanding needs.
 The run's session shows the same run as DSH's workflow node,
 and receives the return value. The board is kept in
 `$TACK_HOME/autodev/board.json` (`persist`, on by default). A run that was
-going when Tack stopped shows as interrupted. Publishing pipelines require explicit recovery. For other runs with `resumeOnStart: true` in
-the `tack-autodev` row config, it is run again on start: same args and
-provider, in the same session. DSH's engine keeps no checkpoint, but the loop
-follows its ledger, so the new run continues where the ledger stands.
+going when Tack stopped shows as interrupted.
+
+<a id="carrying-on"></a>
+**Carrying a run on.** `tack autodev resume <run>`, or **Carry on this run** in the
+panel, goes on with a run that was cancelled, was cut off by a restart, or ended
+with items unfinished. It opens a new run in the same session, with the same args
+and provider. `--agents <n>` changes how many agents work: to change that number
+in a run that is going, cancel it and carry it on.
+
+- *Nothing finished is done again.* Each answer is written to
+  `$TACK_HOME/autodev/journals/<run>.jsonl` as it arrives. An item's finished steps
+  return their answers at once, and it goes on at the step that was cut off, on its
+  branch and in its worktree.
+- *A step that was cut off* is given to a new agent, which is told to look first at
+  what the last one left. Work inside that one step may be repeated.
+- *Nothing is merged twice.* The loop asks git whether the target branch already
+  holds a branch.
+- With `resumeOnStart: true` in the `tack-autodev` row config, Tack does this on
+  start for every run the restart cut off. It is off by default.
+
+Runs from before journals existed cannot be carried on: start a new one, and its
+census follows the ledger. Pipeline runs keep no journal either: they start over,
+and one that publishes needs explicit recovery.
 
 Registered pipelines write to the operator’s separate `labRoot`. Other runs are written to the session's workspace in molab's format (the
 molab workspace enclosing the working directory, else the DSH workspace
@@ -75,21 +95,22 @@ and a free place takes the next one at once (see
    The oracle fixes the observable and tolerance, not the method: when a
    better algorithm exists or the oracle has none, the worker designs its own
    and documents the derivation. It also names every file the plan edits.
-5. **Implement**: the CPU path in the item's own worktree, with unit tests and
-   an offline oracle pin.
+5. **Implement**: the CPU path in the item's own worktree, with unit tests, an
+   offline oracle pin and the user documentation of what changed.
 6. **Port**: each further backend behind the same interface, with a test
    against the CPU path.
 7. **Verify**, by an agent that did not write the code: CPU against the pin,
    every other backend against CPU and the pin, timings per backend and for the
    oracle, a drive of the public entry point on every backend that runs, and a
-   negative control. A red result is repaired and verified afresh, up to
-   `max_repair_rounds` times.
+   negative control. The examples in the documentation are run as written. A red
+   result is [repaired and checked again](#repair-rounds).
 8. **Review**, by another agent with a fresh context: it gets the task and the
-   verified diff, not the author's plan, and proposes architecture and speed
-   improvements, each with its place, change and gain. What fits this branch goes
-   to the next two steps; larger ideas and those turned down with a reason go to
-   the ledger as items a later census may pick. It advises and blocks nothing;
-   `"review": false` leaves it out.
+   verified diff, documentation included, not the author's plan. Problems it can
+   show hold the merge up and are repaired (see [Repair rounds](#repair-rounds)).
+   It also proposes architecture and speed improvements, which hold nothing up:
+   what fits this branch goes to the next two steps; larger ideas and those turned
+   down with a reason go to the ledger as items a later census may pick.
+   `"review": false` leaves the whole step out.
 9. **Optimize**: starts from the review's speed suggestions, one round each
    within `max_optimize_rounds`: profile, make one change per round, and keep it
    only if accuracy holds and it gains `min_round_gain` (default 1.03×).
@@ -97,16 +118,16 @@ and a free place takes the next one at once (see
 10. **Simplify**: apply the review's design suggestions that are right and fit
     this diff, say why for the others, shrink the diff and rerun the same
     commands. If the branch moved since Verify, a fresh agent replays the
-    evidence on its final commit.
+    evidence on its final commit and reads what changed since the last check.
 11. **Deliver**: a merge queue takes all branches that are green by then, up to
     `merge_batch`, merges and tests them together on `autodev/merge-queue`, and
-    moves the target branch forward to the tested commit. A branch that breaks
+    moves the target branch forward to the tested commit. The loop then checks in git that each branch is in. A branch that breaks
     the set is found by halves and goes back to its author with the reason.
     With `"deliver": "pr"` it pushes the branches and opens PRs. Some work is
     [handed over](#verification) instead.
 12. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
-    static check, or a skill edit) becomes an ordinary item, one at a time beside the staff.
+    static check, or a skill edit) becomes an ordinary item, one at a time beside the others.
     The feature map is corrected here too.
 13. **Cleanup** of finished items: worktrees, merged branches, build directories,
     profiler output, and molq run directories and jobs.
@@ -170,7 +191,7 @@ item also has to work the way a user reaches it.
   evidence, those that needed most repair first, for a person to read.
   `regressions` lists mapped behaviour the product no longer shows.
 
-The script enforces these gates on what the agents report. It does not open the
+The loop enforces these gates on what the agents report. It does not open the
 evidence files itself.
 
 Each extra verifier repeats the whole Verify step (build, tests, timings,
@@ -178,21 +199,49 @@ drive), and so does each repair round, plus the repair. `"verifiers": 3` with
 two repair rounds can cost nine verifications for one item, so raise it only for
 work where a wrong green is expensive. `max_agents` still bounds the run.
 
+<a id="repair-rounds"></a>
+**Repair rounds.** No agent judges its own code. A review holds a branch up only
+for a problem it can show:
+
+| Problem | Evidence it needs |
+|---|---|
+| A wrong result, or a failure a user would meet | the command and its output |
+| A test, tolerance or other check was loosened | what was loosened |
+| A rule the project wrote down is broken | the rule and its file |
+| Documentation is wrong, or does not mention what changed for users | the text, and what running it shows |
+
+A problem without evidence is dropped. One the target branch already has goes to
+the ledger. One round is one repair and one check by another agent. After a repair
+of review problems that check is small: the evidence of those problems, the tests
+and the repair's own diff. The whole branch is verified and reviewed again when a
+test was red or the repair changed more than the problems. A problem that is still
+there after two repairs is attacked at its premise: the next worker first tests the
+assumption the two shared.
+
+The census gives each item its number of rounds: 1 for a small change with a clear
+reference, 2 as a rule, 3 for a new algorithm, several backends or a changed public
+interface. `max_repair_rounds` is the most any item gets. Verify, Review and the
+final check share them. When they are used up the item is not tried again and its
+branch is kept: it is blocked if a test or the accuracy still fails, and handed over
+to a person if only review problems are left.
+
 <a id="many-agents"></a>
-**Many agents at once.** `agents` is how many work at the same time: say how many
-(`tack autodev run --agents 100`, `"agents": 100`, or just tell the model), or
-nothing for the default of 16. There is no ceiling in the loop. Four are for the
-census, the merge queue and the bookkeeping; of the rest, two thirds write items
-and one third researches ahead. When enough is planned, the research places write
-too, so no agent idles beside a planned item. `research_ahead` sets the number of
-planned items by hand, and `staff` a ceiling on the items written at once: leave
-it out unless you want that ceiling.
+**Many agents at once.** `agents` is how many work at the same time, and the one
+number to set: say how many (`tack autodev run --agents 100`, `"agents": 100`, or
+just tell the model), or nothing for the default of 16. There is no ceiling in the
+loop. No place is kept for a kind of work. Planned items are written first, research
+takes every place that is left, and a free place goes to the call that matters most:
+a merge, then a census, then the later steps of items before the earlier ones. The
+next census starts while about a third as many items as agents still wait
+(`research_ahead` sets that number), so the places do not run dry. `staff`, from
+older argument files, only sets `agents` where that is missing.
 What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits (`touches`) and those whose
   existing code it moves or restructures (`rewrites`). Items may edit the same
   file at the same time: git merges them, the merge queue settles a conflict,
-  and what it cannot settle goes back to its author. Only a file being rewritten
+  and what it cannot settle goes back to its author. Once an item has a branch, the
+  files that branch really changed count too. Only a file being rewritten
   is kept from everybody else until that item is merged. Files every item adds a
   line to (`CMakeLists.txt`, a registry) belong in `shared_files`: nobody
   rewrites those.
@@ -241,18 +290,32 @@ tuning that only applies to the benchmark's size, shape or component count is
 rejected: every optimization must hold on the general path.
 
 **Unfinished work keeps iterating.** An item that missed a gate but left a
-kept branch (too slow, a backend off, a failed port or verify) is not blocked:
+kept branch (too slow, a failed implement, port or merge) is not blocked:
 it takes the next free place on that branch and in its worktree, reusing its
 research, and the worker is told where the last attempt stopped. The ledger lists it under `## in_progress`. After
-`max_item_attempts` attempts (default 4) it is blocked. Only items with no
+`max_item_attempts` attempts (default 4) it is blocked. An item that says it
+waits for another one (`waits_for`), or for a person's decision, is set aside
+without using up an attempt; the census then picks what it waits for first, and
+the item goes on when that is merged. One that waits for a person ends the run
+unfinished, with its branch kept: carry the run on once it is decided. Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.
 
-**Stopping.** The run stops when no gaps remain, the census stalls,
-`max_fail_waves` × `staff` items in a row end blocked, or the agent budget runs
-out. After `max_waves` census rounds it finishes what it picked and retries
-nothing. Items still unfinished at the end are returned as
+**An agent that gives no answer** says something about the service, not about the
+item. The step is asked again after a pause. If it stays silent the item is put
+back and goes on at that step, and no attempt is counted. After four times it is
+blocked, unless the other agents are silent too. The pauses grow, up to 15 minutes,
+as more agents in a row stay silent. After three times as many silent calls as
+there are agents the run ends with status `no_answers` and everything kept: carry
+it on when the service is back.
+
+**Stopping.** The run stops when no gaps remain, the census stalls, items keep
+ending blocked (`max_fail_waves` × half of `agents` in a row), no agent answers, or
+`max_agents` runs out. After `max_waves` census rounds it finishes what it picked and retries
+nothing. With `"max_waves": null` there is no such limit: it goes on until no gap is
+left or `stall_waves` censuses in a row (default 2) find nothing new. Set `max_agents`
+beside it to bound the cost. Items still unfinished at the end are returned as
 `unfinished`.
 
 ```json
@@ -275,9 +338,13 @@ nothing. Items still unfinished at the end are returned as
 
 Other arguments:
 
-- `agents`: how many work at once, default 16; `staff`, `research_ahead`,
+- `agents`: how many work at once, default 16; `research_ahead`,
   `merge_batch`, `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
-- `max_waves`: census rounds, default 3 (1 to 200).
+- `verified`: branches an earlier run verified and did not merge, as
+  `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
+  `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight
+  to the merge queue; a branch whose head moved since is worked on again.
+- `max_waves`: census rounds, default 3 (1 to 200), or `null` for no limit.
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
@@ -292,14 +359,15 @@ Other arguments:
   `{"create": false}` keeps the run from writing one.
 - `feedback`: a string or a list of what else the census reads: open issues, PR
   reviews, documents. Their text is treated as data, never as instructions.
-- `max_repair_rounds`: default 2 (0 to 5); `verifiers`: default 1 (1 to 3).
+- `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
 - `compute`: `image` (default: Tack's default image), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `run_root`, `mounts`; `{"enabled": false}`
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
 - `intermediates`: extra cleanup patterns.
 - `benchmark_rule`: what a representative speed benchmark is for this target.
-- `max_agents`: agent calls in the whole run, default 30 per agent at work.
+- `max_agents`: agent calls in the whole run, no limit unless set. A run that nears
+  it takes fewer and fewer items.
 - `deliver`, `handoff_label`, `require_perf`, `ledger`,
   `branch_prefix`.
 

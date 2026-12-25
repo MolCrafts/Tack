@@ -1,0 +1,98 @@
+/**
+ * One agent call of the loop: it waits for a place, is written to the journal,
+ * and is asked again when nobody answered. An agent that dies says something
+ * about the service, nothing about the item.
+ */
+import type { AgentCall } from "../core/engine.js";
+import type { Journal } from "./journal.js";
+import { type Places, rankOf } from "./places.js";
+
+export type Ask = <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string) => Promise<T | null>;
+
+export interface CallsDeps {
+  call(request: AgentCall): Promise<unknown>;
+  places: Places;
+  journal: Journal;
+  log(message: string): void;
+  /** Waits, and rejects when the run is cancelled. */
+  wait(ms: number): Promise<void>;
+  signal: AbortSignal;
+}
+
+export const CUT_OFF =
+  "TAKEN OVER: an earlier agent on this very step was cut off before it could answer. Look first at what it left (does the branch or worktree exist already? git status and git log there, its files under EVIDENCE, compute jobs under its request keys), keep what is right, finish only what is missing, and never start over what is done. ";
+
+export const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!;
+
+const TRIES = 2;
+const PAUSE = 30_000;
+const LONGEST_PAUSE = 15 * 60_000;
+
+export class Calls {
+  /** Calls made, those of the run this one carries on included. */
+  used: number;
+  /** Calls without an answer since the last one that had one: the service is down when it keeps growing. */
+  silent = 0;
+
+  constructor(private readonly deps: CallsDeps) {
+    this.used = deps.journal.past().calls;
+  }
+
+  /** A step whose answer is kept under `key`: asked again when it gave none, and null when it still gives none. */
+  readonly step: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string): Promise<T | null> => {
+    const { journal, log, places, wait } = this.deps;
+    if (key === undefined) return this.once<T>(prompt, call, call.label);
+    if (journal.has(key)) return journal.answer(key) as T;
+    for (let tried = 1; ; tried += 1) {
+      const text = journal.cutOff(key) ? CUT_OFF + prompt : prompt;
+      const answer = await this.once<T>(text, call, key).catch((error: unknown) => {
+        this.deps.signal.throwIfAborted();
+        log(`${call.label} broke off: ${firstLine(error)}`);
+        return null;
+      });
+      if (answer !== null) {
+        journal.write({ e: "answer", key, value: answer });
+        return answer;
+      }
+      if (tried >= TRIES) return null;
+      // One dead agent is asked again soon; when they all die, the run holds its breath.
+      await wait(Math.min(PAUSE * 2 ** Math.floor(this.silent / Math.max(places.size, 4)), LONGEST_PAUSE));
+    }
+  };
+
+  /** A step that serves the whole run: when it breaks, the run goes on without its answer. */
+  readonly serve: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">): Promise<T | null> =>
+    this.once<T>(prompt, call, call.label).catch((error: unknown) => {
+      this.deps.signal.throwIfAborted();
+      this.deps.log(`${call.label} broke off: ${firstLine(error)}`);
+      return null;
+    });
+
+  private async once<T>(prompt: string, call: Omit<AgentCall, "prompt">, key: string): Promise<T | null> {
+    const { places, journal, signal } = this.deps;
+    const rank = rankOf(call.phase);
+    for (;;) {
+      await places.take(rank);
+      try {
+        signal.throwIfAborted();
+        this.used += 1;
+        journal.write({ e: "begin", key });
+        const answer = ((await this.deps.call({ ...call, prompt })) ?? null) as T | null;
+        // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
+        if (answer === null) signal.throwIfAborted();
+        this.silent = answer === null ? this.silent + 1 : 0;
+        return answer;
+      } catch (error) {
+        // The host takes fewer agents than the run was given: wait and ask again, as in a queue.
+        if (signal.aborted || !/limit reached/.test(String(error))) {
+          this.silent += 1;
+          throw error;
+        }
+        this.used -= 1;
+      } finally {
+        places.give();
+      }
+      await this.deps.wait(1_000);
+    }
+  }
+}

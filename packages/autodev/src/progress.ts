@@ -81,12 +81,12 @@ const ITEM_STEPS: readonly { phase: string; prefixes: readonly string[] }[] = [
   { phase: "Implement", prefixes: ["impl"] },
   { phase: "Port", prefixes: ["port"] },
   { phase: "Verify", prefixes: ["verify", "repair"] },
-  { phase: "Review", prefixes: ["review"] },
+  { phase: "Review", prefixes: ["review", "recheck"] },
   { phase: "Optimize", prefixes: ["optimize", "revert"] },
   { phase: "Simplify", prefixes: ["simplify", "confirm"] },
 ];
 /** Steps an item may take again (another backend, another round): only a later step or the verdict says it is through. */
-const REPEATED = new Set(["Port", "Verify", "Optimize"]);
+const REPEATED = new Set(["Port", "Verify", "Review", "Optimize"]);
 /** One call per run, named by label. */
 const RUN_STEPS: Readonly<Record<string, string>> = { Bootstrap: "bootstrap", Verifier: "verifier" };
 /** One call per wave, named by label. */
@@ -96,7 +96,7 @@ const LABEL_PHASE: ReadonlyMap<string, string> = new Map([
   ...ITEM_STEPS.flatMap((step) => step.prefixes.map((prefix) => [prefix, step.phase] as [string, string])),
 ]);
 
-const SETUP = /^target .+, (?:merge|pr) into \S+, backends (.+), staff \d+,(?: agents \d+,)? (waves|census rounds) ≤ (\d+)$/;
+const SETUP = /^target .+, (?:merge|pr) into \S+, backends (.+?),(?: staff \d+,)?(?: agents \d+,)? (waves|census rounds) (?:≤ (\d+)|unlimited)$/;
 const CENSUS = /^census w(\d+): .* \(gaps [^,]+, taking (.*)\)$/;
 const SPEED = /(\w+) ([\d.]+)x (faster|slower) than (oracle|cpu)/g;
 /** A place taken by an item: its next attempt starts, so the last verdict no longer holds. */
@@ -221,7 +221,7 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
     if (setup) {
       backends = [...setup[1]!.matchAll(/(\w+) \(([\w-]+)\)/g)].map(([, name, where]) => ({ name: name!, where: where! }));
       continuous = setup[2] === "census rounds";
-      maxWaves = Number(setup[3]);
+      maxWaves = setup[3] === undefined ? undefined : Number(setup[3]);
       continue;
     }
     const census = CENSUS.exec(line.text);

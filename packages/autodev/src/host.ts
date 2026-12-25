@@ -1,8 +1,8 @@
 /** Config, and the host lookups the tools and the panel share. */
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import type { SavedWorkflow } from "./catalog.js";
 import type { RunBoard } from "./runs.js";
 import type { WorkflowResult } from "./launch.js";
+import type { WorkflowMeta } from "./loop/meta.js";
 
 export interface WorkflowsConfig {
   /** Subagent provider every `agent()` uses unless the script or the run names another. */
@@ -13,7 +13,7 @@ export interface WorkflowsConfig {
   maxTotalAgents?: number;
   /** Keep the board in `$TACK_HOME/autodev/board.json` across restarts (default on). */
   persist: boolean;
-  /** On start, run again (same args, provider and session) each run the last restart cut off; default off. Needs `persist`. */
+  /** On start, carry on each run the last restart cut off (same args, provider and session); default off. Needs `persist`. */
   resumeOnStart: boolean;
 }
 
@@ -49,19 +49,9 @@ export function sessionCwd(get: (name: string) => unknown, agent: Agent): string
   return typeof header?.cwd === "string" ? header.cwd : process.cwd();
 }
 
-/** What the catalog says about one workflow, for the model and the panel. */
-export function describeWorkflow(workflow: SavedWorkflow): Record<string, unknown> {
-  return {
-    name: workflow.name,
-    origin: workflow.origin,
-    path: workflow.path,
-    ...(workflow.meta !== undefined && {
-      description: workflow.meta.description,
-      ...(workflow.meta.whenToUse !== undefined && { whenToUse: workflow.meta.whenToUse }),
-      phases: (workflow.meta.phases ?? []).map((phase) => phase.title),
-    }),
-    ...(workflow.problem !== undefined && { problem: workflow.problem }),
-  };
+/** What the loop is, for the panel. */
+export function describeWorkflow({ phases, ...meta }: WorkflowMeta): Record<string, unknown> {
+  return { ...meta, phases: (phases ?? []).map((phase) => phase.title) };
 }
 
 /** The providers DSH can route `agent()` to in this composition. */
@@ -75,6 +65,7 @@ export function providers(get: (name: string) => unknown): string[] {
 
 export interface Workflows {
   board: RunBoard;
-  run(request: { args?: Record<string, unknown>; provider?: string; parent: Agent; toolCall?: { callId: unknown; rootCallId?: unknown }; background?: boolean; signal?: AbortSignal }): { runId: string; jobId?: string; provider: string; result: Promise<WorkflowResult>; workflow: SavedWorkflow };
+  /** `resume` names a run that ended: the new one starts with everything it finished. */
+  run(request: { args?: Record<string, unknown>; resume?: string; provider?: string; parent: Agent; toolCall?: { callId: unknown; rootCallId?: unknown }; background?: boolean; signal?: AbortSignal }): { runId: string; jobId?: string; provider: string; result: Promise<WorkflowResult>; name: string };
 }
 

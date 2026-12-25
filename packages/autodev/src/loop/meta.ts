@@ -1,0 +1,30 @@
+/** What the autodev loop is and the phases a run shows. */
+export interface WorkflowMeta {
+  name: string;
+  description: string;
+  whenToUse?: string;
+  phases?: { title: string; detail?: string }[];
+}
+
+export const LOOP: WorkflowMeta = {
+  name: "autodev",
+  description:
+    "Autonomous development against a reference: find capability, backend and speed gaps, understand and optimize the algorithm, implement it on CPU, CUDA and other backends, gate on accuracy and speed, merge or hand off as a PR, clean up",
+  whenToUse: "Unattended development of a code base that has a reference implementation (Atomiverse vs PySCF, CP2K, LAMMPS, MetalWalls...). Pass target, goal and oracle; backends default to cpu plus whatever GPU toolchain the machine has.",
+  phases: [
+    { title: "Bootstrap", detail: "branch, ledger, backends this machine can build and run" },
+    { title: "Verifier", detail: "the target's verification skill and feature map: found or generated, then proven by driving one feature" },
+    { title: "Census", detail: "capability, backend and speed gaps vs the oracle and the feature map, plus feedback, grouped by cause and ranked" },
+    { title: "Research", detail: "the oracle's algorithm or a better one of our own, its cost, how to make it fast per backend" },
+    { title: "Implement", detail: "own worktree: the CPU path first, with its tests and documentation" },
+    { title: "Port", detail: "each further backend in the same worktree" },
+    { title: "Verify", detail: "a fresh agent drives the public entry point: tests, accuracy, evidence, documented examples, negative control, timings; repaired and checked again as often as the item's rounds allow" },
+    { title: "Review", detail: "another fresh agent reads the verified diff and its documentation: what it can show to be wrong is repaired before the merge, and improvements go to this branch or the ledger" },
+    { title: "Optimize", detail: "profile, one change per round, kept only if faster and still exact" },
+    { title: "Simplify", detail: "shrink the diff, same commands; a fresh agent replays the evidence and reads the last changes on the final branch" },
+    { title: "Deliver", detail: "merge into the target branch, or a PR handed to the superagent; unproven or irreversible work goes to a person" },
+    { title: "Retro", detail: "findings, one durable fix for what recurs, feature map upkeep" },
+    { title: "Cleanup", detail: "worktrees, merged branches, builds, profiles and other intermediates" },
+    { title: "Ledger", detail: "done / blocked / pending, with numbers" },
+  ],
+};

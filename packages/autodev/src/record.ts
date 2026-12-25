@@ -54,7 +54,6 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
         plugin: "@tack/autodev",
         dsh_session_id: saved.sessionId,
         workflow_run: run.id,
-        workflow_path: saved.path,
         provider: saved.provider,
         ...(saved.jobId !== undefined && { job_id: saved.jobId }),
       },

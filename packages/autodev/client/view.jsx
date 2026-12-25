@@ -258,6 +258,14 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
             onClick={() => act({ action: "cancel", run: run.id })}
           />
         )}
+        {run?.resumable && (
+          <IconButton
+            icon="play"
+            label="Carry on this run"
+            disabled={busy}
+            onClick={() => act({ action: "resume", run: run.id })}
+          />
+        )}
         {current && list.data.autodev && <IconButton icon="plus" label="Start a run" onClick={() => show("start")} />}
       </ContextBar>
       {phases.length > 0 && (

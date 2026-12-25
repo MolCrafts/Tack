@@ -1,0 +1,321 @@
+/**
+ * What agents answer (their schemas are in ./schemas.ts) and what the loop
+ * keeps about an item. An answer is checked against its schema by the engine,
+ * and only `required` fields are sure to be there.
+ */
+export interface Item {
+  slug: string;
+  kind: "capability" | "backend" | "perf" | "refactor" | "tooling";
+  title: string;
+  acceptance: string;
+  area?: string;
+  rationale?: string;
+  oracle_ref?: string;
+  files?: string;
+  backends?: string[];
+  entry_point?: string;
+  shared_cause?: string;
+  closes?: string[];
+  irreversible?: string;
+  benchmark?: string;
+  /** How often its branch may be repaired and checked again: the census judges how hard it is. */
+  rounds?: number;
+  /** Unfinished work of an earlier run: the branch to go on with, and where it stopped. */
+  continue_branch?: string;
+  continue_why?: string;
+}
+
+export interface Backend {
+  name: string;
+  toolchain: boolean;
+  device: boolean;
+  remote?: boolean;
+  build?: string;
+  test?: string;
+  notes?: string;
+}
+
+export interface Boot {
+  status: string;
+  summary: string;
+  branch: string;
+  backends: Backend[];
+  cluster?: string;
+  image?: string;
+}
+
+export interface Verifier {
+  status: "proven" | "draft" | "missing";
+  summary: string;
+  skill_dir?: string;
+  worktree_path?: string;
+  branch?: string;
+  catalogue?: string;
+  proof?: { feature: string; command: string; evidence: string };
+}
+
+export interface Research {
+  status: "ok" | "blocked";
+  algorithm: string;
+  oracle_files: string;
+  plan: string;
+  complexity?: string;
+  optimizations?: string;
+  backend_design?: string;
+  pin_command?: string;
+  touches?: string[];
+  rewrites?: string[];
+  risks?: string;
+}
+
+/** What Implement, Port and Repair answer. */
+export interface Stage {
+  status: "green" | "red" | "blocked";
+  summary: string;
+  worktree_path?: string;
+  branch?: string;
+  head_sha?: string;
+  build_command?: string;
+  test_commands?: string;
+  /** The user documentation it changed, or why none. */
+  docs?: string;
+  /** Not green because of something elsewhere: slugs of other items, or OWNER. */
+  waits_for?: string[];
+}
+
+export interface BackendResult {
+  backend: string;
+  built: boolean;
+  ran: boolean;
+  tests_ok?: boolean;
+  accuracy_ok?: boolean;
+  max_error?: string;
+  t_s?: number;
+  t_before_s?: number;
+  notes?: string;
+}
+
+export interface Evidence {
+  backend: string;
+  entry_point: string;
+  public: boolean;
+  command: string;
+  action?: string;
+  state: string;
+  path: string;
+}
+
+export interface Verify {
+  status: "green" | "red" | "blocked";
+  summary: string;
+  test_commands: string;
+  backends: BackendResult[];
+  head_sha?: string;
+  evidence?: Evidence[];
+  negative_control?: { command: string; broke: string; failed: boolean };
+  gates_weakened?: string;
+  irreversible?: string;
+  tolerance?: string;
+  t_oracle_s?: number;
+  perf_exempt?: boolean;
+  perf_exempt_reason?: string;
+}
+
+export interface Suggestion {
+  title: string;
+  /** fault: something wrong the target branch already has. */
+  area: "architecture" | "performance" | "fault";
+  when: "now" | "later";
+  where: string;
+  problem: string;
+  change: string;
+  benefit: string;
+  not_taken?: string;
+}
+
+/** What must be fixed before a branch may merge. Without evidence it does not count. */
+export interface Problem {
+  title: string;
+  kind: "bug" | "gate" | "rule" | "docs";
+  where: string;
+  evidence: string;
+  expected: string;
+  /** The target branch has it too: it goes to the ledger and holds nobody up. */
+  pre_existing?: boolean;
+}
+
+export interface Review {
+  summary: string;
+  problems?: Problem[];
+  suggestions: Suggestion[];
+}
+
+/** The check of a repair: only the problems it was for and what it changed. */
+export interface Recheck {
+  status: "green" | "red" | "blocked";
+  summary: string;
+  problems: Problem[];
+  head_sha?: string;
+  /** The repair changed behaviour or much code: verify and review the whole branch again. */
+  full_check: boolean;
+}
+
+export interface Optimize {
+  status: "green" | "red" | "blocked";
+  summary: string;
+  committed: boolean;
+  commit?: string;
+  backend?: string;
+  t_before_s?: number;
+  t_after_s?: number;
+  accuracy_ok?: boolean;
+}
+
+export interface Simplify {
+  status: "green" | "red" | "blocked";
+  summary: string;
+  test_commands?: string;
+  head_sha?: string;
+  review?: { title: string; taken: boolean; why: string }[];
+  t_oracle_s?: number;
+  backends?: BackendResult[];
+}
+
+export interface Confirm {
+  status: "green" | "red" | "blocked";
+  summary: string;
+  evidence: Evidence[];
+  problems?: Problem[];
+}
+
+export interface Census {
+  gaps_remaining: number;
+  items: Item[];
+  summary: string;
+}
+
+export interface Deliver {
+  status: string;
+  summary: string;
+  merged: string[];
+  failed: string[];
+  reasons?: { slug: string; why: string }[];
+  head?: string;
+  prs?: string[];
+}
+
+export interface Retro {
+  summary: string;
+  findings: { key: string; detail: string; count: number }[];
+  proposal?: { finding: string; fix: string; title: string; files?: string; acceptance: string };
+  map_files?: string[];
+  regressions?: string[];
+}
+
+export interface Gate {
+  ok: boolean;
+  note: string;
+}
+
+/** An unfinished item's next attempt: the branch it goes on with and what stopped the last one. */
+export interface Retry {
+  branch: string;
+  worktree?: string;
+  why: string;
+  attempt: number;
+  /** How often this attempt was set aside for another item: its steps are asked anew after each. */
+  waited?: number;
+}
+
+/** What an item waits for when a person must decide. */
+export const OWNER = "owner";
+
+/** Everything the steps of one attempt at an item have found so far. */
+export interface Work {
+  item: Item;
+  retry?: Retry;
+  required: string[];
+  research: Research | null;
+  impl?: Stage | null;
+  ports?: { backend: string; result: Stage | null }[];
+  verify?: Verify | null;
+  fault?: string;
+  /** Repair rounds used, by whatever check asked for them. */
+  repairs?: number;
+  /** All its repair rounds are used and it is still not right: it is not tried again. */
+  spent?: boolean;
+  /** Its tests pass and these problems of a review are still there: with its rounds used, a person decides. */
+  unresolved?: Problem[];
+  /** How often each problem, by title, was worked on. */
+  tried?: Record<string, number>;
+  /** The last commit somebody other than its author checked. */
+  checked?: string;
+  /** Faults of the target branch itself, met on the way. */
+  faults?: Suggestion[];
+  /** Verified in an earlier run: only its merge is left. */
+  earlier?: boolean;
+  suggestions?: Suggestion[];
+  rounds?: { round: number; kept: boolean; note: string }[];
+  untried?: Suggestion[];
+  simplify?: Simplify | null;
+  speed?: Gate;
+  followUps?: Suggestion[];
+  confirm?: Confirm | null;
+  evidence?: Evidence[];
+  crashed?: string;
+}
+
+/** An item on its way through the loop. */
+export interface Task {
+  item: Item;
+  /** The census round that found it. */
+  round: number;
+  /** The files its plan edits, and those of them it restructures; its real diff is added once there is one. */
+  touches: string[];
+  rewrites: string[];
+  retry?: Retry;
+  /** What its research found; set once it may be written. */
+  work?: Work;
+  /** Its writing began before the run was cut off: it goes first. */
+  begun?: boolean;
+  /** How often a step of it got no answer. That is the service's fault: it costs the item no attempt. */
+  silent?: number;
+}
+
+/** What the merge step and the ledger are told about a green item. */
+export interface Done {
+  slug: string;
+  kind: Item["kind"];
+  branch?: string;
+  worktree?: string;
+  /** Verified in an earlier run, at this commit only. */
+  verified_commit?: string;
+  closes: string[];
+  repairs?: number;
+  evidence: string[];
+  speed?: string;
+  /** Set on work a person must merge: why. */
+  why?: string;
+  backends?: string[];
+  accuracy?: string;
+  /** What each optimize round came to. */
+  optimize?: string[];
+}
+
+export type Outcome = "merged" | "handed_over" | "blocked" | "in_progress";
+
+/** One finished attempt, as the bookkeeping reads it. */
+export interface Settled {
+  slug: string;
+  outcome: Outcome;
+  wave: number;
+  note: Partial<Omit<Done, "branch">> & { branch?: string | null; attempt?: number; waits_for?: string[] };
+  fault?: string;
+  repairs?: number;
+  research?: string;
+  implement?: string;
+  verify?: string;
+  rounds?: string[];
+  follow_ups?: Suggestion[];
+  worktree?: string;
+}

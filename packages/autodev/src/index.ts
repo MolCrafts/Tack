@@ -1,14 +1,14 @@
 /**
- * `tack-autodev`: the autodev loop on DeepSeek Harness's own workflow engine.
+ * `tack-autodev`: autonomous development runs, as owned background jobs.
  *
- * DSH ships the engine (`dsh-workflow-ptc`: `agent`, `parallel`, `pipeline`,
- * `phase`, `log`). This plugin runs the autodev loop this package ships
- * (`workflows/autodev.js`) on it, on Tack's subagents (Codex by default), as
- * owned background jobs. Every run belongs to a session: the model's
- * `autodev_run` call runs in its own; a run started from the Autodev panel
- * joins the open conversation; `tack autodev run` opens a new session in
- * its workspace (@tack/devkit). The Autodev panel in Tack's browser UI
- * follows every run.
+ * The loop runs in this process (./loop/loop.ts): it decides which item gets
+ * the next free place and keeps a journal, so a run that was cut off is
+ * carried on. Each agent it asks is one small run of DeepSeek Harness's own
+ * workflow engine (./core/engine.ts), on Tack's subagents (Codex by default).
+ * Every run belongs to a session: the model's `autodev_run` call runs in its
+ * own; a run started from the Autodev panel joins the open conversation;
+ * `tack autodev run` opens a new session in its workspace (@tack/devkit). The
+ * Autodev panel in Tack's browser UI follows every run.
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
@@ -20,12 +20,17 @@ import { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
 import { SeriesEvents } from "./core/engine.js";
 import { runSeries } from "./core/series.js";
 import type { Compute } from "./benchmark/execute.js";
-import { findAutodev } from "./catalog.js";
 import { parseConfig, providers, sessionCwd, type Workflows } from "./host.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { labRecorder } from "./record.js";
-import { fileBoardStore } from "./persist.js";
+import { fileBoardStore, journalDirectory } from "./persist.js";
+import { repository } from "./loop/git.js";
+import { hasJournal, Journal } from "./loop/journal.js";
+import { runLoop } from "./loop/loop.js";
+import { LOOP } from "./loop/meta.js";
+import type { Args } from "./loop/settings.js";
+import { setTimeout as sleep } from "node:timers/promises";
 import { resumeInterrupted } from "./resume.js";
 import { agentOf } from "@tack/devkit";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
@@ -42,7 +47,7 @@ export const inject = ["tools", "workflowEngine"];
 /** Tack's `tack run` command-line service (`@tack/plugins/headless-startup`), present only in a headless run. */
 const HEADLESS_SERVICE = "headlessStartup";
 
-export { AUTODEV, parseWorkflowSource, listWorkflows, findWorkflow, findAutodev, BUNDLED_DIR } from "./catalog.js";
+export { LOOP } from "./loop/meta.js";
 export { compatScript, JUDICIOUS_NOTE, PRELUDE } from "./compat.js";
 export { RunBoard } from "./runs.js";
 export { describeWorkflow, parseConfig, providers, sessionCwd, type Workflows, type WorkflowsConfig } from "./host.js";
@@ -82,30 +87,28 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   board.listen(events.taps);
   ctx.effect(() => () => board.flush(), "tack-autodev: keep the board");
   const followers = new Followers(events.taps, ctx.logger);
-  const deps: LaunchDeps = { engine: ctx.workflowEngine, jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
+  const deps: Omit<LaunchDeps, "engine"> = { jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
 
   const workflows: Workflows = {
     board,
     run(request) {
       const cwd = sessionCwd((service) => ctx.get(service), request.parent);
-      const base = findAutodev(cwd);
       const adapter =
         request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === realpathSync(cwd));
       const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
-      const workflow = plan
+      const meta = plan
         ? {
-            ...base,
-            meta: {
-              ...base.meta,
-              description: "AutoDev " + plan.pipeline.join(" → "),
-              phases: adapter
-                ? stages(plan.pipeline, plan.review, !!plan.resumeFrom)
-                : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
-            },
+            ...LOOP,
+            description: "AutoDev " + plan.pipeline.join(" → "),
+            phases: adapter
+              ? stages(plan.pipeline, plan.review, !!plan.resumeFrom)
+              : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
           }
-        : base;
+        : LOOP;
+      const journals = config.persist ? journalDirectory() : undefined;
+      if (request.resume !== undefined && (journals === undefined || !hasJournal(journals, request.resume))) throw new Error(`run ${request.resume} left no journal to carry on from; start a new run: its ledger says where the work stands`);
       const engine = plan
-        ? events.engine(deps.engine, (steps) =>
+        ? events.engine(ctx.workflowEngine, (steps) =>
             runSeries(steps, cwd, plan, adapter, {
               sessionId: String(request.parent.session.id),
               ...extensions.resolve(adapter?.extensions),
@@ -113,23 +116,36 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               reviewer: ctx.get(REVIEW_SERVICE) as Reviewer | undefined,
             }),
           )
-        : deps.engine;
+        : events.engine(ctx.workflowEngine, async (steps) => {
+            const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
+            try {
+              return await runLoop(steps, {
+                args: request.args as Args | undefined,
+                journal,
+                repository: repository(cwd),
+                maxCalls: config.maxTotalAgents,
+                wait: (ms, signal) => sleep(ms, undefined, { signal }),
+              });
+            } finally {
+              journal.close();
+            }
+          }, Infinity);
       const provider = request.provider?.trim() || config.provider;
       const known = providers((service) => ctx.get(service));
       if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
       const launched = launch({ ...deps, engine }, followers, {
-        workflow,
+        meta,
         ...(adapter && { labRoot: adapter.labRoot }),
         ...(request.args !== undefined && { args: request.args }),
         provider,
-        ...(config.maxTotalAgents !== undefined && { maxTotalAgents: config.maxTotalAgents }),
+        ...(plan && config.maxTotalAgents !== undefined && { maxTotalAgents: config.maxTotalAgents }),
         parent: request.parent,
         cwd,
         ...(request.toolCall !== undefined && { toolCall: request.toolCall }),
         ...(request.background !== undefined && { background: request.background }),
         ...(request.signal !== undefined && { signal: request.signal }),
       });
-      return { ...launched, provider, workflow };
+      return { ...launched, provider, name: meta.name };
     },
   };
   if (config.resumeOnStart) {
@@ -164,10 +180,10 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       });
       if (started.jobId === undefined) {
         const result = await started.result;
-        return { text: renderResult(started.workflow.name, result, config.maxResultChars), runId: started.runId } as never;
+        return { text: renderResult(started.name, result, config.maxResultChars), runId: started.runId } as never;
       }
       return {
-        text: `autodev (${started.workflow.path}) started in the background as job ${started.jobId} on provider ${started.provider}. Its return value arrives with the completion notice; check on it with job_output, stop it with job_kill.`,
+        text: `autodev started in the background as job ${started.jobId} on provider ${started.provider}. Its return value arrives with the completion notice; check on it with job_output, stop it with job_kill.`,
         runId: started.runId,
         jobId: started.jobId,
       } as never;

@@ -1,7 +1,7 @@
 /**
  * The Autodev panel's API, on DSH Connection's authenticated owner routes
  * (`/api/tack/autodev`). GET describes the loop and lists autodev runs on
- * the board (one run with `?run=`); POST starts a run or cancels one.
+ * the board (one run with `?run=`); POST starts a run, carries one on or cancels one.
  *
  * Every run belongs to a session. The panel starts one in the open
  * conversation (`session`); `tack autodev run` names a workspace directory
@@ -10,10 +10,13 @@
  */
 import { findWorkspaceRoot, readRunView } from "@tack/lab";
 import { runProgress } from "./progress.js";
+import type { RunView } from "./runs.js";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
-import { BUNDLED_DIR, findAutodev } from "./catalog.js";
 import { describeWorkflow, providers, type Workflows, type WorkflowsConfig } from "./host.js";
+import { LOOP } from "./loop/meta.js";
+import { journalDirectory } from "./persist.js";
+import { resumable, resumeRun } from "./resume.js";
 
 export const AUTODEV_API = "/api/tack/autodev";
 
@@ -40,6 +43,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export async function autodevRequest(deps: WebDeps, request: Request): Promise<Response> {
   const board = deps.workflows.board;
+  const canResume = (run: RunView) => resumable(board, run, deps.config.persist ? journalDirectory() : undefined);
   try {
     const url = new URL(request.url);
     if (request.method === "GET") {
@@ -51,13 +55,13 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
         const journal = root && await readRunView(root, "autodev", run.name, {
           workflowRun: run.id, execution: run.journalLocation?.execution,
         }).catch(() => undefined);
-        return Response.json({ run: { ...run, journal, progress: runProgress(run), cancellable: board.canCancel(run.id) } }, { headers: HEADERS });
+        return Response.json({ run: { ...run, journal, progress: runProgress(run), cancellable: board.canCancel(run.id), resumable: canResume(run) } }, { headers: HEADERS });
       }
       // Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
       const sessionId = url.searchParams.get("session");
       const runs = board.list().filter((run) => run.saved !== undefined && (sessionId === null || run.saved.sessionId === sessionId)).map((run) => ({ ...run, lines: run.lines.slice(-3), progress: runProgress(run), cancellable: board.canCancel(run.id) }));
       return Response.json({
-        autodev: describeWorkflow(findAutodev(BUNDLED_DIR)),
+        autodev: describeWorkflow(LOOP),
         provider: deps.config.provider,
         providers: providers(deps.get),
         runs,
@@ -71,7 +75,14 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       if (typeof body.run !== "string" || !board.cancel(body.run)) return Response.json({ error: "Only a live autodev run can be cancelled here." }, { status: 409, headers: HEADERS });
       return Response.json({ cancelled: body.run }, { headers: HEADERS });
     }
-    if (body.action !== "run") return Response.json({ error: "action must be run or cancel" }, { status: 400, headers: HEADERS });
+    if (body.action === "resume") {
+      if (typeof body.run !== "string") return Response.json({ error: "Name the run to carry on." }, { status: 400, headers: HEADERS });
+      if (body.agents !== undefined && !(Number.isSafeInteger(body.agents) && (body.agents as number) > 0)) return Response.json({ error: "agents must be a positive whole number" }, { status: 400, headers: HEADERS });
+      const started = await resumeRun(board, deps.workflows, (sessionId) => agentOf<Agent>((service) => deps.get(service), sessionId), body.run, body.agents === undefined ? {} : { agents: body.agents as number });
+      started.result.catch(() => undefined);
+      return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });
+    }
+    if (body.action !== "run") return Response.json({ error: "action must be run, resume or cancel" }, { status: 400, headers: HEADERS });
     const hasSession = typeof body.session === "string" && body.session !== "";
     const hasWorkspace = typeof body.workspace === "string" && body.workspace !== "";
     if (hasSession === hasWorkspace) return Response.json({ error: "Pick a conversation first (session), or name a workspace directory to open a new one in: the run belongs to its session." }, { status: 400, headers: HEADERS });

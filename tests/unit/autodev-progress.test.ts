@@ -191,7 +191,7 @@ describe("runProgress", () => {
   it("counts a run with a continuous pool over every item it took, not per wave", () => {
     const b = builder();
     b.call("bootstrap", undefined);
-    b.log("target molpy, merge into dev, backends cpu (local), staff 20, census rounds ≤ 100");
+    b.log("target molpy, merge into dev, backends cpu (local), agents 20, census rounds ≤ 100");
     b.call("census-w1", "Census");
     b.log("census w1: plenty (gaps 90, taking rdf, msd)");
     b.call("research-rdf", "Research");
@@ -208,7 +208,7 @@ describe("runProgress", () => {
     b.log("msd: green (cpu 2.00x faster than oracle)");
     b.call("deliver-w1", "Deliver");
     const progress = runProgress(b.run());
-    expect(progress).toMatchObject({ wave: 2, maxWaves: 100 });
+    expect(progress).toMatchObject({ wave: 2, maxWaves: 100, backends: [{ name: "cpu", where: "local" }] });
     expect(progress.items.map((item) => [item.slug, item.verdict, item.attempt])).toEqual([["rdf", undefined, 2], ["msd", "green", undefined], ["hexatic", undefined, undefined]]);
     const phase = (name: string) => progress.phases.find((entry) => entry.phase === name)!;
     expect(phase("Implement")).toMatchObject({ current: 1, total: 3, status: "running" });

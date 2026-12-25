@@ -1,15 +1,13 @@
 /**
- * @tack/autodev without a runtime: the Claude-format loader and the shipped
- * loop, the run board fed by the engine's `workflow/*` events, a background
+ * @tack/autodev without a runtime: the run board fed by the engine's `workflow/*` events, a background
  * launch (job, durable `tool-workflow/*` session records, cancel) against a
  * stand-in engine, and the Autodev panel API.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findAutodev, findWorkflow, JUDICIOUS_NOTE, listWorkflows, parseWorkflowSource, PRELUDE, RunBoard } from "../../packages/autodev/src/index.ts";
-import type { SavedWorkflow, WorkflowMeta } from "../../packages/autodev/src/catalog.ts";
+import { JUDICIOUS_NOTE, LOOP, PRELUDE, RunBoard } from "../../packages/autodev/src/index.ts";
 import { SeriesEvents } from "../../packages/autodev/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/autodev/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
@@ -23,30 +21,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function project(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), "tack-wf-unit-"));
-  dirs.push(root);
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(join(root, path, ".."), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  return root;
-}
-
-const FILE = (name: string, extra = "") => `// leading comment
-export const meta = {
-  name: "${name}",
-  description: "d { with a brace } and 'quotes'",
-  phases: [{ title: "A", detail: "x" }], // trailing comment
-}
-${extra}return { ok: true }
-`;
-
-/** A loop file written for a test, loaded the way the shipped one is. */
-function loopFile(name: string): SavedWorkflow & { meta: WorkflowMeta; body: string } {
-  const path = join(project({ [`${name}.js`]: FILE(name) }), `${name}.js`);
-  return { name, origin: "bundled", path, ...parseWorkflowSource(readFileSync(path, "utf8")) };
-}
+const META = { name: "x", description: "d", phases: [{ title: "A", detail: "x" }] };
 
 /** A tiny event bus with the plugin context's `on` and a way to emit. */
 function bus() {
@@ -61,27 +36,6 @@ function bus() {
     },
   };
 }
-
-describe("workflow files", () => {
-  it("splits the meta literal from the body, ignoring braces in strings and comments", () => {
-    const { meta, body } = parseWorkflowSource(FILE("one"));
-    expect(meta).toEqual({ name: "one", description: "d { with a brace } and 'quotes'", phases: [{ title: "A", detail: "x" }] });
-    expect(body.trim()).toBe("return { ok: true }");
-  });
-
-  it("refuses a file without a meta block, a computed meta, or one missing its description", () => {
-    expect(() => parseWorkflowSource("return 1")).toThrow(/export const meta/);
-    expect(() => parseWorkflowSource("export const meta = { name: x, description: 'd' }\nreturn 1")).toThrow();
-    expect(() => parseWorkflowSource("export const meta = { name: 'n' }\nreturn 1")).toThrow(/description/);
-  });
-
-  it("runs only the shipped autodev loop, whatever the working directory holds", () => {
-    const root = project({ ".tack/workflows/autodev.js": FILE("autodev"), ".claude/workflows/c.js": FILE("c") });
-    expect(listWorkflows(root).map((w) => [w.name, w.origin])).toEqual([["autodev", "bundled"]]);
-    expect(findAutodev(root).path).toMatch(/workflows[/\\]autodev\.js$/u);
-    expect(() => findWorkflow(root, "c")).toThrow(/available: autodev/);
-  });
-});
 
 describe("compat prelude", () => {
   it("maps Claude and Grok agent options onto the engine's and keeps the engine's own", async () => {
@@ -175,19 +129,17 @@ function setup(recorder?: RunRecorder) {
   return { events, engine, jobs, board, followers, records, parent, deps, warnings };
 }
 
-describe("launching a saved workflow", () => {
+describe("launching a run", () => {
   it("runs it as an owned job, writes DSH's workflow records to the session, and settles the job with the value", async () => {
     const t = setup();
-    const workflow = loopFile("x");
-    const launched = launch(t.deps, t.followers, { workflow, args: { a: 1 }, provider: "codex", parent: t.parent as never, cwd: "/w", toolCall: { callId: "call-1" } });
+    const launched = launch(t.deps, t.followers, { meta: META, args: { a: 1 }, provider: "codex", parent: t.parent as never, cwd: "/w", toolCall: { callId: "call-1" } });
     expect(launched.jobId).toBe("workflow-1");
     const request = t.engine.started[0]!.request;
     expect(request.subagentProvider).toBe("codex");
     expect(request.args).toEqual({ a: 1 });
-    expect(String(request.script)).toContain(PRELUDE);
     expect(t.jobs.jobs[0]!.spec).toMatchObject({ kind: "autodev", label: "x", owner: "session-1", toolCall: { callId: "call-1" } });
     await Promise.resolve();
-    const info = { id: launched.runId, meta: workflow.meta };
+    const info = { id: launched.runId, meta: META };
     t.events.emit("workflow/phase", info, "A");
     t.events.emit("workflow/agent-start", info, { seq: 1, label: "w", phase: "A", childId: "child-1" });
     t.events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
@@ -197,13 +149,12 @@ describe("launching a saved workflow", () => {
     expect(t.records[1]!.data).toEqual({ runId: launched.runId, seq: 1, label: "w", phase: "A", childId: "child-1" });
     expect(t.jobs.jobs[0]!.progress).toEqual(["A"]);
     const run = t.board.get(launched.runId)!;
-    expect(run).toMatchObject({ status: "completed", value: { ok: true }, saved: { provider: "codex", sessionId: "session-1", jobId: "workflow-1", origin: "bundled" } });
+    expect(run).toMatchObject({ status: "completed", value: { ok: true }, saved: { provider: "codex", sessionId: "session-1", jobId: "workflow-1" } });
   });
 
   it("cancels from the board and settles the job killed", async () => {
     const t = setup();
-    const workflow = findWorkflow(project({}), "autodev");
-    const launched = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: "/w" });
+    const launched = launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd: "/w" });
     await Promise.resolve();
     expect(t.board.canCancel(launched.runId)).toBe(true);
     expect(t.board.cancel(launched.runId)).toBe(true);
@@ -215,9 +166,8 @@ describe("launching a saved workflow", () => {
 
   it("runs in the foreground when asked, and the caller's abort cancels it", async () => {
     const t = setup();
-    const workflow = findWorkflow(project({}), "autodev");
     const abort = new AbortController();
-    const launched = launch(t.deps, t.followers, { workflow, provider: "spawn", parent: t.parent as never, cwd: "/w", background: false, signal: abort.signal });
+    const launched = launch(t.deps, t.followers, { meta: META, provider: "spawn", parent: t.parent as never, cwd: "/w", background: false, signal: abort.signal });
     expect(launched.jobId).toBeUndefined();
     expect(t.jobs.jobs).toHaveLength(0);
     abort.abort();
@@ -228,7 +178,7 @@ describe("launching a saved workflow", () => {
   it("keeps running when the session refuses a record, and warns once", async () => {
     const t = setup();
     const parent = { id: "s", session: { id: "s", append: () => { throw new Error("closed"); } } };
-    const launched = launch(t.deps, t.followers, { workflow: findWorkflow(project({}), "autodev"), provider: "codex", parent: parent as never, cwd: "/w" });
+    const launched = launch(t.deps, t.followers, { meta: META, provider: "codex", parent: parent as never, cwd: "/w" });
     t.engine.started[0]!.settle({ value: 1, stopReason: "completed", agentsStarted: 0 });
     expect((await launched.result).stopReason).toBe("completed");
     expect(t.warnings).toHaveLength(1);
@@ -280,7 +230,7 @@ describe("Autodev panel API", () => {
     const handler = api({
       run: (request) => {
         parent = request.parent;
-        return { runId: "run-1", jobId: "job-1", provider: "codex", result: Promise.resolve({ stopReason: "completed", agentsStarted: 0 }), workflow: { name: "autodev", path: "/a.js" } } as never;
+        return { runId: "run-1", jobId: "job-1", provider: "codex", result: Promise.resolve({ stopReason: "completed", agentsStarted: 0 }), name: "autodev" } as never;
       },
     }, (name) => services[name]);
     const response = await handler(new Request("http://h/api/tack/autodev", { method: "POST", body: JSON.stringify({ action: "run", workspace: root }) }));
@@ -303,10 +253,9 @@ describe("recording runs in the session's workspace", () => {
     const cwd = join(root, "sub");
     mkdirSync(cwd);
     const t = setup(labRecorder(() => [root]));
-    const workflow = loopFile("x");
-    const launched = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd });
+    const launched = launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd });
     await Promise.resolve();
-    const info = { id: launched.runId, meta: workflow.meta };
+    const info = { id: launched.runId, meta: META };
     t.events.emit("workflow/phase", info, "A");
     t.events.emit("workflow/agent-start", info, { seq: 1, label: "w", phase: "A", childId: "child-1" });
     t.events.emit("workflow/log", info, "hello");
@@ -327,10 +276,9 @@ describe("recording runs in the session's workspace", () => {
     const root = mkdtempSync(join(tmpdir(), "ownership-"));
     dirs.push(root);
     const t = setup(labRecorder(() => [root]));
-    const workflow = loopFile("x");
-    const run = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: root });
+    const run = launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd: root });
     await Promise.resolve();
-    const info = { id: run.runId, meta: workflow.meta };
+    const info = { id: run.runId, meta: META };
     t.events.emit("workflow/phase", info, "Census");
     for (const agent of [{ seq: 7, phase: "Verify" }, { seq: 3, phase: "Research" }, { seq: 2 }]) {
       t.events.emit("workflow/agent-start", info, { ...agent, label: "parallel", childId: String(agent.seq) });
@@ -351,10 +299,10 @@ describe("recording runs in the session's workspace", () => {
     const root = mkdtempSync(join(tmpdir(), "progress-"));
     dirs.push(root);
     const t = setup(labRecorder(() => [root]));
-    const workflow = { ...loopFile("x"), meta: { name: "x", description: "", phases: [{ title: "Census" }, { title: "Implement" }] } };
-    const run = launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: root });
+    const meta = { name: "x", description: "", phases: [{ title: "Census" }, { title: "Implement" }] };
+    const run = launch(t.deps, t.followers, { meta, provider: "codex", parent: t.parent as never, cwd: root });
     await Promise.resolve();
-    const info = { id: run.runId, meta: workflow.meta };
+    const info = { id: run.runId, meta };
     t.events.emit("workflow/phase", info, "Census");
     t.events.emit("workflow/agent-start", info, { seq: 1, label: "census-w1", childId: "1" });
     t.events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
@@ -379,8 +327,7 @@ describe("recording runs in the session's workspace", () => {
   it("records nothing for a session outside every workspace", async () => {
     const t = setup(labRecorder(() => []));
     const outside = mkdtempSync(join(tmpdir(), "workflows-outside-"));
-    const workflow = loopFile("x");
-    launch(t.deps, t.followers, { workflow, provider: "codex", parent: t.parent as never, cwd: outside });
+    launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd: outside });
     await Promise.resolve();
     t.engine.started[0]!.settle({ value: 1, stopReason: "completed", agentsStarted: 0 });
     await t.jobs.jobs[0]!.outcome;
@@ -390,7 +337,7 @@ describe("recording runs in the session's workspace", () => {
 
 describe("resumeOnStart", () => {
   const run = (id: string, status: RunView["status"], saved?: RunView["saved"]): RunView => ({ id, name: "autodev", description: "", phases: [], status, agents: [{ seq: 1, label: "w", childId: "c1", outcome: "running", startedAt: "t" }], lines: [], startedAt: "t", ...(saved !== undefined && { saved }) });
-  const saved = (sessionId: string): NonNullable<RunView["saved"]> => ({ path: "/a.js", origin: "bundled", provider: "claude-code", sessionId, cwd: "/w", args: { target: sessionId } });
+  const saved = (sessionId: string): NonNullable<RunView["saved"]> => ({ provider: "claude-code", sessionId, cwd: "/w", args: { target: sessionId } });
 
   it("runs each run the restart cut off again, same args and provider in the same session, and says so on the old run", async () => {
     const stored = [run("old-1", "running", saved("s1")), run("old-2", "running", saved("gone")), run("done-1", "completed", saved("s1")), run("foreign", "running")];
@@ -405,11 +352,38 @@ describe("resumeOnStart", () => {
       return agents[id] as never;
     }, { info: (m) => void logs.push(m), warn: (m) => void logs.push(`warn ${m}`) });
 
-    expect(started).toEqual([{ args: { target: "s1" }, provider: "claude-code", parent: { id: "agent-s1" } }]);
+    expect(started).toEqual([{ args: { target: "s1" }, resume: "old-1", provider: "claude-code", parent: { id: "agent-s1" } }]);
     board.flush();
-    expect(kept.find((r) => r.id === "old-1")).toMatchObject({ status: "error", error: expect.stringContaining("resumed as new-1") });
+    expect(kept.find((r) => r.id === "old-1")).toMatchObject({ status: "error", resumedAs: "new-1", error: expect.stringContaining("resumed as new-1") });
     expect(kept.find((r) => r.id === "old-2")!.error).not.toContain("resumed");
     expect(logs.some((m) => m.startsWith("warn") && m.includes("old-2") && m.includes("cannot be opened"))).toBe(true);
+  });
+
+  it("carries one run on from the panel once, with another number of agents, and refuses what cannot go on", async () => {
+    const publishing = { ...saved("s1"), args: { pipeline: ["dev"], deliver: "pr" } };
+    const stored = [run("cut", "running", saved("s1")), run("pr", "running", publishing), run("local", "running", { ...publishing, args: { pipeline: ["dev"], deliver: "local" } })];
+    const board = new RunBoard(undefined, undefined, { load: () => structuredClone(stored), save: () => undefined });
+    const started: Record<string, unknown>[] = [];
+    const workflows = { board, run: (request: Record<string, unknown>) => {
+      started.push(request);
+      board.listen({ on: (event: string, listener: (info: unknown) => void) => { if (event === "workflow/start") listener({ id: `new-${started.length}`, meta: META }); return () => undefined; } } as never);
+      return { runId: `new-${started.length}`, provider: "claude-code", result: Promise.resolve() };
+    } };
+    const agent = { id: "agent-s1" };
+    const post = async (body: unknown) => {
+      const response = await autodevRequest({ workflows: workflows as never, config: { provider: "codex", maxResultChars: 1000, persist: false, resumeOnStart: false }, get: (name) => (name === "sessionController" ? { resolveAgent: async () => ({ agent }) } : undefined) }, new Request("http://h/api/tack/autodev", { method: "POST", body: JSON.stringify(body) }));
+      return { status: response.status, ...((await response.json()) as { error?: string; runId?: string }) };
+    };
+    expect(await post({ action: "resume", run: "cut", agents: 0 })).toMatchObject({ status: 400 });
+    expect(await post({ action: "resume", run: "cut", agents: 40 })).toMatchObject({ status: 200, runId: "new-1" });
+    expect(started[0]).toMatchObject({ args: { target: "s1", agents: 40 }, resume: "cut", parent: agent });
+    expect((await post({ action: "resume", run: "cut" })).error).toContain("carried on as new-1: name that one");
+    expect((await post({ action: "resume", run: "new-1" })).error).toMatch(/not started by autodev/);
+    expect((await post({ action: "resume", run: "pr" })).error).toContain("it publishes: check its delivery first");
+    // A pipeline has no journal: it starts over.
+    expect(await post({ action: "resume", run: "local" })).toMatchObject({ status: 200 });
+    expect(started[1]).not.toHaveProperty("resume");
+    expect(started).toHaveLength(2);
   });
 
   it("is off unless asked, and needs the board to be kept", () => {
@@ -443,8 +417,8 @@ describe("AutoDev pipeline execution on DSH", () => {
       for (const phase of ["Discovery", "Research"]) await decide({ phase, prompt: "read", schema: {} });
       return "ok";
     });
-    const run = engine.start({ script: "", parent: {} as never, meta: loopFile("series").meta });
-    const other = { id: "unrelated", meta: loopFile("other").meta };
+    const run = engine.start({ parent: {} as never, meta: LOOP });
+    const other = { id: "unrelated", meta: { ...META, name: "other" } };
     native.emit("workflow/start", other);
     expect(await run.result).toMatchObject({ stopReason: "completed", agentsStarted: 2 });
     expect(board.get("child-script-1")).toBeUndefined();
@@ -466,11 +440,11 @@ describe("AutoDev pipeline execution on DSH", () => {
       await result;
       throw new Error("should never reach delivery");
     });
-    const run = engine.start({ script: "", parent: {} as never, meta: loopFile("series").meta });
+    const run = engine.start({ parent: {} as never, meta: LOOP });
     await entered.promise;
     run.cancel("stop");
     expect((await run.result).stopReason).toBe("cancelled");
-    expect(child.started[0]!.cancelled).toBe("AutoDev series cancelled");
+    expect(child.started[0]!.cancelled).toBe("autodev run cancelled");
     expect(child.started).toHaveLength(1);
   });
 });

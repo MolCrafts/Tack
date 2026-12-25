@@ -34,7 +34,7 @@ export interface RunView {
   description: string;
   phases: { title: string; detail?: string }[];
   /** Set for runs started by this plugin. */
-  saved?: { path: string; origin: string; provider: string; sessionId: string; cwd: string; labRoot?: string; args?: unknown; jobId?: string };
+  saved?: { provider: string; sessionId: string; cwd: string; labRoot?: string; args?: unknown; jobId?: string };
   journalLocation?: { root: string; execution: string };
   status: RunStatus;
   phase?: string;
@@ -44,6 +44,8 @@ export interface RunView {
   endedAt?: string;
   agentsStarted?: number;
   error?: string;
+  /** The run that carries this one on. */
+  resumedAs?: string;
   /** The return value of a completed run started here. */
   value?: unknown;
 }
@@ -172,11 +174,12 @@ export class RunBoard {
     ctx.on("workflow/end", (info, result) => this.settle(String(info.id), result));
   }
 
-  /** Say on an interrupted run which run carries it on. */
+  /** Say on a run that ended which run carries it on. */
   resumedAs(id: string, runId: string): void {
     const run = this.runs.get(id);
     if (run === undefined) return;
-    run.error = `${run.error ?? "interrupted"}; resumed as ${runId}`;
+    run.resumedAs = runId;
+    run.error = `${run.error ?? run.status}; resumed as ${runId}`;
     this.changed();
   }
 

@@ -69,6 +69,19 @@ describe("tack autodev", () => {
     expect(await run(["run", "--args", "[1]"], t.ctx, deps)).toBe(1);
   });
 
+  it("carries a run on, with another number of agents when one is named", async () => {
+    const { fetch, posts } = web();
+    const t = context();
+    writeFileSync(join(t.home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));
+    const deps = { fetch, env: {}, cwd: t.home, sleep: async () => {}, startWeb: async () => "" };
+    expect(await run(["resume", "old-1"], t.ctx, deps)).toBe(0);
+    expect(await run(["resume", "old-1", "--agents", "40"], t.ctx, deps)).toBe(0);
+    expect(posts).toEqual([{ action: "resume", run: "old-1" }, { action: "resume", run: "old-1", agents: 40 }]);
+    expect(t.out.join("")).toContain("carrying on as run run-1 in session session-9");
+    expect(await run(["resume"], t.ctx, deps)).toBe(1);
+    expect(await run(["resume", "old-1", "--agents", "0"], t.ctx, deps)).toBe(1);
+  });
+
   it("follows a run until it ends and exits by its status", async () => {
     const t = context();
     writeFileSync(join(t.home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));

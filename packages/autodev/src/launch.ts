@@ -1,14 +1,12 @@
 /**
- * Start the autodev loop on DSH's engine (`ctx.workflowEngine`) under a live
- * agent, the way DSH's own `workflow` tool starts one in the background: the
- * run is an owned job (its settlement reaches the owner as a completion
+ * Start an autodev run under a live agent, the way DSH's own `workflow` tool
+ * starts one in the background: the run is an owned job (its settlement reaches the owner as a completion
  * notice, `job_output`/`job_kill` work on it), and its lifecycle is written
  * to the owner's session as the `tool-workflow/*` records, so DSH's
  * conversation node shows the run with its phases and members.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { compatScript } from "./compat.js";
-import type { SavedWorkflow, WorkflowMeta } from "./catalog.js";
+import type { WorkflowMeta } from "./loop/meta.js";
 import type { RunBoard } from "./runs.js";
 
 export interface WorkflowResult {
@@ -26,8 +24,23 @@ export interface WorkflowRun {
   dispose(): Promise<void>;
 }
 
+export interface RunRequest {
+  meta: WorkflowMeta;
+  args?: unknown;
+  subagentProvider?: string;
+  maxTotalAgents?: number;
+  parent: Agent;
+  signal?: AbortSignal;
+}
+
+/** Runs autodev in this process (./core/engine.ts). */
+export interface RunEngine {
+  start(request: RunRequest): WorkflowRun;
+}
+
+/** DSH's engine (`ctx.workflowEngine`): runs a script. */
 export interface WorkflowEngine {
-  start(request: { script: string; meta: WorkflowMeta; args?: unknown; subagentProvider?: string; maxTotalAgents?: number; parent: Agent; signal?: AbortSignal }): WorkflowRun;
+  start(request: RunRequest & { script: string }): WorkflowRun;
 }
 
 interface JobHandle {
@@ -60,7 +73,7 @@ export interface Taps {
 }
 
 export interface LaunchDeps {
-  engine: WorkflowEngine;
+  engine: RunEngine;
   jobs: () => Jobs | undefined;
   board: RunBoard;
   logger: { warn(message: string): void };
@@ -68,7 +81,7 @@ export interface LaunchDeps {
 }
 
 export interface LaunchRequest {
-  workflow: SavedWorkflow & { meta: WorkflowMeta; body: string };
+  meta: WorkflowMeta;
   args?: Record<string, unknown>;
   provider: string;
   maxTotalAgents?: number;
@@ -152,14 +165,13 @@ export class Followers {
 
 /** Start the run as an owned job (or plainly, without a job registry). */
 export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRequest): Launched {
-  const { workflow, parent } = request;
-  const name = workflow.meta.name;
+  const { meta, parent } = request;
+  const { name } = meta;
   let run: WorkflowRun | undefined;
   let settled: Promise<WorkflowResult> | undefined;
   const begin = (job?: JobHandle): WorkflowRun => {
     const started = deps.engine.start({
-      script: compatScript(workflow.body),
-      meta: workflow.meta,
+      meta,
       ...(request.args !== undefined && { args: request.args }),
       subagentProvider: request.provider,
       ...(request.maxTotalAgents !== undefined && { maxTotalAgents: request.maxTotalAgents }),
@@ -168,8 +180,6 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
     const runId = String(started.id);
     followers.follow(runId, name, parent.session as unknown as RecordSession, job);
     deps.board.adopt(runId, {
-      path: workflow.path,
-      origin: workflow.origin,
       provider: request.provider,
       sessionId: String(parent.session.id),
       cwd: request.cwd,

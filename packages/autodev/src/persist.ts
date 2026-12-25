@@ -8,6 +8,11 @@ export function boardPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.TACK_HOME ?? join(homedir(), ".tack"), "autodev", "board.json");
 }
 
+/** `$TACK_HOME/autodev/journals/<run>.jsonl`: what each run finished, for whoever carries it on. */
+export function journalDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  return join(dirname(boardPath(env)), "journals");
+}
+
 export function fileBoardStore(path: string = boardPath()): BoardStore {
   return {
     load(): RunView[] {

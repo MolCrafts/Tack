@@ -1,85 +1,10 @@
 /**
- * The autodev workflow's control flow, run as the engine runs it (prelude +
- * body in an async function) with every agent stubbed: which steps run, which
- * gates pass, and what the run returns.
+ * The autodev loop with every agent stubbed: which steps run, which gates
+ * pass, how places are given, and what the run returns. Carrying a run on is
+ * in autodev-resume.test.ts.
  */
 import { describe, expect, it } from "@rstest/core";
-import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { findWorkflow, PRELUDE } from "../../packages/autodev/src/index.ts";
-
-type Reply = (prompt: string, label: string) => unknown;
-
-async function runAutodev(args: Record<string, unknown>, reply: Reply) {
-  const workflow = findWorkflow(mkdtempSync(`${tmpdir()}/autodev-`), "autodev");
-  const calls: { label: string; prompt: string; opts: Record<string, unknown> }[] = [];
-  const logs: string[] = [];
-  const agent = async (prompt: string, opts: Record<string, unknown>) => {
-    calls.push({ label: String(opts.label), prompt, opts });
-    // The engine refuses a schema outside its subset, and the item is lost.
-    assertObjectJsonSchema(opts.output_schema ?? opts.schema);
-    return reply(prompt, String(opts.label));
-  };
-  const pipeline = async (items: unknown[], ...stages: ((prev: unknown, item: unknown, index: number) => Promise<unknown>)[]) =>
-    Promise.all(
-      items.map(async (item, index) => {
-        let prev: unknown = item;
-        try {
-          for (const stage of stages) prev = await stage(prev, item, index);
-          return prev;
-        } catch {
-          return null;
-        }
-      }),
-    );
-  const body = new Function("args", "hook", "phase", "log", "pipeline", `return (async () => { const globalThis = { agent: hook }; ${PRELUDE}${workflow.body}\n})()`);
-  const value = await body(args, agent, () => undefined, (line: string) => logs.push(line), pipeline);
-  return { value, calls, logs, labels: calls.map((c) => c.label) };
-}
-
-const ITEM = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
-
-const drive = (backend: string, entry = true) => ({ backend, entry_point: "atomiverse run mp2.toml", public: entry, command: "atomiverse run mp2.toml", action: "DF-MP2 on water", state: "E within 1e-8", path: `/ev/df-mp2/${backend}.log` });
-/** What a verifier that drove the public entry point reports, unless a test says otherwise. */
-const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")], negative_control: { command: "ctest -R dfmp2", broke: "sign of K", failed: true } };
-const PROVEN = { status: "proven", summary: "", skill_dir: ".agents/skills/verify-atomiverse", generated: false, proof: { feature: "rhf", command: "atomiverse run rhf.toml", evidence: "/ev/verifier/rhf.log" } };
-
-function happy(overrides: Record<string, (prompt: string) => unknown> = {}, census = [ITEM]): Reply {
-  let waves = 0;
-  return (prompt, label) => {
-    const answer = reply(prompt, label);
-    return label.startsWith("verify-") && answer !== null ? { ...EVIDENCE, ...(answer as object) } : answer;
-  };
-  function reply(prompt: string, label: string): unknown {
-    const key = Object.keys(overrides).find((prefix) => label.startsWith(prefix));
-    if (key) return overrides[key]!(prompt);
-    if (label === "bootstrap")
-      return {
-        status: "ok", summary: "", branch: "dev", cluster: "lavas-gpu", image: "harbor.will/x/cuda@sha256:" + "a".repeat(64),
-        backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }],
-      };
-    if (label === "verifier") return PROVEN;
-    if (label.startsWith("review")) return { summary: "sound", suggestions: [] };
-    if (label.startsWith("confirm")) return { status: "green", summary: "", evidence: EVIDENCE.evidence };
-    if (label.startsWith("retro")) return { summary: "", findings: [], map_files: [], regressions: [] };
-    if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
-    if (label.startsWith("research")) return { status: "ok", algorithm: "DF", oracle_files: "pyscf/mp/dfmp2.py", plan: "p" };
-    if (label.startsWith("impl")) return { status: "green", summary: "", worktree_path: "/w/df", branch: "autodev/df-mp2" };
-    if (label.startsWith("port") || label.startsWith("simplify") || label.startsWith("revert") || label.startsWith("repair")) return { status: "green", summary: "" };
-    if (label.startsWith("verify"))
-      return {
-        status: "green", summary: "", test_commands: "ctest -R dfmp2", t_oracle_s: 8,
-        backends: [
-          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
-          { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 1 },
-        ],
-      };
-    if (label.startsWith("optimize")) return { status: "green", summary: "", committed: true, commit: "abc", accuracy_ok: true, t_before_s: 4, t_after_s: 3, backend: "cpu" };
-    if (label.startsWith("deliver")) return { status: "ok", summary: "", merged: ["df-mp2"], failed: [] };
-    return { status: "ok", summary: "" };
-  }
-}
+import { drive, EVIDENCE, happy, ITEM, PROVEN, type Reply, runAutodev } from "../autodev-loop.ts";
 
 describe("autodev workflow", () => {
   it("keeps all compute off this host by default, CPU included; compute.local lets a local device run", async () => {
@@ -131,10 +56,10 @@ describe("autodev workflow", () => {
     expect(port.prompt).toContain(".molq/jobs/<ref.run_id from job.json>/");
     expect(port.prompt).toContain("--exclude '/build*/'");
     expect(port.prompt).toContain("REMOTE BACKENDS (Tack compute, image harbor.will/x/cuda@sha256:");
-    expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("READ-ONLY");
+    expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["research-df-mp2"]);
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("design it yourself");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("fixes the observable and the tolerance, not the method");
-    expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("ISOLATION");
+    expect(run.calls.filter((c) => c.opts.worktree).map((c) => c.label)).toEqual(["impl-df-mp2"]);
     expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("tack compute cancel <id>");
   });
 
@@ -287,14 +212,14 @@ describe("autodev workflow", () => {
         ],
       };
     };
-    const run = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 3, staff: 2 }, happy({ census: censusReply, verify, deliver: () => ({ status: "ok", summary: "", merged: ["df-mp2", "rpa", "gw"], failed: [] }) }));
+    const run = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 3, agents: 2 }, happy({ census: censusReply, verify, deliver: () => ({ status: "ok", summary: "", merged: ["df-mp2", "rpa", "gw"], failed: [] }) }));
     expect(run.labels.filter((l) => l.startsWith("research-df-mp2"))).toHaveLength(1);
     expect(run.labels.filter((l) => l.startsWith("impl-df-mp2"))).toHaveLength(2);
     const cont = run.calls.filter((c) => c.label === "impl-df-mp2")[1]!.prompt;
     expect(cont).toContain("CONTINUE df-mp2 (capability), attempt 2: check out the existing branch autodev/df-mp2");
     expect(cont).toContain("The last attempt stopped at: speed gate: cpu 2.00x slower than oracle");
     // Its worktree and build are still there, and the retry works in them.
-    expect(run.calls.filter((c) => c.label === "impl-df-mp2").map((c) => c.prompt.includes("ISOLATION: do this work in a git worktree of your own"))).toEqual([true, false]);
+    expect(run.calls.filter((c) => c.label === "impl-df-mp2").map((c) => c.opts.worktree)).toEqual([true, false]);
     expect(cont).toContain("in its worktree /w/df (work there");
     expect(run.logs).toContain("writing df-mp2 (attempt 2): 1/2 places taken");
     expect(run.calls.find((c) => c.label === "ledger-w1")!.prompt).toContain("under ## in_progress");
@@ -307,12 +232,36 @@ describe("autodev workflow", () => {
     expect(run.value).toMatchObject({ blocked: [], unfinished: [] });
 
     const never = await runAutodev(
-      { optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 5, max_item_attempts: 2, max_repair_rounds: 0, staff: 1 },
-      happy({ census: () => ({ gaps_remaining: 1, items: [ITEM], summary: "" }), verify: () => ({ ...verify("x"), backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2 }] }) }),
+      { optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 5, max_item_attempts: 2, agents: 1 },
+      happy({ census: () => ({ gaps_remaining: 1, items: [ITEM], summary: "" }), verify: () => ({ ...verify("x"), t_oracle_s: 0.1 }) }),
     );
     expect(never.labels.filter((l) => l.startsWith("impl-df-mp2"))).toHaveLength(2);
-    expect((never.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^accuracy: cuda did not build \(gave up after 2 attempts\)$/);
+    expect((never.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: .*\(gave up after 2 attempts\)$/);
     expect(JSON.parse(JSON.stringify(never.value))).toEqual(never.value);
+  });
+
+  it("sets an item aside while it waits for another, without using up its attempts, and goes on when that is merged", async () => {
+    let tries = 0;
+    let census = 0;
+    const base = happy({
+      deliver: (prompt) => ({ status: "ok", summary: "", merged: ["gw", "solver"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
+      census: () => ({ gaps_remaining: 3, summary: "", items: ((census += 1) === 1 ? ["gw", "asks", "rpa"] : ["solver"]).map((slug) => ({ ...ITEM, slug })) }),
+    });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 9, max_item_attempts: 2 }, (prompt, label) => {
+      const at = { branch: `autodev/${label.slice(5)}`, worktree_path: `/w/${label.slice(5)}` };
+      if (label === "impl-asks") return { status: "blocked", summary: "public name undecided", waits_for: ["owner"], ...at };
+      if (label === "impl-gw" && (tries += 1) === 1) return { status: "blocked", summary: "needs the device loop", waits_for: ["solver"], ...at };
+      return label.startsWith("impl-") ? { ...(base(prompt, label) as object), ...at } : base(prompt, label);
+    });
+    expect(run.logs).toContain("gw: set aside until solver: implement: needs the device loop");
+    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("gw stands still until solver");
+    expect(run.logs).toContain("gw: goes on, solver merged");
+    // Waiting was no attempt, and nobody tried again meanwhile.
+    expect(run.calls.filter((c) => c.label === "impl-gw").map((c) => c.prompt.match(/attempt \d+/)?.[0])).toEqual([undefined, "attempt 1"]);
+    expect(run.labels.filter((label) => label === "impl-asks")).toHaveLength(1);
+    expect(run.value.landed).toEqual(expect.arrayContaining(["solver", "gw"]));
+    expect(run.value.blocked.map((entry: { slug: string }) => entry.slug)).not.toContain("asks");
+    expect(run.value.unfinished).toContainEqual({ slug: "asks", branch: "autodev/asks", attempt: 0, why: "implement: public name undecided" });
   });
 
   it("continues unfinished work from an earlier run that the census returns with continue_branch", async () => {
@@ -326,7 +275,7 @@ describe("autodev workflow", () => {
   });
 
   it("adds the configured read-only mounts to every compute job", async () => {
-    const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { cluster: "lavas", mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
+    const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("--mount /mdata/fc:/opt/fc --json");
   });
 
@@ -367,21 +316,21 @@ describe("autodev workflow", () => {
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, reply);
     expect(run.labels.filter((l) => /^(verify|repair)-/.test(l))).toEqual(["verify-df-mp2", "repair-df-mp2-1", "verify-df-mp2-r1"]);
     expect(run.calls.find((c) => c.label === "repair-df-mp2-1")!.prompt).toContain("An independent verification found: verify: cuda NaN");
-    expect(run.logs.join("\n")).toContain("df-mp2: verification red, repair round 1: verify: cuda NaN");
+    expect(run.logs.join("\n")).toContain("df-mp2: verification red, repair round 1/2: verify: cuda NaN");
     expect(run.calls.find((c) => c.label === "verify-df-mp2")!.prompt).toContain("status describes the head of this branch");
     expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ slug: "df-mp2", repairs: 1 }] });
 
     const red = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1 }, happy({ "verify-": () => RED, repair: () => ({ status: "green", summary: "" }) }));
     expect(red.labels.filter((l) => l.startsWith("repair-"))).toHaveLength(2);
     expect(red.labels.filter((l) => l.startsWith("verify-"))).toHaveLength(3);
-    expect(red.value.blocked[0].why).toBe("verify: cuda NaN (after 2 repair rounds)");
+    expect(red.value.blocked[0]!.why).toBe("verify: cuda NaN (after 2 repair rounds)");
 
     const none = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_repair_rounds: 0 }, happy({ "verify-": () => RED }));
     expect(none.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
     const dead = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": () => null }));
     expect(dead.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
     const loosened = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_repair_rounds: 0 }, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), gates_weakened: "tolerance 1e-8 to 1e-5" }) }));
-    expect(loosened.value).toMatchObject({ landed: [], unfinished: [{ why: "weakened a gate: tolerance 1e-8 to 1e-5" }] });
+    expect(loosened.value).toMatchObject({ landed: [], unfinished: [], blocked: [{ why: "weakened a gate: tolerance 1e-8 to 1e-5" }] });
   });
 
   it("asks every verifier, and one red among them is enough", async () => {
@@ -391,7 +340,7 @@ describe("autodev workflow", () => {
     const base = happy();
     const second: Reply = (prompt, label) => (label.startsWith("verify-") && ++n === 2 ? RED : base(prompt, label));
     const split = await runAutodev({ optimize_rounds: 0, max_waves: 1, verifiers: 2, max_repair_rounds: 0 }, second);
-    expect(split.value).toMatchObject({ landed: [], unfinished: [{ slug: "df-mp2", why: "verify: cuda NaN" }] });
+    expect(split.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2", why: "verify: cuda NaN" }] });
   });
 
   it("never merges an item without public evidence, a negative control or a way back; it hands it over", async () => {
@@ -404,7 +353,7 @@ describe("autodev workflow", () => {
     expect(internal.labels).not.toContain("deliver-w1");
     expect(internal.value).toMatchObject({ landed: [], blocked: [], unfinished: [], audit: [], handed_over: [{ slug: "df-mp2", branch: "autodev/df-mp2", why: "no public entry point evidence on cuda" }] });
     expect(internal.calls.find((c) => c.label === "ledger-w1")!.prompt).toContain("under ## handed_over");
-    expect((await held({ negative_control: { command: "t", broke: "x", failed: false } })).value.handed_over[0].why).toBe("no negative control");
+    expect((await held({ negative_control: { command: "t", broke: "x", failed: false } })).value.handed_over[0]!.why).toBe("no negative control");
     const pr = await held({ irreversible: "rewrites the checkpoint format" }, { deliver: "pr" });
     expect(pr.value).toMatchObject({ landed: [], handed_over: [{ why: "irreversible: rewrites the checkpoint format" }] });
     expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR with no label");
@@ -422,7 +371,10 @@ describe("autodev workflow", () => {
     await runAutodev({ optimize_rounds: 0, max_waves: 1 }, (prompt, label) => { if (label.startsWith("confirm")) prompts.push(prompt); return replayed(prompt, label); });
     expect(prompts.join("")).toContain("it passes when it fails as intended");
     const moved = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": verify, simplify: at("b2"), confirm: () => ({ status: "red", summary: "E off by 1e-3", evidence: [] }) }));
-    expect(moved.value).toMatchObject({ landed: [], unfinished: [{ why: "confirm: E off by 1e-3" }] });
+    expect(moved.value).toMatchObject({ landed: [], blocked: [{ why: "confirm: E off by 1e-3 (after 2 repair rounds)" }] });
+    expect(moved.labels.filter((l) => /^(confirm|repair)-/.test(l))).toEqual(["confirm-df-mp2", "repair-df-mp2-1", "confirm-df-mp2-r1", "repair-df-mp2-2", "confirm-df-mp2-r2"]);
+    // Its rounds are used: it is not written once more.
+    expect(moved.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(1);
   });
 
   it("groups gaps with one cause into one item, and reads feedback as data", async () => {
@@ -431,7 +383,7 @@ describe("autodev workflow", () => {
       { ...ITEM, slug: "rpa", title: "RPA", acceptance: "RPA within 1e-7", shared_cause: "no-3c-eri" },
       { ...ITEM, slug: "gw", title: "GW", shared_cause: "" },
     ];
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 2, feedback: ["gh issue list", { doc: "review.md" }] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["df-mp2", "gw"], failed: [] }) }, census));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 2, feedback: ["gh issue list", { doc: "review.md" }] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["df-mp2", "gw"], failed: [] }) }, census));
     expect(run.labels.filter((l) => l.startsWith("research-"))).toEqual(["research-df-mp2", "research-gw"]);
     const impl = run.calls.find((c) => c.label === "impl-df-mp2")!.prompt;
     expect(impl).toContain("closes a group of gaps with one cause (no-3c-eri): gap-7, rpa");
@@ -453,14 +405,14 @@ describe("autodev workflow", () => {
     expect(run.value.proposed).toEqual(["fix-stale-build-dir"]);
     const labels = run.labels.filter((l) => l.endsWith("fix-stale-build-dir") || l.startsWith("census") || l.startsWith("port-fix"));
     // Through the same gates, with no timing rounds; never proposed twice.
-    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "verify-fix-stale-build-dir", "simplify-fix-stale-build-dir", "confirm-fix-stale-build-dir"]);
+    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "verify-fix-stale-build-dir", "review-fix-stale-build-dir", "simplify-fix-stale-build-dir", "confirm-fix-stale-build-dir"]);
     expect(run.calls.find((c) => c.label === "impl-fix-stale-build-dir")!.prompt).toContain("loosen no test, tolerance, pin, benchmark or gate");
     expect(run.value.landed).toEqual(["fix-stale-build-dir"]);
 
     // With one place, the census still fills it with a feature and the fix runs beside it.
     let census = 0;
     const picks = () => ({ gaps_remaining: 2, summary: "", items: [{ ...ITEM, slug: census++ === 0 ? "df-mp2" : "rpa" }] });
-    const beside = await runAutodev({ optimize_rounds: 0, max_waves: 6, staff: 1 }, happy({ retro: retro(2), census: picks }));
+    const beside = await runAutodev({ optimize_rounds: 0, max_waves: 6, agents: 1 }, happy({ retro: retro(2), census: picks }));
     expect(beside.calls.find((c) => c.label === "census-w2")!.prompt).toMatch(/Pick at most [12] items/);
     expect(beside.labels).toEqual(expect.arrayContaining(["impl-fix-stale-build-dir", "impl-rpa"]));
   });
@@ -483,11 +435,136 @@ describe("autodev workflow", () => {
     expect(prompt("ledger-w1")).toContain("changes the public API");
     expect(prompt("ledger-w1")).not.toContain("share the kernel");
 
-    // It advises: a review that dies stops nothing, and it can be left out.
+    // Nothing merges unreviewed because the reviewer died; only the caller can leave the review out.
     const dead = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ review: () => null }));
-    expect(dead.value.landed).toEqual(["df-mp2"]);
+    expect(dead.value.landed).toEqual([]);
     const off = await runAutodev({ optimize_rounds: 0, max_waves: 1, review: false }, happy());
     expect(off.labels).not.toContain("review-df-mp2");
+  });
+
+  const problem = (title: string, more: object = {}) => ({ title, kind: "bug", where: "src/mp2.cpp:10", evidence: "$ atomiverse run odd.toml\nnan", expected: "E", pre_existing: false, ...more });
+  const reviewOf = (...problems: object[]) => () => ({ summary: "", problems, suggestions: [] });
+  const checks = (labels: string[]) => labels.filter((l) => /^(verify|review|repair|recheck|confirm)-/.test(l));
+  const QUICK = { optimize_rounds: 0, max_waves: 1 };
+
+  it("holds the merge until what a review showed to be wrong is repaired and checked by another agent", async () => {
+    const run = await runAutodev(QUICK, happy({ review: reviewOf(problem("odd electrons")), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false, head_sha: "c3" }) }));
+    expect(checks(run.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "confirm-df-mp2"]);
+    expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 1 }] });
+    const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
+    expect(prompt("repair-df-mp2-1")).toContain("atomiverse run odd.toml");
+    expect(prompt("recheck-df-mp2-r1")).toContain("odd electrons");
+    // The last check reads what nobody but its author has seen since.
+    expect(prompt("confirm-df-mp2")).toContain("read what changed since c3");
+    expect(run.logs).toContain("df-mp2: review, repair round 1/2: odd electrons");
+  });
+
+  it("counts the documentation as part of the change: written with the code, run and reviewed with it", async () => {
+    const run = await runAutodev(QUICK, happy({ review: reviewOf(problem("the page names a flag that is gone", { kind: "docs" })), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false }) }));
+    const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
+    expect(prompt("impl-df-mp2")).toContain("DOCUMENTATION is part of the change");
+    expect(prompt("impl-df-mp2")).toContain("Say in docs what you wrote for users");
+    expect(prompt("port-df-mp2-cuda")).toContain("documentation of this feature that it runs on cuda");
+    expect(prompt("verify-df-mp2")).toContain("Run the examples of the documentation");
+    expect(prompt("review-df-mp2")).toContain("Read the documentation as part of the diff");
+    expect(run.labels).toContain("repair-df-mp2-1");
+  });
+
+  it("drops a problem nobody showed, and leaves what the target branch has too to the ledger", async () => {
+    const run = await runAutodev(QUICK, happy({ review: reviewOf(problem("might overflow", { evidence: " " }), problem("old leak", { pre_existing: true })) }));
+    expect(run.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(run.logs).toContain("df-mp2: review gave no evidence for might overflow: dropped");
+    const ledger = run.calls.find((c) => c.label === "ledger-w1")!.prompt;
+    expect(ledger).toContain("old leak");
+    expect(ledger).not.toContain("might overflow");
+  });
+
+  it("checks the whole branch again when a repair changed more than the problem, or broke a test", async () => {
+    let n = 0;
+    const once = () => (n++ === 0 ? reviewOf(problem("odd electrons"))() : reviewOf()());
+    const big = await runAutodev(QUICK, happy({ review: once, recheck: () => ({ status: "green", summary: "", problems: [], full_check: true }) }));
+    expect(checks(big.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "verify-df-mp2-r1", "review-df-mp2-r1", "confirm-df-mp2"]);
+    expect(big.calls.find((c) => c.label === "review-df-mp2-r1")!.prompt).toContain("said to be fixed");
+    expect(big.value.landed).toEqual(["df-mp2"]);
+    n = 0;
+    const red = await runAutodev(QUICK, happy({ review: once, recheck: () => ({ status: "red", summary: "H2 fails", problems: [], full_check: false }) }));
+    expect(checks(red.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "repair-df-mp2-2", "verify-df-mp2-r2", "review-df-mp2-r2", "confirm-df-mp2"]);
+    expect(red.calls.find((c) => c.label === "repair-df-mp2-2")!.prompt).toContain("H2 fails");
+  });
+
+  it("gives each item the rounds the census gave it, then leaves the branch to a person; a third repair attacks the premise first", async () => {
+    const still = { review: reviewOf(problem("odd electrons")), recheck: () => ({ status: "green", summary: "", problems: [problem("odd electrons")], full_check: false }) };
+    const rounds = async (n: number | undefined, args: object = {}) => runAutodev({ ...QUICK, max_waves: 3, ...args }, happy(still, [{ ...ITEM, ...(n !== undefined && { rounds: n }) } as typeof ITEM]));
+    const repairs = (run: { labels: string[] }) => run.labels.filter((l) => l.startsWith("repair-")).length;
+    const hard = await rounds(3);
+    expect([repairs(await rounds(1)), repairs(await rounds(undefined)), repairs(hard)]).toEqual([1, 2, 3]);
+    expect([repairs(await rounds(3, { max_repair_rounds: 2 })), repairs(await rounds(3, { max_repair_rounds: 0 }))]).toEqual([2, 0]);
+    expect(hard.calls.filter((c) => c.prompt.includes("ATTACK THE PREMISE")).map((c) => c.label)).toEqual(["repair-df-mp2-3"]);
+    expect(hard.value).toMatchObject({ landed: [], blocked: [], unfinished: [], handed_over: [{ slug: "df-mp2", branch: "autodev/df-mp2", why: "review: [bug] odd electrons (src/mp2.cpp:10) (after 3 repair rounds)" }] });
+    expect(hard.labels.filter((l) => /^(impl|optimize|simplify|deliver)-/.test(l))).toEqual(["impl-df-mp2"]);
+    // As a PR it is a draft for that person.
+    const pr = await rounds(1, { deliver: "pr" });
+    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR with no label");
+    expect(pr.value).toMatchObject({ landed: [], handed_over: [{ slug: "df-mp2" }] });
+    expect(hard.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Set rounds on each item");
+  });
+
+  it("repairs what the last check finds in the changes made after the review, within the same rounds", async () => {
+    let n = 0;
+    const confirm = () => ({ status: "green", summary: "", evidence: EVIDENCE.evidence, problems: n++ === 0 ? [problem("the guide still says 2 threads", { kind: "docs" })] : [] });
+    const run = await runAutodev(QUICK, happy({ confirm }));
+    expect(checks(run.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "confirm-df-mp2", "repair-df-mp2-1", "confirm-df-mp2-r1"]);
+    expect(run.value.landed).toEqual(["df-mp2"]);
+  });
+
+  it("takes censuses without limit when max_waves is null, and still ends when no gap is left", async () => {
+    let census = 0;
+    const slugs = ["a", "b", "c", "d", "e", "f"];
+    const reply = (max_waves?: null) =>
+      runAutodev({ optimize_rounds: 0, agents: 1, research_ahead: 1, ...(max_waves === null && { max_waves }) }, happy({
+        census: () => ({ gaps_remaining: Math.max(slugs.length - census, 0), items: slugs.slice(census, ++census).map((slug) => ({ ...ITEM, slug })), summary: "" }),
+        deliver: (prompt) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
+      }));
+    const limited = await reply();
+    expect([limited.value.status, limited.value.landed.length]).toEqual(["max_waves", 3]);
+    census = 0;
+    const free = await reply(null);
+    expect([free.value.status, free.value.landed.sort()]).toEqual(["no_gaps", slugs]);
+    expect(free.logs[0]).toMatch(/census rounds unlimited$/);
+  });
+
+  it("merges what an earlier run verified without doing it again, unless the branch moved", async () => {
+    const verified = [{ slug: "gear", commit: "abcdef1", area: "B" }, { slug: "fire", commit: "1234567" }];
+    const run = await runAutodev({ verified, max_waves: 1, optimize_rounds: 0 }, happy({ "deliver-w1": () => ({ status: "ok", summary: "", merged: ["gear"], failed: ["fire"], reasons: [{ slug: "fire", why: "head is 7654321" }] }), deliver: () => ({ status: "ok", summary: "", merged: ["fire", "df-mp2"], failed: [] }) }, [ITEM, { ...ITEM, slug: "gear" }]));
+    const labels = run.calls.map((c) => c.label);
+    expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain('"verified_commit":"abcdef1"');
+    expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Being worked on right now, by this run: gear; fire;");
+    expect(labels.filter((label) => label.endsWith("gear"))).toEqual([]);
+    expect(run.calls.find((c) => c.label === "impl-fire")!.prompt).toContain("The last attempt stopped at: merge failed: head is 7654321");
+    expect((run.value as { landed: string[] }).landed.sort()).toEqual(["df-mp2", "fire", "gear"]);
+  });
+
+  it("wants the commit an earlier run verified", async () => {
+    await expect(runAutodev({ verified: [{ slug: "gear", commit: "" }] }, happy())).rejects.toThrow("verified needs a slug and the verified commit");
+  });
+
+  it("has the merge step look for branches that are right alone and wrong together", async () => {
+    const run = await runAutodev({ max_waves: 1 }, happy());
+    expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("Branches that are right alone can be wrong together.");
+  });
+
+  it("proves the verification skill on a backend that runs here, so that the run does not wait in a cluster's queue", async () => {
+    const verifier = async (args: object) => (await runAutodev({ max_waves: 1, ...args }, happy())).calls.find((c) => c.label === "verifier")!.prompt;
+    expect(await verifier({ compute: { local: true } })).toContain("Drive it on cpu, which runs here at once");
+    expect(await verifier({})).not.toContain("runs here at once");
+  });
+
+  it("asks for a representative benchmark also when speed is no gate", async () => {
+    const run = await runAutodev({ require_perf: false, max_waves: 1, benchmark_rule: "about 50,000 atoms" }, happy());
+    const prompt = run.calls.find((c) => c.label === "verify-df-mp2")!.prompt;
+    expect(prompt).toContain("BENCHMARK: every speed number comes from a representative benchmark: about 50,000 atoms.");
+    expect(prompt).not.toContain("ACCEPTANCE: correct is not enough");
   });
 
   /** Items by slug, each with the files its research says it writes; `hold` names agent calls that wait for a release. */
@@ -515,7 +592,7 @@ describe("autodev workflow", () => {
       if (label.startsWith("confirm-")) writing -= 1;
       return answer;
     };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 2, research_ahead: 2 }, reply);
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 2, research_ahead: 2 }, reply);
     // a is still being written while b, c and d go all the way through, two merge rounds included.
     expect(run.logs.indexOf("merged b (round 1)")).toBeGreaterThan(-1);
     const at = (slug: string) => run.logs.findIndex((l) => l.startsWith(`merged ${slug} `));
@@ -528,7 +605,7 @@ describe("autodev workflow", () => {
     const files = { a: ["docs/api.md", "src/a.cpp"], b: ["docs/api.md"], c: ["src/c.cpp"] };
     const both = Promise.withResolvers<unknown>();
     const base = crew(files, { "impl-a": both.promise });
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 3 }, async (prompt, label) => {
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 3 }, async (prompt, label) => {
       if (label === "impl-b") both.resolve(undefined);
       return base(prompt, label);
     });
@@ -566,7 +643,7 @@ describe("autodev workflow", () => {
       }
       return base(prompt, label);
     };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 4, staff: 3 }, reply);
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 4, agents: 3 }, reply);
     const second = run.calls.find((c) => c.label === "deliver-w2")!.prompt;
     expect(second).toContain('"slug":"b"');
     expect(second).toContain('"slug":"c"');
@@ -591,11 +668,11 @@ describe("autodev workflow", () => {
       });
       return { peak, setup: run.logs[0], run };
     };
-    expect((await most({}, 40)).setup).toContain("staff 8, agents 16");
+    expect((await most({}, 40)).setup).toContain("agents 16, census rounds");
     const many = await most({ agents: 250 }, 40);
-    expect(many.setup).toContain("staff 164, agents 250");
+    expect(many.setup).toContain("agents 250, census rounds");
     expect(many.peak).toBe(40);
-    // Planned items take the places research leaves empty; a staff set by hand stays a ceiling.
+    // Every place writes once the research is done; `staff` of older argument files caps nothing.
     const writing = async (args: Record<string, unknown>) => {
       const files = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`i${i}`, [`f${i}`]]));
       const all = Promise.withResolvers<unknown>();
@@ -613,12 +690,12 @@ describe("autodev workflow", () => {
       });
       return top;
     };
-    expect(await writing({ agents: 34 })).toBe(30);
-    expect(await writing({ agents: 34, staff: 20 })).toBe(20);
+    expect(await writing({ agents: 34 })).toBe(34);
+    expect(await writing({ agents: 34, staff: 20 })).toBe(34);
     const few = await most({ agents: 3 }, 10);
     expect(few.peak).toBeLessThanOrEqual(3);
     expect(few.run.value.status).toBe("max_waves");
-    expect((await most({ staff: 5 }, 10)).setup).toContain("staff 5, agents 12");
+    expect((await most({ staff: 5 }, 10)).setup).toContain("agents 12, census rounds");
     await expect(most({ agents: 0 }, 1)).rejects.toThrow("agents must be a positive whole number, got 0");
     await expect(most({ agents: "lots" }, 1)).rejects.toThrow("agents must be a positive whole number");
   });
@@ -637,7 +714,7 @@ describe("autodev workflow", () => {
     for (const prompt of [shared, own]) expect(prompt).toContain("AT THE SAME TIME");
   });
 
-  it("queues for a place when the host allows fewer agents than staff, and reads an item again when its researcher died", async () => {
+  it("queues for a place when the host allows fewer agents than the run was given, and reads an item again when its researcher died", async () => {
     const files = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`i${i}`, [`f${i}`]]));
     const base = crew(files, {});
     let live = 0;
@@ -654,7 +731,7 @@ describe("autodev workflow", () => {
         live -= 1;
       }
     };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 6 }, reply);
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 6 }, reply);
     expect(most).toBe(2);
     expect([...run.value.landed].sort()).toEqual(Object.keys(files));
     expect(run.value.blocked).toEqual([]);
@@ -662,7 +739,7 @@ describe("autodev workflow", () => {
 
   it("ends by itself when the agent budget runs out, with nothing in flight lost", async () => {
     const files = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`i${i}`, [`f${i}`]]));
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 12, max_agents: 60 }, crew(files, {}));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 12, max_agents: 60 }, crew(files, {}));
     expect(run.value.status).toBe("budget");
     expect(run.value.landed.length).toBeGreaterThan(0);
     expect(run.value.agents_used).toBeLessThanOrEqual(60);
@@ -697,7 +774,7 @@ describe("autodev workflow", () => {
     const item = (slug: string, area: string, more = {}) => ({ ...ITEM, slug, area, ...more });
     const listed = [item("a1", "A"), item("a2", "A"), item("a3", "A"), item("b1", "B"), item("c1", "C"), item("a9", "A", { continue_branch: "autodev/a9" })];
     const deliver = (prompt: string) => ({ status: "ok", summary: "", merged: listed.map((one) => one.slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] });
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 2, research_ahead: 2, areas: ["A", { id: "B", name: "Moving things" }, "C"] }, happy({ deliver }, listed));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 2, research_ahead: 2, areas: ["A", { id: "B", name: "Moving things" }, "C"] }, happy({ deliver }, listed));
     // Four picks for two places and two ahead: the unfinished branch, then the areas that have none, then A again.
     expect(run.logs.filter((line) => line.startsWith("queued "))).toEqual(["a9", "b1", "c1", "a1"].map((slug) => `queued ${slug}: area ${slug[0]!.toUpperCase()}, backends cpu+cuda`));
     expect(run.logs).toContain("areas A=A; B=Moving things; C=C");
@@ -727,11 +804,11 @@ describe("autodev workflow", () => {
     expect(lost.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2" }] });
   });
 
-  it("takes a second census at once when one answer cannot fill the staff", async () => {
+  it("takes a second census at once when one answer cannot fill the places", async () => {
     const many = Array.from({ length: 70 }, (_, i) => ({ ...ITEM, slug: `gap-${i}` }));
     let census = 0;
     const deliver = (prompt: string) => ({ status: "ok", summary: "", merged: many.map((one) => one.slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] });
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 2, staff: 42, research_ahead: 18 }, happy({ deliver, census: () => ({ gaps_remaining: 70, summary: "", items: many.slice(40 * census++) }) }));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 2, agents: 42, research_ahead: 18 }, happy({ deliver, census: () => ({ gaps_remaining: 70, summary: "", items: many.slice(40 * census++) }) }));
     // Right after the first 40 are taken, before any of them is researched.
     expect(run.labels.indexOf("census-w2")).toBeLessThan(run.labels.findIndex((label) => label.startsWith("impl-")));
     expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("Pick at most 20 items");

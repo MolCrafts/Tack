@@ -1,0 +1,188 @@
+/**
+ * What a run has done, written as it happens, so that a run cut off by a
+ * restart, a cancel or a crash is carried on instead of begun again.
+ *
+ * One JSON object per line, appended. Two things are kept: the answer of
+ * every finished step, under a key that names the item, the attempt and the
+ * step; and what became of every item. Carrying on needs no saved program
+ * state: the items without an outcome go through their steps again, and each
+ * step that has an answer returns it at once, so the item is back where it was.
+ */
+import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { type Item, OWNER, type Retry, type Settled } from "./types.js";
+
+export const JOURNAL_VERSION = 1;
+
+/** The rounds that serve the whole run. */
+export type Office = "census" | "merge" | "close";
+
+export type Entry =
+  | { e: "run"; v: number; run: string; from?: string; args?: unknown }
+  | { e: "begin"; key: string }
+  | { e: "answer"; key: string; value: unknown }
+  | { e: "queued"; item: Item; round: number }
+  | { e: "census"; round: number; gaps: number }
+  | { e: "round"; office: Office; round: number }
+  /** An attempt at an item ended. With `retry` the item goes on; with `on`, not before those are merged. */
+  | { e: "settled"; settled: Settled; retry?: Retry; on?: string[] }
+  /** The first `upto` settled attempts are in the ledger; what the retrospective left for later rounds. */
+  | { e: "closed"; upto: number; sightings: Record<string, number>; proposed: string[]; regressions: string[] };
+
+type Written = Entry & { at: string };
+
+/** What an earlier part of the run left: read once, when it is carried on. */
+export interface Past {
+  /** Items taken and not finished, those whose steps came furthest first. */
+  open: { item: Item; round: number; retry?: Retry; on?: string[]; steps: number }[];
+  settled: Settled[];
+  /** How many of `settled` the ledger already has. */
+  closed: number;
+  attempts: Record<string, number>;
+  rounds: Record<Office, number>;
+  gaps: number;
+  sightings: Record<string, number>;
+  proposed: string[];
+  regressions: string[];
+  /** Agent calls made. */
+  calls: number;
+}
+
+/** The key of one step of one attempt at an item. */
+export const stepKey = (slug: string, retry: Retry | undefined, label: string): string => `${slug}/${retry?.attempt ?? 0}${retry?.waited ? `w${retry.waited}` : ""}/${label}`;
+
+function parse(text: string): Written[] {
+  const out: Written[] = [];
+  for (const line of text.split("\n")) {
+    if (line === "") continue;
+    try {
+      out.push(JSON.parse(line) as Written);
+    } catch {
+      // The process died while writing this line: that step has no answer yet.
+    }
+  }
+  const head = out[0];
+  if (head !== undefined && (head.e !== "run" || head.v !== JOURNAL_VERSION)) throw new Error(`this autodev journal is not of version ${JOURNAL_VERSION}`);
+  return out;
+}
+
+export class Journal {
+  private readonly answers = new Map<string, unknown>();
+  private readonly begun = new Set<string>();
+
+  private constructor(
+    private readonly entries: Entry[],
+    private file: number | undefined,
+  ) {
+    for (const entry of entries) this.index(entry);
+  }
+
+  /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
+  static open(run: string, options: { dir?: string; from?: string; args?: unknown } = {}): Journal {
+    const { dir, from, args } = options;
+    if (from !== undefined && dir === undefined) throw new Error("autodev keeps no journals here (persist is off): there is nothing to carry on");
+    const past = from === undefined ? [] : parse(readFileSync(journalPath(dir!, from), "utf8"));
+    let file: number | undefined;
+    if (dir !== undefined) {
+      const path = journalPath(dir, run);
+      mkdirSync(dirname(path), { recursive: true });
+      prune(dir);
+      file = openSync(path, "ax", 0o600);
+      if (past.length > 0) appendFileSync(file, `${past.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+    }
+    const journal = new Journal(past, file);
+    journal.write({ e: "run", v: JOURNAL_VERSION, run, ...(from !== undefined && { from }), ...(args !== undefined && { args }) });
+    return journal;
+  }
+
+  write(entry: Entry): void {
+    this.entries.push(entry);
+    this.index(entry);
+    if (this.file !== undefined) appendFileSync(this.file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  }
+
+  has(key: string): boolean {
+    return this.answers.has(key);
+  }
+
+  answer(key: string): unknown {
+    return this.answers.get(key);
+  }
+
+  /** An agent started on this step and gave no answer: what it did may still be lying around. */
+  cutOff(key: string): boolean {
+    return this.begun.has(key) && !this.answers.has(key);
+  }
+
+  close(): void {
+    if (this.file !== undefined) closeSync(this.file);
+    this.file = undefined;
+  }
+
+  past(): Past {
+    const items = new Map<string, Past["open"][number]>();
+    const past: Past = { open: [], settled: [], closed: 0, attempts: {}, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], calls: 0 };
+    for (const entry of this.entries) {
+      if (entry.e === "queued") items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
+      else if (entry.e === "begin") past.calls += 1;
+      else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
+      else if (entry.e === "round") past.rounds[entry.office] = entry.round;
+      else if (entry.e === "settled") {
+        const { slug } = entry.settled;
+        past.settled.push(entry.settled);
+        if (entry.retry === undefined) {
+          items.delete(slug);
+          past.attempts[slug] = Math.max(past.attempts[slug] ?? 0, 1);
+        } else {
+          past.attempts[slug] = entry.retry.attempt;
+          const open = items.get(slug);
+          if (open !== undefined) {
+            open.retry = entry.retry;
+            // Whoever carries the run on may have decided by now: only other items are still waited for.
+            open.on = entry.on?.filter((one) => one !== OWNER);
+          }
+        }
+      } else if (entry.e === "closed") {
+        past.closed = entry.upto;
+        past.sightings = entry.sightings;
+        past.proposed = entry.proposed;
+        past.regressions = entry.regressions;
+      }
+    }
+    for (const open of items.values()) {
+      const prefix = stepKey(open.item.slug, open.retry, "");
+      for (const key of this.answers.keys()) if (key.startsWith(prefix)) open.steps += 1;
+    }
+    past.open = [...items.values()].sort((a, b) => b.steps - a.steps);
+    return past;
+  }
+
+  private index(entry: Entry): void {
+    if (entry.e === "answer") this.answers.set(entry.key, entry.value);
+    else if (entry.e === "begin") this.begun.add(entry.key);
+  }
+}
+
+export function journalPath(dir: string, run: string): string {
+  if (!/^[\w-]+$/.test(run)) throw new Error(`not a run id: ${run}`);
+  return join(dir, `${run}.jsonl`);
+}
+
+export function hasJournal(dir: string, run: string): boolean {
+  try {
+    return statSync(journalPath(dir, run)).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Journals kept, newest first: as many as the board keeps runs. */
+const KEEP = 50;
+
+function prune(dir: string): void {
+  const all = readdirSync(dir)
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => ({ path: join(dir, name), at: statSync(join(dir, name)).mtimeMs }))
+    .sort((a, b) => b.at - a.at);
+  for (const { path } of all.slice(KEEP)) rmSync(path);
+}

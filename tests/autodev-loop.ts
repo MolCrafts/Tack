@@ -1,0 +1,100 @@
+/** The autodev loop as the plugin runs it, with stubbed agents that answer by label. */
+import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
+import type { AgentCall } from "../packages/autodev/src/core/engine.ts";
+import type { Repository } from "../packages/autodev/src/loop/git.ts";
+import { Journal } from "../packages/autodev/src/loop/journal.ts";
+import { runLoop } from "../packages/autodev/src/loop/loop.ts";
+import type { Args } from "../packages/autodev/src/loop/settings.ts";
+
+export type Reply = (prompt: string, label: string) => unknown;
+
+/** What the loop returns, as the tests read it. */
+export interface Value {
+  status: string;
+  landed: string[];
+  blocked: { slug: string; why: string }[];
+  unfinished: { slug: string; attempt: number }[];
+  handed_over: { slug: string; why: string }[];
+  proposed: string[];
+  agents_used: number;
+}
+
+export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal }: { journal?: Journal; repository?: Repository; signal?: AbortSignal } = {}) {
+  const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
+  const logs: string[] = [];
+  const pauses: number[] = [];
+  const value = await runLoop(
+    {
+      runId: "test",
+      signal,
+      phase: () => undefined,
+      log: (line) => void logs.push(line),
+      decide: () => Promise.reject(new Error("the loop asks through call")),
+      call: async (request) => {
+        calls.push({ label: request.label, prompt: request.prompt, opts: request });
+        // The engine refuses a schema outside its subset, and the item is lost.
+        assertObjectJsonSchema(request.schema);
+        return reply(request.prompt, request.label);
+      },
+    },
+    {
+      args,
+      journal,
+      repository,
+      wait: async (ms) => {
+        pauses.push(ms);
+        await new Promise((next) => setTimeout(next, 0));
+        signal.throwIfAborted();
+      },
+    },
+  );
+  return { value: value as Value, calls, logs, pauses, labels: calls.map((c) => c.label) };
+}
+
+/** Git cannot say: the loop goes by what the agents report. */
+export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined };
+
+export const ITEM = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
+
+export const drive = (backend: string, entry = true) => ({ backend, entry_point: "atomiverse run mp2.toml", public: entry, command: "atomiverse run mp2.toml", action: "DF-MP2 on water", state: "E within 1e-8", path: `/ev/df-mp2/${backend}.log` });
+/** What a verifier that drove the public entry point reports, unless a test says otherwise. */
+export const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")], negative_control: { command: "ctest -R dfmp2", broke: "sign of K", failed: true } };
+export const PROVEN = { status: "proven", summary: "", skill_dir: ".agents/skills/verify-atomiverse", generated: false, proof: { feature: "rhf", command: "atomiverse run rhf.toml", evidence: "/ev/verifier/rhf.log" } };
+
+export function happy(overrides: Record<string, (prompt: string) => unknown> = {}, census = [ITEM]): Reply {
+  let waves = 0;
+  return (prompt, label) => {
+    const answer = reply(prompt, label);
+    return label.startsWith("verify-") && answer !== null ? { ...EVIDENCE, ...(answer as object) } : answer;
+  };
+  function reply(prompt: string, label: string): unknown {
+    const key = Object.keys(overrides).find((prefix) => label.startsWith(prefix));
+    if (key) return overrides[key]!(prompt);
+    if (label === "bootstrap")
+      return {
+        status: "ok", summary: "", branch: "dev", cluster: "lavas-gpu", image: "harbor.will/x/cuda@sha256:" + "a".repeat(64),
+        backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }],
+      };
+    if (label === "verifier") return PROVEN;
+    if (label.startsWith("review")) return { summary: "sound", problems: [], suggestions: [] };
+    if (label.startsWith("recheck")) return { status: "green", summary: "", problems: [], full_check: false };
+    if (label.startsWith("confirm")) return { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [] };
+    if (label.startsWith("retro")) return { summary: "", findings: [], map_files: [], regressions: [] };
+    if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
+    if (label.startsWith("research")) return { status: "ok", algorithm: "DF", oracle_files: "pyscf/mp/dfmp2.py", plan: "p" };
+    if (label.startsWith("impl")) return { status: "green", summary: "", worktree_path: "/w/df", branch: "autodev/df-mp2" };
+    if (label.startsWith("port") || label.startsWith("simplify") || label.startsWith("revert") || label.startsWith("repair")) return { status: "green", summary: "" };
+    if (label.startsWith("verify"))
+      return {
+        status: "green", summary: "", test_commands: "ctest -R dfmp2", t_oracle_s: 8,
+        backends: [
+          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
+          { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 1 },
+        ],
+      };
+    if (label.startsWith("optimize")) return { status: "green", summary: "", committed: true, commit: "abc", accuracy_ok: true, t_before_s: 4, t_after_s: 3, backend: "cpu" };
+    if (label.startsWith("deliver")) return { status: "ok", summary: "", merged: ["df-mp2"], failed: [] };
+    return { status: "ok", summary: "" };
+  }
+}
+

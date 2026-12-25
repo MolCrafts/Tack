@@ -1,22 +1,43 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { WorkflowMeta } from "../catalog.js";
 import { compatScript } from "../compat.js";
-import type { WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
+import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
+import type { WorkflowMeta } from "../loop/meta.js";
 import type { WorkflowEvents } from "../runs.js";
 import type { Decide } from "./pipeline.js";
+
+const ONE_AGENT = compatScript("return await agent(args.prompt, args.options)");
 
 type Info = { id: unknown; meta: WorkflowMeta };
 interface Member {
   parent: Info;
   seq: number;
 }
+
+/** One agent the host asks: its answer follows `schema`. */
+export interface AgentCall {
+  label: string;
+  phase: string;
+  prompt: string;
+  schema: Record<string, unknown>;
+  /** It inspects and changes nothing. */
+  readOnly?: boolean;
+  /** It works in a git worktree of its own. */
+  worktree?: boolean;
+}
+
 export interface Steps {
+  /** Ask one read-only agent whose answer the caller cannot do without. */
   decide: Decide;
   phase(title: string): void;
   log(message: string): void;
   signal: AbortSignal;
   runId: string;
+}
+
+export interface HostSteps extends Steps {
+  /** Ask one agent; null when it ended without an answer. Any number may be asked at the same time. */
+  call(request: AgentCall): Promise<unknown>;
 }
 
 /** The host coordinates the trusted checks between DSH scripts. Forward their
@@ -61,7 +82,8 @@ export class SeriesEvents {
     },
   } as WorkflowEvents & Taps;
 
-  engine(native: WorkflowEngine, work: (steps: Steps) => Promise<unknown>): WorkflowEngine {
+  /** An engine whose runs are `work`, done by this process. A run may ask at most `most` agents. */
+  engine(native: WorkflowEngine, work: (steps: HostSteps) => Promise<unknown>, most = 48): RunEngine {
     return {
       start: (request) => {
         const id = randomUUID();
@@ -69,32 +91,39 @@ export class SeriesEvents {
         const abort = new AbortController();
         const signal = request.signal ? AbortSignal.any([abort.signal, request.signal]) : abort.signal;
         let count = 0;
-        const decide: Decide = async (step) => {
+        const call = async (step: AgentCall): Promise<unknown> => {
           signal.throwIfAborted();
-          if (count >= (request.maxTotalAgents ?? 48)) throw new Error("AutoDev agent budget exhausted");
+          if (count >= (request.maxTotalAgents ?? most)) throw new Error("AutoDev agent budget exhausted");
           const seq = ++count;
           const name = "autodev-" + id + "-" + seq;
           this.members.set(name, { parent: info, seq });
           try {
             const child = native.start({
-              ...request,
+              parent: request.parent,
+              ...(request.subagentProvider !== undefined && { subagentProvider: request.subagentProvider }),
               signal,
               maxTotalAgents: 1,
               meta: { name, description: step.phase, phases: [{ title: step.phase }] },
-              args: step,
-              script: compatScript(
-                'return await agent(args.prompt, {phase:args.phase,label:args.phase,capability_mode:"read-only",schema:args.schema})',
-              ),
+              args: {
+                prompt: step.prompt,
+                options: {
+                  label: step.label,
+                  phase: step.phase,
+                  schema: step.schema,
+                  ...(step.readOnly && { capability_mode: "read-only" }),
+                  ...(step.worktree && { isolation: "worktree" }),
+                },
+              },
+              script: ONE_AGENT,
             });
-            const cancel = () => child.cancel("AutoDev series cancelled");
+            const cancel = () => child.cancel("autodev run cancelled");
             signal.addEventListener("abort", cancel, { once: true });
             if (signal.aborted) cancel();
             try {
               const result = await child.result;
               signal.throwIfAborted();
-              if (result.stopReason !== "completed" || result.value == null)
-                throw new Error(result.error ?? "No structured result from " + step.phase);
-              return result.value;
+              if (result.stopReason !== "completed") throw new Error(result.error ?? `${step.label} was ${result.stopReason}`);
+              return result.value ?? null;
             } finally {
               signal.removeEventListener("abort", cancel);
               await child.dispose();
@@ -103,7 +132,13 @@ export class SeriesEvents {
             this.members.delete(name);
           }
         };
-        const steps: Steps = {
+        const decide: Decide = async ({ phase, prompt, schema }) => {
+          const value = await call({ label: phase, phase, prompt, schema, readOnly: true });
+          if (value === null) throw new Error("No structured result from " + phase);
+          return value;
+        };
+        const steps: HostSteps = {
+          call,
           decide,
           signal,
           runId: id,
@@ -128,6 +163,8 @@ export class SeriesEvents {
             }
           })
           .then((value) => {
+            // Work that broke off may have left agents behind; nobody waits for them any more.
+            abort.abort("the run ended");
             this.events.emit("workflow/end", info, value);
             return value;
           });
