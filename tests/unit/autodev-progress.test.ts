@@ -10,7 +10,7 @@ import { runReport } from "../../packages/autodev/src/report.ts";
 import { type RunAgent, RunBoard, type RunView } from "../../packages/autodev/src/runs.ts";
 import { happy, ITEM, runAutodev } from "../autodev-loop.ts";
 
-const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Verify", "Review", "Optimize", "Simplify", "Deliver", "Retro", "Cleanup", "Ledger"].map((title) => ({ title }));
+const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Verify", "Review", "Optimize", "Simplify", "Deliver", "Retro", "Ledger"].map((title) => ({ title }));
 
 function builder() {
   let clock = 0;
@@ -125,7 +125,7 @@ describe("what the loop reports about itself", () => {
     });
     expect(run.facts.waits).toMatchObject([{ kind: "merge", slug: "df-mp2" }]);
     // Every call says which item it works for, so no label has to be read.
-    expect([...new Set(run.calls.filter((call) => call.opts.item === undefined).map((call) => call.opts.phase))].sort()).toEqual(["Bootstrap", "Census", "Cleanup", "Deliver", "Ledger", "Retro", "Verifier"]);
+    expect([...new Set(run.calls.filter((call) => call.opts.item === undefined).map((call) => call.opts.phase))].sort()).toEqual(["Bootstrap", "Census", "Deliver", "Ledger", "Retro", "Verifier"]);
   });
 
   it("keeps the set-up and every item however many lines the run logs", () => {

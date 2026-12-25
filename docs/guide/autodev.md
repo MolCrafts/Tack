@@ -129,8 +129,14 @@ and a free place takes the next one at once (see
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
     static check, or a skill edit) becomes an ordinary item, one at a time beside the others.
     The feature map is corrected here too.
-13. **Cleanup** of finished items: worktrees, merged branches, build directories,
-    profiler output, and molq jobs still running.
+13. **Finish**: once an item is merged, handed over or blocked, Tack itself (no
+    agent) cancels its molq jobs, and removes its worktree, its build
+    directories here and on the build machine, and its branch if the target
+    branch holds it. A branch that is not merged stays; work never committed is
+    kept as `leftover.patch` with the item's evidence. What cannot be removed is
+    tried again with the next items. At the end of the run the merge queue's
+    worktree, the builds of unfinished items and profiler output in the checkout
+    go too. `left_on_disk` in the result lists what is still there, and why.
 14. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
     it. The ledger is `<repo>/.tack/autodev/ledgers/<target>.md` (or the `ledger`
     argument), which git ignores, so no branch or PR carries it. Workers also never
@@ -368,7 +374,8 @@ Other arguments:
 - `compute`: `cluster` and `image` (default: Tack's), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`, `mounts`; `{"enabled": false}`
   keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
-- `intermediates`: extra cleanup patterns.
+- `intermediates`: file names (`*` allowed) that Finish removes from the checkout
+  when they are new and git does not track them; default: common profiler output.
 - `benchmark_rule`: what a representative speed benchmark is for this target.
 - `max_agents`: agent calls in the whole run, no limit unless set. A run that nears
   it takes fewer and fewer items.

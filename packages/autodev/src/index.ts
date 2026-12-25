@@ -30,7 +30,7 @@ import { fileBoardStore, journalDirectory } from "./persist.js";
 import { repository } from "./loop/git.js";
 import { hasJournal, Journal } from "./loop/journal.js";
 import { runLoop } from "./loop/loop.js";
-import { clearWork } from "./loop/work.js";
+import { finisher } from "./loop/finish.js";
 import { LOOP } from "./loop/meta.js";
 import type { Args } from "./loop/settings.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -129,7 +129,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 journal,
                 repository: repository(cwd),
                 checkout: basename(cwd),
-                clear: clearWork(cwd, molqClient(loadConfig())),
+                finisher: finisher(cwd, molqClient(loadConfig())),
                 maxCalls: config.maxTotalAgents,
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });

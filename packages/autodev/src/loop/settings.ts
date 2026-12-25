@@ -2,7 +2,7 @@
  * An autodev run's arguments, read once: the numbers that steer the loop, and
  * `law`, the rules every worker's prompt starts with.
  */
-import { WORK } from "./work.js";
+import { WORK } from "./finish.js";
 import { buildSpec, type MolqClient } from "@tack/compute";
 import type { Item } from "./types.js";
 
@@ -196,7 +196,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const slots = a.build_slots;
   // Everything a job leaves is in one place, which Tack cleans up.
   const jobRoot = "<repo>/.tack";
-  /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./work.ts). */
+  /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts). */
   const workRoot = `${WORK}/${a.target ? targetSlug : checkout.replace(/[^\w.-]+/g, "-").replace(/^[.-]+/, "") || "run"}`;
   const jobsDir = `${jobRoot}/.molq/jobs/<run_id>/`;
   const following = `Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'.`;
@@ -229,7 +229,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
   law +=
-`DISK: every build directory, environment (venv, node_modules) and scratch file of an item goes in ${workRoot}/<slug>/ and nowhere else, or in ${jobRoot}/tmp/<slug>/ when another machine must see it; never in the repository, beside it or in a home directory. Tack deletes both the moment the item ends, whatever is in them. Keep them small: one build directory per configuration, reused by every later step of the item; no debug info and no incremental state unless you are debugging (CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0; CMake: no -g). ` +
+`DISK: every build directory, environment (venv, node_modules) and scratch file of an item goes in ${workRoot}/<slug>/ and nowhere else, or in ${jobRoot}/tmp/<slug>/ when another machine must see it; never in the repository, beside it or in a home directory. Tack deletes both, the worktree and everything uncommitted in it the moment the item ends: what must stay is committed or is evidence. Keep them small: one build directory per configuration, reused by every later step of the item; no debug info and no incremental state unless you are debugging (CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0; CMake: no -g). ` +
     "FEW FILES: write what many cases or runs produce into ONE file, a line per case (JSON Lines, or an SQLite database when it is searched), never a file per case, per run or per poll. Evidence is what a reader needs to check a claim: the numbers in one JSON Lines file, the command, and the end of a failed log; no copies of sources, builds or inputs. The evidence of an item that ended days ago is one archive, <slug>.tar.gz: read a file of it with tar -xOf. Never delete sources, tests, specs, pins or .git. ";
   if (remoteOn && !localOn) {
     law +=
@@ -311,6 +311,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     evidenceRoot,
     jobRoot,
     workRoot,
+    /** Where jobs of this run may still be at work when their item ends. */
+    clusters: [...(remoteOn ? [compute.cluster] : []), ...(localOn && slots ? [slots.cluster] : [])].filter(Boolean),
     buildCluster: localOn ? slots?.cluster : undefined,
     molq,
     verifiers,

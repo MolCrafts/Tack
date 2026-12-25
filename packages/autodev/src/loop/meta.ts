@@ -24,7 +24,7 @@ export const LOOP: WorkflowMeta = {
     { title: "Simplify", detail: "shrink the diff, same commands; a fresh agent replays the evidence and reads the last changes on the final branch" },
     { title: "Deliver", detail: "merge into the target branch, or a PR handed to the superagent; unproven or irreversible work goes to a person" },
     { title: "Retro", detail: "findings, one durable fix for what recurs, feature map upkeep" },
-    { title: "Cleanup", detail: "worktrees, merged branches, builds, profiles and other intermediates" },
+    { title: "Finish", detail: "Tack itself: jobs, worktrees, merged branches and builds of ended items" },
     { title: "Ledger", detail: "done / blocked / pending, with numbers" },
   ],
 };

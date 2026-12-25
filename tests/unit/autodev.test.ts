@@ -43,7 +43,7 @@ describe("autodev workflow", () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
       "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "review-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
-      "confirm-df-mp2", "deliver-w1", "retro-w1", "cleanup-w1", "census-w2", "ledger-w1",
+      "confirm-df-mp2", "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
@@ -60,7 +60,6 @@ describe("autodev workflow", () => {
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("design it yourself");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("fixes the observable and the tolerance, not the method");
     expect(run.calls.filter((c) => c.opts.worktree).map((c) => c.label)).toEqual(["impl-df-mp2"]);
-    expect(run.calls.find((c) => c.label === "cleanup-w1")!.prompt).toContain("job cancel --ref '<ref>'");
   });
 
   it("reverts an optimize round that is not fast enough, and blocks an item whose GPU path is off", async () => {
@@ -752,7 +751,7 @@ describe("autodev workflow", () => {
 
     // Generated, called proven, but with no drive behind it: a draft.
     const draft = await runAutodev({ max_waves: 1 }, happy({ verifier: () => ({ ...PROVEN, generated: true, worktree_path: "/w/v", branch: "autodev/verification", proof: undefined }) }));
-    expect(draft.value).toMatchObject({ verifier: { status: "draft", skill: "/w/v/.agents/skills/verify-atomiverse", branch: "autodev/verification" } });
+    expect(draft.value).toMatchObject({ verifier: { status: "draft", skill: ".agents/skills/verify-atomiverse", branch: "autodev/verification" } });
     expect(draft.logs).toContain("verifier: draft, not trusted");
     const impl = draft.calls.find((c) => c.label === "impl-df-mp2")!.prompt;
     expect(impl).toContain("is a DRAFT that has not driven anything");

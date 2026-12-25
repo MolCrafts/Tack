@@ -21,7 +21,7 @@ import { office as officeOf } from "./office.js";
 import { Places } from "./places.js";
 import { schemas as schemasOf } from "./schemas.js";
 import { type Args, readSettings } from "./settings.js";
-import type { ClearWork } from "./work.js";
+import type { Ended, Finisher } from "./finish.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
 import { type Deliver, type Done, type Item, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Work } from "./types.js";
@@ -34,8 +34,8 @@ export interface LoopDeps {
   repository: Repository;
   /** The checkout's name, for the work directories of a run without a target. */
   checkout?: string;
-  /** Removes the work directories of items that ended. */
-  clear?: ClearWork;
+  /** Removes what items that ended left on disk. */
+  finisher?: Finisher;
   /** A ceiling on agent calls set by the deployment, under the run's own. */
   maxCalls?: number;
   /** Waits; rejects when `signal` aborts. */
@@ -517,7 +517,39 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   }
   const why = (answer: Deliver | null, slug: string) => (answer === null ? "the merge step died" : (answer.reasons?.find((reason) => reason.slug === slug)?.why ?? answer.summary));
 
-  // ── Bookkeeping: retro, cleanup, ledger, for whatever finished meanwhile ───
+  // ── The last stage: what ended items left on disk goes ─────────────────────
+  /** Items that ended and still have something to remove. */
+  const owed = new Map<string, Ended>();
+  /** The branches the run itself works on. */
+  const own = [`${branchPrefix}merge-queue`, `${branchPrefix}verification`];
+  let unswept: { slug: string; why: string }[] = [];
+
+  async function finishItems(when: string, keep: readonly string[] = [branch, ...own]): Promise<void> {
+    const working = held().map((task) => task.item.slug);
+    const items = [...owed.values()].filter((one) => one.unfinished || !working.includes(one.slug));
+    if (items.length === 0 || deps.finisher === undefined) return;
+    phase("Finish");
+    const others = working.filter((slug) => !items.some((one) => one.slug === slug));
+    const { done, left } = await deps.finisher.finish({ items, others, keep, root: settings.workRoot, target: branch, evidenceRoot: settings.evidenceRoot, clusters: settings.clusters, buildCluster: settings.buildCluster });
+    // What is left is tried again with the next items, and once more at the end.
+    for (const { slug } of items) if (!left.some((one) => one.slug === slug)) owed.delete(slug);
+    unswept = left;
+    log(`finish ${when}: ${items.length} items, removed ${done.join(", ") || "their work directories"}${left.length > 0 ? `; still there: ${left.map(({ slug, why }) => `${slug} (${why})`).join("; ")}` : ""}`);
+  }
+
+  /** The run is over: its own worktrees and builds go as well, and those of unfinished items, whose branches stay. */
+  async function finishRun(before: ReadonlySet<string>): Promise<void> {
+    if (deps.finisher === undefined) return;
+    for (const { item: one, retry } of held()) if (!owed.has(one.slug)) owed.set(one.slug, { slug: one.slug, branch: retry?.branch ?? one.continue_branch, worktree: retry?.worktree, unfinished: true });
+    if (deliver === "merge") owed.set("merge-queue", { slug: "merge-queue", branch: own[0], merged: true });
+    owed.set("verification", { slug: "verification", branch: own[1], unfinished: true });
+    await finishItems("run", [branch]);
+    const { removed, left } = await deps.finisher.sweep(before, settings.intermediates);
+    if (removed.length > 0) log(`finish run: removed from the checkout ${removed.join(", ")}`);
+    if (left.length > 0) log(`finish run: new in the checkout and left there: ${left.join(", ")}`);
+  }
+
+  // ── Bookkeeping: retro, last stage, ledger, for whatever finished meanwhile ───
   async function closeRound(): Promise<void> {
     const round = begin("close");
     const batch = settled.slice(booked);
@@ -546,22 +578,14 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     if (stray.length > 0) log(`retro w${round}: map upkeep touched files outside the skill, review ${branchPrefix}verification: ${stray.join(", ")}`);
     regressions.push(...(retro?.regressions ?? []));
 
-    // An item that goes on keeps its worktree and its build; everything else is cleared.
-    const gone = batch.filter((entry) => entry.outcome !== "in_progress" && !writing.has(entry.slug)).map((entry) => entry.slug);
-    const cleanup = async () => {
-      if (gone.length === 0) return;
-      phase("Cleanup");
-      await Promise.all([
-        calls.insist(() => office.cleanup({ round, gone, merged: mergedSlugs, held: handed })),
-        deps.clear?.({ root: settings.workRoot, slugs: gone, cluster: settings.buildCluster }).catch((error: unknown) => log(`cleanup w${round}: work directories stay for now: ${String(error)}`)),
-      ]);
-    };
+    // An item that goes on keeps its worktree and its build; everything else goes, now that Retro has looked at it.
+    for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !writing.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && deliver === "merge" });
     const record = () =>
       withLedger(() => {
         phase("Ledger");
         return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable });
       });
-    const [written] = await Promise.all([calls.insist(record), cleanup()]);
+    const [written] = await Promise.all([calls.insist(record), finishItems(`w${round}`)]);
     if (written !== null) journal.write({ e: "closed", upto, sightings, proposed, regressions });
     else {
       // The next run reads the ledger: what is not in it is written when this one is carried on.
@@ -725,6 +749,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   unpark();
   if (past.calls > 0) log(`carrying on: ${landed().length} merged before, ${past.open.length} items go on where they were${past.open.length ? `: ${past.open.map((one) => one.item.slug).join(", ")}` : ""}`);
 
+  const before = (await deps.finisher?.untracked()) ?? new Set<string>();
   const cancelled = new Promise<never>((_, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
   });
@@ -743,6 +768,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     throw error;
   }
 
+  await finishRun(before);
   return {
     status: halt ?? dry ?? "max_waves",
     target: settings.target,
@@ -767,10 +793,12 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       .map(({ slug, wave, note }) => ({ slug, wave, branch: note.branch, closes: note.closes, repairs: note.repairs ?? 0, evidence: note.evidence, speed: note.speed }))
       .sort((a, b) => b.repairs - a.repairs || b.wave - a.wave)
       .slice(0, auditSample),
-    verifier: { status: proven ? "proven" : skillPath ? "draft" : "missing", skill: skillPath, branch: verifier?.branch ?? "" },
+    verifier: { status: proven ? "proven" : skillPath ? "draft" : "missing", skill: verifier?.skill_dir ?? "", branch: verifier?.branch ?? "" },
     proposed,
     regressions,
     agents_used: calls.used,
+    /** What the last stage could not remove, and why. */
+    left_on_disk: unswept,
     ledger: settings.ledger,
   };
 }

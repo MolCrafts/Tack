@@ -1,6 +1,6 @@
 /**
  * The rounds that serve the whole run, as questions to one agent each: which
- * gaps to take next, merge these branches, what was learnt, clear up, keep the
+ * gaps to take next, merge these branches, what was learnt, keep the
  * ledger. When to ask, and what to do with the answer, is ./loop.ts's.
  */
 import type { Ask } from "./calls.js";
@@ -91,18 +91,6 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
             : "") +
           "Fix no product code. Return summary, findings, proposal, map_files, regressions.",
         { label: `retro-w${round}`, phase: "Retro", schema: schemas.retro },
-      ),
-
-    cleanup: ({ round, gone, merged, held }: { round: number; gone: readonly string[]; merged: readonly string[]; held: readonly Settled["note"][] }) =>
-      serve(
-        law +
-          `CLEANUP round ${round}. Items: ${JSON.stringify(gone)}; ${deliver === "merge" ? "merged" : "opened as PRs (keep their branches)"}: ${JSON.stringify(merged)}. Other items are being built right now: touch only what belongs to these. ` +
-          `1) For each worktree of these items (git worktree list): wipe its build directories (every backend's), then git worktree remove it. ` +
-          (deliver === "merge"
-            ? `2) git branch -d ${branchPrefix}<slug> only for merged ones (never -D); keep unmerged branches for later${held.length ? `, and ${held.map((h) => h.branch).join(", ")} for a person` : ""}. `
-            : "2) Keep every branch (PRs and blocked items need them). ") +
-          `3) In the main checkout, remove untracked intermediates these items produced: build directories, and files matching ${JSON.stringify(intermediates)} — list them with git status --ignored --porcelain first and delete only untracked or ignored paths, never a tracked file and nothing under .tack/ (worktrees, evidence and ledgers of every item). 4) git worktree prune. ${remote.length > 0 ? `5) For every compute job of these items still live (${molq.command} job list ${compute.cluster} --project-root ${jobRoot}; a job's name starts with autodev-<slug>-), ${molq.command} job cancel --ref '<ref>'. ` : ""}Never touch ${evidenceRoot}, the ${branchPrefix}verification or ${branchPrefix}merge-queue branch and worktree, or the worktree of any item not named here. No feature work. Return status and summary with the space freed.`,
-        { label: `cleanup-w${round}`, phase: "Cleanup", schema: schemas.simple },
       ),
 
     ledger: ({
