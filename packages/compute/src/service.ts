@@ -58,6 +58,8 @@ type Listener = (job: ComputeJob) => void;
 export class ComputeService {
   private readonly carried = new Map<string, { settle: (job: ComputeJob) => void; handle?: JobHandle }>();
   private readonly listeners = new Set<Listener>();
+  /** Jobs on their way to molq: they hold a place before molq names them. */
+  private readonly sending = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
 
@@ -103,7 +105,10 @@ export class ComputeService {
     job.updatedAt = this.now();
     await this.deps.table.put(job.id, job);
     for (const listener of this.listeners) listener(job);
-    if (TERMINAL.has(job.state)) this.carried.get(job.id)?.settle(job);
+    if (TERMINAL.has(job.state)) {
+      this.carried.get(job.id)?.settle(job);
+      this.release();
+    }
     return job;
   }
 
@@ -120,13 +125,62 @@ export class ComputeService {
     const now = this.now();
     const job: ComputeJob = { id, label: request.label, sessionId: request.sessionId, plugin: request.plugin, cluster: cluster.name, projectRoot, requestKey, spec, state: "submitting", submittedAt: now, updatedAt: now };
     await this.save(job);
-    const reply = await this.deps.molq.submit(cluster.name, projectRoot, spec, requestKey);
+    if (this.free(job.cluster) > 0 && this.held(job.cluster).length === 0) return this.send(job);
+    job.state = "queued";
+    job.rawState = `waiting in Tack: ${config.maxLive[job.cluster]} jobs at once on ${job.cluster}`;
+    await this.save(job);
+    await this.carry(job);
+    this.release();
+    return job;
+  }
+
+  /** Places left on a cluster under `maxLive`. */
+  private free(cluster: string): number {
+    const most = this.deps.config().maxLive[cluster];
+    if (most === undefined) return Number.POSITIVE_INFINITY;
+    return most - this.list().filter((job) => job.cluster === cluster && !TERMINAL.has(job.state) && (job.ref !== undefined || this.sending.has(job.id))).length;
+  }
+
+  /** Jobs waiting here for a place, oldest first. */
+  private held(cluster?: string): ComputeJob[] {
+    return this.list()
+      .filter((job) => job.state === "queued" && job.ref === undefined && !this.sending.has(job.id) && (cluster === undefined || job.cluster === cluster))
+      .reverse();
+  }
+
+  /** Submit waiting jobs while there are places. */
+  private release(): void {
+    for (const job of this.held()) {
+      if (this.free(job.cluster) <= 0) continue;
+      void this.send(job).catch((error: unknown) => this.deps.logger.warn(`tack-compute: submit of ${job.id} failed: ${String(error)}`));
+    }
+  }
+
+  private async send(job: ComputeJob): Promise<ComputeJob> {
+    this.sending.add(job.id);
+    try {
+      return await this.handOver(job);
+    } finally {
+      this.sending.delete(job.id);
+    }
+  }
+
+  private async handOver(job: ComputeJob): Promise<ComputeJob> {
+    const reply = await this.deps.molq.submit(job.cluster, job.projectRoot, job.spec, job.requestKey);
+    // Cancelled while it was on its way: molq has it now, so it is cancelled there.
+    const cancelled = this.get(job.id)?.state === "cancelled";
     if (!reply.ok) {
+      if (cancelled) return this.get(job.id)!;
       job.state = "failed";
       job.error = errorText(reply.error) ?? "molq refused the job";
       job.endedAt = this.now();
       await this.save(job);
       return job;
+    }
+    if (cancelled) {
+      const ref = reply.result?.ref as Record<string, unknown> | undefined;
+      if (ref !== undefined) await this.deps.molq.cancel(ref);
+      return this.get(job.id)!;
     }
     job.ref = reply.result?.ref as Record<string, unknown> | undefined;
     const snapshot = (reply.result?.snapshot ?? {}) as Record<string, unknown>;
@@ -256,6 +310,7 @@ export class ComputeService {
         carried?.updateProgress(state);
         await this.save(job);
       }
+      this.release();
     } finally {
       this.polling = false;
     }

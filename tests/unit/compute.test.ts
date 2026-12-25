@@ -109,6 +109,27 @@ describe("compute ledger and watcher", () => {
     await expect(bare.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] })).rejects.toThrow(/tack compute register/);
   });
 
+  it("holds jobs above maxLive in its own queue and submits the oldest when one ends", async () => {
+    const t = service(home({ maxLive: { lavas: 2 } }), fakeMolq(["succeeded"]));
+    const sent = () => t.molq.calls.filter((call) => call[1] === "submit").length;
+    // Asked for at the same moment, as many workers do.
+    const jobs = await Promise.all(["a", "b", "c", "d", "e"].map((label) => t.svc.submit({ label, sessionId: "s", plugin: "agent", argv: ["true"] })));
+    expect(sent()).toBe(2);
+    expect(jobs.map((job) => job.ref !== undefined)).toEqual([true, true, false, false, false]);
+    expect(jobs[2]).toMatchObject({ state: "queued", rawState: "waiting in Tack: 2 jobs at once on lavas" });
+    // A waiting job can be cancelled; molq never hears of it.
+    await t.svc.cancel(jobs[2]!.id);
+    expect(t.molq.calls.some((call) => call[1] === "cancel")).toBe(false);
+    await t.svc.poll();
+    await new Promise((next) => setTimeout(next, 20));
+    expect(sent()).toBe(4);
+    expect(["d", "e"].map((label) => t.svc.list().find((job) => job.label === label)?.ref)).toEqual([{ run_id: "r1", native_id: "sb-1" }, { run_id: "r1", native_id: "sb-1" }]);
+    // No limit named: everything goes out.
+    const free = service(home());
+    await Promise.all(["a", "b", "c"].map((label) => free.svc.submit({ label, sessionId: "s", plugin: "agent", argv: ["true"] })));
+    expect(free.molq.calls.filter((call) => call[1] === "submit")).toHaveLength(3);
+  });
+
   it("carries unfinished jobs again after a restart, and none whose session cannot be resumed", async () => {
     const dir = home();
     const first = service(dir);

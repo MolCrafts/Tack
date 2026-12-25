@@ -25,7 +25,9 @@ updates the cluster instead when it already exists, and makes it Tack's
 cluster in `$TACK_HOME/compute.json`. That file is the only compute
 configuration: `molq`, `cluster`, `defaultImage`, `runRoot` (run directories,
 under the cluster's shared roots), `env` / `envFiles` (scheduler keys for
-molq), `pollMs`.
+molq), `pollMs`, `maxLive` (most jobs submitted and unfinished at once, by
+cluster name, e.g. `{"lavas-gpu": 16}`: further ones wait in Tack, oldest
+first, and count as `queued`; `tack compute run` is not held back).
 
 `tack compute register --extra --definition testbox.json` adds a second cluster
 and keeps the default; a job goes there with `--cluster testbox` (`cluster` in
