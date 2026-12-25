@@ -689,4 +689,21 @@ describe("autodev workflow", () => {
     const plain = await runAutodev({ optimize_rounds: 0 }, happy());
     expect(plain.calls.find((c) => c.label === "census-w1")!.prompt).not.toContain("AREAS:");
   });
+
+  it("survives a broken merge, census, retro or ledger step, and repeats only the merge", async () => {
+    for (const role of ["deliver-w1", "census-w2", "retro-w1", "ledger-w1"]) {
+      const base = happy();
+      const run = await runAutodev({ optimize_rounds: 0 }, (prompt, label) => {
+        if (label === role) throw new Error("connection reset");
+        return base(prompt, label);
+      });
+      expect(run.value).toMatchObject({ landed: ["df-mp2"], blocked: [] });
+      expect(run.logs).toContain(`${role} broke off: connection reset`);
+      expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
+    }
+    // A merge that never answers gives the branch back after three rounds instead of looping.
+    const lost = await runAutodev({ optimize_rounds: 0, max_item_attempts: 1 }, happy({ deliver: () => null }));
+    expect(lost.labels.filter((label) => label.startsWith("deliver-"))).toHaveLength(3);
+    expect(lost.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2" }] });
+  });
 });

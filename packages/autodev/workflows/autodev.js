@@ -144,6 +144,11 @@ const run = async (prompt, opts) => {
   }
 }
 const firstLine = (error) => String(error?.message ?? error).split("\n")[0]
+/** A step that serves the whole run: when it breaks, the run goes on without its answer. */
+const serve = (prompt, opts) => run(prompt, opts).catch((error) => {
+  log(`${opts.label} broke off: ${firstLine(error)}`)
+  return null
+})
 
 // Agents are many, cores are few: heavy commands on this host queue for a slot, and the wait is on record.
 const slots = a.build_slots ?? {}
@@ -164,6 +169,7 @@ if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. 
 law += "Never commit run logs, Tack job ids, host paths, timing tables, speed verdicts or the autodev ledger to the repository: evidence kept in the repo follows the project's own rules for where results, runners and benchmarks live (put timings and job ids in your summary instead). "
 law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
 law += "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. "
+law += "Before a step that changed files reports green, run the project's own formatter and linter on them exactly as its merge gate does, and commit the result: a branch that fails there comes back from the merge queue. "
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
 law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
@@ -1016,7 +1022,7 @@ async function censusRound() {
     const known = [...landed, ...audit.flatMap((e) => e.closes), ...handedOver.flatMap((h) => [h.slug, ...h.closes]), ...blocked.map((b) => b.slug), ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]), ...proposed]
     const taken = [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))]
     const level = areas.map(({ id, name }) => `${id} (${name}): ${mine.filter((task) => task.item.area === id).length} now, ${landed.filter((slug) => areaOf[slug] === id).length} merged`).join("; ")
-    return run(
+    return serve(
       law + `GAP CENSUS round ${round} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
         (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
         (skillPath ? `Read the feature map in ${skillPath}/features: for each feature its state per backend and the evidence behind it; a state with no evidence is a gap in what is known, not a pass. ${proven ? "" : "The map is an unproven draft: confirm a state in the source before using it. "}` : "") +
@@ -1065,6 +1071,9 @@ async function censusRound() {
 }
 
 // ── Merge queue: one at a time, many branches per round ──────────────────────
+// Merge rounds without an answer, in a row, before their branches go back to their authors.
+const MERGE_TRIES = 3
+let mergesLost = 0
 async function mergeRound() {
   busy.merge = true
   const round = (rounds.merge += 1)
@@ -1075,13 +1084,20 @@ async function mergeRound() {
   const prompt = deliver === "merge"
     ? `MERGE QUEUE round ${round}: bring these verified branches into ${branch}: ${JSON.stringify(greens)}. ` +
       `Work in the worktree of the branch ${branchPrefix}merge-queue (create both from ${branch} if missing; keep the worktree and its build directories for the next round, so builds stay incremental), first fast-forwarded to ${branch}. ` +
-      "Merge all the branches there one after another with git merge --no-ff, without building in between. Several branches may have edited the same file; that is expected. Conflict: keep both when both sides only added lines; else read both diffs and combine them so that each branch still does what it did, which the tests of both must confirm; when the two contradict each other, git merge --abort, leave that branch out and list it in failed. " +
+      "A branch may be in already, from a round that broke off before it answered: it counts as merged when its head is an ancestor of the target branch. Merge all the branches there one after another with git merge --no-ff, without building in between. Several branches may have edited the same file; that is expected. Conflict: keep both when both sides only added lines; else read both diffs and combine them so that each branch still does what it did, which the tests of both must confirm; when the two contradict each other, git merge --abort, leave that branch out and list it in failed. " +
       "Then build once, only the touched targets (every backend that builds here), and run the own tests of every branch you merged plus the tests that cover files more than one of them changed. " +
       `If that is red, find the culprit by halves: go back to ${branch} on ${branchPrefix}merge-queue (only there), merge half of the set, test, and so on; leave the culprit out and list it in failed. The set you keep must have passed together, at the exact commit you deliver. ` +
       `Last, move ${branch} to that commit with git merge --ff-only in the checkout that has it; ${branch} never holds an untested commit and is never reset. If the project keeps a roadmap or status row for a merged item, flip those rows in one commit before the final build. Fix no product code here: for each failed slug give in reasons the conflict or the failing test, precise enough for its author. No push. Leave removing the items' worktrees to Cleanup.`
     : `OPEN PULL REQUESTS, round ${round}: for each of ${JSON.stringify(greens)}, rebase nothing; push its branch to origin (this step may push those branches, never ${branch}) and open a PR into ${branch} with gh: title from the slug, body with the accuracy, speed and optimize notes given here and the backends that are build-only.${handoffLabel ? ` Add the label ${handoffLabel} to each PR so the superagent takes over CI fixes and review replies.` : ""} List opened slugs in merged and their URLs in prs; a branch that would not push or open goes in failed.${held.length ? ` Also open each of ${JSON.stringify(held)} as a DRAFT PR with no label, its why at the top of the body as what a person must check before merging.` : ""}`
-  const m = await run(law + prompt, { label: `deliver-w${round}`, phase: "Deliver", schema: deliverSchema })
+  const m = await serve(law + prompt, { label: `deliver-w${round}`, phase: "Deliver", schema: deliverSchema })
   busy.merge = false
+  // No answer says nothing about the branches: they are still verified, so only the merge is tried again.
+  mergesLost = m === null ? mergesLost + 1 : 0
+  if (m === null && mergesLost < MERGE_TRIES) {
+    log(`deliver-w${round} gave no answer: its ${batch.length} branches go back to the merge queue`)
+    mergeQueue.unshift(...batch)
+    return
+  }
   // Only a branch of this round can land, and a held one never does, whatever the step reports.
   const merged = new Set((m?.merged ?? []).filter((slug) => greens.some((g) => g.slug === slug)))
   if (m?.prs?.length) log(`PRs: ${m.prs.join(" ")}`)
@@ -1112,7 +1128,7 @@ async function closeRound() {
 
   const retro = await withLedger(() => {
     phase("Retro")
-    return run(
+    return serve(
       law + `RETRO round ${round}. What happened: ${JSON.stringify(batch.map(({ note, ...entry }) => entry))}. ` +
         `1) Append to ## findings of ${ledger} (create the section if missing) what cost time and will again: a failure that recurs, a step workers had to rediscover, a disposable script written again (look in the worktrees and run directories before they are removed). One line per finding: a kebab-case key for its cause, the detail, the date. Reuse the key already there when the cause is the same, and report count as the times it now appears. ` +
         `2) If a finding has appeared at least twice, propose exactly ONE durable fix for the one that costs most: a reusable tool, a type or static check, or an edit to a skill, whichever makes the mistake impossible or the step free. Only propose: it becomes an ordinary item with its own verification. Never change a test, tolerance, benchmark or gate, and not the ones that judged this work. Already proposed: ${proposed.join(", ") || "none"}. Omit proposal when nothing recurs. ` +
@@ -1143,7 +1159,7 @@ async function closeRound() {
   const cleanup = async () => {
     if (gone.length === 0) return
     phase("Cleanup")
-    await run(
+    await serve(
       law + `CLEANUP round ${round}. Items: ${JSON.stringify(gone.map((entry) => entry.slug))}; ${deliver === "merge" ? "merged" : "opened as PRs (keep their branches)"}: ${JSON.stringify(merged)}. Other items are being built right now: touch only what belongs to these. ` +
         `1) For each worktree of these items (git worktree list): wipe its build directories (every backend's), then git worktree remove it. ` +
         (deliver === "merge" ? `2) git branch -d ${branchPrefix}<slug> only for merged ones (never -D); keep unmerged branches for later${held.length ? `, and ${held.map((h) => h.branch).join(", ")} for a person` : ""}. ` : "2) Keep every branch (PRs and blocked items need them). ") +
@@ -1154,7 +1170,7 @@ async function closeRound() {
 
   const book = () => withLedger(() => {
     phase("Ledger")
-    return run(
+    return serve(
       law + `LEDGER round ${round}. Update ${ledger}: move ${JSON.stringify(merged)} to ## done with the date and their notes ${JSON.stringify(of("merged").map(({ note: g }) => ({ slug: g.slug, closes: g.closes, evidence: g.evidence, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
         `record ${JSON.stringify(of("blocked").map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
         (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far), never under blocked; ` : "") +
