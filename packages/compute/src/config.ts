@@ -28,6 +28,8 @@ export const ComputeConfigSchema = z.object({
   /** Extra environment for molq (scheduler keys such as LAVAS_API_KEY), and KEY=VALUE files to read it from. */
   env: z.record(z.string(), z.string()).default({}),
   envFiles: z.array(z.string()).default([]),
+  /** Most jobs submitted and unfinished at once, by cluster name. Further ones wait here, oldest first; a cluster not named has no limit. */
+  maxLive: z.record(z.string(), z.number().int().min(1)).default({}),
   /** How often unfinished jobs are polled. */
   pollMs: z.number().int().min(1000).default(30_000),
 });

@@ -183,7 +183,10 @@ work where a wrong green is expensive. `max_agents` still bounds the run.
 (`tack autodev run --agents 100`, `"agents": 100`, or just tell the model), or
 nothing for the default of 16. There is no ceiling in the loop. Four are for the
 census, the merge queue and the bookkeeping; of the rest, two thirds write items
-and one third researches ahead (`staff` and `research_ahead` set these by hand).
+and one third researches ahead. When enough is planned, the research places write
+too, so no agent idles beside a planned item. `research_ahead` sets the number of
+planned items by hand, and `staff` a ceiling on the items written at once: leave
+it out unless you want that ceiling.
 What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits (`touches`) and those whose
@@ -193,17 +196,38 @@ What usually limits a run is something else, and each has its own valve:
   is kept from everybody else until that item is merged. Files every item adds a
   line to (`CMakeLists.txt`, a registry) belong in `shared_files`: nobody
   rewrites those.
+- *Areas.* A census ranks by value, so a run left alone digs where it started.
+  `areas: [{"id": "H", "name": "molecular DFT"}, ...]` (or plain names) names the
+  parts that must move forward together: every item then belongs to one, and the
+  loop itself takes the next item, for research and for writing, from the area
+  with the fewest at work. Unfinished branches still go first.
 - *This host.* Where work runs on this host, builds, test suites and benchmarks
   go through `tack autodev slot -- <command>`, which runs as many as there are
   slots (`build_slots: {"count": 4, "dir": "..."}`; default one per 16 cores).
   With `build_slots: {"cluster": "testbox", "cpus": 32}` they run on that
   machine instead (a [compute](compute.md) cluster without images that mounts
-  the same storage), queued by CPUs.
+  the same storage), queued by CPUs. Add `"whole_machine": true` when the
+  cluster does not bind jobs to CPUs (molq `"capacity": {"bind": false}`): every
+  command then sees all cores and `cpus` only counts admissions. Workers are
+  told to run independent steps at the same time and to report what keeps a
+  long command on one core.
 - *The cluster.* Its definition's `max_concurrency` caps the jobs that run.
 - *The model service.* It serves so many requests at once and no more; agents
   beyond that only wait in its queue. A worker that hits a rate limit, an
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
   (`retries`, default 10, in the `@tack/codex` row).
+
+`tack autodev report` prints the run in short as tables: agents online, features
+merged, agent time per feature, first agent to merge, and CPU and GPU load, each
+for the last 30 minutes (`--window`) beside the whole run, then the progress of
+each area per backend. `--every 30` repeats it until the runs end and `--out
+<file>` keeps the latest in a file. With `--every` it samples this host's CPU;
+for any other machine or for GPUs, append samples to a `*.jsonl` file in
+`~/.tack/autodev/load`:
+
+```json
+{"at":"2026-12-25T08:00:00Z","kind":"gpu","machine":"RTX 5090","units":1,"busy":37,"seconds":30}
+```
 
 `tack autodev stats` (every run that is going, or the ids given) shows which of
 these a run is waiting for: agents at once (whole run and last hour), the agent
@@ -220,7 +244,10 @@ rejected: every optimization must hold on the general path.
 kept branch (too slow, a backend off, a failed port or verify) is not blocked:
 it takes the next free place on that branch and in its worktree, reusing its
 research, and the worker is told where the last attempt stopped. The ledger lists it under `## in_progress`. After
-`max_item_attempts` attempts (default 4) it is blocked. Only items with no
+`max_item_attempts` attempts (default 4) it is blocked. An item that says it
+waits for another one (`waits_for`), or for a person's decision, is set aside
+without using up an attempt; the census then picks what it waits for first, and
+the item goes on when that is merged. Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.
@@ -253,6 +280,10 @@ Other arguments:
 
 - `agents`: how many work at once, default 16; `staff`, `research_ahead`,
   `merge_batch`, `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+- `verified`: branches an earlier run verified and did not merge, as
+  `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
+  `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight
+  to the merge queue; a branch whose head moved since is worked on again.
 - `max_waves`: census rounds, default 3 (1 to 200).
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
