@@ -6,11 +6,15 @@
  * server the build leaves behind does not keep it). Every use
  * is one line in the log: how long it waited and how long it ran, which is
  * what `tack autodev stats` reads.
+ *
+ * With `--cluster` the command runs on that machine instead (`tack compute
+ * run`), which queues by CPUs, and nothing is locked here.
  */
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { availableParallelism, constants, homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { foreground } from "@tack/compute";
 import type { CommandContext } from "@tack/devkit";
 
 /** flock's exit code for "taken", chosen so that no build tool returns it. */
@@ -45,22 +49,40 @@ export function readSlotLog(dir: string): SlotUse[] {
   });
 }
 
-function parse(argv: readonly string[]): { slots: number; dir?: string; command: string[] } | string {
+interface SlotRequest {
+  slots: number;
+  dir?: string;
+  remote?: { cluster: string; cpus?: number; memoryGib?: number; timeLimitSeconds?: number };
+  command: string[];
+}
+
+const REMOTE = { "--cpus": "cpus", "--memory-gib": "memoryGib", "--time-limit": "timeLimitSeconds" } as const;
+
+function parse(argv: readonly string[]): SlotRequest | string {
   const split = argv.indexOf("--");
   if (split === -1 || split === argv.length - 1) return "slot needs a command after --";
   const options = argv.slice(0, split);
   let slots = Math.max(1, Math.floor(availableParallelism() / 16));
   let dir: string | undefined;
+  let cluster: string | undefined;
+  const needs: Omit<NonNullable<SlotRequest["remote"]>, "cluster"> = {};
   for (let i = 0; i < options.length; i += 2) {
     const value = options[i + 1];
     if (value === undefined) return `${options[i]} needs a value`;
     if (options[i] === "--dir") dir = value;
+    else if (options[i] === "--cluster") cluster = value;
+    else if (options[i]! in REMOTE) {
+      const amount = Number(value);
+      if (!Number.isInteger(amount) || amount < 1) return `${options[i]} must be a positive whole number`;
+      needs[REMOTE[options[i] as keyof typeof REMOTE]] = amount;
+    }
     else if (options[i] === "--slots") {
       slots = Number(value);
       if (!Number.isInteger(slots) || slots < 1) return "--slots must be a positive whole number";
     } else return `unknown option ${options[i]}`;
   }
-  return { slots, ...(dir !== undefined && { dir }), command: argv.slice(split + 1) };
+  if (cluster === undefined && Object.keys(needs).length > 0) return "--cpus, --memory-gib and --time-limit need --cluster";
+  return { slots, ...(cluster !== undefined && { remote: { cluster, ...needs } }), ...(dir !== undefined && { dir }), command: argv.slice(split + 1) };
 }
 
 /** Try one slot: the command's exit code, or undefined when the slot is taken. */
@@ -90,14 +112,26 @@ export async function withSlot(argv: readonly string[], ctx: Pick<CommandContext
   const dir = slotDirectory(request.dir);
   mkdirSync(dir, { recursive: true });
   const asked = Date.now();
+  const record = (at: number, waitedS: number, ranS: number, exit: number) => {
+    const use: SlotUse = { at: new Date(at).toISOString(), waitedS, ranS, exit, cwd: process.cwd(), command: request.command.join(" ").slice(0, 300) };
+    appendFileSync(join(dir, "log.jsonl"), `${JSON.stringify(use)}\n`);
+    return exit;
+  };
+  if (request.remote !== undefined) {
+    try {
+      const { exit, queuedS, ranS } = await foreground({ ...request.remote, argv: request.command, cwd: process.cwd() });
+      return record(asked + queuedS * 1000, queuedS, ranS, exit);
+    } catch (error) {
+      ctx.err(`tack autodev slot: ${error instanceof Error ? error.message : String(error)}\n`);
+      return record(asked, 0, 0, 125);
+    }
+  }
   for (let told = false; ; ) {
     for (let n = 1; n <= request.slots; n += 1) {
       const taken = Date.now();
       const exit = await attempt(join(dir, `slot-${n}`), request.command);
       if (exit === undefined) continue;
-      const use: SlotUse = { at: new Date(taken).toISOString(), waitedS: Math.round((taken - asked) / 1000), ranS: Math.round((Date.now() - taken) / 1000), exit, cwd: process.cwd(), command: request.command.join(" ").slice(0, 300) };
-      appendFileSync(join(dir, "log.jsonl"), `${JSON.stringify(use)}\n`);
-      return exit;
+      return record(taken, Math.round((taken - asked) / 1000), Math.round((Date.now() - taken) / 1000), exit);
     }
     if (!told) ctx.err(`tack autodev slot: all ${request.slots} slots are taken, waiting\n`);
     told = true;

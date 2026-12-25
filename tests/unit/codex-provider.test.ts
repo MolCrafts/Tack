@@ -168,6 +168,7 @@ describe("@tack/codex wire", () => {
   it("retries only what passes, a bounded number of times, and not after a cancel", async () => {
     for (const info of ["rateLimitExceeded", "serverOverloaded", { responseStreamDisconnected: { httpStatusCode: null } }, { responseTooManyFailedAttempts: { httpStatusCode: 429 } }]) expect(isTransient(turnError(info))).toBe(true);
     expect(isTransient(turnError("other", "HTTP 429: slow down"))).toBe(true);
+    expect(isTransient(turnError("other", "stream disconnected before completion: Timed out waiting for available concurrency in the gateway."))).toBe(true);
     for (const info of ["usageLimitExceeded", "contextWindowExceeded", "unauthorized", "other", { httpConnectionFailed: { httpStatusCode: 401 } }]) expect(isTransient(turnError(info))).toBe(false);
 
     const failing = (info: unknown) => {

@@ -38,6 +38,8 @@ Commands:
   slot [--slots <n>] [--dir <dir>] -- <command...>
                                run a heavy command when one of n slots of this
                                host is free (default: one per 16 cores)
+  slot --cluster <name> [--cpus N] [--memory-gib N] [--time-limit <s>] -- <command...>
+                               run it on that machine instead, queued by CPUs
   audit <evidence.json> --contract <contract.json> --sha256 <digest> --head <commit>
                                verify a performance record offline
 

@@ -14,24 +14,31 @@ import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, ty
 import { configPath, loadConfig, readConfigFile } from "./config.js";
 import type { ComputeJob } from "./ledger.js";
 import { Molq, type MolqRunner } from "./molq.js";
+import { foreground } from "./foreground.js";
 import { describe } from "./service.js";
 
 const API = "/api/tack/compute";
 
 const USAGE = `Usage: tack compute <command> [options]
 
-Tack's one route to compute: molq to the registered cluster (Lavas). Jobs live
+Tack's one route to compute: molq to a registered cluster. Jobs live
 in one ledger in \`tack web\` (started in the background when none answers);
 each belongs to a session and shows there as a background job.
 
 Commands:
-  register --definition <cluster.json> [--molq <path>]
+  register --definition <cluster.json> [--molq <path>] [--extra]
                                register (or update) the cluster in molq's global
-                               registry once, and make it Tack's cluster
+                               registry once, and make it the default; --extra
+                               keeps the default and adds this one, for --cluster
   list [--all]                 this session's jobs (or every job)
   status <job>                 one job: state, diagnostic, results directory
   submit --label <l> [options] -- <argv...>
                                submit a job
+  run [--cluster <name>] [--cpus N --memory-gib N --time-limit <s>] -- <argv...>
+                               run a command there as if it ran here: starts in
+                               this directory (which that machine must mount
+                               too), with this environment (never secrets), its
+                               output and its exit code; not in the ledger
   cancel <job>                 cancel a job
   delete <job...> | --session <id>
                                remove finished jobs from the ledger (all of a
@@ -40,6 +47,8 @@ Commands:
   wait <job> [--timeout <s>]   wait until a job ends; exit 0 when it completed
 
 Options for submit:
+  --cluster <name>             default: the cluster in compute.json
+  --cwd <dir>                  where the command starts (a cluster without images)
   --image <repo@sha256:...>    default: defaultImage in compute.json
   --mount <src>:<dst>          read-only mount (repeatable)
   --env KEY=VALUE              (repeatable)
@@ -64,7 +73,7 @@ async function register(ctx: CommandContext, values: Record<string, unknown>, ru
   const definition = JSON.parse(readFileSync(resolve(definitionPath), "utf8")) as Record<string, unknown>;
   const name = definition.name;
   if (typeof name !== "string" || name === "") throw new CommandError(`${definitionPath} has no cluster name`);
-  const next = { ...current, ...(values.molq !== undefined && { molq: values.molq }), cluster: name, definition: resolve(definitionPath) };
+  const next = { ...current, ...(values.molq !== undefined && { molq: values.molq }), clusters: { ...(current.clusters as Record<string, unknown> | undefined), [name]: { definition: resolve(definitionPath), scheduler: String(definition.scheduler) } }, ...(values.extra !== true && { cluster: name, definition: resolve(definitionPath) }) };
   const config = loadConfig(next);
   const molq = new Molq(() => config, runner);
   const found = await molq.clusterGet(name);
@@ -81,7 +90,7 @@ async function register(ctx: CommandContext, values: Record<string, unknown>, ru
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(next, null, 2) + "\n");
-  ctx.out(`${outcome} in molq's registry; Tack's cluster is ${name} (${path})\n`);
+  ctx.out(`${outcome} in molq's registry; ${values.extra === true ? `jobs go there with --cluster ${name}` : `it is Tack's default cluster`} (${path})\n`);
   return 0;
 }
 
@@ -96,7 +105,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       args: head,
       allowPositionals: true,
       options: {
-        definition: { type: "string" }, molq: { type: "string" },
+        definition: { type: "string" }, extra: { type: "boolean" }, cluster: { type: "string" }, cwd: { type: "string" }, molq: { type: "string" },
         label: { type: "string" }, image: { type: "string" }, mount: { type: "string", multiple: true }, env: { type: "string", multiple: true },
         gpus: { type: "string" }, cpus: { type: "string" }, "memory-gib": { type: "string" }, "time-limit": { type: "string" },
         spec: { type: "string" }, "project-root": { type: "string" }, "request-key": { type: "string" },
@@ -122,20 +131,26 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const print = (value: unknown, text: string) => ctx.out(json ? `${JSON.stringify(value, null, 2)}\n` : `${text}\n`);
   try {
     if (command === "register") return await register(ctx, values, overrides.molq);
-    if (!["list", "status", "submit", "cancel", "delete", "logs", "wait"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    if (!["list", "status", "submit", "run", "cancel", "delete", "logs", "wait"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (["status", "cancel", "logs", "wait"].includes(command) && target === undefined) throw new CommandError(`${command} needs a job id`);
     if (command === "delete" && positionals.length < 2 && values.session === undefined) throw new CommandError("delete needs job ids, or --session <id>");
     const session = values.session ?? deps.env.TACK_SESSION_ID;
     let body: Record<string, unknown> | undefined;
+    const number = (flag: string, value: string | undefined) => {
+      if (value === undefined) return undefined;
+      const parsedNumber = Number(value);
+      if (!Number.isFinite(parsedNumber) || parsedNumber < 0) throw new CommandError(`${flag} must be a number`);
+      return parsedNumber;
+    };
+    if (command === "run") {
+      if (command_argv.length === 0) throw new CommandError("run needs the command after --");
+      const cpus = number("--cpus", values.cpus), memoryGib = number("--memory-gib", values["memory-gib"]), timeLimitSeconds = number("--time-limit", values["time-limit"]);
+      const result = await foreground({ argv: command_argv, cwd: resolve(deps.cwd, values.cwd ?? "."), ...(values.cluster !== undefined && { cluster: values.cluster }), ...(cpus !== undefined && { cpus }), ...(memoryGib !== undefined && { memoryGib }), ...(timeLimitSeconds !== undefined && { timeLimitSeconds }) }, overrides.molq);
+      return result.exit;
+    }
     if (command === "submit") {
       if (values.label === undefined) throw new CommandError("submit needs --label");
       if (values.spec === undefined && command_argv.length === 0) throw new CommandError("submit needs the command after --, or --spec <file>");
-      const number = (flag: string, value: string | undefined) => {
-        if (value === undefined) return undefined;
-        const parsedNumber = Number(value);
-        if (!Number.isFinite(parsedNumber) || parsedNumber < 0) throw new CommandError(`${flag} must be a number`);
-        return parsedNumber;
-      };
       const mounts = (values.mount ?? []).map((value) => {
         const at = value.lastIndexOf(":");
         if (at <= 0) throw new CommandError(`--mount takes <source>:<target>, got ${value}`);
@@ -153,6 +168,8 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         ...(session !== undefined ? { session } : { workspace: deps.cwd }),
         ...(command_argv.length > 0 && { argv: command_argv }),
         ...(values.spec !== undefined && { spec: JSON.parse(readFileSync(resolve(deps.cwd, values.spec), "utf8")) as unknown }),
+        ...(values.cluster !== undefined && { cluster: values.cluster }),
+        ...(values.cwd !== undefined && { cwd: resolve(deps.cwd, values.cwd) }),
         ...(values.image !== undefined && { image: values.image }),
         ...(mounts.length > 0 && { mounts }),
         ...(Object.keys(env).length > 0 && { env }),
@@ -206,8 +223,8 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       await deps.sleep(15_000);
     }
   } catch (error) {
-    if (!(error instanceof CommandError) && !(error instanceof SyntaxError)) throw error;
-    ctx.err(`tack compute: ${error.message}\n`);
+    if (command !== "run" && !(error instanceof CommandError) && !(error instanceof SyntaxError)) throw error;
+    ctx.err(`tack compute: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
 }

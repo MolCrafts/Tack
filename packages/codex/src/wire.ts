@@ -95,7 +95,7 @@ export function describeTurnError(error: TurnError, model: string | undefined): 
 
 const TRANSIENT_CODES = new Set(["rateLimitExceeded", "serverOverloaded", "internalServerError"]);
 const CONNECTION_CODES = new Set(["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"]);
-const TRANSIENT_TEXT = /\b(429|502|503|504)\b|rate limit|too many requests|overloaded|at capacity/i;
+const TRANSIENT_TEXT = /\b(429|502|503|504)\b|rate limit|too many requests|overloaded|at capacity|available concurrency|stream disconnected/i;
 
 /** The model service refused or dropped the turn for a reason that passes: too many requests, overload, a lost connection. A spent quota does not pass. */
 export function isTransient(error: TurnError | undefined): boolean {

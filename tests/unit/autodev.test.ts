@@ -462,14 +462,14 @@ describe("autodev workflow", () => {
   });
 
   /** Items by slug, each with the files its research says it writes; `hold` names agent calls that wait for a release. */
-  const crew = (files: Record<string, string[]>, hold: Record<string, Promise<unknown>>, overrides: Parameters<typeof happy>[0] = {}): Reply => {
+  const crew = (files: Record<string, string[]>, hold: Record<string, Promise<unknown>>, overrides: Parameters<typeof happy>[0] = {}, rewrites: Record<string, string[]> = {}): Reply => {
     const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: Object.keys(files).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }), ...overrides }, Object.keys(files).map((slug) => ({ ...ITEM, slug, title: slug })));
     return async (prompt, label) => {
       await hold[label];
       const slug = Object.keys(files).find((name) => label === `research-${name}` || label === `impl-${name}`);
       const answer = base(prompt, label);
       if (slug === undefined) return answer;
-      return label.startsWith("research") ? { ...(answer as object), touches: files[slug] } : { ...(answer as object), branch: `autodev/${slug}`, worktree_path: `/w/${slug}` };
+      return label.startsWith("research") ? { ...(answer as object), touches: files[slug], rewrites: rewrites[slug] ?? [] } : { ...(answer as object), branch: `autodev/${slug}`, worktree_path: `/w/${slug}` };
     };
   };
 
@@ -495,9 +495,21 @@ describe("autodev workflow", () => {
     expect([...run.value.landed].sort()).toEqual(["a", "b", "c", "d"]);
   });
 
-  it("keeps two items that write the same file apart until the first is merged; shared files do not count", async () => {
+  it("lets items edit one file at the same time", async () => {
+    const files = { a: ["docs/api.md", "src/a.cpp"], b: ["docs/api.md"], c: ["src/c.cpp"] };
+    const both = Promise.withResolvers<unknown>();
+    const base = crew(files, { "impl-a": both.promise });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 3 }, async (prompt, label) => {
+      if (label === "impl-b") both.resolve(undefined);
+      return base(prompt, label);
+    });
+    expect(run.logs.filter((l) => l.startsWith("waiting"))).toEqual([]);
+    expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps a file that one item rewrites from every other item until it is merged; shared files do not count", async () => {
     const files = { a: ["src/mp2.cpp", "tests/CMakeLists.txt"], b: ["./src/mp2.cpp"], c: ["src/rpa.cpp", "tests/CMakeLists.txt"], d: ["src/new/"], e: ["src/new/x.cpp"] };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 5, shared_files: ["tests/CMakeLists.txt"] }, crew(files, {}));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 5, shared_files: ["tests/CMakeLists.txt"] }, crew(files, {}, {}, { a: ["src/mp2.cpp", "tests/CMakeLists.txt"], d: ["src/new/"] }));
     expect(run.logs).toContain("waiting b: a is changing src/mp2.cpp");
     expect(run.logs).toContain("waiting e: d is changing src/new/x.cpp");
     expect(run.logs.some((l) => l.startsWith("waiting c"))).toBe(false);

@@ -177,17 +177,23 @@ census, the merge queue and the bookkeeping; of the rest, two thirds write items
 and one third researches ahead (`staff` and `research_ahead` set these by hand).
 What usually limits a run is something else, and each has its own valve:
 
-- *Files.* Research names the files a plan edits. Two items that edit the same
-  one are kept apart until the first is merged; the others go ahead. List files
-  every item adds a line to (`CMakeLists.txt`, a registry) in `shared_files`:
-  they do not count, workers only add to them, and the merge queue keeps both
-  sides.
+- *Files.* Research names the files a plan edits (`touches`) and those whose
+  existing code it moves or restructures (`rewrites`). Items may edit the same
+  file at the same time: git merges them, the merge queue settles a conflict,
+  and what it cannot settle goes back to its author. Only a file being rewritten
+  is kept from everybody else until that item is merged. Files every item adds a
+  line to (`CMakeLists.txt`, a registry) belong in `shared_files`: nobody
+  rewrites those.
 - *This host.* Where work runs on this host, builds, test suites and benchmarks
   go through `tack autodev slot -- <command>`, which runs as many as there are
   slots (`build_slots: {"count": 4, "dir": "..."}`; default one per 16 cores).
+  With `build_slots: {"cluster": "testbox", "cpus": 32}` they run on that
+  machine instead (a [compute](compute.md) cluster without images that mounts
+  the same storage), queued by CPUs.
 - *The cluster.* Its definition's `max_concurrency` caps the jobs that run.
-- *The model service.* A worker that hits a rate limit, an overload or a dropped
-  connection waits (15 s, doubling to 5 min) and goes on in the same thread
+- *The model service.* It serves so many requests at once and no more; agents
+  beyond that only wait in its queue. A worker that hits a rate limit, an
+  overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
   (`retries`, default 10, in the `@tack/codex` row).
 
 `tack autodev stats <run-id>` shows which of these the run is waiting for:

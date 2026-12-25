@@ -142,7 +142,7 @@ const firstLine = (error) => String(error?.message ?? error).split("\n")[0]
 
 // Agents are many, cores are few: heavy commands on this host queue for a slot, and the wait is on record.
 const slots = a.build_slots ?? {}
-const slotCommand = `tack autodev slot${slots.count ? ` --slots ${slots.count}` : ""}${slots.dir ? ` --dir ${slots.dir}` : ""} --`
+const slotCommand = `tack autodev slot${slots.cluster ? ` --cluster ${slots.cluster} --cpus ${slots.cpus ?? 16}${slots.memory_gib ? ` --memory-gib ${slots.memory_gib}` : ""}` : ""}${slots.count ? ` --slots ${slots.count}` : ""}${slots.dir ? ` --dir ${slots.dir}` : ""} --`
 
 let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `
 law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. "
@@ -171,8 +171,8 @@ if (remoteOn) {
     `Submit: tack compute submit --label autodev-<slug>-<backend>-<step> --request-key autodev-<slug>-<backend>-<step> --project-root <run directory>${compute.image ? ` --image ${compute.image}` : ""} --gpus ${compute.gpus} --cpus ${compute.cpus} --memory-gib ${compute.memoryGib} --time-limit ${compute.timeLimit} --mount <worktree>:/src --mount <run directory>:/job${extraMounts} --json -- bash /job/run.sh > job.json (omitting --image uses Tack's default image); wait: tack compute wait <id from job.json> --timeout <seconds>; then read stdout, stderr and results.json from <run directory>/.molq/jobs/<ref.run_id from job.json>/ (tack compute logs <id> also prints stdout). Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. Never put a credential in run.sh, and never call molq directly. On your own failure or abort: tack compute cancel <id>. Quote the run directory, job id and state in your summary. ` +
     "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. "
 }
-if (localOn && slots !== false) law += `BUILD SLOTS: many agents share this host. Start every configure, build, test-suite, oracle and benchmark command with \`${slotCommand}\` (e.g. \`${slotCommand} cargo build\`, or \`${slotCommand} bash -c '...'\` for a sequence); it waits for a free slot and then runs the command unchanged. Never nest it, never hold a slot while editing or thinking, and give the command the timeout it needs including the wait. `
-law += `PARALLEL WORK: other agents are changing other files of this repository in their own worktrees right now. Change only the files your item needs.${sharedFiles.length ? ` SHARED FILES (${sharedFiles.join(", ")}): only add the lines your item needs, next to related ones; never reorder, reformat or rewrite them, because others add to them too.` : ""} `
+if (localOn && slots !== false) law += `BUILD SLOTS: many agents share this host. Start every configure, build, test-suite, oracle and benchmark command with \`${slotCommand}\` (e.g. \`${slotCommand} cargo build\`, or \`${slotCommand} bash -c '...'\` for a sequence); it waits for a free slot and then runs the command unchanged.${slots.cluster ? ` The command runs on ANOTHER MACHINE (${slots.cluster}): the same ${slots.shared_root ?? "repository"} storage, toolchains and your exported environment, but its own /tmp, so a build directory under /tmp exists only there: read it, run its binaries and clean it up with the same prefix. Ask for the CPUs the command uses (--cpus N, before --; default ${slots.cpus ?? 16}, never more than ${slots.max_cpus ?? 64}): they are yours alone and nproc says how many, so build with --parallel $(nproc) and time a benchmark with as many as it has threads. No device there.` : ""} Never nest it, never hold a slot while editing or thinking, and give the command the timeout it needs including the wait. `
+law += `PARALLEL WORK: other agents are changing this repository in their own worktrees right now, sometimes the same files, and every branch is merged with git. Change only the lines your item needs, put new code in files of its own where the layout allows, and never reorder, reformat or tidy code you did not have to change.${sharedFiles.length ? ` SHARED FILES (${sharedFiles.join(", ")}): only add the lines your item needs, next to related ones; never reorder, reformat or rewrite them, because others add to them too.` : ""} `
 law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. "
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
@@ -271,6 +271,7 @@ const researchSchema = {
     backend_design: { type: "string", description: "per backend: kernel decomposition, memory layout, transfers, libraries (cuBLAS, cuSOLVER, ...)" },
     pin_command: { type: "string", description: "how to produce the oracle pin offline" },
     touches: { type: "array", items: { type: "string" }, description: "every existing file of this repository the plan edits, as repository-relative paths (files, not directories)" },
+    rewrites: { type: "array", items: { type: "string" }, description: "those of touches whose existing code the plan moves, renames or restructures, so that another branch's edits there could not be merged by git; [] when it only adds code or changes a few places" },
     risks: { type: "string" },
   },
 }
@@ -468,7 +469,7 @@ const provenSkill = (v) => v?.status === "proven" && Boolean(v.skill_dir && v.pr
 /** A path as the claims compare it: repository-relative, no glob tail, no trailing slash. */
 const pathOf = (raw) => String(raw).trim().replace(/^\.\//, "").replace(/\*.*$/, "").replace(/\/+$/, "")
 
-/** The files an item writes, without the shared ones everybody may add to. */
+/** The files of a plan, without the shared ones everybody may add to. */
 const claimOf = (touches) => [...new Set((touches ?? []).map(pathOf))].filter((path) => path !== "" && !sharedFiles.some((shared) => pathOf(shared) === path))
 
 /** The first path two claims both write (the same file, or a file under a claimed directory), or undefined. */
@@ -625,7 +626,7 @@ const ready = []
 const writing = new Map()
 const researching = new Map()
 const mergeQueue = []
-// slug → the files it writes, from its first edit until its branch is merged or given up.
+// slug → { touches, rewrites }, from its first edit until its branch is merged or given up.
 const claims = new Map()
 const waits = new Set()
 // What finished since the last bookkeeping round.
@@ -646,13 +647,16 @@ let halt
 
 const isTooling = (task) => task.item.kind === "tooling"
 const staffed = () => [...writing.values()].filter((task) => !isTooling(task)).length
+// Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
 const conflict = (task) => {
-  for (const [slug, files] of claims) {
-    const path = slug === task.item.slug ? undefined : overlap(task.touches, files)
+  for (const [slug, other] of claims) {
+    const path = slug === task.item.slug ? undefined : overlap(task.touches, other.rewrites) ?? overlap(task.rewrites, other.touches)
     if (path !== undefined) return { slug, path }
   }
   return undefined
 }
+/** How many items being written share a file with this one: the fewest go first. */
+const crowd = (task) => [...claims.values()].filter((other) => overlap(task.touches, other.touches) !== undefined).length
 const inFlight = () => researching.size + writing.size
 // What one item may still cost; a new one starts only when it and everything in flight can be paid for.
 const perItem = 6 + verifiers + optimizeRounds + usableNames.length
@@ -683,7 +687,7 @@ const [research, ...writeSteps] = [
         `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
         "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
         "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
-        "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits: another item that writes one of them waits until this one is merged, so name each one and no file the plan only reads. Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle.",
+        "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits, and in rewrites only those whose existing code it moves, renames or restructures: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. Prefer a plan that adds beside the existing code, with new code in files of its own. Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle.",
       { label: `research-${item.slug}`, phase: "Research", schema: researchSchema, capability_mode: "read-only" },
     )
     return { item, retry, required, research: found }
@@ -842,7 +846,9 @@ async function researchTask(task) {
     if (attempts[task.item.slug] < maxItemAttempts) return void pool.push(task)
   }
   if (s?.research?.status !== "ok") return settle(task, s ?? { ...task, research: null })
-  ready.push({ ...task, s, touches: claimOf(s.research.touches) })
+  const touches = claimOf(s.research.touches)
+  const rewrites = claimOf(s.research.rewrites)
+  ready.push({ ...task, s, touches: [...new Set([...touches, ...rewrites])], rewrites })
 }
 
 async function writeTask(task) {
@@ -927,7 +933,7 @@ async function censusRound() {
     phase("Census")
     const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]
     const known = [...landed, ...audit.flatMap((e) => e.closes), ...handedOver.flatMap((h) => [h.slug, ...h.closes]), ...blocked.map((b) => b.slug), ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]), ...proposed]
-    const taken = [...new Set([...claims.values()].flat())]
+    const taken = [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))]
     return run(
       law + `GAP CENSUS round ${round} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
         (mode === "capability" ? "Capability and backend gaps only. " : mode === "perf" ? "Performance gaps only: hot paths slower than the oracle on the same system; profile before ranking. " : "Capability gaps (the oracle can, this code cannot), backend gaps (works on CPU, missing on a usable backend) and performance gaps (far slower than the oracle); profile before ranking perf. ") +
@@ -937,7 +943,7 @@ async function censusRound() {
         "List every gap first, then group the gaps that share one cause (the same missing kernel, interface or entry point) BEFORE picking: one item closes a group, with shared_cause and the ids of the others in closes. Name each item's public entry_point, and in irreversible any effect a git revert would not undo. " +
         `A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over wait for a person: leave them until their branch is merged; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
         (mine.length ? `Being worked on right now, by this run: ${mine.map((task) => `${task.item.slug}${task.retry ? ` (branch ${task.retry.branch}: ${task.retry.why})` : ""}`).join("; ")}; leave them as in progress. ` : "") +
-        `Pick at most ${wanted} items, largest value first; give each the backends it must deliver. They are built in parallel, and two that edit the same file must wait for each other, so among items of similar value prefer ones in different files${taken.length ? `; these files are being changed now: ${taken.join(", ")}` : ""}. Fewer is fine when fewer are worth doing. Rewrite the ## pending section of ${ledger} with the full ranked list, grouped the same way, and save it (it is outside the repository: commit nothing in this step). ` +
+        `Pick at most ${wanted} items, largest value first; give each the backends it must deliver. They are built in parallel, so among items of similar value prefer ones in different files${taken.length ? `; these files are being restructured now, and an item that edits one waits: ${taken.join(", ")}` : ""}. Fewer is fine when fewer are worth doing. Rewrite the ## pending section of ${ledger} with the full ranked list, grouped the same way, and save it (it is outside the repository: commit nothing in this step). ` +
         "gaps_remaining counts every open gap you found, including those you did not pick.",
       { label: `census-w${round}`, phase: "Census", schema: censusSchema },
     ).then((found) => ({ found, known: new Set(known) }))
@@ -957,7 +963,7 @@ async function censusRound() {
   const fresh = groupByCause(found.items.filter((item) => !known.has(item.slug) && attempts[item.slug] === undefined)).slice(0, wanted)
   lastFresh = fresh.length
   lastFull = fresh.length >= wanted
-  for (const item of fresh) pool.push({ item, touches: [], round })
+  for (const item of fresh) pool.push({ item, touches: [], rewrites: [], round })
   log(`census w${round}: ${found.summary} (gaps ${lastGaps}, taking ${fresh.map((item) => item.slug).join(", ") || "none"})`)
   if (fresh.length > 0) {
     emptyCensus = 0
@@ -979,7 +985,7 @@ async function mergeRound() {
   const prompt = deliver === "merge"
     ? `MERGE QUEUE round ${round}: bring these verified branches into ${branch}: ${JSON.stringify(greens)}. ` +
       `Work in the worktree of the branch ${branchPrefix}merge-queue (create both from ${branch} if missing; keep the worktree and its build directories for the next round, so builds stay incremental), first fast-forwarded to ${branch}. ` +
-      "Merge all the branches there one after another with git merge --no-ff, without building in between. Conflict: when both sides only added lines, keep both; when the right result is not obvious, git merge --abort, leave that branch out and list it in failed. " +
+      "Merge all the branches there one after another with git merge --no-ff, without building in between. Several branches may have edited the same file; that is expected. Conflict: keep both when both sides only added lines; else read both diffs and combine them so that each branch still does what it did, which the tests of both must confirm; when the two contradict each other, git merge --abort, leave that branch out and list it in failed. " +
       "Then build once, only the touched targets (every backend that builds here), and run the own tests of every branch you merged plus the tests that cover files more than one of them changed. " +
       `If that is red, find the culprit by halves: go back to ${branch} on ${branchPrefix}merge-queue (only there), merge half of the set, test, and so on; leave the culprit out and list it in failed. The set you keep must have passed together, at the exact commit you deliver. ` +
       `Last, move ${branch} to that commit with git merge --ff-only in the checkout that has it; ${branch} never holds an untested commit and is never reset. If the project keeps a roadmap or status row for a merged item, flip those rows in one commit before the final build. Fix no product code here: for each failed slug give in reasons the conflict or the failing test, precise enough for its author. No push. Leave removing the items' worktrees to Cleanup.`
@@ -1034,7 +1040,7 @@ async function closeRound() {
   if (durable !== undefined) {
     proposed.push(durable.slug)
     // Winding down, it only goes to the ledger, for the next run.
-    if (dry === undefined && rounds.census < maxWaves) pool.unshift({ item: durable, touches: [], round: rounds.census })
+    if (dry === undefined && rounds.census < maxWaves) pool.unshift({ item: durable, touches: [], rewrites: [], round: rounds.census })
     log(`retro ${w}: ${durable.shared_cause} recurs, ${durable.slug} queued`)
   }
   const stray = (retro?.map_files ?? []).filter((file) => !file.startsWith(`${verifier?.skill_dir}/`))
@@ -1081,9 +1087,9 @@ function dispatch() {
   if (!busy.close && settled.length > 0 && (quiet || settled.length >= Math.ceil(staff / 4))) spawn(closeRound())
   if (halt !== undefined) return
 
-  // Writers: the first ready item whose files nobody else is changing.
+  // Writers: unfinished branches first, then the items that share the fewest files with those being written.
   let short = false
-  for (const task of [...ready]) {
+  for (const task of [...ready].map((task) => ({ task, order: task.retry ? -1 : crowd(task) })).sort((x, y) => x.order - y.order).map((x) => x.task)) {
     const { slug } = task.item
     // After the last census round the run winds down: a kept branch waits for the next run.
     if (task.retry && rounds.census >= maxWaves) continue
@@ -1100,7 +1106,7 @@ function dispatch() {
     }
     waits.delete(slug)
     ready.splice(ready.indexOf(task), 1)
-    claims.set(slug, task.touches)
+    claims.set(slug, { touches: task.touches, rewrites: task.rewrites })
     writing.set(slug, task)
     log(`writing ${slug}${task.retry ? ` (attempt ${task.retry.attempt + 1})` : ""}: ${staffed()}/${staff} places taken`)
     spawn(writeTask(task))
