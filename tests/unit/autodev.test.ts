@@ -339,6 +339,11 @@ describe("autodev workflow", () => {
     expect(run.value.unfinished).toContainEqual({ slug: "asks", branch: "autodev/asks", attempt: 0, why: "implement: public name undecided" });
   });
 
+  it("has the merge step look for branches that are right alone and wrong together", async () => {
+    const run = await runAutodev({ max_waves: 1 }, happy());
+    expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("Branches that are right alone can be wrong together.");
+  });
+
   it("asks for a representative benchmark also when speed is no gate", async () => {
     const run = await runAutodev({ require_perf: false, max_waves: 1, benchmark_rule: "about 50,000 atoms" }, happy());
     const prompt = run.calls.find((c) => c.label === "verify-df-mp2")!.prompt;
