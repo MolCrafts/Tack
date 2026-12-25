@@ -210,7 +210,7 @@ export function swarm(footage: Footage, scope: Scope, now: number): Swarm {
   const places = (live.length > 0 ? live : runs.slice(-1)).reduce((sum, run) => sum + (run.size ?? 0), 0);
   const busy = agents.filter(running).length;
   return {
-    headline: headline(groups, items, runs.length > 0 && live.length === 0),
+    headline: groups.length === 0 && alone(footage, scope) ? "Only the conversation is at work here: Calls shows what it called" : headline(groups, items, runs.length > 0 && live.length === 0),
     groups,
     passed: passed.slice(0, -1),
     back: [...back].map(([key, count]) => ({ from: Number(key.split(",")[0]), to: Number(key.split(",")[1]), count })).toSorted((a, b) => b.count - a.count).slice(0, 4),
@@ -219,6 +219,13 @@ export function swarm(footage: Footage, scope: Scope, now: number): Swarm {
     busy,
   };
 }
+
+/** Whether something was called although no agent was started. */
+const alone = (footage: Footage, { session, since }: Scope): boolean =>
+  (session === undefined
+    ? footage.all("SELECT * FROM calls WHERE kind IN ('tool', 'command', 'file', 'job') AND start >= ? LIMIT 1", since)
+    : footage.all("SELECT * FROM calls WHERE session = ? AND kind IN ('tool', 'command', 'file', 'job') LIMIT 1", session)
+  ).length > 0;
 
 function headline(groups: readonly Group[], items: boolean, ended: boolean): string {
   const count = (kind: Group["kind"]): number => groups.find((group) => group.kind === kind)?.over.length ?? 0;

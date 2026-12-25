@@ -267,6 +267,9 @@ describe("what the panel shows", () => {
     expect((await ask("session=unknown&view=one"))[1].one).toBe(null);
     expect((await ask("view=card&id=99999999"))[0]).toBe(404);
     expect(footageRequest(undefined, new Request("http://x/"), () => []).status).toBe(503);
+    const quiet = memory();
+    quiet.record({ id: "s/1", kind: "command", name: "ls", agent: "s", outcome: "ok" });
+    expect((await ask("session=s", quiet))[1].swarm.headline).toMatch(/^Only the conversation is at work here/);
   });
 
   it("fits any number of dots: none outside, all of one size", () => {
