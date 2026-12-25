@@ -4,12 +4,15 @@
  * `tack compute` (register into molq's registry; submit bound to a session).
  */
 import { describe, expect, it } from "@rstest/core";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSpec, ComputeService, loadConfig, MemoryTable, Molq, parseReply, runForeground, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
+import { DomainFacility } from "@deepseek-ai/dsh-storage-domain";
+import { JsonStorageBackend } from "@deepseek-ai/dsh-storage-json";
+import { buildSpec, ComputeService, loadConfig, MemoryTable, Molq, openLedger, parseReply, runForeground, stateOf, type ComputeJob } from "../../packages/compute/src/index.ts";
 import { run as computeCommand } from "../../packages/compute/src/command.ts";
 import type { MolqRunner } from "../../packages/compute/src/molq.ts";
+import { errorText } from "../../packages/compute/src/service.ts";
 import { computeRequest } from "../../packages/compute/src/web.ts";
 
 function home(config: Record<string, unknown> = {}) {
@@ -18,12 +21,16 @@ function home(config: Record<string, unknown> = {}) {
   return dir;
 }
 
+/** An argument as molq reads it: `@file` is that file's content, there only while the call runs. */
+const given = (arg: string) => (arg.startsWith("@") ? readFileSync(arg.slice(1), "utf8") : arg);
+const tick = (ms = 20) => new Promise((next) => setTimeout(next, ms));
+
 /** A stand-in molq: records calls, answers submit/status/cancel. */
 function fakeMolq(states: string[] = ["running", "succeeded"]) {
   const calls: string[][] = [];
   let polls = 0;
   const runner: MolqRunner = async (_config, args) => {
-    calls.push([...args]);
+    calls.push(args.map(given));
     if (args[0] === "job" && args[1] === "submit") return { ok: true, result: { outcome: "accepted", ref: { run_id: "r1", native_id: "sb-1" }, snapshot: { state: "queued", raw_state: "SANDBOX_STATE_PENDING" } } };
     if (args[0] === "job" && args[1] === "status") {
       const state = states[Math.min(polls++, states.length - 1)]!;
@@ -59,8 +66,6 @@ function service(dir: string, molq = fakeMolq(), jobs = fakeJobs(), live = true)
   return { svc, table, molq, jobs, warnings };
 }
 
-import { errorText } from "../../packages/compute/src/service.ts";
-
 describe("compute ledger and watcher", () => {
   it("submits through molq to the one cluster, records the job in its session and carries it as a DSH job until molq says it ended", async () => {
     const dir = home();
@@ -68,7 +73,7 @@ describe("compute ledger and watcher", () => {
     const job = await t.svc.submit({ label: "smoke", sessionId: "session-a", plugin: "agent", argv: ["nvidia-smi"], gpus: 1 });
     expect(job).toMatchObject({ state: "queued", cluster: "lavas", sessionId: "session-a", ref: { run_id: "r1" }, dshJobId: "compute-1" });
     expect(t.molq.calls[0]!.slice(0, 5)).toEqual(["job", "submit", "lavas", "--project-root", join(dir, "runs", job.id)]);
-    const spec = JSON.parse(readFileSync(t.molq.calls[0]![6]!.slice(1), "utf8")) as { execution: { container: { image: string } }; resources: { accelerators: unknown[] } };
+    const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: { container: { image: string } }; resources: { accelerators: unknown[] } };
     expect(spec.execution.container.image).toBe("img@sha256:1");
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
     expect(t.jobs.started[0]).toMatchObject({ owner: "session-a", label: "smoke (lavas)" });
@@ -121,7 +126,7 @@ describe("compute ledger and watcher", () => {
     await t.svc.cancel(jobs[2]!.id);
     expect(t.molq.calls.some((call) => call[1] === "cancel")).toBe(false);
     await t.svc.poll();
-    await new Promise((next) => setTimeout(next, 20));
+    await tick();
     expect(sent()).toBe(4);
     expect(["d", "e"].map((label) => t.svc.list().find((job) => job.label === label)?.ref)).toEqual([{ run_id: "r1", native_id: "sb-1" }, { run_id: "r1", native_id: "sb-1" }]);
     // No limit named: everything goes out.
@@ -146,6 +151,145 @@ describe("compute ledger and watcher", () => {
     expect(gone.started).toHaveLength(0);
   });
 
+  it("hands a submission that a restart cut short to molq again, with its key, and still releases the waiting ones", async () => {
+    const dir = home({ maxLive: { lavas: 1 }, pollMs: 3_600_000 });
+    // The first process ended while molq was asked: "a" has no ref, "b" waits here for a place.
+    const hanging: MolqRunner = () => new Promise(() => {});
+    const first = service(dir, { runner: hanging, calls: [] });
+    void first.svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["true"], requestKey: "key-a" });
+    await tick(0);
+    await first.svc.submit({ label: "b", sessionId: "s", plugin: "cli", argv: ["true"], requestKey: "key-b" });
+    expect(first.svc.list().map((job) => [job.label, job.state, job.ref]).sort()).toEqual([["a", "submitting", undefined], ["b", "queued", undefined]]);
+    const molq = fakeMolq(["succeeded"]);
+    const jobs = fakeJobs();
+    const config = () => loadConfig({}, { TACK_HOME: dir });
+    const again = new ComputeService({ config, molq: new Molq(config, molq.runner), table: first.table, jobs: () => jobs, logger: { warn: () => {} } });
+    const keys = () => molq.calls.filter((call) => call[1] === "submit").map((call) => call.at(-1));
+    await again.start();
+    await tick();
+    expect(keys()).toEqual(["key-a"]);
+    await again.poll();
+    await tick();
+    expect(keys()).toEqual(["key-a", "key-b"]);
+    await again.poll();
+    again.stop();
+    expect(again.list().map((job) => job.state)).toEqual(["completed", "completed"]);
+    expect(jobs.started).toHaveLength(2);
+  });
+
+  it("leaves a submission alone when its own process is stopping, so the next start hands it over", async () => {
+    let answer!: (reply: { ok: boolean; error: { message: string } }) => void;
+    const t = service(home(), { runner: () => new Promise((settle) => (answer = settle)), calls: [] });
+    const submitted = t.svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["true"] });
+    await tick(0);
+    t.svc.stop();
+    answer({ ok: false, error: { message: "killed" } });
+    expect((await submitted).state).toBe("submitting");
+  });
+
+  it("marks a job failed when handing it over throws, and gives its place on", async () => {
+    let calls = 0;
+    const runner: MolqRunner = async () => {
+      if (++calls === 1) throw new Error("ENOSPC: no space left");
+      return { ok: true, result: { ref: { run_id: `r${calls}` }, snapshot: { state: "queued" } } };
+    };
+    const t = service(home({ maxLive: { lavas: 1 } }), { runner, calls: [] });
+    const [a] = await Promise.all(["a", "b"].map((label) => t.svc.submit({ label, sessionId: "s", plugin: "cli", argv: ["true"] })));
+    expect(a).toMatchObject({ state: "failed", error: "ENOSPC: no space left" });
+    expect(a!.endedAt).toBeDefined();
+    await tick();
+    expect(t.svc.list().find((job) => job.label === "b")?.ref).toEqual({ run_id: "r2" });
+  });
+
+  it("keeps a job cancelled that was cancelled on its way to molq, while its session opened, or while molq was asked", async () => {
+    const holds: Record<string, (() => void) | undefined> = {};
+    const hold = (name: string) => new Promise<void>((settle) => (holds[name] = settle));
+    const calls: string[] = [];
+    let slow = "submit";
+    const runner: MolqRunner = async (_config, args) => {
+      calls.push(args[1]!);
+      if (args[1] === slow) await hold(slow);
+      if (args[1] === "submit") return { ok: true, result: { ref: { run_id: "r1" }, snapshot: { state: "queued" } } };
+      return { ok: true, result: args[1] === "status" ? { snapshots: [{ state: "running" }] } : {} };
+    };
+    const t = service(home(), { runner, calls: [] });
+    const submit = () => t.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
+    const onItsWay = submit();
+    await tick(0);
+    await t.svc.cancel(t.svc.list()[0]!.id);
+    holds.submit!();
+    expect((await onItsWay).state).toBe("cancelled");
+    expect(calls).toEqual(["submit", "cancel"]);
+
+    slow = "status";
+    const asked = await submit();
+    const polled = t.svc.poll();
+    await tick(0);
+    await t.svc.cancel(asked.id);
+    holds.status!();
+    await polled;
+    expect(t.svc.get(asked.id)!.state).toBe("cancelled");
+
+    slow = "";
+    const jobs = fakeJobs();
+    const config = () => loadConfig({}, { TACK_HOME: home() });
+    const opening = new ComputeService({ config, molq: new Molq(config, runner), table: new MemoryTable<ComputeJob>(), jobs: () => jobs, ensureSession: async () => (await hold("session"), true), logger: { warn: () => {} } });
+    const submitted = opening.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
+    await tick(0);
+    await opening.cancel(opening.list()[0]!.id);
+    holds.session!();
+    await submitted;
+    expect(opening.list()[0]!.state).toBe("cancelled");
+    expect(jobs.started).toHaveLength(0);
+  });
+
+  it("polls clusters side by side: one that hangs holds up neither the others nor their next pass", async () => {
+    const dir = home({ clusters: { stuck: { definition: "/d/s.json", scheduler: "external" } } });
+    const states = ["running", "succeeded"];
+    const asked: string[] = [];
+    const runner: MolqRunner = async (_config, args) => {
+      if (args[1] === "submit") return { ok: true, result: { ref: { run_id: args[2] }, snapshot: { state: "queued" } } };
+      asked.push(given(args[3]!));
+      return args[3]!.includes("stuck") ? new Promise(() => {}) : { ok: true, result: { snapshots: [{ state: states.shift() }] } };
+    };
+    const t = service(dir, { runner, calls: [] });
+    const good = await t.svc.submit({ label: "good", sessionId: "s", plugin: "cli", argv: ["true"] });
+    await t.svc.submit({ label: "bad", sessionId: "s", plugin: "cli", argv: ["true"], cluster: "stuck" });
+    void t.svc.poll();
+    await tick();
+    expect(t.svc.get(good.id)!.state).toBe("running");
+    void t.svc.poll();
+    await tick();
+    expect(t.svc.get(good.id)!.state).toBe("completed");
+    expect(asked.filter((ref) => ref.includes("stuck"))).toHaveLength(1);
+  });
+
+  it("gives molq a job's ref on the command line and leaves no argument file behind", async () => {
+    const dir = home({ imagePreparer: "p" });
+    const during: string[] = [];
+    const requests = join(dir, "runs", ".requests");
+    const runner: MolqRunner = async (_config, args) => {
+      during.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => `${args.slice(0, 2).join(" ")} ${given(arg)}`));
+      if (args[1] === "register") throw new Error("killed");
+      return { ok: true, result: {} };
+    };
+    const molq = new Molq(() => loadConfig({}, { TACK_HOME: dir }), runner, runner);
+    const seen: string[][] = [];
+    const refs = new Molq(() => loadConfig({}, { TACK_HOME: dir }), async (_config, args, timeoutMs) => (seen.push([...args, String(timeoutMs)]), { ok: true, result: {} }));
+    await refs.status({ run_id: "r1" });
+    await refs.cancel({ run_id: "r1" });
+    await refs.logs({ run_id: "r1" }, "stderr");
+    expect(seen.map((args) => args[3])).toEqual(Array(3).fill('{"run_id":"r1"}'));
+    expect(seen[0]!.at(-1)).toBe("60000");
+    expect(existsSync(requests)).toBe(false);
+    await molq.submit("lavas", dir, { a: 1 }, "k");
+    await molq.clusterUpdate("lavas", { b: 1 }, 1);
+    await molq.image("plan", { profile: { c: 1 }, lock: { d: 1 } });
+    await expect(molq.clusterRegister({ e: 1 })).rejects.toThrow("killed");
+    expect(during).toEqual(['job submit {"a":1}', 'cluster update {"b":1}', 'plan --preparer {"c":1}', 'plan --preparer {"d":1}', 'cluster register {"e":1}']);
+    expect(readdirSync(requests)).toEqual([]);
+  });
+
   it("maps molq's states and parses its replies", () => {
     expect(["succeeded", "failed", "cancelled", "running", "queued", "lost"].map((state) => stateOf({ state }))).toEqual(["completed", "failed", "cancelled", "running", "queued", "lost"]);
     expect(stateOf({ state: "weird", terminal: true })).toBe("failed");
@@ -153,6 +297,41 @@ describe("compute ledger and watcher", () => {
     expect(parseReply('{"error":{"message":"m","data":{"kind":"K","message":"detail"}}}')).toEqual({ ok: false, error: { kind: "K", message: "detail" } });
     expect(() => buildSpec({}, "img")).toThrow(/argv/);
     expect(() => buildSpec({ argv: ["x"] }, undefined)).toThrow(/image/);
+  });
+});
+
+describe("the ledger on disk", () => {
+  it("is a file per job, takes the old single file over once and leaves that as it was", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tack-ledger-"));
+    const record = (id: string) => ({ id, label: id, sessionId: "s", plugin: "cli", cluster: "lavas", projectRoot: "/r", requestKey: id, spec: {}, state: "completed", submittedAt: "2026-01-01", updatedAt: "2026-01-01" });
+    const old = JSON.stringify({ unit: { name: "compute", version: 1 }, global: {}, tables: { jobs: { "c-1": record("c-1"), "c-2": record("c-2") } } }, null, 2);
+    writeFileSync(join(root, "compute.json"), old);
+    // DSH's own storage, as `tack web` runs it.
+    const open = async () => {
+      const backend = new JsonStorageBackend(root);
+      const facility = new DomainFacility({ storage: { backend: { get: () => backend } }, emit: () => {}, logger: { warn: () => {}, error: () => {} } } as never, { backend: "json", routes: {} });
+      const domain = await openLedger(facility as never);
+      return { domain, table: domain.table("jobs") as MemoryTable<ComputeJob> };
+    };
+    const first = await open();
+    expect([...first.table.entries()].map(([id, job]) => [id, job.state])).toEqual([["c-1", "completed"], ["c-2", "completed"]]);
+    const files = () => readdirSync(join(root, "compute", "jobs")).sort();
+    expect(files()).toEqual(["c-1.json", "c-2.json"]);
+    const untouched = readFileSync(join(root, "compute", "jobs", "c-1.json"), "utf8");
+    await first.table.put("c-2", { ...first.table.get("c-2")!, label: "changed" });
+    await first.table.delete("c-1");
+    await first.table.put("c-1", JSON.parse(untouched).value ?? record("c-1"));
+    await first.domain.close();
+    const second = await open();
+    expect(second.table.get("c-2")!.label).toBe("changed");
+    // Everything deleted: the next start has an empty ledger, not the old file's jobs again.
+    await second.table.delete("c-1");
+    await second.table.delete("c-2");
+    await second.domain.close();
+    const third = await open();
+    expect([...third.table.entries()]).toEqual([]);
+    await third.domain.close();
+    expect(readFileSync(join(root, "compute.json"), "utf8")).toBe(old);
   });
 });
 
@@ -197,6 +376,44 @@ describe("compute API", () => {
     expect((await call({ action: "submit", label: "c", argv: ["true"] })).status).toBe(400);
     const listed = await (await computeRequest(t.svc, () => undefined, new Request("http://h/api/tack/compute?session=session-1"))).json() as { jobs: ComputeJob[] };
     expect(listed.jobs.map((job) => job.label)).toEqual(["a"]);
+  });
+
+  it("lists jobs with what they asked for but not their whole spec, which ?job= has", async () => {
+    const t = service(home());
+    const { id } = await t.svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["bash", "-c", "a long script"], gpus: 1 });
+    const get = async (query: string) => await (await computeRequest(t.svc, () => undefined, new Request(`http://h/api/tack/compute?${query}`))).json() as { job: ComputeJob; jobs: ComputeJob[] };
+    const [row] = (await get("session=s")).jobs;
+    expect(Object.keys(row!.spec)).toEqual(["resources"]);
+    expect(row!.spec.resources).toMatchObject({ accelerators: [{ kind: "gpu", quantity: 1 }] });
+    expect(JSON.stringify((await get(`job=${id}`)).job.spec)).toContain("a long script");
+    expect(JSON.stringify(t.svc.get(id)!.spec)).toContain("a long script");
+  });
+
+  it("holds ?job=&wait= until the job ends, the time is up, the asker is gone or the service stops", async () => {
+    const t = service(home(), fakeMolq(["running", "succeeded"]));
+    const { id } = await t.svc.submit({ label: "a", sessionId: "s", plugin: "cli", argv: ["true"] });
+    const get = async (query: string, signal?: AbortSignal) => {
+      const response = await computeRequest(t.svc, () => undefined, new Request(`http://h/api/tack/compute?${query}`, { ...(signal !== undefined && { signal }) }));
+      return { status: response.status, state: ((await response.json()) as { job?: ComputeJob }).job?.state };
+    };
+    expect(await get(`job=${id}&wait=0.02`)).toEqual({ status: 200, state: "queued" });
+    const gone = new AbortController();
+    const left = get(`job=${id}&wait=50`, gone.signal);
+    gone.abort();
+    expect((await left).state).toBe("queued");
+    let answered = false;
+    const held = get(`job=${id}&wait=50`).finally(() => (answered = true));
+    await t.svc.poll();
+    await tick();
+    expect(answered).toBe(false); // running is no end
+    await t.svc.poll();
+    expect((await held).state).toBe("completed");
+    expect((await get(`job=${id}&wait=50`)).state).toBe("completed");
+    expect((await get("job=c-none&wait=50")).status).toBe(404);
+    const next = await t.svc.submit({ label: "b", sessionId: "s", plugin: "cli", argv: ["true"] });
+    const last = get(`job=${next.id}&wait=50`);
+    t.svc.stop();
+    expect((await last).state).toBe("queued");
   });
 });
 
@@ -268,6 +485,53 @@ describe("tack compute", () => {
   });
 });
 
+describe("tack compute wait", () => {
+  /** The terminal's side against a scripted `tack web`: each answer is a job state, a refusal, or a dropped connection. */
+  async function wait(answers: (string | Error | Response)[], args: string[] = [], held = false) {
+    const dir = home();
+    writeFileSync(join(dir, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "c" } } }));
+    const asked: string[] = [], slept: number[] = [], err: string[] = [];
+    const now = Date.now;
+    let clock = 0;
+    Date.now = () => now() + clock;
+    const fetch = (async (input: string | URL) => {
+      const query = new URL(String(input)).search;
+      asked.push(query);
+      if (query === "?session=none") return Response.json({ jobs: [] });
+      if (held) clock += 1000 * Number(/wait=(\d+)/.exec(query)?.[1] ?? 0);
+      const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
+      if (answer instanceof Error) throw answer;
+      return answer instanceof Response ? answer : Response.json({ job: { id: "c-1", label: "x", state: answer, cluster: "lavas", projectRoot: "/r" } });
+    }) as typeof globalThis.fetch;
+    const deps = { fetch, cwd: dir, env: {}, startWeb: async () => { throw new Error("no"); }, sleep: async (ms: number) => { slept.push(ms); clock += ms; } };
+    try {
+      const exit = await computeCommand(["wait", "c-1", ...args], { home: dir, out: () => {}, err: (t) => err.push(t) }, deps);
+      return { exit, asked, slept, err: err.join("") };
+    } finally {
+      Date.now = now;
+    }
+  }
+
+  it("asks the server to hold the request, so it hears the end at once, and asks for no ledger to find the route", async () => {
+    expect(await wait(["running", "completed"], [], true)).toEqual({ exit: 0, asked: ["?session=none", "?job=c-1&wait=50", "?job=c-1&wait=50"], slept: [], err: "" });
+    expect((await wait(["failed"])).exit).toBe(1);
+    const late = await wait(["running"], ["--timeout", "70"], true);
+    expect(late.exit).toBe(3);
+    expect(late.asked.slice(1)).toEqual(["?job=c-1&wait=50", "?job=c-1&wait=20"]);
+  });
+
+  it("asks every 15 s where the server does not hold requests, and outlives a dropped connection but not a server that stays away", async () => {
+    expect(await wait(["queued", "running", "completed"])).toMatchObject({ exit: 0, slept: [15_000, 15_000] });
+    const dropped = new TypeError("fetch failed");
+    expect(await wait(["running", dropped, dropped, dropped, "completed"])).toMatchObject({ exit: 0, err: "" });
+    const away = await wait([dropped]);
+    expect(away).toMatchObject({ exit: 1 });
+    expect(away.err).toContain("lost `tack web` at http://w:1");
+    const refused = await wait([Response.json({ error: "no compute job c-1" }, { status: 404 })]);
+    expect(refused).toMatchObject({ exit: 1, slept: [], err: "tack compute: no compute job c-1\n" });
+  });
+});
+
 describe("molq errors in the ledger", () => {
   it("keeps the platform's own reason next to molq's message", () => {
     expect(errorText({ message: "Lavas CreateSandboxTemplate failed after dispatch", kind: "OUTCOME_UNKNOWN", context: { msg: "failed to list mountpoints" } })).toBe(
@@ -297,7 +561,7 @@ describe("a machine without images", () => {
     const t = service(dir);
     await t.svc.submit({ label: "build", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "testbox", cwd: "/w", cpus: 8 });
     expect(t.molq.calls[0]![2]).toBe("testbox");
-    const spec = JSON.parse(readFileSync(t.molq.calls[0]![6]!.slice(1), "utf8")) as { execution: Record<string, unknown> };
+    const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: Record<string, unknown> };
     expect(spec.execution).toMatchObject({ cwd: "/w", env: {} });
     expect(spec.execution).not.toHaveProperty("container");
     await expect(t.svc.submit({ label: "x", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "nowhere" })).rejects.toThrow("no cluster nowhere");
@@ -334,6 +598,19 @@ describe("a machine without images", () => {
     expect(input).toBe("print(1)");
     expect(existsSync(root)).toBe(false);
     await expect(runForeground({ argv: ["make"], cwd: "/w", env: {} }, deps)).rejects.toThrow("runs jobs in containers");
+  });
+
+  it("asks less often about a job that waits for its CPUs, and each second about one that runs", async () => {
+    const states = [...Array<string>(6).fill("queued"), "running", "running", "succeeded"];
+    const runner: MolqRunner = async (_config, args) => {
+      if (args[1] === "submit") return { ok: true, result: { ref: { run_id: "r1" } } };
+      const state = states.shift()!;
+      return { ok: true, result: { snapshots: [{ state, terminal: state === "succeeded", exit_code: 0 }] } };
+    };
+    const config = () => loadConfig({}, { TACK_HOME: home(testbox) });
+    const slept: number[] = [];
+    await runForeground({ cluster: "testbox", argv: ["make"], cwd: "/w", env: {} }, { config, molq: new Molq(config, runner), out: () => {}, err: () => {}, signal: new AbortController().signal, sleep: async (ms) => void slept.push(ms) });
+    expect(slept).toEqual([1000, 2000, 3000, 4000, 5000, 5000, 5000, 1000, 1000]);
   });
 
   it("cancels the job when its caller is stopped", async () => {

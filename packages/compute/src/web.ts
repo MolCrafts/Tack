@@ -5,9 +5,13 @@
  * session in (@tack/devkit), so no job is without one.
  */
 import { agentOf, openSession } from "@tack/devkit";
+import { listed } from "./ledger.js";
 import type { ComputeService } from "./service.js";
 
 export const COMPUTE_API = "/api/tack/compute";
+
+/** The longest a request is held, in seconds: under the minute after which proxies give up on one. */
+const HOLD_S = 50;
 
 const HEADERS = { "Cache-Control": "no-store" };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -19,11 +23,13 @@ export async function computeRequest(service: ComputeService, get: (service: str
     if (request.method === "GET") {
       const id = url.searchParams.get("job");
       if (id !== null) {
-        const job = service.get(id);
+        // `wait=<seconds>`: answered when the job ends, or as it is by then.
+        const wait = Math.min(Number(url.searchParams.get("wait")), HOLD_S);
+        const job = wait > 0 ? await service.waitFor(id, wait * 1000, request.signal) : service.get(id);
         return job === undefined ? fail(`no compute job ${id}`, 404) : Response.json({ job }, { headers: HEADERS });
       }
       const sessionId = url.searchParams.get("session") ?? undefined;
-      return Response.json({ jobs: service.list(sessionId === undefined ? {} : { sessionId }) }, { headers: HEADERS });
+      return Response.json({ jobs: service.list(sessionId === undefined ? {} : { sessionId }).map(listed) }, { headers: HEADERS });
     }
     if (request.method !== "POST") return fail("Method not allowed", 405);
     const body: unknown = await request.json();

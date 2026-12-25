@@ -8,6 +8,7 @@
  * shell-only workers with `tack compute` against `/api/tack/compute`; the
  * browser reads the same ledger.
  */
+import { sessionExists } from "@tack/devkit";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
 import type { ComputeJob, KvTable } from "./ledger.js";
@@ -32,6 +33,7 @@ export { type SubmitRequest } from "./service.js";
 export const COMPUTE_SERVICE = "tackCompute";
 
 interface Domain {
+  global: { get(): { layout?: unknown }; set(value: { layout?: unknown }): Promise<void> };
   table(name: string): unknown;
   close(): Promise<void>;
 }
@@ -55,26 +57,33 @@ export function domainSpec(): unknown {
   return {
     name: "compute",
     version: 1,
-    layout: "single",
+    // A file per job: a change of one job writes that job, not the whole ledger. Records of the
+    // single file this was (compute.json) are taken over by DSH the first time; the file stays.
+    layout: "per-record",
     invalidRecords: "backup-and-skip",
     global: { schema: z.looseObject({}), initial: {} },
     tables: { jobs: { valueSchema: z.looseObject({}) } },
   };
 }
 
+/** Open the ledger. */
+export async function openLedger(storage: Context["storageDomain"]): Promise<Domain> {
+  const domain = await storage.open(domainSpec());
+  // DSH takes the old single file over whenever the per-job tree is empty; this mark keeps the tree from
+  // ever being empty again, or a ledger whose jobs were all deleted would have the old ones back.
+  if (domain.global.get().layout !== "per-record") await domain.global.set({ layout: "per-record" });
+  return domain;
+}
+
 export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
   const config = () => loadConfig(rawConfig);
-  const domain = await ctx.storageDomain.open(domainSpec());
-  const controller = () => ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
+  const domain = await openLedger(ctx.storageDomain);
   const service = new ComputeService({
     config,
     molq: new Molq(config),
     table: domain.table("jobs") as KvTable<ComputeJob>,
     jobs: () => ctx.get("jobs") as Jobs | undefined,
-    ensureSession: async (sessionId) => {
-      const found = await controller()?.resolveAgent(sessionId).catch(() => undefined);
-      return found !== undefined && "agent" in found;
-    },
+    ensureSession: (sessionId) => sessionExists((service) => ctx.get(service), sessionId),
     logger: ctx.logger,
   });
   ctx.effect(() => {

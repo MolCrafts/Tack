@@ -55,12 +55,19 @@ is, so it is not in the ledger.
   N --mount src:dst …] -- <argv>`, `list`, `status`, `wait`, `logs`, `cancel`
   against the same ledger (starting `tack web` when none answers);
   `delete <job…>` or `delete --session <id>` removes finished jobs from it
-  (their staged results stay; the Compute tab's Delete does the same). A job
+  (their staged results stay; the Compute tab's Delete does the same). `wait`
+  returns as soon as the job ends (exit 0 completed, 1 failed, cancelled or
+  lost, 3 when `--timeout` seconds pass first). `list --json` has of each
+  job's spec only its `resources`; `status <job> --json` has all of it. A job
   belongs to `--session`, else `$TACK_SESSION_ID` (Tack sets it for Codex
   workers), else a new session titled `Compute: <label>` in the current
   directory.
-- The ledger (DSH storage domain `compute`) survives restarts: unfinished jobs
-  are polled again and carried in their sessions again. Output is staged back
+- The ledger (DSH storage domain `compute`, a file per job under
+  `$TACK_HOME/storages/compute/`) survives restarts: unfinished jobs
+  are polled again and carried in their sessions again, and one that was on its
+  way to molq is handed over again with the same request key, which molq
+  submits at most once. The first start copies the jobs of the older single file,
+  `$TACK_HOME/storages/compute.json`, and leaves that file alone. Output is staged back
   to `<run root>/<job>/.molq/jobs/<run>/` (`stdout`, `stderr`, and whatever the
   job wrote there). `tack compute logs` reads it when the cluster serves no
   live logs.

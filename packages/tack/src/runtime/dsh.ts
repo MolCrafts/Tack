@@ -5,7 +5,7 @@
  * exports is Tack-shaped; no runtime types leak out. All DSH imports are
  * dynamic so the home binding below runs before any runtime module loads.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -326,6 +326,18 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       rootConfig: PROFILE_ROOT_CONFIG,
     });
 
+  /** `use` with a one-boot patch file. Boot reads it before it mounts anything, so it is gone when `use` settles. */
+  const withPatchFile = async <T>(text: string, use: (file: string) => Promise<T>): Promise<T> => {
+    const dir = mkdtempSync(join(tmpdir(), "tack-patch-"));
+    try {
+      const file = join(dir, "run.patch.yml");
+      writeFileSync(file, text);
+      return await use(file);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
   /**
    * Boot the host services with every app row and live reload disabled.
    * The full bundle stack stays, so settings writes reconcile against the
@@ -344,9 +356,8 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
         }
       }
     }
-    const file = join(mkdtempSync(join(tmpdir(), "tack-host-")), "host-plane.patch.yml");
-    writeFileSync(file, [...ids].map((id) => `- id: ${JSON.stringify(id)}\n  disabled: true\n`).join(""));
-    const { ctx, shutdown } = await start(name, loaded, [file], []);
+    const rows = [...ids].map((id) => `- id: ${JSON.stringify(id)}\n  disabled: true\n`).join("");
+    const { ctx, shutdown } = await withPatchFile(rows, (file) => start(name, loaded, [file], []));
     try {
       if (inspectTools && loaded.layers.some((layer) => [TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN].includes(layer.packageName))) {
         const registry = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;
@@ -358,19 +369,6 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
     } finally {
       await shutdown.shutdown(0);
     }
-  };
-
-  /** A one-run overlay replacing row configs; the saved profile layer is untouched. */
-  const configOverlay = (configs: Readonly<Record<string, unknown>>): string => {
-    const dir = mkdtempSync(join(tmpdir(), "tack-overlay-"));
-    const file = join(dir, "run.patch.yml");
-    writeFileSync(
-      file,
-      Object.entries(configs)
-        .map(([id, config]) => `- id: ${JSON.stringify(id)}\n  config: ${JSON.stringify(config)}\n`)
-        .join(""),
-    );
-    return file;
   };
 
   const credentialsService = (ctx: models.ServiceGetter) => {
@@ -421,9 +419,11 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       return appBoot.renderConfigDump(BIN_NAME, join(profile.dir, PROFILE_ROOT_FILENAME), layers);
     },
     boot: async (name, options) => {
-      const patchFiles = [...options.patchFiles];
-      if (options.model !== undefined) patchFiles.push(configOverlay({ "agent-default-model": { provider: options.model.provider, model: options.model.model } }));
-      await start(name, load(name), patchFiles, options.args);
+      const { model, patchFiles, args } = options;
+      if (model === undefined) return void (await start(name, load(name), patchFiles, args));
+      // The model of this one run; the saved profile layer is untouched.
+      const row = `- id: agent-default-model\n  config: ${JSON.stringify({ provider: model.provider, model: model.model })}\n`;
+      await withPatchFile(row, (file) => start(name, load(name), [...patchFiles, file], args));
     },
     isStartupError: (error): error is Error => error instanceof appBoot.StartupError,
     pluginCommand: async (name, verb, specs) => {

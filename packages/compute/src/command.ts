@@ -13,11 +13,18 @@ import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, webApi } from "@tack/devkit";
 import { configPath, loadConfig, readConfigFile } from "./config.js";
 import type { ComputeJob } from "./ledger.js";
-import { Molq, type MolqRunner } from "./molq.js";
-import { foreground } from "./foreground.js";
+import type { MolqRunner } from "./molq.js";
 import { describe } from "./service.js";
 
 const API = "/api/tack/compute";
+/** A small answer that says the route is there: the jobs of no session, not the whole ledger. */
+const PROBE = `${API}?session=none`;
+
+/** The longest one request is held for `wait`, in seconds (the server's own limit). */
+const HOLD_S = 50;
+const RETRY_MS = 15_000;
+/** Requests in a row that got no answer before `wait` gives up: five minutes, enough for `tack web` to restart. */
+const LOST = 20;
 
 const USAGE = `Usage: tack compute <command> [options]
 
@@ -75,6 +82,7 @@ async function register(ctx: CommandContext, values: Record<string, unknown>, ru
   if (typeof name !== "string" || name === "") throw new CommandError(`${definitionPath} has no cluster name`);
   const next = { ...current, ...(values.molq !== undefined && { molq: values.molq }), clusters: { ...(current.clusters as Record<string, unknown> | undefined), [name]: { definition: resolve(definitionPath), scheduler: String(definition.scheduler) } }, ...(values.extra !== true && { cluster: name, definition: resolve(definitionPath) }) };
   const config = loadConfig(next);
+  const { Molq } = await import("./molq.js");
   const molq = new Molq(() => config, runner);
   const found = await molq.clusterGet(name);
   let outcome: string;
@@ -145,6 +153,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     if (command === "run") {
       if (command_argv.length === 0) throw new CommandError("run needs the command after --");
       const cpus = number("--cpus", values.cpus), memoryGib = number("--memory-gib", values["memory-gib"]), timeLimitSeconds = number("--time-limit", values["time-limit"]);
+      const { foreground } = await import("./foreground.js");
       const result = await foreground({ argv: command_argv, cwd: resolve(deps.cwd, values.cwd ?? "."), ...(values.cluster !== undefined && { cluster: values.cluster }), ...(cpus !== undefined && { cpus }), ...(memoryGib !== undefined && { memoryGib }), ...(timeLimitSeconds !== undefined && { timeLimitSeconds }) }, overrides.molq);
       return result.exit;
     }
@@ -179,7 +188,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         plugin: deps.env.TACK_SESSION_ID !== undefined && values.session === undefined ? "worker" : "cli",
       };
     }
-    const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/compute", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: deps.cwd });
+    const connection = await connectWeb(ctx, deps, { probe: PROBE, plugin: "@tack/compute", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: deps.cwd });
     if (command === "submit") {
       const { job } = (await webApi(deps, connection, API, { body })) as { job: ComputeJob };
       print(job, `${describe(job)}\nsession ${job.sessionId}${job.dshJobId === undefined ? "" : `, background job ${job.dshJobId}`}`);
@@ -212,15 +221,30 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(text.endsWith("\n") ? text : `${text}\n`);
       return 0;
     }
-    const timeout = values.timeout === undefined ? Number.POSITIVE_INFINITY : Number(values.timeout) * 1000;
-    const deadline = Date.now() + timeout;
+    const deadline = Date.now() + (number("--timeout", values.timeout) ?? Number.POSITIVE_INFINITY) * 1000;
+    let lost = 0;
     for (;;) {
-      const { job } = (await webApi(deps, connection, API, { query: { job: target! } })) as { job: ComputeJob };
+      // The server holds the request until the job ends, so its end is known at once.
+      const asked = Date.now();
+      const hold = Math.max(0, Math.min(HOLD_S, Math.ceil((deadline - asked) / 1000)));
+      let job: ComputeJob;
+      try {
+        ({ job } = (await webApi(deps, connection, API, { query: { job: target!, ...(hold > 0 && { wait: String(hold) }) } })) as { job: ComputeJob });
+        lost = 0;
+      } catch (error) {
+        // No answer at all: `tack web` is restarting, or something between dropped the connection. An answer that refuses is final.
+        if (error instanceof CommandError) throw error;
+        lost += 1;
+        if (lost >= LOST || Date.now() >= deadline) throw new CommandError(`lost \`tack web\` at ${connection.origin} while waiting for ${target!}; the job goes on (${error instanceof Error ? error.message : String(error)})`);
+        await deps.sleep(Math.min(RETRY_MS, deadline - Date.now()));
+        continue;
+      }
       if (["completed", "failed", "cancelled", "lost"].includes(job.state) || Date.now() >= deadline) {
         print(job, describe(job));
         return job.state === "completed" ? 0 : job.state === "failed" || job.state === "cancelled" || job.state === "lost" ? 1 : 3;
       }
-      await deps.sleep(15_000);
+      // Answered at once with the job unfinished: an older server that does not hold requests.
+      if (Date.now() - asked < 1000) await deps.sleep(Math.min(RETRY_MS, deadline - Date.now()));
     }
   } catch (error) {
     if (command !== "run" && !(error instanceof CommandError) && !(error instanceof SyntaxError)) throw error;

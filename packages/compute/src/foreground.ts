@@ -42,6 +42,7 @@ export interface ForegroundDeps {
   err(data: Buffer | string): void;
   signal: AbortSignal;
   sleep(ms: number): Promise<void>;
+  /** The first and shortest pause between two looks at the job; five times that while it is queued. */
   pollMs?: number;
 }
 
@@ -117,8 +118,11 @@ export async function runForeground(request: ForegroundRequest, deps: Foreground
     let told = false;
     let cancelled = false;
     let silent = 0;
+    const shortest = deps.pollMs ?? 1000;
+    let pause = shortest;
+    const stopped = new Promise<void>((settle) => deps.signal.addEventListener("abort", () => settle(), { once: true }));
     for (;;) {
-      await deps.sleep(deps.pollMs ?? 1000);
+      await (deps.signal.aborted ? deps.sleep(pause) : Promise.race([deps.sleep(pause), stopped]));
       drain();
       if (deps.signal.aborted && !cancelled) {
         cancelled = (await deps.molq.cancel(ref)).ok;
@@ -127,11 +131,13 @@ export async function runForeground(request: ForegroundRequest, deps: Foreground
       const job = (reply.result?.snapshots as Record<string, unknown>[] | undefined)?.[0] ?? {};
       if (!reply.ok || job.state === undefined || job.state === "unknown") {
         // One lost answer says nothing about the job; five minutes of them do.
-        silent += 1;
-        if (silent * (deps.pollMs ?? 1000) >= 300_000) throw new Error(`${cluster.name} no longer knows the job: ${reply.error?.message ?? "state unknown"}`);
+        silent += pause;
+        if (silent >= 300_000) throw new Error(`${cluster.name} no longer knows the job: ${reply.error?.message ?? "state unknown"}`);
         continue;
       }
       silent = 0;
+      // Every look starts a molq process: a job that waits hours for its CPUs is asked about less often.
+      pause = job.state === "queued" ? Math.min(pause + shortest, 5 * shortest) : shortest;
       if (job.state === "queued" && !told) {
         told = true;
         deps.err(`tack compute: waiting for ${request.cpus ?? 4} free CPUs on ${cluster.name}\n`);

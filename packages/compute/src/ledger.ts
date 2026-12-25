@@ -32,6 +32,11 @@ export interface ComputeJob {
   dshJobId?: string;
 }
 
+/** A job as lists carry it: of its spec only what it asked for, not the whole script and environment. `get` has all of it. */
+export function listed(job: ComputeJob): ComputeJob {
+  return { ...job, spec: job.spec.resources === undefined ? {} : { resources: job.spec.resources } };
+}
+
 export interface KvTable<V> {
   get(key: string): V | undefined;
   entries(): IterableIterator<[string, V]>;

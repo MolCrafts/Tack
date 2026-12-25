@@ -1,11 +1,12 @@
 /**
  * molq, Tack's only route to compute: `molq job ...` and `molq cluster ...`.
  * molq prints one JSON-RPC object per call; the platform behind the cluster
- * (Lavas) is molq's business. Big arguments travel as `@file`.
+ * (Lavas) is molq's business. Big arguments travel as `@file`, and the file
+ * is gone when the call is.
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ComputeConfig, molqEnv } from "./config.js";
 
@@ -55,13 +56,21 @@ export const execMolqImage: MolqRunner = (config, args, timeoutMs) =>
     });
   });
 
-/** A JSON value as an `@file` argument under the run root. */
-export function argFile(config: ComputeConfig, kind: string, value: unknown): string {
+/** `run` with JSON values as `@file` arguments under the run root, removed when it settles: molq keeps what it needs. */
+async function withFiles<T>(config: ComputeConfig, run: (file: (kind: string, value: unknown) => string) => Promise<T>): Promise<T> {
   const dir = join(config.runRoot, ".requests");
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${kind}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
-  writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
-  return `@${path}`;
+  const written: string[] = [];
+  try {
+    return await run((kind, value) => {
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `${kind}-${Date.now()}-${randomUUID().slice(0, 8)}.json`);
+      written.push(path);
+      writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
+      return `@${path}`;
+    });
+  } finally {
+    for (const path of written) rmSync(path, { force: true });
+  }
 }
 
 export class Molq {
@@ -78,10 +87,12 @@ export class Molq {
       return Promise.resolve<MolqReply>({ ok: false, error: { message: `images need cluster and imagePreparer in ${config.path} (run \`tack compute register\`)` } });
     }
     const args = [action, "--preparer", config.imagePreparer, "--target", config.cluster];
-    if (input.profile !== undefined) args.push("--profile", argFile(config, "profile", input.profile));
-    if (input.lock !== undefined) args.push("--lock", argFile(config, "lock", input.lock));
-    if (input.reference !== undefined) args.push("--reference", input.reference);
-    return this.imageRunner(config, args, action === "plan" ? 600_000 : 7_200_000);
+    return withFiles(config, (file) => {
+      if (input.profile !== undefined) args.push("--profile", file("profile", input.profile));
+      if (input.lock !== undefined) args.push("--lock", file("lock", input.lock));
+      if (input.reference !== undefined) args.push("--reference", input.reference);
+      return this.imageRunner(config, args, action === "plan" ? 600_000 : 7_200_000);
+    });
   }
 
   private call(args: readonly string[], timeoutMs: number) {
@@ -89,19 +100,20 @@ export class Molq {
   }
 
   submit(cluster: string, projectRoot: string, spec: Record<string, unknown>, requestKey: string) {
-    return this.call(["job", "submit", cluster, "--project-root", projectRoot, "--spec", argFile(this.config(), "spec", spec), "--request-key", requestKey], 1_800_000);
+    return withFiles(this.config(), (file) => this.call(["job", "submit", cluster, "--project-root", projectRoot, "--spec", file("spec", spec), "--request-key", requestKey], 1_800_000));
   }
 
+  // A ref is a few hundred bytes, asked for on every poll: it goes on the command line.
   status(ref: Record<string, unknown>) {
-    return this.call(["job", "status", "--ref", argFile(this.config(), "ref", ref)], 300_000);
+    return this.call(["job", "status", "--ref", JSON.stringify(ref)], 60_000);
   }
 
   cancel(ref: Record<string, unknown>) {
-    return this.call(["job", "cancel", "--ref", argFile(this.config(), "ref", ref)], 300_000);
+    return this.call(["job", "cancel", "--ref", JSON.stringify(ref)], 300_000);
   }
 
   logs(ref: Record<string, unknown>, stream: "stdout" | "stderr") {
-    return this.call(["job", "logs", "--ref", argFile(this.config(), "ref", ref), "--stream", stream], 300_000);
+    return this.call(["job", "logs", "--ref", JSON.stringify(ref), "--stream", stream], 300_000);
   }
 
   clusterList() {
@@ -113,10 +125,10 @@ export class Molq {
   }
 
   clusterRegister(definition: Record<string, unknown>) {
-    return this.call(["cluster", "register", "--definition", argFile(this.config(), "cluster", definition)], 120_000);
+    return withFiles(this.config(), (file) => this.call(["cluster", "register", "--definition", file("cluster", definition)], 120_000));
   }
 
   clusterUpdate(name: string, definition: Record<string, unknown>, revision: number) {
-    return this.call(["cluster", "update", name, "--definition", argFile(this.config(), "cluster", definition), "--revision", String(revision)], 120_000);
+    return withFiles(this.config(), (file) => this.call(["cluster", "update", name, "--definition", file("cluster", definition), "--revision", String(revision)], 120_000));
   }
 }

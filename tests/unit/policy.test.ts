@@ -9,7 +9,8 @@
  * command and edit tools.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@rstest/core";
-import { rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { readClosureFile } from "../../scripts/runtime-closure.ts";
 import { parseDumpRows, spawnTack, tempHome, type DumpRow } from "../helpers.js";
 
@@ -96,11 +97,12 @@ describe("supervise profile", () => {
   });
 
   it("registers the official tools and keeps the supervisor from running commands", async () => {
+    const tmp = mkdtempSync(join(home, "tmp-"));
     const mask = row("supervise", "tack-tool-mask");
     expect(mask.name).toBe("@tack/plugins/tool-mask");
     const deny = mask.lines.join("\n");
     for (const part of ["deny:", "write", "edit"]) expect(deny).toContain(part);
-    const result = await spawnTack(["doctor", "--profile", "supervise", "--tools"], { home });
+    const result = await spawnTack(["doctor", "--profile", "supervise", "--tools"], { home, tmp });
     expect(result.code, result.stderr).toBe(0);
     const tools = result.stdout.split("\n");
     expect(tools).toContain("subagent_claude_code");
@@ -109,5 +111,7 @@ describe("supervise profile", () => {
     // `write` and `edit` stay registered because they share a row with `read`.
     // The tool mask above hides them from the supervisor.
     for (const hidden of ["bash", "delegate", "subagent"]) expect(tools).not.toContain(hidden);
+    // The patch file of that boot is not left in the temporary directory.
+    expect(readdirSync(tmp).filter((name) => name.startsWith("tack-"))).toEqual([]);
   });
 });

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ComputeConfig } from "./config.js";
 import { type ComputeJob, type JobState, type KvTable, stateOf, TERMINAL } from "./ledger.js";
-import type { Molq } from "./molq.js";
+import type { Molq, MolqReply } from "./molq.js";
 import { buildSpec, clusterOf, type JobRequest } from "./spec.js";
 
 interface JobHandle {
@@ -61,7 +61,11 @@ export class ComputeService {
   /** Jobs on their way to molq: they hold a place before molq names them. */
   private readonly sending = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
-  private polling = false;
+  /** Clusters with a pass over their jobs under way. */
+  private readonly polling = new Set<string>();
+  /** Ends every `waitFor` still held. */
+  private readonly waits = new Set<() => void>();
+  private stopped = false;
 
   constructor(private readonly deps: ServiceDeps) {}
 
@@ -83,6 +87,28 @@ export class ComputeService {
 
   get(id: string): ComputeJob | undefined {
     return this.deps.table.get(id);
+  }
+
+  /** The job once it has ended, or as it is after `ms`, or when `signal` says the asker is gone. */
+  async waitFor(id: string, ms: number, signal?: AbortSignal): Promise<ComputeJob | undefined> {
+    const job = this.get(id);
+    if (job === undefined || TERMINAL.has(job.state) || signal?.aborted === true || this.stopped) return job;
+    await new Promise<void>((settle) => {
+      const over = () => {
+        clearTimeout(timer);
+        unlisten();
+        signal?.removeEventListener("abort", over);
+        this.waits.delete(over);
+        settle();
+      };
+      const timer = setTimeout(over, ms);
+      const unlisten = this.onChange((changed) => {
+        if (changed.id === id && TERMINAL.has(changed.state)) over();
+      });
+      signal?.addEventListener("abort", over);
+      this.waits.add(over);
+    });
+    return this.get(id);
   }
 
   /** The job molq knows by this ref (its `run_id`). */
@@ -152,8 +178,13 @@ export class ComputeService {
   private release(): void {
     for (const job of this.held()) {
       if (this.free(job.cluster) <= 0) continue;
-      void this.send(job).catch((error: unknown) => this.deps.logger.warn(`tack-compute: submit of ${job.id} failed: ${String(error)}`));
+      this.sendLater(job);
     }
+  }
+
+  /** `send`, with nobody waiting for it. */
+  private sendLater(job: ComputeJob): void {
+    void this.send(job).catch((error: unknown) => this.deps.logger.warn(`tack-compute: submit of ${job.id} failed: ${String(error)}`));
   }
 
   private async send(job: ComputeJob): Promise<ComputeJob> {
@@ -166,7 +197,15 @@ export class ComputeService {
   }
 
   private async handOver(job: ComputeJob): Promise<ComputeJob> {
-    const reply = await this.deps.molq.submit(job.cluster, job.projectRoot, job.spec, job.requestKey);
+    let reply: MolqReply;
+    try {
+      reply = await this.deps.molq.submit(job.cluster, job.projectRoot, job.spec, job.requestKey);
+    } catch (error) {
+      // Never reached molq (no space for the spec, a broken compute.json): over, or it would stay "submitting" for good.
+      reply = { ok: false, error: { message: error instanceof Error ? error.message : String(error) } };
+    }
+    // Shutting down takes molq's process along: that says nothing about the job, which the next start hands over again.
+    if (!reply.ok && this.stopped) return job;
     // Cancelled while it was on its way: molq has it now, so it is cancelled there.
     const cancelled = this.get(job.id)?.state === "cancelled";
     if (!reply.ok) {
@@ -179,7 +218,8 @@ export class ComputeService {
     }
     if (cancelled) {
       const ref = reply.result?.ref as Record<string, unknown> | undefined;
-      if (ref !== undefined) await this.deps.molq.cancel(ref);
+      const stopped = ref === undefined ? undefined : await this.deps.molq.cancel(ref);
+      if (stopped?.ok === false) this.deps.logger.warn(`tack-compute: ${job.id} was cancelled on its way, but molq could not cancel it: ${stopped.error?.message ?? "?"}`);
       return this.get(job.id)!;
     }
     job.ref = reply.result?.ref as Record<string, unknown> | undefined;
@@ -197,6 +237,9 @@ export class ComputeService {
     const jobs = this.deps.jobs?.();
     if (jobs === undefined || this.carried.has(job.id) || TERMINAL.has(job.state)) return;
     if (this.deps.ensureSession !== undefined && !(await this.deps.ensureSession(job.sessionId))) return;
+    // Opening the session takes a while: the job may have ended, or been carried, since.
+    const current = this.get(job.id);
+    if (current === undefined || TERMINAL.has(current.state) || this.carried.has(job.id)) return;
     let settle!: (job: ComputeJob) => void;
     const ended = new Promise<ComputeJob>((resolve) => {
       settle = resolve;
@@ -211,7 +254,7 @@ export class ComputeService {
         run: (handle) => {
           entry.handle = handle;
           handle.append(`compute job ${job.id} on ${job.cluster}; run directory ${runDir(job) ?? job.projectRoot}\n`);
-          handle.updateProgress(job.state);
+          handle.updateProgress(current.state);
           return {
             cancel: () => {
               void this.cancel(job.id).catch((error: unknown) => this.deps.logger.warn(`tack-compute: cancel ${job.id} failed: ${String(error)}`));
@@ -226,8 +269,8 @@ export class ComputeService {
           };
         },
       });
-      job.dshJobId = dshJobId;
-      await this.deps.table.put(job.id, job);
+      job.dshJobId = current.dshJobId = dshJobId;
+      await this.deps.table.put(job.id, current);
     } catch (error) {
       this.carried.delete(job.id);
       this.deps.logger.warn(`tack-compute: could not carry ${job.id} in session ${job.sessionId}: ${String(error)}`);
@@ -235,12 +278,15 @@ export class ComputeService {
   }
 
   async cancel(id: string): Promise<ComputeJob> {
-    const job = this.get(id);
+    let job = this.get(id);
     if (job === undefined) throw new Error(`no compute job ${id}`);
     if (TERMINAL.has(job.state)) return job;
     if (job.ref !== undefined) {
       const reply = await this.deps.molq.cancel(job.ref);
       if (!reply.ok) throw new Error(reply.error?.message ?? "molq could not cancel the job");
+      // It may have ended by itself in the meantime.
+      job = this.get(id) ?? job;
+      if (TERMINAL.has(job.state)) return job;
     }
     job.state = "cancelled";
     job.endedAt = this.now();
@@ -283,18 +329,29 @@ export class ComputeService {
     return typeof text === "string" ? text : JSON.stringify(reply.result, null, 2);
   }
 
-  /** One pass over unfinished jobs. */
+  /** One pass over unfinished jobs, the clusters side by side: one that hangs holds up only its own jobs. */
   async poll(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
+    this.release();
+    const clusters = new Map<string, ComputeJob[]>();
+    for (const job of this.list()) {
+      if (!TERMINAL.has(job.state) && job.ref !== undefined) clusters.set(job.cluster, [...(clusters.get(job.cluster) ?? []), job]);
+    }
+    await Promise.all([...clusters].map(([cluster, jobs]) => this.pollCluster(cluster, jobs)));
+  }
+
+  private async pollCluster(cluster: string, jobs: readonly ComputeJob[]): Promise<void> {
+    if (this.polling.has(cluster)) return;
+    this.polling.add(cluster);
     try {
-      for (const job of this.list()) {
-        if (TERMINAL.has(job.state) || job.ref === undefined) continue;
-        const reply = await this.deps.molq.status(job.ref);
+      for (const { id, ref } of jobs) {
+        const reply = await this.deps.molq.status(ref!);
         if (!reply.ok) {
-          this.deps.logger.warn(`tack-compute: status of ${job.id} failed: ${reply.error?.message ?? "?"}`);
+          this.deps.logger.warn(`tack-compute: status of ${id} failed: ${reply.error?.message ?? "?"}`);
           continue;
         }
+        // Cancelled (or deleted) while molq was asked: that answer is older.
+        const job = this.get(id);
+        if (job === undefined || TERMINAL.has(job.state)) continue;
         const snapshots = (reply.result?.snapshots as Record<string, unknown>[] | undefined) ?? [];
         const snapshot = snapshots[0] ?? (reply.result as Record<string, unknown>);
         const state: JobState = stateOf(snapshot);
@@ -310,15 +367,26 @@ export class ComputeService {
         carried?.updateProgress(state);
         await this.save(job);
       }
-      this.release();
     } finally {
-      this.polling = false;
+      this.polling.delete(cluster);
     }
   }
 
-  /** Carry unfinished jobs again and poll on the configured cadence. */
+  /** Carry unfinished jobs again, hand over the ones a stop cut short, and poll on the configured cadence. */
   async start(): Promise<void> {
-    for (const job of this.list()) if (!TERMINAL.has(job.state)) await this.carry(job);
+    this.stopped = false;
+    const unfinished = this.list().filter((job) => !TERMINAL.has(job.state));
+    // On their way to molq when the last process ended: molq may have them or not, and tells by the request key.
+    // They keep the places they had. Jobs waiting here ("queued") go out with the first poll.
+    const cut = unfinished.filter((job) => job.state === "submitting" && job.ref === undefined);
+    for (const job of cut) this.sending.add(job.id);
+    for (const job of unfinished) await this.carry(job);
+    if (this.stopped) return;
+    for (const { id } of cut) {
+      this.sending.delete(id);
+      const job = this.get(id);
+      if (job?.state === "submitting") this.sendLater(job);
+    }
     const tick = () => void this.poll().catch((error: unknown) => this.deps.logger.warn(`tack-compute: poll failed: ${String(error)}`));
     this.timer = setInterval(tick, this.deps.config().pollMs);
     this.timer.unref?.();
@@ -326,8 +394,10 @@ export class ComputeService {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
+    for (const end of [...this.waits]) end();
   }
 }
 

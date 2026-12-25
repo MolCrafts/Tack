@@ -4,7 +4,7 @@
  * follow it like any background job.
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import type { ComputeJob } from "./ledger.js";
+import { type ComputeJob, listed } from "./ledger.js";
 import { type ComputeService, describe } from "./service.js";
 
 interface Exec {
@@ -77,7 +77,7 @@ export function computeTools(service: ComputeService): unknown[] {
           return { text: describe(job), job } as never;
         }
         const jobs = service.list(args.all === true ? {} : { sessionId: sessionOf(exec) });
-        return { text: jobs.length === 0 ? "no compute jobs" : jobs.map(row).join("\n"), jobs } as never;
+        return { text: jobs.length === 0 ? "no compute jobs" : jobs.map(row).join("\n"), jobs: jobs.map(listed) } as never;
       },
     } as never),
     defineTool({

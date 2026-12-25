@@ -28,11 +28,11 @@ interface SpawnResult {
   stderr: string;
 }
 
-/** Run the repository's built `tack` in an isolated home. */
-export function spawnTack(args: readonly string[], options: { home: string }): Promise<SpawnResult> {
+/** Run the repository's built `tack` in an isolated home (and, for a test that looks at them, with its own temporary files). */
+export function spawnTack(args: readonly string[], options: { home: string; tmp?: string }): Promise<SpawnResult> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], {
-      env: testEnv(options.home),
+      env: { ...testEnv(options.home), ...(options.tmp !== undefined && { TMPDIR: options.tmp }) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
