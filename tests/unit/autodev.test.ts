@@ -339,6 +339,13 @@ describe("autodev workflow", () => {
     expect(run.value.unfinished).toContainEqual({ slug: "asks", branch: "autodev/asks", attempt: 0, why: "implement: public name undecided" });
   });
 
+  it("asks for a representative benchmark also when speed is no gate", async () => {
+    const run = await runAutodev({ require_perf: false, max_waves: 1, benchmark_rule: "about 50,000 atoms" }, happy());
+    const prompt = run.calls.find((c) => c.label === "verify-df-mp2")!.prompt;
+    expect(prompt).toContain("BENCHMARK: every speed number comes from a representative benchmark: about 50,000 atoms.");
+    expect(prompt).not.toContain("ACCEPTANCE: correct is not enough");
+  });
+
   it("continues unfinished work from an earlier run that the census returns with continue_branch", async () => {
     const census = [{ ...ITEM, continue_branch: "autodev/df-mp2", continue_why: "SiC deck missing" }];
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({}, census));
