@@ -196,11 +196,16 @@ export async function connectWeb(
 export async function webApi(deps: WebClientDeps, connection: WebConnection, path: string, init: { query?: Record<string, string>; body?: unknown } = {}): Promise<Record<string, unknown>> {
   const url = new URL(`${connection.origin}${path}`);
   for (const [key, value] of Object.entries(init.query ?? {})) url.searchParams.set(key, value);
-  const response = await deps.fetch(url, {
+  const send = () => deps.fetch(url, {
     method: init.body === undefined ? "GET" : "POST",
     redirect: "manual",
     headers: { cookie: connection.cookie, accept: "application/json", ...(init.body !== undefined && { "content-type": "application/json" }) },
     ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+  });
+  // The server may close an idle connection just as it is used again. A read is asked once more; a POST may have been taken.
+  const response = await send().catch((error: unknown) => {
+    if (init.body !== undefined) throw error;
+    return send();
   });
   let value: Record<string, unknown>;
   try {
