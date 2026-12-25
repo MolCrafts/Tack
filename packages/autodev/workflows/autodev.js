@@ -57,6 +57,10 @@ const sharedFiles = Array.isArray(a.shared_files) ? a.shared_files.map(String) :
 // The parts of the target that must all move forward, e.g. [{ id: "H", name: "Hartree-Fock" }, ...]: work is spread evenly over them.
 const areas = (Array.isArray(a.areas) ? a.areas : []).map((area) => (typeof area === "string" ? { id: area, name: area } : { id: String(area.id), name: String(area.name ?? area.id) }))
 if (areas.some(({ id }) => !/^[\w.-]+$/.test(id)) || new Set(areas.map(({ id }) => id)).size !== areas.length) throw new Error("autodev: areas need distinct ids of letters, digits, dots or dashes")
+// Branches an earlier run verified and did not merge: { slug, commit, title?, branch?, worktree?, area?, kind?, backends?, closes?, note? }.
+// They go straight to the merge queue. The commit says what was verified: a branch that moved since is worked on again.
+const verified = Array.isArray(a.verified) ? a.verified : []
+for (const one of verified) if (!one?.slug || !/^[0-9a-f]{7,64}$/.test(one.commit ?? "")) throw new Error(`autodev: verified needs a slug and the verified commit, got ${JSON.stringify(one)}`)
 // Agent calls the whole run may make; it grows with the number at work.
 const maxAgents = Math.max(a.max_agents ?? agentsAtOnce * 30, 16)
 // How much faster than the oracle each backend must run (t_oracle / t_backend): one number for
@@ -691,6 +695,8 @@ const ready = []
 const writing = new Map()
 const researching = new Map()
 const mergeQueue = []
+// The branches the merge round under way took from the queue.
+let merging = []
 // slug → { touches, rewrites }, from its first edit until its branch is merged or given up.
 const claims = new Map()
 const waits = new Set()
@@ -713,6 +719,19 @@ let failStreak = 0
 // Set once: no further census (`dry`), or no further item at all (`halt`).
 let dry
 let halt
+
+for (const one of verified) {
+  const branch = one.branch ?? `${branchPrefix}${one.slug}`
+  const item = { slug: one.slug, title: one.title ?? one.slug, kind: one.kind ?? "capability", acceptance: "as its ledger entry says", closes: one.closes ?? [], ...(one.area && { area: String(one.area) }), ...(one.backends && { backends: one.backends }), continue_branch: branch }
+  if (item.area) areaOf[item.slug] = item.area
+  attempts[item.slug] = 0
+  mergeQueue.push({
+    task: { item, touches: [], rewrites: [], round: 0 },
+    r: { impl: { status: "green", summary: "verified in an earlier run", branch, worktree_path: one.worktree } },
+    done: { slug: item.slug, kind: item.kind, branch, worktree: one.worktree, verified_commit: one.commit, backends: item.backends ?? usableNames, closes: item.closes, repairs: 0, evidence: [], speed: one.note ?? "timed in an earlier run", accuracy: "verified in an earlier run", optimize: [] },
+  })
+}
+if (verified.length > 0) log(`verified in an earlier run, to be merged first: ${verified.map((one) => one.slug).join(", ")}`)
 
 const isTooling = (task) => task.item.kind === "tooling"
 const staffed = () => [...writing.values()].filter((task) => !isTooling(task)).length
@@ -1024,6 +1043,11 @@ function unpark() {
 /** An item that did not make it: once more on its kept branch, or blocked. */
 function giveBack(task, r, why) {
   const { item } = task
+  // Verified in an earlier run, so nothing of its research is here: it is read again and goes on from its branch.
+  if (r.research === undefined) {
+    log(`${item.slug}: worked on again: ${why}`)
+    return void pool.unshift({ ...task, item: { ...item, continue_why: why } })
+  }
   const kept = r.impl?.branch ?? task.retry?.branch ?? item.continue_branch ?? null
   // Work left on a kept branch is unfinished, not blocked: it goes on, up to max_item_attempts.
   const again = kept !== null && r.research?.status === "ok" && attempts[item.slug] < maxItemAttempts
@@ -1058,7 +1082,7 @@ async function censusRound() {
   const wanted = clamp(room(), 1, CENSUS_ITEMS)
   const census = await withLedger(() => {
     phase("Census")
-    const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)]
+    const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...[...mergeQueue, ...merging].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)]
     const known = [...landed, ...audit.flatMap((e) => e.closes), ...handedOver.flatMap((h) => [h.slug, ...h.closes]), ...blocked.map((b) => b.slug), ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]), ...proposed]
     const taken = [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))]
     const level = areas.map(({ id, name }) => `${id} (${name}): ${mine.filter((task) => task.item.area === id).length} now, ${landed.filter((slug) => areaOf[slug] === id).length} merged`).join("; ")
@@ -1092,7 +1116,7 @@ async function censusRound() {
   // A retried or newly queued item may have changed hands while the census ran; the slug decides.
   const offered = groupByCause(found.items.filter((item) => !known.has(item.slug) && attempts[item.slug] === undefined)).map((item) => ({ item }))
   const kept = offered.filter(({ item }) => item.continue_branch)
-  const held = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]
+  const held = [...pool, ...ready, ...researching.values(), ...writing.values(), ...[...mergeQueue, ...merging].map((entry) => entry.task)]
   const fresh = [...kept, ...evenly(offered.filter(({ item }) => !item.continue_branch), [...held, ...kept])].slice(0, wanted).map(({ item }) => item)
   lastFresh = fresh.length
   lastFull = fresh.length >= wanted
@@ -1118,13 +1142,14 @@ let mergesLost = 0
 async function mergeRound() {
   busy.merge = true
   const round = (rounds.merge += 1)
-  const batch = mergeQueue.splice(0, mergeBatch)
+  const batch = (merging = mergeQueue.splice(0, mergeBatch))
   const greens = batch.filter((entry) => entry.done.why === undefined).map((entry) => entry.done)
   const held = batch.filter((entry) => entry.done.why !== undefined).map((entry) => entry.done)
   phase("Deliver")
   const prompt = deliver === "merge"
     ? `MERGE QUEUE round ${round}: bring these verified branches into ${branch}: ${JSON.stringify(greens)}. ` +
       `Work in the worktree of the branch ${branchPrefix}merge-queue (create both from ${branch} if missing; keep the worktree and its build directories for the next round, so builds stay incremental), first fast-forwarded to ${branch}. ` +
+      (greens.some((g) => g.verified_commit) ? "An entry with verified_commit was verified in an earlier run, at that commit only: when the head of its branch is another commit, leave it out and list it in failed with the new head. " : "") +
       "A branch may be in already, from a round that broke off before it answered: it counts as merged when its head is an ancestor of the target branch. Merge all the branches there one after another with git merge --no-ff, without building in between. Several branches may have edited the same file; that is expected. Conflict: keep both when both sides only added lines; else read both diffs and combine them so that each branch still does what it did, which the tests of both must confirm; when the two contradict each other, git merge --abort, leave that branch out and list it in failed. " +
       "Then build once, only the touched targets (every backend that builds here), and run the own tests of every branch you merged plus the tests that cover files more than one of them changed. " +
       `If that is red, find the culprit by halves: go back to ${branch} on ${branchPrefix}merge-queue (only there), merge half of the set, test, and so on; leave the culprit out and list it in failed. The set you keep must have passed together, at the exact commit you deliver. ` +
@@ -1132,6 +1157,7 @@ async function mergeRound() {
     : `OPEN PULL REQUESTS, round ${round}: for each of ${JSON.stringify(greens)}, rebase nothing; push its branch to origin (this step may push those branches, never ${branch}) and open a PR into ${branch} with gh: title from the slug, body with the accuracy, speed and optimize notes given here and the backends that are build-only.${handoffLabel ? ` Add the label ${handoffLabel} to each PR so the superagent takes over CI fixes and review replies.` : ""} List opened slugs in merged and their URLs in prs; a branch that would not push or open goes in failed.${held.length ? ` Also open each of ${JSON.stringify(held)} as a DRAFT PR with no label, its why at the top of the body as what a person must check before merging.` : ""}`
   const m = await serve(law + prompt, { label: `deliver-w${round}`, phase: "Deliver", schema: deliverSchema })
   busy.merge = false
+  merging = []
   // No answer says nothing about the branches: they are still verified, so only the merge is tried again.
   mergesLost = m === null ? mergesLost + 1 : 0
   if (m === null && mergesLost < MERGE_TRIES) {

@@ -280,6 +280,10 @@ Other arguments:
 
 - `agents`: how many work at once, default 16; `staff`, `research_ahead`,
   `merge_batch`, `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+- `verified`: branches an earlier run verified and did not merge, as
+  `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
+  `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight
+  to the merge queue; a branch whose head moved since is worked on again.
 - `max_waves`: census rounds, default 3 (1 to 200).
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and

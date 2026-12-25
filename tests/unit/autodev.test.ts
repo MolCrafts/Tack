@@ -361,6 +361,21 @@ describe("autodev workflow", () => {
     expect(run.value).toMatchObject({ landed: ["df-mp2"] });
   });
 
+  it("merges what an earlier run verified without doing it again, unless the branch moved", async () => {
+    const verified = [{ slug: "gear", commit: "abcdef1", area: "B" }, { slug: "fire", commit: "1234567" }];
+    const run = await runAutodev({ verified, max_waves: 1, optimize_rounds: 0 }, happy({ "deliver-w1": () => ({ status: "ok", summary: "", merged: ["gear"], failed: ["fire"], reasons: [{ slug: "fire", why: "head is 7654321" }] }), deliver: () => ({ status: "ok", summary: "", merged: ["fire", "df-mp2"], failed: [] }) }, [ITEM, { ...ITEM, slug: "gear" }]));
+    const labels = run.calls.map((c) => c.label);
+    expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain('"verified_commit":"abcdef1"');
+    expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Being worked on right now, by this run: gear; fire;");
+    expect(labels.filter((label) => label.endsWith("gear"))).toEqual([]);
+    expect(run.calls.find((c) => c.label === "impl-fire")!.prompt).toContain("The last attempt stopped at: merge failed: head is 7654321");
+    expect((run.value as { landed: string[] }).landed.sort()).toEqual(["df-mp2", "fire", "gear"]);
+  });
+
+  it("wants the commit an earlier run verified", async () => {
+    await expect(runAutodev({ verified: [{ slug: "gear" }] }, happy())).rejects.toThrow("verified needs a slug and the verified commit");
+  });
+
   it("adds the configured read-only mounts to every compute job", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { cluster: "lavas", mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain("--mount /mdata/fc:/opt/fc --json");
