@@ -1008,14 +1008,15 @@ function finish(task, r, outcome, note) {
 
 // What one census can describe well in one answer; a full one is followed by the next at once.
 const CENSUS_ITEMS = 40
+/** Items the run could take on now: free places and research ahead, less what already waits for them. */
+const room = () => staff + ahead - staffed() - (pool.length + researching.size + ready.filter((task) => conflict(task) === undefined).length)
 
 // ── Census: refill the pool ──────────────────────────────────────────────────
 async function censusRound() {
   busy.census = true
   const round = (rounds.census += 1)
   settledSinceCensus = 0
-  const waiting = [...pool, ...ready].length + researching.size
-  const wanted = clamp(staff + ahead - staffed() - (waiting - ready.filter((task) => conflict(task) !== undefined).length), 1, CENSUS_ITEMS)
+  const wanted = clamp(room(), 1, CENSUS_ITEMS)
   const census = await withLedger(() => {
     phase("Census")
     const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]
@@ -1239,10 +1240,10 @@ function dispatch() {
     return
   }
 
-  // Census: when the pool runs low, and something changed since the last one.
+  // Census: when the pool runs low, or the last one could not fill it in one answer, and something changed since.
   const backlog = pool.filter((task) => !isTooling(task)).length + reading() + startable()
   const idle = quiet && inFlight() === 0 && settled.length === 0 && !busy.close
-  if (dry === undefined && !busy.census && rounds.census < maxWaves && backlog < Math.ceil(staff / 2) && (rounds.census === 0 || lastFull || (lastFresh > 0 && settledSinceCensus > 0) || idle)) {
+  if (dry === undefined && !busy.census && rounds.census < maxWaves && (backlog < Math.ceil(staff / 2) || (lastFull && room() >= Math.ceil((staff + ahead) / 4))) && (rounds.census === 0 || lastFull || (lastFresh > 0 && settledSinceCensus > 0) || idle)) {
     if (!affordable()) {
       if (inFlight() === 0) halt = "budget"
       return

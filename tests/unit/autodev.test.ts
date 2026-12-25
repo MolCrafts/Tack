@@ -706,4 +706,14 @@ describe("autodev workflow", () => {
     expect(lost.labels.filter((label) => label.startsWith("deliver-"))).toHaveLength(3);
     expect(lost.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2" }] });
   });
+
+  it("takes a second census at once when one answer cannot fill the staff", async () => {
+    const many = Array.from({ length: 70 }, (_, i) => ({ ...ITEM, slug: `gap-${i}` }));
+    let census = 0;
+    const deliver = (prompt: string) => ({ status: "ok", summary: "", merged: many.map((one) => one.slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 2, staff: 42, research_ahead: 18 }, happy({ deliver, census: () => ({ gaps_remaining: 70, summary: "", items: many.slice(40 * census++) }) }));
+    // Right after the first 40 are taken, before any of them is researched.
+    expect(run.labels.indexOf("census-w2")).toBeLessThan(run.labels.findIndex((label) => label.startsWith("impl-")));
+    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("Pick at most 20 items");
+  });
 });
