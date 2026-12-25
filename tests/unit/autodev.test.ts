@@ -414,6 +414,10 @@ describe("autodev workflow", () => {
     const same = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": verify, simplify: at("a1") }));
     expect(same.labels).not.toContain("confirm-df-mp2");
     expect(same.value).toMatchObject({ landed: ["df-mp2"] });
+    const prompts: string[] = [];
+    const replayed = happy({ "verify-": verify, simplify: at("b2") });
+    await runAutodev({ optimize_rounds: 0, max_waves: 1 }, (prompt, label) => { if (label.startsWith("confirm")) prompts.push(prompt); return replayed(prompt, label); });
+    expect(prompts.join("")).toContain("it passes when it fails as intended");
     const moved = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": verify, simplify: at("b2"), confirm: () => ({ status: "red", summary: "E off by 1e-3", evidence: [] }) }));
     expect(moved.value).toMatchObject({ landed: [], unfinished: [{ why: "confirm: E off by 1e-3" }] });
   });
