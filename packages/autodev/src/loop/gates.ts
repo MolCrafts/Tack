@@ -1,4 +1,5 @@
 /** The judgements that are the loop's own: pure, over what the agents answered. */
+import type { Speed } from "../facts.js";
 import type { Settings } from "./settings.js";
 import type { BackendResult, Evidence, Gate, Item, Optimize, Problem, Retro, Simplify, Verifier, Verify } from "./types.js";
 
@@ -144,38 +145,50 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   function speedVerdict(item: Item, required: readonly string[], v: Verify): Gate {
     if (item.kind === "tooling") return { ok: true, note: "tooling, untimed" };
     if (v.perf_exempt === true) return { ok: true, note: `perf exempt: ${v.perf_exempt_reason ?? "no reason given"}` };
-    const notes = [];
+    const notes: string[] = [];
+    const speeds: Speed[] = [];
+    const needs: Record<string, number> = {};
+    const measured = (backend: string, ratio: number, than: Speed["than"]) => {
+      notes.push(`${backend} ${pace(ratio, than)}`);
+      speeds.push({ backend, ratio: Math.round(ratio * 100) / 100, than });
+    };
+    const verdict = (ok: boolean, note: string): Gate => ({ ok, note, speeds, needs });
     const cpu = byName(v.backends, "cpu");
     const speedup = cpu?.t_s && v.t_oracle_s ? v.t_oracle_s / cpu.t_s : undefined;
-    if (speedup !== undefined) notes.push(`cpu ${pace(speedup, "oracle")}`);
+    if (speedup !== undefined) measured("cpu", speedup, "oracle");
     for (const name of required.filter((n) => n !== "cpu")) {
       const r = byName(v.backends, name);
       if (r?.ran !== true || !r.t_s || !cpu?.t_s) continue;
       const gain = cpu.t_s / r.t_s;
-      notes.push(`${name} ${pace(gain, "cpu")}`);
-      if (gain < gpuMinSpeedup) return { ok: false, note: `${notes.join(", ")}: ${name} below ${gpuMinSpeedup}x faster than cpu` };
+      measured(name, gain, "cpu");
+      if (gain < gpuMinSpeedup) return verdict(false, `${notes.join(", ")}: ${name} below ${gpuMinSpeedup}x faster than cpu`);
     }
     if (item.kind === "perf") {
       const gains = required.map((name) => byName(v.backends, name)).flatMap((r) => (r?.ran && r.t_s && r.t_before_s ? [r.t_before_s / r.t_s] : []));
       if (gains.length === 0) return { ok: false, note: "no before/after timing" };
       const best = Math.max(...gains);
       notes.push(`speedup ${best.toFixed(2)}x`);
-      return { ok: best >= minSpeedup, note: notes.join(", ") };
+      return verdict(best >= minSpeedup, notes.join(", "));
     }
-    if (!requirePerf || item.kind === "backend" || item.kind === "refactor") return { ok: true, note: notes.join(", ") || "untimed (not gated)" };
+    if (!requirePerf || item.kind === "backend" || item.kind === "refactor") return verdict(true, notes.join(", ") || "untimed (not gated)");
     if (speedup === undefined) return { ok: false, note: "no CPU timing against the oracle" };
     const tOracle = v.t_oracle_s!;
-    const needs = [`cpu ${oracleSpeedup("cpu")}x`];
-    let ok = speedup >= oracleSpeedup("cpu");
+    needs.cpu = oracleSpeedup("cpu");
+    let ok = speedup >= needs.cpu;
     for (const name of required.filter((n) => n !== "cpu")) {
       const r = byName(v.backends, name);
       if (r?.ran !== true) continue;
-      if (!r.t_s) return { ok: false, note: `${notes.join(", ")}: no ${name} timing` };
-      notes.push(`${name} ${pace(tOracle / r.t_s, "oracle")}`);
-      needs.push(`${name} ${oracleSpeedup(name)}x`);
-      if (tOracle / r.t_s < oracleSpeedup(name)) ok = false;
+      if (!r.t_s) return verdict(false, `${notes.join(", ")}: no ${name} timing`);
+      measured(name, tOracle / r.t_s, "oracle");
+      needs[name] = oracleSpeedup(name);
+      if (tOracle / r.t_s < needs[name]) ok = false;
     }
-    return { ok, note: `${notes.join(", ")} (needs ${needs.join(", ")} faster than oracle)` };
+    return verdict(
+      ok,
+      `${notes.join(", ")} (needs ${Object.entries(needs)
+        .map(([name, x]) => `${name} ${x}x`)
+        .join(", ")} faster than oracle)`,
+    );
   }
 
   /** One optimize round counts when it committed, stayed exact and won at least min_round_gain. */

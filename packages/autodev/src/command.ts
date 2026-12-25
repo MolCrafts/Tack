@@ -201,7 +201,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     if (!["run", "status", "stats", "report", "cancel", "resume"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
-    const connection = await connectWeb(ctx, deps, { probe: API, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
+    const connection = await connectWeb(ctx, deps, { probe: `${API}?session=none`, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
     if (command === "status") {
       if (values.follow) return await follow(deps, connection, target!, ctx, json);
       const run = (await webApi(deps, connection, API, { query: { run: target! } })).run as RunView;

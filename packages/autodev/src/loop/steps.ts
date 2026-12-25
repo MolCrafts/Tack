@@ -39,7 +39,7 @@ export function itemSteps(deps: StepsDeps) {
   const { oracle, requirePerf, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, blocking, pace, speedVerdict, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
-  const run = <T>({ item, retry }: { item: Item; retry?: Retry }, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, call, stepKey(item.slug, retry, call.label));
+  const run = <T>({ item, retry }: { item: Item; retry?: Retry }, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label));
 
   const scopeOf = (item: Item): string =>
     (item.closes?.length ? `It closes a group of gaps with one cause (${item.shared_cause || "see the ledger"}): ${item.closes.join(", ")}; fix the cause, and cover every one of them. ` : "") +

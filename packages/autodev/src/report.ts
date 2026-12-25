@@ -3,6 +3,7 @@
  * now and then, as tables: the last stretch beside the whole run, the machines,
  * and how far each area is. `stats` has the detail behind them.
  */
+import { noFacts } from "./facts.js";
 import { type LoadSample, machineLoad, type MachineLoad } from "./load.js";
 import type { RunView } from "./runs.js";
 import type { SlotUse } from "./slot.js";
@@ -41,34 +42,25 @@ export function runReport(run: RunView, slots: readonly SlotUse[], samples: read
   const whole = runStats(run, slots, now);
   const recent = runStats(run, slots, now, from);
 
-  const names = new Map<string, string>();
-  const items = new Map<string, { area: string; backends: string[] }>();
-  const gone = new Set<string>();
-  for (const { kind, text } of run.lines) {
-    if (kind !== "log") continue;
-    if (text.startsWith("areas ")) for (const pair of text.slice(6).split("; ")) names.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
-    const queued = /^queued (\S+): area (\S+), backends (\S+)$/.exec(text);
-    if (queued) items.set(queued[1]!, { area: queued[2]!, backends: queued[3]!.split("+") });
-    // `<slug>: <why>` is an item's last word, unless it goes on.
-    const last = /^(\S+): (?!green \(|continues next |verification red)/.exec(text);
-    if (last) gone.add(last[1]!);
-  }
+  const { areas: named, items } = run.facts ?? noFacts();
   const done = new Map(whole.features.merged.map((f) => [f.slug, f]));
   const lately = new Set(recent.features.merged.map((f) => f.slug));
   const busy = new Set(whole.features.working);
-  const areas = [...names].map(([id, name]): AreaProgress => {
-    const own = [...items].filter(([, item]) => item.area === id);
-    const merged = own.filter(([slug]) => done.has(slug));
+  const areas = named.map(({ id, name }): AreaProgress => {
+    const own = Object.values(items).filter((item) => item.area === id);
+    const merged = own.filter((item) => item.state === "merged");
+    const costs = merged.flatMap(({ slug }) => done.get(slug)?.agentMin ?? []);
     const backends: Record<string, number> = {};
-    for (const [, item] of merged) for (const backend of item.backends) backends[backend] = (backends[backend] ?? 0) + 1;
+    for (const item of merged) for (const backend of item.backends) backends[backend] = (backends[backend] ?? 0) + 1;
     return {
       id,
       name,
-      working: own.filter(([slug]) => busy.has(slug)).length,
-      waiting: own.filter(([slug]) => !busy.has(slug) && !done.has(slug) && !gone.has(slug)).length,
+      working: own.filter(({ slug }) => busy.has(slug)).length,
+      waiting: own.filter(({ slug, state }) => !busy.has(slug) && !["merged", "blocked", "handed_over"].includes(state)).length,
       merged: merged.length,
-      mergedRecently: merged.filter(([slug]) => lately.has(slug)).length,
-      ...(merged.length > 0 && { agentMin: Math.round(merged.reduce((sum, [slug]) => sum + done.get(slug)!.agentMin, 0) / merged.length) }),
+      mergedRecently: merged.filter(({ slug }) => lately.has(slug)).length,
+      // What an earlier part of the run merged has no agent time here.
+      ...(costs.length > 0 && { agentMin: Math.round(costs.reduce((sum, min) => sum + min, 0) / costs.length) }),
       backends,
     };
   });

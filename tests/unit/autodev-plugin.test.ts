@@ -304,11 +304,11 @@ describe("recording runs in the session's workspace", () => {
     await Promise.resolve();
     const info = { id: run.runId, meta };
     t.events.emit("workflow/phase", info, "Census");
-    t.events.emit("workflow/agent-start", info, { seq: 1, label: "census-w1", childId: "1" });
+    t.events.emit("workflow/agent-start", info, { seq: 1, label: "census-w1", phase: "Census", childId: "1" });
     t.events.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
-    t.events.emit("workflow/log", info, "census w1: two (gaps 4, taking eri, df)");
+    for (const slug of ["eri", "df"]) t.events.emit("workflow/fact", info, { fact: "item", slug, state: "queued" });
     t.events.emit("workflow/phase", info, "Implement");
-    t.events.emit("workflow/agent-start", info, { seq: 2, label: "impl-eri", phase: "Implement", childId: "2" });
+    t.events.emit("workflow/agent-start", info, { seq: 2, label: "impl-eri", phase: "Implement", item: "eri", childId: "2" });
     t.events.emit("workflow/agent-end", info, { seq: 2, outcome: "completed" });
     t.events.emit("workflow/log", info, "an unrelated line");
     t.engine.started[0]!.settle({ value: null, stopReason: "completed", agentsStarted: 2 });

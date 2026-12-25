@@ -3,8 +3,9 @@
  * agents worked at once, what each step costs and how often it fails, and
  * how long items waited for a file another item was changing, for the merge
  * queue, and for a build slot. And what a feature costs: the working time of
- * all agents that worked on it, every attempt included. Read from the run's events; nothing is stored.
+ * all agents that worked on it, every attempt included. Read from the run's facts and agent calls; nothing is stored.
  */
+import { noFacts, type RunFacts } from "./facts.js";
 import type { RunView } from "./runs.js";
 import type { SlotUse } from "./slot.js";
 
@@ -72,28 +73,35 @@ function spread(minutes: readonly number[]): WaitStats {
   return { count: sorted.length, medianMin: round(pick(sorted, 0.5)), p90Min: round(pick(sorted, 0.9)), totalMin: round(sorted.reduce((sum, value) => sum + value, 0)) };
 }
 
-/** The steps whose agents work for one item; the others serve the run. */
-const ITEM_CALL = /^(?:research|impl|port|verify|repair|review|optimize|revert|simplify|confirm)-(.+)$/;
-
-/** Several runs as one, for what the machine as a whole achieves. */
+/** Several runs as one, for what the machine as a whole achieves. An item keeps the name of its run: two runs may take the same one. */
 export function together(runs: readonly RunView[]): RunView {
   const ended = runs.map((run) => run.endedAt);
+  const named = (run: RunView, slug: string) => `${slug} (${run.id.slice(0, 8)})`;
+  const facts = runs.map((run): RunFacts => {
+    const own = run.facts ?? noFacts();
+    return {
+      ...own,
+      items: Object.fromEntries(Object.values(own.items).map((item) => [named(run, item.slug), { ...item, slug: named(run, item.slug) }])),
+      waits: own.waits.map((wait) => ({ ...wait, slug: named(run, wait.slug) })),
+    };
+  });
   return {
     ...runs[0]!,
     startedAt: runs.map((run) => run.startedAt).sort()[0]!,
     endedAt: ended.includes(undefined) ? undefined : ended.sort().at(-1),
-    agents: runs.flatMap((run) => run.agents),
-    lines: runs.flatMap((run) => run.lines).sort((a, b) => a.at.localeCompare(b.at)),
+    agents: runs.flatMap((run) => run.agents.map((agent) => ({ ...agent, ...(agent.item !== undefined && { item: named(run, agent.item) }) }))),
+    facts: {
+      ...noFacts(),
+      areas: [...new Map(facts.flatMap((own) => own.areas).map((area) => [area.id, area])).values()],
+      items: Object.assign({}, ...facts.map((own) => own.items)),
+      waits: facts.flatMap((own) => own.waits),
+      retries: facts.flatMap((own) => own.retries),
+    },
   } as RunView;
 }
 
-function featureStats(spans: readonly { label: string; from: number; to: number; outcome: string }[], mergedAt: ReadonlyMap<string, number>, since: number): FeatureStats {
-  // Every item starts with a research call or continues a branch with an impl call; the longest slug wins, so `a-b` is not taken for `a`.
-  const slugs = [...new Set([...mergedAt.keys(), ...spans.flatMap((s) => /^(?:research|impl)-(.+)$/.exec(s.label)?.[1] ?? [])])].sort((a, b) => b.length - a.length);
-  const byItem = Map.groupBy(spans, (s) => {
-    const rest = ITEM_CALL.exec(s.label)?.[1];
-    return rest === undefined ? undefined : slugs.find((slug) => rest === slug || rest.startsWith(`${slug}-`));
-  });
+function featureStats(spans: readonly { item?: string; from: number; to: number; outcome: string }[], mergedAt: ReadonlyMap<string, number>, since: number): FeatureStats {
+  const byItem = Map.groupBy(spans, (s) => s.item);
   const minutes = (calls: readonly { from: number; to: number }[]) => calls.reduce((sum, c) => sum + c.to - c.from, 0) / MIN;
   const merged = [...mergedAt].filter(([, at]) => at >= since).map(([slug, at]): FeatureCost => {
     const calls = byItem.get(slug) ?? [];
@@ -120,7 +128,7 @@ export function runStats(run: RunView, slots: readonly SlotUse[] = [], now: numb
   const hours = Math.max(end - start, 1) / (60 * MIN);
 
   const spans = run.agents.map((agent) => ({
-    label: agent.label,
+    item: agent.item,
     step: agent.label.split("-")[0]!,
     from: Date.parse(agent.startedAt),
     to: agent.endedAt === undefined ? end : Date.parse(agent.endedAt),
@@ -138,36 +146,13 @@ export function runStats(run: RunView, slots: readonly SlotUse[] = [], now: numb
     return { step, calls: calls.length, running: calls.filter((c) => c.outcome === "running").length, failed: calls.filter((c) => c.outcome === "failed").length, medianMin, p90Min, totalMin: round(calls.reduce((sum, c) => sum + c.to - c.from, 0) / MIN) };
   });
 
-  const fileWaits: number[] = [];
-  const hot = new Map<string, number>();
-  const blockedSince = new Map<string, number>();
-  const mergeWaits: number[] = [];
-  const greenSince = new Map<string, number>();
-  let retries = 0;
-  const mergedAt = new Map<string, number>();
-  for (const line of run.lines) {
-    if (line.kind !== "log") continue;
-    const at = Date.parse(line.at);
-    const waiting = /^waiting (\S+): \S+ is changing (.+)$/.exec(line.text);
-    const writing = /^writing (\S+?)( \(attempt \d+\))?: /.exec(line.text);
-    const green = /^(\S+): green \(/.exec(line.text);
-    const landed = /^merged (\S+) \(round \d+\)$/.exec(line.text);
-    if (waiting) {
-      blockedSince.set(waiting[1]!, at);
-      hot.set(waiting[2]!, (hot.get(waiting[2]!) ?? 0) + 1);
-    } else if (writing) {
-      if (writing[2] !== undefined && at >= start) retries += 1;
-      const since = blockedSince.get(writing[1]!);
-      if (since !== undefined && at >= start) fileWaits.push((at - since) / MIN);
-      blockedSince.delete(writing[1]!);
-    } else if (green) greenSince.set(green[1]!, at);
-    else if (landed) {
-      mergedAt.set(landed[1]!, at);
-      const since = greenSince.get(landed[1]!);
-      if (since !== undefined && at >= start) mergeWaits.push((at - since) / MIN);
-    }
-  }
-  const still = [...blockedSince.values()].map((since) => (end - since) / MIN);
+  const { items, waits, retries } = run.facts ?? noFacts();
+  const mergedAt = new Map(Object.values(items).flatMap(({ slug, mergedAt: at }) => (at === undefined ? [] : [[slug, Date.parse(at)] as const])));
+  const files = waits.filter((wait) => wait.kind === "file");
+  // What still waits counts up to now; what is over, where it ended.
+  const lasted = (wait: (typeof waits)[number]) => ((wait.to === undefined ? end : Date.parse(wait.to)) - Date.parse(wait.from)) / MIN;
+  const inWindow = (wait: (typeof waits)[number]) => wait.to === undefined || Date.parse(wait.to) >= start;
+  const hot = Map.groupBy(files, (wait) => wait.path!);
 
   // The slot log is the host's: other runs of the same time share it, and compete for the same slots.
   const uses = slots.filter((use) => Date.parse(use.at) >= start && Date.parse(use.at) <= end);
@@ -179,11 +164,11 @@ export function runStats(run: RunView, slots: readonly SlotUse[] = [], now: numb
   return {
     hours: round(hours),
     agents: { lastHour: atOnce(Math.max(start, end - 60 * MIN)), callMin: round(over.reduce((sum, s) => sum + s.to - s.from, 0) / MIN / Math.max(over.length, 1)), started: inTime.length, failed: inTime.filter((s) => s.outcome === "failed").length, average: atOnce(start), peak, now: spans.filter((s) => s.outcome === "running").length },
-    items: { merged, mergedPerHour: round(merged / hours), retries },
+    items: { merged, mergedPerHour: round(merged / hours), retries: retries.filter((at) => Date.parse(at) >= start).length },
     features: featureStats(spans, mergedAt, start),
     steps: steps.sort((a, b) => b.totalMin - a.totalMin),
-    files: { ...spread([...fileWaits, ...still]), still: still.length, hot: [...hot].map(([path, items]) => ({ path, items })).sort((a, b) => b.items - a.items).slice(0, 8) },
-    merge: spread(mergeWaits),
+    files: { ...spread(files.filter(inWindow).map(lasted)), still: files.filter((wait) => wait.to === undefined).length, hot: [...hot].map(([path, own]) => ({ path, items: own.length })).sort((a, b) => b.items - a.items).slice(0, 8) },
+    merge: spread(waits.filter((wait) => wait.kind === "merge" && inWindow(wait)).map(lasted)),
     builds: { ...spread(uses.map((use) => use.waitedS / 60)), ranMin: round(ranS / 60), averageAtOnce: round((ranS * 1000) / Math.max(end - start, 1)), failed: uses.filter((use) => use.exit !== 0).length },
   };
 }

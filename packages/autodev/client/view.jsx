@@ -95,7 +95,7 @@ function Item({ row, close, inputActions }) {
       title={item.slug}
       mono
       status={row.status}
-      meta={`Wave ${item.wave} · ${row.meta}`}
+      meta={[item.round && "Census " + item.round, item.area, row.meta].filter(Boolean).join(" · ")}
       close={close}
       actions={
         inputActions && <Reference onClick={() => insertInChat(inputActions, item.slug + " ")} />
@@ -145,11 +145,7 @@ function Calls({ agents }) {
   );
 }
 function Run({ run, phase, close, pick }) {
-  const calls = phase
-    ? run.agents.filter((a) =>
-        run.progress.calls.some((c) => c.seq === a.seq && c.phase === phase.phase && c.wave === phase.wave),
-      )
-    : run.agents;
+  const calls = phase ? run.agents.filter((a) => a.phase === phase.phase) : run.agents;
   return (
     <Inspector
       label={phase ? "Phase" : "Run logs"}
@@ -160,7 +156,7 @@ function Run({ run, phase, close, pick }) {
       meta={
         phase
           ? [
-              phase.wave ? "Wave " + phase.wave : "Once per run",
+              !phase.wave && "Once per run",
               phase.current + " of " + phase.total + " " + phase.unit,
               phase.startedAt && duration(phase.startedAt, phase.endedAt),
             ]
@@ -200,10 +196,11 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
   const list = useJson(query(endpoint, !back && sessionId ? { session: sessionId } : null), revision, 3000);
   const runs = list.data?.runs ?? [];
   const current = runs.find((r) => r.id === chosen) ?? runs.find((r) => r.status === "running") ?? runs[0];
-  const detail = useJson(current && query(endpoint, { run: current.id }), list.data);
+  // A run that ended does not change any more.
+  const detail = useJson(current && query(endpoint, { run: current.id }), current?.status, current?.status === "running" ? 3000 : 0);
   const run = detail.data?.run;
   const { act, error, busy } = useAction(endpoint, list.refresh);
-  const series = ["Discovery", "Restore"].includes(run?.phases?.[0]?.title);
+  const series = run?.saved?.args?.pipeline !== undefined;
   const progress = run?.progress,
     phases = progress?.phases ?? [];
   const at = Math.max(
@@ -212,13 +209,9 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
   );
   const { items, tallies } = progress ? board(progress, run.agents) : { items: [], tallies: [] };
   const groups = Array.from(
-    Map.groupBy(items, (r) => r.item.wave),
-    ([wave, rows]) => ({ label: "Wave " + wave + " · " + (wave < progress.wave ? "Done" : run.status), items: rows }),
+    Map.groupBy(items, (r) => r.item.round),
+    ([round, rows]) => ({ label: round ? "Found by census " + round : "From an earlier run", items: rows }),
   );
-  if (groups.length && progress.wave < progress.maxWaves && run.status === "running") {
-    const name = "Wave " + (progress.wave + 1) + " · starts when wave " + progress.wave + " settles";
-    groups.push({ items: [{ id: "next", name, disabled: true, placeholder: name, height: 42 }] });
-  }
   const item = items.find((r) => r.id === focus);
   const phase = phases.find((p) => p.phase === focus);
   const close = () => show("");
@@ -278,7 +271,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
           <div>
             <div className="tv-strong tv-clip">{phases[at].phase}</div>
             <div className="tv-meta tv-clip">
-              phase {at + 1} of {phases.length}{series ? "" : " · wave " + progress.wave}
+              phase {at + 1} of {phases.length}{series ? "" : " · census " + progress.wave}
               {progress.maxWaves ? " of " + progress.maxWaves : ""}
             </div>
           </div>

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { compatScript } from "../compat.js";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
+import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
 import type { WorkflowEvents } from "../runs.js";
 import type { Decide } from "./pipeline.js";
@@ -12,12 +13,15 @@ type Info = { id: unknown; meta: WorkflowMeta };
 interface Member {
   parent: Info;
   seq: number;
+  item?: string;
 }
 
 /** One agent the host asks: its answer follows `schema`. */
 export interface AgentCall {
   label: string;
   phase: string;
+  /** The item it works for; absent when it serves the whole run. */
+  item?: string;
   prompt: string;
   schema: Record<string, unknown>;
   /** It inspects and changes nothing. */
@@ -38,6 +42,8 @@ export interface Steps {
 export interface HostSteps extends Steps {
   /** Ask one agent; null when it ended without an answer. Any number may be asked at the same time. */
   call(request: AgentCall): Promise<unknown>;
+  /** Tell the board something it is to know as data. */
+  fact(fact: Fact): void;
 }
 
 /** The host coordinates the trusted checks between DSH scripts. Forward their
@@ -69,7 +75,7 @@ export class SeriesEvents {
   }
   private forward(event: string, info: Info, agent: { seq: number }) {
     const member = this.member(info);
-    this.events.emit(event, member?.parent ?? info, member ? { ...agent, seq: member.seq } : agent);
+    this.events.emit(event, member?.parent ?? info, member ? { ...agent, seq: member.seq, ...(member.item !== undefined && { item: member.item }) } : agent);
   }
 
   // The event surface consumed by the existing RunBoard and Followers.
@@ -96,7 +102,7 @@ export class SeriesEvents {
           if (count >= (request.maxTotalAgents ?? most)) throw new Error("AutoDev agent budget exhausted");
           const seq = ++count;
           const name = "autodev-" + id + "-" + seq;
-          this.members.set(name, { parent: info, seq });
+          this.members.set(name, { parent: info, seq, ...(step.item !== undefined && { item: step.item }) });
           try {
             const child = native.start({
               parent: request.parent,
@@ -144,6 +150,7 @@ export class SeriesEvents {
           runId: id,
           phase: (title) => this.events.emit("workflow/phase", info, title),
           log: (message) => this.events.emit("workflow/log", info, message),
+          fact: (fact) => this.events.emit("workflow/fact", info, fact),
         };
         this.events.emit("workflow/start", info);
         const result = Promise.resolve()

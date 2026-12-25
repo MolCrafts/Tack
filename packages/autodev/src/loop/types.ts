@@ -3,6 +3,8 @@
  * keeps about an item. An answer is checked against its schema by the engine,
  * and only `required` fields are sure to be there.
  */
+import type { Speed } from "../facts.js";
+
 export interface Item {
   slug: string;
   kind: "capability" | "backend" | "perf" | "refactor" | "tooling";
@@ -215,6 +217,9 @@ export interface Retro {
 export interface Gate {
   ok: boolean;
   note: string;
+  /** What the speed gate measured, and the speedup over the oracle it asks of each backend. */
+  speeds?: Speed[];
+  needs?: Record<string, number>;
 }
 
 /** An unfinished item's next attempt: the branch it goes on with and what stopped the last one. */

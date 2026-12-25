@@ -1,0 +1,103 @@
+/**
+ * What the loop says about itself, as data: the run's set-up and what became
+ * of every item. The loop tells one fact at a time, the board folds them into
+ * the run's `facts`, and progress, stats and report read only those and the
+ * agent calls. Log lines are for people; nothing is read back out of them.
+ */
+export interface Speed {
+  backend: string;
+  /** How many times faster than `than` (below 1: slower). */
+  ratio: number;
+  than: "oracle" | "cpu";
+}
+
+/** `again`: it goes on from its kept branch. `parked`: it waits for another item or a person. */
+export type ItemState = "queued" | "writing" | "green" | "merged" | "handed_over" | "blocked" | "again" | "parked";
+
+export interface ItemFact {
+  slug: string;
+  area?: string;
+  backends: string[];
+  /** The census round that found it. */
+  round: number;
+  /** It goes on from a branch of an earlier run. */
+  continued?: boolean;
+  state: ItemState;
+  /** When it came into this state. */
+  since: string;
+  /** Which attempt this is, from 1. */
+  attempt: number;
+  /** Why it is in this state. */
+  note?: string;
+  speeds: Speed[];
+  /** The speedup over the oracle each backend needed. */
+  needs: Record<string, number>;
+  /** Set when this run merged it, not an earlier part of it. */
+  mergedAt?: string;
+}
+
+/** Time an item stood still: until another one was done with a file, or from green to merged. */
+export interface Wait {
+  kind: "file" | "merge";
+  slug: string;
+  path?: string;
+  from: string;
+  to?: string;
+}
+
+export interface RunFacts {
+  backends: { name: string; where: string }[];
+  areas: { id: string; name: string }[];
+  /** Absent: no limit. */
+  maxRounds?: number;
+  /** The last census round. */
+  round: number;
+  items: Record<string, ItemFact>;
+  waits: Wait[];
+  /** When a further attempt at an item began. */
+  retries: string[];
+}
+
+export type Fact =
+  | { fact: "setup"; backends: RunFacts["backends"]; areas: RunFacts["areas"]; maxRounds?: number }
+  | { fact: "census"; round: number }
+  /** What changed about an item. `earlier`: it happened before the run was carried on. */
+  | ({ fact: "item"; slug: string; earlier?: boolean } & Partial<Omit<ItemFact, "slug" | "since" | "mergedAt">>)
+  /** It could be written, but another item is changing `path`. */
+  | { fact: "waiting"; slug: string; path: string };
+
+/** The states in which no step of the item is going on. */
+export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed_over", "blocked", "again", "parked"]);
+
+export const noFacts = (): RunFacts => ({ backends: [], areas: [], round: 0, items: {}, waits: [], retries: [] });
+
+export function apply(facts: RunFacts, said: Fact, at: string): void {
+  switch (said.fact) {
+    case "setup": {
+      const { fact: _, ...setup } = said;
+      Object.assign(facts, setup);
+      return;
+    }
+    case "census":
+      facts.round = said.round;
+      return;
+    case "waiting":
+      facts.waits.push({ kind: "file", slug: said.slug, path: said.path, from: at });
+      return;
+    case "item": {
+      const { fact: _, slug, earlier = false, ...change } = said;
+      const old = facts.items[slug] ?? { slug, backends: [], round: 0, state: "queued", since: at, attempt: 1, speeds: [], needs: {} };
+      const item: ItemFact = { ...old, ...change, ...(change.state !== undefined && { since: at }) };
+      facts.items[slug] = item;
+      if (change.state === "writing") {
+        const wait = facts.waits.findLast((one) => one.kind === "file" && one.slug === slug && one.to === undefined);
+        if (wait !== undefined) wait.to = at;
+        if (item.attempt > 1) facts.retries.push(at);
+      }
+      if (change.state === "merged" && !earlier) {
+        item.mergedAt = at;
+        if (old.state === "green") facts.waits.push({ kind: "merge", slug, from: old.since, to: at });
+      }
+    }
+  }
+}

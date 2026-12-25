@@ -1,6 +1,7 @@
 /** The autodev loop as the plugin runs it, with stubbed agents that answer by label. */
 import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
 import type { AgentCall } from "../packages/autodev/src/core/engine.ts";
+import { apply, noFacts } from "../packages/autodev/src/facts.ts";
 import type { Repository } from "../packages/autodev/src/loop/git.ts";
 import { Journal } from "../packages/autodev/src/loop/journal.ts";
 import { runLoop } from "../packages/autodev/src/loop/loop.ts";
@@ -23,12 +24,15 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
+  const facts = noFacts();
+  let clock = Date.UTC(2026, 11, 25);
   const value = await runLoop(
     {
       runId: "test",
       signal,
       phase: () => undefined,
       log: (line) => void logs.push(line),
+      fact: (fact) => apply(facts, fact, new Date((clock += 1000)).toISOString()),
       decide: () => Promise.reject(new Error("the loop asks through call")),
       call: async (request) => {
         calls.push({ label: request.label, prompt: request.prompt, opts: request });
@@ -48,13 +52,13 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
       },
     },
   );
-  return { value: value as Value, calls, logs, pauses, labels: calls.map((c) => c.label) };
+  return { value: value as Value, calls, logs, pauses, facts, labels: calls.map((c) => c.label) };
 }
 
 /** Git cannot say: the loop goes by what the agents report. */
 export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined };
 
-export const ITEM = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
+export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark", string> & { area?: string } = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
 
 export const drive = (backend: string, entry = true) => ({ backend, entry_point: "atomiverse run mp2.toml", public: entry, command: "atomiverse run mp2.toml", action: "DF-MP2 on water", state: "E within 1e-8", path: `/ev/df-mp2/${backend}.log` });
 /** What a verifier that drove the public entry point reports, unless a test says otherwise. */

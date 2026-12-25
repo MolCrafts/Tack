@@ -1,3 +1,4 @@
+import { apply, type Fact, noFacts, type RunFacts } from "./facts.js";
 import type { RunRecord, RunRecorder } from "./record.js";
 
 /**
@@ -16,6 +17,8 @@ export interface RunAgent {
   seq: number;
   label: string;
   phase?: string;
+  /** The item it works for; absent when it serves the whole run. */
+  item?: string;
   childId: string;
   outcome: AgentOutcome;
   startedAt: string;
@@ -40,6 +43,8 @@ export interface RunView {
   phase?: string;
   agents: RunAgent[];
   lines: RunLine[];
+  /** What the loop reported about itself; a pipeline and a script of the model report nothing. */
+  facts?: RunFacts;
   startedAt: string;
   endedAt?: string;
   agentsStarted?: number;
@@ -50,6 +55,9 @@ export interface RunView {
   value?: unknown;
 }
 
+/** A run of dev and opt stages (./core/series.ts), not of the loop. */
+export const isPipeline = (run: Pick<RunView, "saved">): boolean => (run.saved?.args as { pipeline?: unknown } | undefined)?.pipeline !== undefined;
+
 interface Info {
   id: unknown;
   meta: { name: string; description: string; phases?: { title: string; detail?: string }[] };
@@ -59,7 +67,9 @@ export interface WorkflowEvents {
   on(event: "workflow/start", listener: (info: Info) => void): () => void;
   on(event: "workflow/phase", listener: (info: Info, title: string) => void): () => void;
   on(event: "workflow/log", listener: (info: Info, message: string) => void): () => void;
-  on(event: "workflow/agent-start", listener: (info: Info, agent: { seq: number; label: string; phase?: string; childId: unknown }) => void): () => void;
+  /** From the loop only; DSH's engine has no such event. */
+  on(event: "workflow/fact", listener: (info: Info, fact: Fact) => void): () => void;
+  on(event: "workflow/agent-start", listener: (info: Info, agent: { seq: number; label: string; phase?: string; item?: string; childId: unknown }) => void): () => void;
   on(event: "workflow/agent-end", listener: (info: Info, agent: { seq: number; outcome: "completed" | "failed" | "cancelled" }) => void): () => void;
   on(event: "workflow/end", listener: (info: Info, result: { stopReason: "completed" | "cancelled" | "error"; error?: string; agentsStarted: number }) => void): () => void;
 }
@@ -155,9 +165,13 @@ export class RunBoard {
       this.records.get(run.id)?.line(message);
       this.changed();
     });
+    ctx.on("workflow/fact", (info, fact) => {
+      apply((this.ensure(info).facts ??= noFacts()), fact, this.stamp());
+      this.changed();
+    });
     ctx.on("workflow/agent-start", (info, agent) => {
       const run = this.ensure(info);
-      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() };
+      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), ...(agent.item !== undefined && { item: agent.item }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() };
       run.agents.push(entry);
       this.records.get(run.id)?.agentStart(entry);
       this.changed();

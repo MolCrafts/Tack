@@ -38,9 +38,10 @@ export interface Past {
   /** Items taken and not finished, those whose steps came furthest first. */
   open: { item: Item; round: number; retry?: Retry; on?: string[]; steps: number }[];
   settled: Settled[];
+  /** Every item the run ever took. */
+  taken: Record<string, { item: Item; round: number }>;
   /** How many of `settled` the ledger already has. */
   closed: number;
-  attempts: Record<string, number>;
   rounds: Record<Office, number>;
   gaps: number;
   sightings: Record<string, number>;
@@ -123,21 +124,20 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], closed: 0, attempts: {}, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], calls: 0 };
     for (const entry of this.entries) {
-      if (entry.e === "queued") items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
-      else if (entry.e === "begin") past.calls += 1;
+      if (entry.e === "queued") {
+        items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
+        past.taken[entry.item.slug] = { item: entry.item, round: entry.round };
+      } else if (entry.e === "begin") past.calls += 1;
       else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
       else if (entry.e === "round") past.rounds[entry.office] = entry.round;
       else if (entry.e === "settled") {
         const { slug } = entry.settled;
         past.settled.push(entry.settled);
-        if (entry.retry === undefined) {
-          items.delete(slug);
-          past.attempts[slug] = Math.max(past.attempts[slug] ?? 0, 1);
-        } else {
-          past.attempts[slug] = entry.retry.attempt;
+        if (entry.retry === undefined) items.delete(slug);
+        else {
           const open = items.get(slug);
           if (open !== undefined) {
             open.retry = entry.retry;

@@ -414,6 +414,22 @@ describe("carrying a run on after its last census", () => {
     expect(run.value).toMatchObject({ landed: ["df-mp2"] });
   });
 
+  it("reports what the earlier part did with every item, without counting it as merged now", async () => {
+    const dir = scratch();
+    const areas = [{ id: "H", name: "DFT" }];
+    const items = ["aa", "bb"].map((slug) => ({ ...ITEM, slug, area: "H" }));
+    const agents = happy({ deliver: () => ({ status: "ok", summary: "", merged: ["aa"], failed: [] }), "simplify-bb": () => ({ status: "red", summary: "lint" }) }, items);
+    const first = Journal.open("one", { dir });
+    await runAutodev({ ...ARGS, areas }, agents, { journal: first });
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    const { facts } = await runAutodev({ ...ARGS, areas }, agents, { journal: second });
+    second.close();
+    expect(facts).toMatchObject({ round: 1, items: { aa: { state: "merged", area: "H", round: 1 }, bb: { state: "again", area: "H", attempt: 2, note: "simplify: lint" } } });
+    expect(facts.items.aa!.mergedAt).toBeUndefined();
+    expect(facts.retries).toHaveLength(1);
+  });
+
   it("counts no call the host did not take", () => {
     const journal = Journal.open("x");
     for (let i = 0; i < 3; i += 1) for (const e of ["begin", "refused"] as const) journal.write({ e, key: "k" });

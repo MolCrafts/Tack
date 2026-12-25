@@ -8,12 +8,10 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
 import { hasJournal } from "./loop/journal.js";
-import type { RunBoard, RunView } from "./runs.js";
+import { isPipeline, type RunBoard, type RunView } from "./runs.js";
 
 type Started = ReturnType<Workflows["run"]>;
 type AgentOf = (sessionId: string) => Promise<Agent>;
-
-const isPipeline = (run: RunView): boolean => (run.saved?.args as { pipeline?: unknown } | undefined)?.pipeline !== undefined;
 
 /** Why this run cannot be carried on, or undefined. */
 function refusal(board: RunBoard, run: RunView): string | undefined {

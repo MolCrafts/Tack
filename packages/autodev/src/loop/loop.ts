@@ -11,6 +11,7 @@
  * whenever something finished and fills every free place: there are no waves.
  */
 import type { HostSteps } from "../core/engine.js";
+import type { Fact, ItemState } from "../facts.js";
 import { Calls, firstLine, PATIENCE } from "./calls.js";
 import { gates as gatesOf, green } from "./gates.js";
 import type { Repository } from "./git.js";
@@ -48,8 +49,11 @@ interface Queued {
   doubted?: number;
 }
 
+/** What an attempt that ended says about its item. */
+const stateOf = ({ outcome, note }: Settled): ItemState => (outcome !== "in_progress" ? outcome : note.waits_for !== undefined ? "parked" : "again");
+
 export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown> {
-  const { signal, log, phase } = steps;
+  const { signal, log, phase, fact } = steps;
   const { journal, repository } = deps;
   const settings = readSettings(deps.args);
   const { agents, ahead, mergeBatch, maxWaves, verified, areas, maxItemAttempts, stallWaves, maxFailWaves, deliver, branchPrefix, verifiers, reviewOn, optimizeRounds, auditSample } = settings;
@@ -62,6 +66,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
   if (ground.stopped !== undefined) return ground.stopped;
   const { branch, usable, usableNames, where, verifier, proven, skillPath } = ground;
+  fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve });
 
   // ── What the run knows ─────────────────────────────────────────────────────
@@ -103,6 +108,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
 
   const of = (outcome: Outcome, among: readonly Settled[] = settled) => among.filter((entry) => entry.outcome === outcome);
   const landed = () => of("merged").map((entry) => entry.slug);
+  const tell = (slug: string, change: Omit<Extract<Fact, { fact: "item" }>, "fact" | "slug">) => fact({ fact: "item", slug, ...change });
+  const told = (item: Item, round: number) => ({ ...(item.area && { area: item.area }), backends: item.backends ?? usableNames, round, ...(item.continue_branch && { continued: true }) });
   const isTooling = (task: Task) => task.item.kind === "tooling";
   const plain = (tasks: Iterable<Task>) => [...tasks].filter((task) => !isTooling(task)).length;
   const held = () => [...pool, ...ready, ...researching.values(), ...writing.values(), ...[...merging, ...mergeQueue].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)];
@@ -163,6 +170,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     taken.add(task.item.slug);
     if (task.item.area) areaOf.set(task.item.slug, task.item.area);
     journal.write({ e: "queued", item: task.item, round: task.round });
+    tell(task.item.slug, { ...told(task.item, task.round), state: "queued" });
   }
 
   async function researchTask(task: Task): Promise<void> {
@@ -255,8 +263,11 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const done = doneOf(task, work, hold);
     log(`${slug}: green (${done.speed}${done.accuracy === "exact" ? "" : `; ${done.accuracy}`})`);
     if (hold !== undefined) return handOver(task, work, done);
+    tell(slug, { state: "green", note: done.speed, ...judged(work) });
     mergeQueue.push({ task, work, done });
   }
+
+  const judged = ({ speed }: Work) => ({ ...(speed?.speeds && { speeds: speed.speeds }), ...(speed?.needs && { needs: speed.needs }) });
 
   /** What the merge step and the ledger are told about it; with `why`, a person decides. */
   function doneOf(task: Task, work: Work, why?: string): Done {
@@ -279,8 +290,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   /** As a PR it still goes to the merge step, which opens it as a draft; else it is a person's from here on. */
   function handOver(task: Task, work: Work, done: Done): void {
     log(`handed over ${done.slug}: ${done.why}`);
-    if (deliver === "pr") mergeQueue.push({ task, work, done });
-    else finish(task, work, "handed_over", done);
+    if (deliver === "pr") {
+      tell(done.slug, { state: "green", note: done.why, ...judged(work) });
+      mergeQueue.push({ task, work, done });
+    } else finish(task, work, "handed_over", done);
   }
 
   /** What must be merged or decided before another attempt can change anything. */
@@ -317,6 +330,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       parked.delete(slug);
       if (task.work === undefined) pool.push(task);
       else ready.unshift(task);
+      tell(slug, { state: "queued", note: undefined });
       log(`${slug}: goes on${on.length > 0 ? `, ${on.join(", ")} merged` : ""}`);
     }
   }
@@ -327,6 +341,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     if (silent >= SILENT_ATTEMPTS && calls.silent < Math.max(agents, 4)) return giveBack(task, work, `no agent answered at ${step}, ${silent} times`, true);
     log(`${task.item.slug}: no answer at ${step}; it goes on there`);
     claims.delete(task.item.slug);
+    tell(task.item.slug, { state: "queued", note: `no answer at ${step}` });
     const next = { ...task, silent, begun: true };
     if (work.research === null) pool.push(next);
     else ready.push(next);
@@ -376,6 +391,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       worktree: work.impl?.worktree_path,
     };
     settled.push(entry);
+    tell(slug, { state: stateOf(entry), note: note.why ?? note.speed, ...judged(work) });
     journal.write({ e: "settled", settled: entry, ...(retry !== undefined && { retry }), ...(on !== undefined && { on }) });
     if (outcome === "merged") unpark();
   }
@@ -389,6 +405,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
 
   async function censusRound(): Promise<void> {
     const round = begin("census");
+    fact({ fact: "census", round });
     settledSinceCensus = 0;
     const wanted = Math.min(Math.max(room(), 1), CENSUS_ITEMS);
     let known = new Set<string>();
@@ -581,7 +598,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       if (isTooling(task) ? [...writing.values()].some(isTooling) : open() <= 0) continue;
       const clash = conflict(task);
       if (clash !== undefined) {
-        if (!waits.has(slug)) log(`waiting ${slug}: ${clash.slug} is changing ${clash.path}`);
+        if (!waits.has(slug)) {
+          log(`waiting ${slug}: ${clash.slug} is changing ${clash.path}`);
+          fact({ fact: "waiting", slug, path: clash.path });
+        }
         waits.add(slug);
         continue;
       }
@@ -593,6 +613,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       ready.splice(ready.indexOf(task), 1);
       claims.set(slug, { touches: task.touches, rewrites: task.rewrites });
       writing.set(slug, task);
+      tell(slug, { state: "writing", attempt: (task.retry?.attempt ?? 0) + 1, note: undefined });
       log(`writing ${slug}${task.retry ? ` (attempt ${task.retry.attempt + 1})` : ""}: ${plain(writing.values())}/${agents} places taken`);
       spawn(writeTask(task));
     }
@@ -635,6 +656,12 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   // ── Carry on where an earlier part of this run was cut off ─────────────────
   settled.push(...past.settled);
   booked = past.closed;
+  if (rounds.census > 0) fact({ fact: "census", round: rounds.census });
+  for (const [slug, { item: one, round }] of Object.entries(past.taken)) {
+    if (one.area) areaOf.set(slug, one.area);
+    tell(slug, { ...told(one, round), state: "queued" });
+  }
+  for (const entry of settled) tell(entry.slug, { state: stateOf(entry), note: entry.note.why ?? entry.note.speed, earlier: true });
   // Verified by an earlier run and not merged: straight to the merge queue, unless this run has worked on it again since.
   const over = new Set(settled.filter((entry) => entry.outcome !== "in_progress").map((entry) => entry.slug));
   const reopened = new Set(past.open.filter((one) => one.retry !== undefined || one.item.continue_why !== undefined || one.steps > 0).map((one) => one.item.slug));
@@ -655,6 +682,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     taken.add(its.slug);
     if (its.area) areaOf.set(its.slug, its.area);
     if (!past.open.some((other) => other.item.slug === its.slug)) journal.write({ e: "queued", item: its, round: 0 });
+    tell(its.slug, { ...told(its, 0), state: "green", note: one.note ?? "verified in an earlier run" });
     mergeQueue.push({
       task: { item: its, round: 0, touches: [], rewrites: [], begun: true },
       work: { item: its, required, research: null, impl: { status: "green", summary: "verified in an earlier run", branch: kept, worktree_path: one.worktree }, earlier: true },
@@ -679,8 +707,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
     if (on.length > 0) parked.set(one.slug, { task, on });
     else pool.push(task);
+    if (on.length === 0) tell(one.slug, { state: "queued", attempt: (retry?.attempt ?? 0) + 1, note: retry?.why });
     taken.add(one.slug);
-    if (one.area) areaOf.set(one.slug, one.area);
   }
   for (const { slug } of settled) taken.add(slug);
   unpark();

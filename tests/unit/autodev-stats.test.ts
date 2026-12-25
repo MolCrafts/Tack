@@ -3,6 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { apply, type Fact, noFacts } from "../../packages/autodev/src/facts.ts";
 import type { RunView } from "../../packages/autodev/src/runs.ts";
 import { readSlotLog, withSlot } from "../../packages/autodev/src/slot.ts";
 import { machineLoad, readLoad } from "../../packages/autodev/src/load.ts";
@@ -11,14 +12,26 @@ import { renderStats, runStats, together } from "../../packages/autodev/src/stat
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 25, 0, minute)).toISOString();
 
+const factsOf = (said: [minute: number, fact: Fact][]) => {
+  const facts = noFacts();
+  for (const [minute, fact] of said) apply(facts, fact, at(minute));
+  return facts;
+};
+const item = (slug: string, state: "queued" | "writing" | "green" | "merged" | "blocked", more = {}): Fact => ({ fact: "item", slug, state, ...more });
+/** The item a label names, as the loop says it with every call. */
+const itemOf = (label: string) => (label.startsWith("census") || label.startsWith("deliver") ? {} : { item: label.replace(/^[a-z]+-/, "").replace(/-(?:r\d+|cuda)$/, "") });
+
 describe("autodev run statistics", () => {
   it("reports agents at once, time per step, and what items waited for", () => {
-    const call = (seq: number, label: string, from: number, to?: number, outcome: "completed" | "failed" = "completed") => ({ seq, label, childId: `c${seq}`, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : outcome });
-    const log = (minute: number, text: string) => ({ at: at(minute), kind: "log" as const, text });
+    const call = (seq: number, label: string, from: number, to?: number, outcome: "completed" | "failed" = "completed") => ({ seq, label, ...itemOf(label), childId: `c${seq}`, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : outcome });
     const run: RunView = {
       id: "r", name: "autodev", description: "", phases: [], status: "running", startedAt: at(0),
       agents: [call(1, "impl-a", 0, 10), call(2, "impl-b", 0, 20, "failed"), call(3, "verify-a", 10, 14), call(4, "deliver-w1", 14, 20), call(5, "impl-c", 20)],
-      lines: [log(2, "waiting c: a is changing src/mod.rs"), log(3, "waiting d: a is changing src/mod.rs"), log(14, "a: green (cpu 2.00x faster than oracle)"), log(20, "merged a (round 1)"), log(20, "writing c: 1/3 places taken")],
+      lines: [],
+      facts: factsOf([
+        [2, { fact: "waiting", slug: "c", path: "src/mod.rs" }], [3, { fact: "waiting", slug: "d", path: "src/mod.rs" }],
+        [14, item("a", "green")], [20, item("a", "merged")], [20, item("c", "writing")],
+      ]),
     };
     const use = { cwd: "/w", command: "cargo build" };
     const slots = [{ ...use, at: at(5), waitedS: 60, ranS: 600, exit: 0 }, { ...use, at: at(6), waitedS: 180, ranS: 300, exit: 1 }, { ...use, at: at(-90), waitedS: 9999, ranS: 1, exit: 0 }];
@@ -34,8 +47,7 @@ describe("autodev run statistics", () => {
   });
 
   it("adds up what each feature cost its agents, every attempt included, and what the run cost per feature", () => {
-    const call = (label: string, from: number, to?: number) => ({ seq: 0, label, childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
-    const log = (minute: number, text: string) => ({ at: at(minute), kind: "log" as const, text });
+    const call = (label: string, from: number, to?: number) => ({ seq: 0, label, ...itemOf(label), childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
     const run: RunView = {
       id: "r", name: "autodev", description: "", phases: [], status: "running", startedAt: at(0),
       agents: [
@@ -44,15 +56,16 @@ describe("autodev run statistics", () => {
         call("research-pair-dpd", 5, 15), call("impl-pair-dpd", 15, 45), call("port-pair-dpd-cuda", 45, 55),
         call("impl-kept", 20), call("deliver-w1", 55, 60),
       ],
-      lines: [log(60, "merged pair (round 1)"), log(60, "merged pair-dpd (round 1)")],
+      lines: [],
+      facts: factsOf([[60, item("pair", "merged")], [60, item("pair-dpd", "merged")]]),
     };
     const { features } = runStats(run, [], Date.parse(at(60)));
     // pair-dpd is not counted as an attempt of pair.
     expect(features.merged).toEqual([{ slug: "pair-dpd", agentMin: 50, agents: 3, elapsedMin: 55 }, { slug: "pair", agentMin: 40, agents: 5, elapsedMin: 55 }]);
     expect(features).toMatchObject({ averageAgentMin: 45, averageAgents: 4, averageElapsedMin: 55, allInAgentMin: 70, unfinished: { items: 1, agentMin: 40 } });
     expect(renderStats(runStats(run, [], Date.parse(at(60))))).toContain("agent time per feature: 45 min on average");
-    // Two runs side by side: twice the agents at once, twice the features.
-    const other = { ...run, id: "s", lines: run.lines.map((line) => ({ ...line, text: line.text.replace("pair", "bond") })), agents: run.agents.map((agent) => ({ ...agent, label: agent.label.replace("pair", "bond") })) };
+    // Two runs side by side, with items of the same names: twice the agents at once, twice the features.
+    const other = { ...run, id: "s" };
     const both = runStats(together([run, other]), [], Date.parse(at(60)));
     expect(both.agents.average).toBeCloseTo(2 * runStats(run, [], Date.parse(at(60))).agents.average, 0);
     expect(both.items.merged).toBe(4);
@@ -60,16 +73,16 @@ describe("autodev run statistics", () => {
 });
 
 describe("autodev report", () => {
-  const call = (label: string, from: number, to?: number) => ({ seq: 0, label, childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
-  const log = (minute: number, text: string) => ({ at: at(minute), kind: "log" as const, text });
+  const call = (label: string, from: number, to?: number) => ({ seq: 0, label, ...itemOf(label), childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
   const run: RunView = {
     id: "r", name: "autodev", description: "", phases: [], status: "running", startedAt: at(0),
     agents: [call("impl-a", 0, 30), call("impl-b", 30, 110), call("impl-c", 60), call("research-d", 100, 110), call("impl-e", 0, 10)],
-    lines: [
-      log(0, "areas A=force fields; H=molecular DFT"),
-      ...["a: area A, backends cpu+cuda", "b: area H, backends cuda", "c: area H, backends cpu", "d: area H, backends cpu", "e: area A, backends cpu"].map((text) => log(0, `queued ${text}`)),
-      log(10, "e: research blocked: no reference"), log(40, "merged a (round 1)"), log(110, "merged b (round 2)"),
-    ],
+    lines: [],
+    facts: factsOf([
+      [0, { fact: "setup", backends: [], areas: [{ id: "A", name: "force fields" }, { id: "H", name: "molecular DFT" }] }],
+      ...([["a", "A", ["cpu", "cuda"]], ["b", "H", ["cuda"]], ["c", "H", ["cpu"]], ["d", "H", ["cpu"]], ["e", "A", ["cpu"]]] as const).map(([slug, area, backends]) => [0, item(slug, "queued", { area, backends })] as [number, Fact]),
+      [10, item("e", "blocked", { note: "research blocked: no reference" })], [40, item("a", "merged")], [110, item("b", "merged")],
+    ]),
   };
   const gpu = (minute: number, machine: string, busy: number) => JSON.stringify({ at: at(minute), kind: "gpu", machine, units: 1, busy, seconds: 1800 });
 

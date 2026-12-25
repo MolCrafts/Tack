@@ -57,9 +57,9 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
         }).catch(() => undefined);
         return Response.json({ run: { ...run, journal, progress: runProgress(run), cancellable: board.canCancel(run.id), resumable: canResume(run) } }, { headers: HEADERS });
       }
-      // Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
+      // Enough to pick a run from; `?run=` has all of it. Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
       const sessionId = url.searchParams.get("session");
-      const runs = board.list().filter((run) => run.saved !== undefined && (sessionId === null || run.saved.sessionId === sessionId)).map((run) => ({ ...run, lines: run.lines.slice(-3), progress: runProgress(run), cancellable: board.canCancel(run.id) }));
+      const runs = board.list().filter((run) => run.saved !== undefined && (sessionId === null || run.saved.sessionId === sessionId)).map(({ id, name, status, phase, startedAt, endedAt, saved }) => ({ id, name, status, phase, startedAt, endedAt, sessionId: saved!.sessionId, provider: saved!.provider }));
       return Response.json({
         autodev: describeWorkflow(LOOP),
         provider: deps.config.provider,

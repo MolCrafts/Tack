@@ -18,7 +18,6 @@ export function autodevBoard(now = Date.now()) {
     wave: 2,
     maxWaves: 3,
     backends: [{ name: "cpu", where: "local" }],
-    calls: [],
     items: [],
     phases: phases.map((phase, i) => ({
       phase,
@@ -31,27 +30,28 @@ export function autodevBoard(now = Date.now()) {
   };
   const agents: RunAgent[] = [];
   const time = (i: number) => new Date(now - 3600000 + i * 60000).toISOString();
-  function item(slug: string, wave: number, count: number, extra: Partial<ItemProgress>) {
+  function item(slug: string, round: number, count: number, extra: Partial<ItemProgress> = {}) {
     const row: ItemProgress = {
       slug,
-      wave,
-      continued: false,
+      round,
+      backends: ["cpu"],
+      state: "writing",
+      since: time(0),
+      attempt: 1,
       needs: {},
       speeds: [],
-      calls: [],
-      through: phases.slice(2, extra.verdict ? 8 : 2 + count),
+      through: phases.slice(2, extra.state ? 8 : 2 + count),
       ...extra,
     };
     progress.items.push(row);
-    const active = !row.verdict;
+    const active = row.state === "writing";
     for (const phase of phases.slice(2, 2 + count + Number(active))) {
       const seq = agents.length + 1;
       const running = active && phase === phases[2 + count];
-      row.calls.push(seq);
-      progress.calls.push({ seq, phase, wave, item: slug });
       agents.push({
         seq,
         phase,
+        item: slug,
         label: phase.toLowerCase() + "-" + slug,
         childId: String(seq),
         startedAt: time(seq),
@@ -65,8 +65,7 @@ export function autodevBoard(now = Date.now()) {
     ["eri-transform", 1.82],
     ["core-hamiltonian", 3.1],
   ] as const)
-    item(slug, 1, 6, { verdict: "green", speeds: [{ backend: "cpu", ratio, than: "oracle" }], needs: { cpu: 1.2 } });
-  item("mp2-df", 1, 6, { verdict: "continuing" });
+    item(slug, 1, 6, { state: "merged", speeds: [{ backend: "cpu", ratio, than: "oracle" }], needs: { cpu: 1.2 } });
   item("mp2-df", 2, 4, {
     continued: true,
     attempt: 2,
@@ -78,9 +77,9 @@ export function autodevBoard(now = Date.now()) {
       { backend: "cuda", ratio: 1.1, than: "cpu" },
     ],
   });
-  item("ccsd", 2, 3, {});
+  item("ccsd", 2, 3);
   item("grid-integrals", 2, 5, {
-    verdict: "blocked",
+    state: "blocked",
     attempt: 2,
     needs: { cpu: 1.2, cuda: 2 },
     speeds: [
@@ -97,7 +96,7 @@ export function autodevBoard(now = Date.now()) {
     startedAt: time(0),
     saved: { provider: "codex" },
     description: "Port the integral kernels.",
-    lines: [{ text: "Wave 2 started." }],
+    lines: [{ text: "census w2: two more" }],
     phases: phases.map((title) => ({ title, detail: "Inspect the " + title + " calls." })),
     cancellable: true,
     agents,

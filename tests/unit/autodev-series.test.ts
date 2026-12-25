@@ -561,7 +561,7 @@ describe("extension registration", () => {
     const lines = phases
       .filter((p) => p.title !== "Revise")
       .map((p) => ({ kind: "phase" as const, text: p.title, at: "2026-12-16T00:00:00Z" }));
-    const progress = runProgress({ phases, lines, status: "completed", agents: [] });
+    const progress = runProgress({ phases, lines, status: "completed", agents: [], saved: { provider: "codex", sessionId: "s", cwd: "/w", args: { pipeline: ["opt"] } } });
     expect(progress.phases.find((p) => p.phase === "Verify")?.status).toBe("completed");
     expect(progress.phases.find((p) => p.phase === "Revise")?.status).toBe("skipped");
     expect(progress.phases.map((p) => p.phase)).not.toContain("Dev");
