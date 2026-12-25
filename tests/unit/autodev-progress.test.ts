@@ -187,4 +187,34 @@ describe("runProgress", () => {
     expect(phase(progress, "Bootstrap")).toMatchObject({ current: 0, total: 1, status: "running" });
     expect(phase(progress, "Implement")).toMatchObject({ current: 0, total: 0, status: "pending" });
   });
+
+  it("counts a run with a continuous pool over every item it took, not per wave", () => {
+    const b = builder();
+    b.call("bootstrap", undefined);
+    b.log("target molpy, merge into dev, backends cpu (local), staff 20, census rounds ≤ 100");
+    b.call("census-w1", "Census");
+    b.log("census w1: plenty (gaps 90, taking rdf, msd)");
+    b.call("research-rdf", "Research");
+    b.call("research-msd", "Research");
+    b.log("writing rdf: 1/20 places taken");
+    b.call("impl-rdf", "Implement");
+    b.call("census-w2", "Census");
+    b.log("census w2: more (gaps 88, taking hexatic)");
+    b.log("rdf: continues next (attempt 1/4): merge failed: conflict in mod.rs");
+    b.log("writing rdf (attempt 2): 1/20 places taken");
+    b.call("impl-rdf", "Implement", "running");
+    b.log("writing msd: 2/20 places taken");
+    b.call("impl-msd", "Implement");
+    b.log("msd: green (cpu 2.00x faster than oracle)");
+    b.call("deliver-w1", "Deliver");
+    const progress = runProgress(b.run());
+    expect(progress).toMatchObject({ wave: 2, maxWaves: 100 });
+    expect(progress.items.map((item) => [item.slug, item.verdict, item.attempt])).toEqual([["rdf", undefined, 2], ["msd", "green", undefined], ["hexatic", undefined, undefined]]);
+    const phase = (name: string) => progress.phases.find((entry) => entry.phase === name)!;
+    expect(phase("Implement")).toMatchObject({ current: 1, total: 3, status: "running" });
+    expect(phase("Census")).toMatchObject({ current: 2, total: 2, unit: "calls" });
+    expect(phase("Deliver")).toMatchObject({ current: 1, total: 1 });
+    // Both attempts belong to the one item.
+    expect(progress.items[0]!.calls).toHaveLength(3);
+  });
 });

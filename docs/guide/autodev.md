@@ -30,7 +30,7 @@ Every run belongs to a session, wherever it starts:
 - **From the browser:** choose **Autodev** under the composer or in the pane's
   **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
-The classic Autodev panel groups items by wave. Pick a run, select a phase to see
+The classic Autodev panel groups items by the census round that found them. Pick a run, select a phase to see
 its calls, or open an item for its speed gates, steps and outstanding needs.
 **Run logs** shows agent outcomes, timing, narration and the return value.
 **Cancel run** is available for a live run Tack can cancel.
@@ -52,7 +52,9 @@ status, one journal task per phase and per `agent()` call, the log lines in
 ## Classic workflow
 
 **`autodev`** develops a code base against a reference implementation
-without supervision, wave by wave:
+without supervision. There are no waves: `staff` items are written at the same
+time, and a free place takes the next one at once (see
+[Many agents at once](#many-agents)):
 
 1. **Bootstrap**: the target branch, the ledger, and the backends. For each of
    `backends` (default cpu, cuda, hip, metal, sycl) it checks the toolchain and
@@ -67,12 +69,12 @@ without supervision, wave by wave:
    gaps (works on CPU, missing on a usable backend) and performance gaps,
    read from the oracle, the feature map and `feedback`. Gaps that share a
    cause are grouped before anything is picked, so one item may close several.
-   It takes up to `staff` independent items.
+   It only refills the pool, and runs again when the pool is low.
 4. **Research** (read-only): the oracle's algorithm from its source, with
    citations, its cost, what makes it fast, and a kernel design per backend.
    The oracle fixes the observable and tolerance, not the method: when a
    better algorithm exists or the oracle has none, the worker designs its own
-   and documents the derivation.
+   and documents the derivation. It also names every file the plan edits.
 5. **Implement**: the CPU path in the item's own worktree, with unit tests and
    an offline oracle pin.
 6. **Port**: each further backend behind the same interface, with a test
@@ -87,14 +89,17 @@ without supervision, wave by wave:
    is reverted.
 9. **Simplify**: shrink the diff and rerun the same commands. If the branch
    moved since Verify, a fresh agent replays the evidence on its final commit.
-10. **Deliver**: merge `--no-ff` into the target branch, or, with
-    `"deliver": "pr"`, push the branch and open a PR. Some work is
+10. **Deliver**: a merge queue takes all branches that are green by then, up to
+    `merge_batch`, merges and tests them together on `autodev/merge-queue`, and
+    moves the target branch forward to the tested commit. A branch that breaks
+    the set is found by halves and goes back to its author with the reason.
+    With `"deliver": "pr"` it pushes the branches and opens PRs. Some work is
     [handed over](#verification) instead.
 11. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
-    static check, or a skill edit) becomes an ordinary item of a later wave.
+    static check, or a skill edit) becomes an ordinary item, one at a time beside the staff.
     The feature map is corrected here too.
-12. **Cleanup**, every wave: worktrees, merged branches, build directories,
+12. **Cleanup** of finished items: worktrees, merged branches, build directories,
     profiler output, and molq run directories and jobs.
 13. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
     it. The ledger lives outside the repository
@@ -164,6 +169,30 @@ drive), and so does each repair round, plus the repair. `"verifiers": 3` with
 two repair rounds can cost nine verifications for one item, so raise it only for
 work where a wrong green is expensive. `max_agents` still bounds the run.
 
+<a id="many-agents"></a>
+**Many agents at once.** `staff` (1 to 100) is how many items are written at
+the same time; the bundle lets one run have 120 agents. What usually limits a
+run is something else, and each has its own valve:
+
+- *Files.* Research names the files a plan edits. Two items that edit the same
+  one are kept apart until the first is merged; the others go ahead. List files
+  every item adds a line to (`CMakeLists.txt`, a registry) in `shared_files`:
+  they do not count, workers only add to them, and the merge queue keeps both
+  sides.
+- *This host.* Where work runs on this host, builds, test suites and benchmarks
+  go through `tack autodev slot -- <command>`, which runs as many as there are
+  slots (`build_slots: {"count": 4, "dir": "..."}`; default one per 16 cores).
+- *The cluster.* Its definition's `max_concurrency` caps the jobs that run.
+- *The model service.* A worker that hits a rate limit, an overload or a dropped
+  connection waits (15 s, doubling to 5 min) and goes on in the same thread
+  (`retries`, default 10, in the `@tack/codex` row).
+- *Plans.* `research_ahead` items (default half of `staff`) are researched
+  before there is a place for them.
+
+`tack autodev stats <run-id>` shows which of these the run is waiting for:
+agents at once, time and deaths per step, and the waits for files, the merge
+queue and build slots. Raise `staff` while the merged items per hour still rise.
+
 **Representative benchmarks.** Speed is measured on a system of the size and
 shape real users run, never on the small decks that pin correctness
 (`benchmark_rule` describes it for the target). A fast path, dispatch gate or
@@ -172,17 +201,17 @@ rejected: every optimization must hold on the general path.
 
 **Unfinished work keeps iterating.** An item that missed a gate but left a
 kept branch (too slow, a backend off, a failed port or verify) is not blocked:
-the next wave continues it on that branch first, reusing its research, telling
-the worker where the last attempt stopped, and the census fills only the
-remaining slots. The ledger lists it under `## in_progress`. After
+it takes the next free place on that branch and in its worktree, reusing its
+research, and the worker is told where the last attempt stopped. The ledger lists it under `## in_progress`. After
 `max_item_attempts` attempts (default 4) it is blocked. Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.
 
 **Stopping.** The run stops when no gaps remain, the census stalls,
-`max_fail_waves` waves in a row neither land nor carry anything forward, or the
-agent budget runs out. Items still unfinished at the end are returned as
+`max_fail_waves` × `staff` items in a row end blocked, or the agent budget runs
+out. After `max_waves` census rounds it finishes what it picked and retries
+nothing. Items still unfinished at the end are returned as
 `unfinished`.
 
 ```json
@@ -205,6 +234,9 @@ agent budget runs out. Items still unfinished at the end are returned as
 
 Other arguments:
 
+- `staff`: default 2 (1 to 100); `research_ahead`, `merge_batch` (default 8),
+  `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+- `max_waves`: census rounds, default 3 (1 to 200).
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
@@ -213,7 +245,7 @@ Other arguments:
 - `min_oracle_speedup`: a number, or numbers per backend. Default 1.2.
 - `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0, or no floor
   with `require_perf: false`, which records speed without judging it.
-- `max_item_attempts`: default 4 (waves one unfinished item may take).
+- `max_item_attempts`: default 4 (attempts one unfinished item may take).
 - `allow_build_only`: default true.
 - `verification`: `{"skill": "<path>"}` names the verification skill;
   `{"create": false}` keeps the run from writing one.

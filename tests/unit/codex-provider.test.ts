@@ -9,8 +9,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordTarget } from "../../packages/codex/src/record.js";
-import { settleTurn } from "../../packages/codex/src/run.js";
-import { CodexAppServer } from "../../packages/codex/src/wire.js";
+import { retryDelayMs, runPatiently, settleTurn } from "../../packages/codex/src/run.js";
+import { CodexAppServer, isTransient } from "../../packages/codex/src/wire.js";
 
 type Message = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown };
 
@@ -138,6 +138,55 @@ describe("@tack/codex wire", () => {
     const settled = settleTurn(await client.runTurn(["go"], {}, signal()), client.model, [], false);
     expect(settled.stopReason).toBe("error");
     expect(settled.diagnostic).toBe("Codex: Usage limit reached (code: usageLimitExceeded; model: gpt-6-sol)");
+  });
+
+  const turnError = (codexErrorInfo: unknown, message = "refused") => ({ message, codexErrorInfo, additionalDetails: null, misalignment: null }) as never;
+
+  it("waits out a rate limit and goes on in the same thread, with nothing of the failed turn left over", async () => {
+    const server = fakeServer();
+    handshake(server);
+    let turn = 0;
+    server.on("turn/start", (_params, id) => {
+      const turnId = `turn-${(turn += 1)}`;
+      const done = (status: string, error: object | null) => ({ threadId: THREAD, turn: { id: turnId, status, error, items: [] } });
+      // The second turn's answer comes before its turn/start returns: it must not be taken for the first one's.
+      if (turn === 1) server.reply(id, { turn: { id: turnId, status: "inProgress", error: null, items: [] } });
+      server.notify("item/completed", { ...agentMessage(turn === 1 ? "half done" : "all done", turn === 1 ? null : "final_answer"), turnId });
+      server.notify("turn/completed", turn === 1 ? done("failed", turnError("rateLimitExceeded", "Too many requests")) : done("completed", null));
+      if (turn > 1) server.reply(id, { turn: { id: turnId, status: "inProgress", error: null, items: [] } });
+    });
+    const client = await connect(server);
+    const waits: [number, string][] = [];
+    const outcome = await runPatiently((texts) => client.runTurn(texts, {}, signal()), ["build it"], { retries: 3, signal: signal(), onRetry: (attempt, _ms, error) => waits.push([attempt, error.message]), wait: async () => {} });
+    expect(outcome).toMatchObject({ status: "completed", answer: "all done" });
+    expect(waits).toEqual([[1, "Too many requests"]]);
+    const turns = server.received.filter((message) => message.method === "turn/start").map((message) => message.params as { threadId: string; input: { text: string }[] });
+    expect(turns.map((t) => t.threadId)).toEqual([THREAD, THREAD]);
+    expect(turns[1]!.input[0]!.text).toContain("Continue where you stopped");
+  });
+
+  it("retries only what passes, a bounded number of times, and not after a cancel", async () => {
+    for (const info of ["rateLimitExceeded", "serverOverloaded", { responseStreamDisconnected: { httpStatusCode: null } }, { responseTooManyFailedAttempts: { httpStatusCode: 429 } }]) expect(isTransient(turnError(info))).toBe(true);
+    expect(isTransient(turnError("other", "HTTP 429: slow down"))).toBe(true);
+    for (const info of ["usageLimitExceeded", "contextWindowExceeded", "unauthorized", "other", { httpConnectionFailed: { httpStatusCode: 401 } }]) expect(isTransient(turnError(info))).toBe(false);
+
+    const failing = (info: unknown) => {
+      let calls = 0;
+      return { turn: async () => ((calls += 1), { status: "failed" as const, error: turnError(info) }), calls: () => calls };
+    };
+    const options = { retries: 2, signal: signal(), onRetry: () => {}, wait: async () => {} };
+    const limited = failing("rateLimitExceeded");
+    expect((await runPatiently(limited.turn, ["x"], options)).status).toBe("failed");
+    expect(limited.calls()).toBe(3);
+    const spent = failing("usageLimitExceeded");
+    await runPatiently(spent.turn, ["x"], options);
+    expect(spent.calls()).toBe(1);
+    const cancelled = new AbortController();
+    const stopped = failing("rateLimitExceeded");
+    await runPatiently(stopped.turn, ["x"], { ...options, signal: cancelled.signal, wait: async () => cancelled.abort() });
+    expect(stopped.calls()).toBe(1);
+    expect([1, 2, 9].map((n) => retryDelayMs(n, () => 1))).toEqual([15_000, 30_000, 300_000]);
+    expect(retryDelayMs(1, () => 0)).toBe(7_500);
   });
 
   it("declines requests that need a human and says so", async () => {

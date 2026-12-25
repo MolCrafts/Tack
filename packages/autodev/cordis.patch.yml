@@ -8,8 +8,15 @@
 # needs one engine the host itself can reach, for the tool and for runs
 # started from the panel or `tack autodev`, so the root row is switched back
 # on here. A profile that turns it off (@tack/supervise) does so after this layer.
+#
+# The engine's own default is 16 agents at a time and 1000 per run; a run's
+# `staff` decides how many it wants, up to this. The Node runtime allows 128
+# host calls at once and each live agent holds one, so 120 is the ceiling.
 - id: workflow-ptc
   disabled: false
+  config:
+    maxConcurrentAgents: 120
+    maxTotalAgents: 10000
 
 - insert:
     - id: tack-autodev

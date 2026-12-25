@@ -6,6 +6,10 @@
  * `<slug>: green (...)`). Nothing here is stored; the Autodev views and the
  * progress samples the recorder writes for molab both come from this.
  *
+ * A run with a continuous pool ("census rounds ≤ N" in its first line) has no
+ * waves: its progress is over every item the run took. In older runs it is
+ * that of the current wave.
+ *
  * Every journal phase task gets the progress of the current wave. The item
  * steps count items through that step; Bootstrap, Verifier, Census, Deliver,
  * Retro, Cleanup and Ledger count their one call.
@@ -91,9 +95,11 @@ const LABEL_PHASE: ReadonlyMap<string, string> = new Map([
   ...ITEM_STEPS.flatMap((step) => step.prefixes.map((prefix) => [prefix, step.phase] as [string, string])),
 ]);
 
-const SETUP = /^target .+, (?:merge|pr) into \S+, backends (.+), staff \d+, waves ≤ (\d+)$/;
+const SETUP = /^target .+, (?:merge|pr) into \S+, backends (.+), staff \d+, (waves|census rounds) ≤ (\d+)$/;
 const CENSUS = /^census w(\d+): .* \(gaps [^,]+, taking (.*)\)$/;
 const SPEED = /(\w+) ([\d.]+)x (faster|slower) than (oracle|cpu)/g;
+/** A place taken by an item: its next attempt starts, so the last verdict no longer holds. */
+const WRITING = /^writing (\S+?)(?: \(attempt (\d+)\))?: /;
 const NEEDS = /\(needs (.*?) faster than oracle\)/;
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -113,7 +119,7 @@ function speedsOf(note: string): { speeds: Speed[]; needs: Record<string, number
 function verdictOf(rest: string): Pick<ItemProgress, "verdict" | "note" | "attempt"> {
   const green = /^green \((.*)\)$/.exec(rest);
   if (green) return { verdict: "green", note: green[1]! };
-  const again = /^continues next wave \(attempt (\d+)\/\d+\): (.*)$/.exec(rest);
+  const again = /^continues next(?: wave)? \(attempt (\d+)\/\d+\): (.*)$/.exec(rest);
   if (again) return { verdict: "continuing", attempt: Number(again[1]), note: again[2]! };
   return { verdict: "blocked", note: rest };
 }
@@ -207,12 +213,14 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
   let backends: RunProgress["backends"] = [];
   const items: ItemProgress[] = [];
   let wave = 0;
+  let continuous = false;
   for (const line of run.lines) {
     if (line.kind !== "log") continue;
     const setup = SETUP.exec(line.text);
     if (setup) {
       backends = [...setup[1]!.matchAll(/(\w+) \(([\w-]+)\)/g)].map(([, name, where]) => ({ name: name!, where: where! }));
-      maxWaves = Number(setup[2]);
+      continuous = setup[2] === "census rounds";
+      maxWaves = Number(setup[3]);
       continue;
     }
     const census = CENSUS.exec(line.text);
@@ -227,7 +235,17 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
       }
       continue;
     }
-    const own = items.filter((item) => item.wave === wave).sort((a, b) => b.slug.length - a.slug.length).find((item) => line.text.startsWith(`${item.slug}: `));
+    const writing = continuous ? WRITING.exec(line.text) : null;
+    if (writing) {
+      const item = items.find((entry) => entry.slug === writing[1]);
+      if (item !== undefined) {
+        delete item.verdict;
+        delete item.note;
+        if (writing[2] !== undefined) item.attempt = Number(writing[2]);
+      } else items.push({ slug: writing[1]!, wave, continued: false, speeds: [], needs: {}, through: [], calls: [] });
+      continue;
+    }
+    const own = items.filter((item) => continuous || item.wave === wave).sort((a, b) => b.slug.length - a.slug.length).find((item) => line.text.startsWith(`${item.slug}: `));
     if (own !== undefined && own.verdict === undefined) Object.assign(own, verdictOf(line.text.slice(own.slug.length + 2)), speedsOf(line.text));
   }
   // The census line names a wave's items; a census still running has not, but its call already opened the wave.
@@ -240,9 +258,9 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
     if (latest !== undefined) latest.final = state;
   }
 
-  const inWave = items.filter((item) => item.wave === wave);
+  const inWave = items.filter((item) => continuous || item.wave === wave);
   const slugs = inWave.map((item) => item.slug);
-  const waveCalls = run.agents.filter((agent) => waveOf.get(agent.seq) === wave);
+  const waveCalls = run.agents.filter((agent) => (continuous ? waveOf.get(agent.seq) !== 0 : waveOf.get(agent.seq) === wave));
   const stepCalls = new Map(ITEM_STEPS.map((step) => [step.phase, waveCalls.filter((agent) => itemOf(agent.label, step.prefixes, slugs) !== undefined && step.prefixes.some((p) => agent.label.startsWith(`${p}-`)))]));
   const through = (item: ItemProgress, index: number): boolean => {
     if (item.verdict !== undefined) return true;
@@ -262,6 +280,11 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
       return { phase: title, wave: 0, current, total: 1, unit: "calls", status: statusOf(run, calls, current, 1), ...span(calls) };
     }
     const prefix = WAVE_STEPS[title];
+    if (prefix !== undefined && continuous) {
+      const calls = waveCalls.filter((agent) => agent.label.startsWith(`${prefix}-w`));
+      const current = calls.filter((c) => c.outcome !== "running").length;
+      return { phase: title, wave, current, total: calls.length, unit: "calls", status: statusOf(run, calls, current, calls.length), ...span(calls) };
+    }
     if (prefix !== undefined) {
       const calls = waveCalls.filter((agent) => agent.label === `${prefix}-w${wave}`);
       const total = wave > 0 ? 1 : 0;
@@ -276,14 +299,16 @@ export function runProgress(run: Pick<RunView, "phases" | "agents" | "lines" | "
   });
 
   for (const item of inWave) item.through = ITEM_STEPS.filter((_, index) => through(item, index)).map((step) => step.phase);
-  for (const item of items.filter((entry) => entry.wave !== wave)) item.through = ITEM_STEPS.map((step) => step.phase);
+  for (const item of items.filter((entry) => !inWave.includes(entry))) item.through = ITEM_STEPS.map((step) => step.phase);
   const calls = run.agents.map((agent): CallPlace => {
     const callWave = waveOf.get(agent.seq) ?? 0;
+    const near = (entry: ItemProgress) => (continuous ? callWave > 0 : entry.wave === callWave);
     const phase = LABEL_PHASE.get(agent.label.split("-")[0]!) ?? agent.phase;
     const step = ITEM_STEPS.find((entry) => entry.phase === phase);
-    const item = step && itemOf(agent.label, step.prefixes, items.filter((entry) => entry.wave === callWave).map((entry) => entry.slug));
-    if (item !== undefined) items.find((entry) => entry.wave === callWave && entry.slug === item)!.calls.push(agent.seq);
-    return { seq: agent.seq, ...(phase !== undefined && { phase }), wave: callWave, ...(item !== undefined && { item }) };
+    const item = step && itemOf(agent.label, step.prefixes, items.filter(near).map((entry) => entry.slug));
+    const owner = item === undefined ? undefined : items.find((entry) => near(entry) && entry.slug === item)!;
+    owner?.calls.push(agent.seq);
+    return { seq: agent.seq, ...(phase !== undefined && { phase }), wave: owner?.wave ?? callWave, ...(item !== undefined && { item }) };
   });
 
   return { wave, ...(maxWaves !== undefined && { maxWaves }), backends, phases, items, calls };
