@@ -76,7 +76,7 @@ const usage = { total: { totalTokens: 30, inputTokens: 20, cachedInputTokens: 5,
 const completed = (status: string, error: object | null = null) => ({ threadId: THREAD, turn: { id: TURN, status, error, items: [] } });
 
 async function connect(server: ReturnType<typeof fakeServer>, mode: "never" | "approve-for-me" = "never") {
-  const client = new CodexAppServer(server.stdout, server.stdin, mode);
+  const client = new CodexAppServer(server.stdout, server.stdin);
   await client.initialize("0.1.0", signal());
   await client.startThread({ cwd: "/work", ephemeral: true, permissionMode: mode }, signal());
   return client;
@@ -118,11 +118,33 @@ describe("@tack/codex wire", () => {
     expect((await client.runTurn(["go"], {}, signal())).answer).toBe("early answer");
   });
 
+  it("an abort interrupts the turn, also one Codex has not named yet", async () => {
+    const server = fakeServer();
+    handshake(server);
+    const abort = new AbortController();
+    const interrupted = new Promise((resolve) => server.on("turn/interrupt", resolve));
+    server.on("turn/start", (_params, id) => {
+      abort.abort(new Error("cancelled by the parent"));
+      server.reply(id, { turn: { id: TURN, status: "inProgress", error: null, items: [] } });
+    });
+    const client = await connect(server);
+    await expect(client.runTurn(["go"], {}, abort.signal)).rejects.toThrow("cancelled by the parent");
+    expect(await interrupted).toEqual({ threadId: THREAD, turnId: TURN });
+  });
+
+  it("survives a broken pipe to a dying Codex", () => {
+    const stdin = new PassThrough();
+    const client = new CodexAppServer(new PassThrough(), stdin);
+    // Without a listener, emitting it throws: in a host process that is the end of every agent.
+    expect(() => stdin.emit("error", new Error("write EPIPE"))).not.toThrow();
+    client.close();
+  });
+
   it("reports Codex's own reason when the thread cannot start", async () => {
     const server = fakeServer();
     server.on("initialize", (_params, id) => server.reply(id, { userAgent: "codex", codexHome: "/tmp", platformFamily: "unix", platformOs: "macos" }));
     server.on("thread/start", (_params, id) => server.fail(id, "The 'gpt-9' model is not supported when using Codex with a ChatGPT account."));
-    const client = new CodexAppServer(server.stdout, server.stdin, "never");
+    const client = new CodexAppServer(server.stdout, server.stdin);
     await client.initialize("0.1.0", signal());
     await expect(client.startThread({ cwd: "/work", ephemeral: true, model: "gpt-9", permissionMode: "never" }, signal())).rejects.toThrow("model is not supported");
   });

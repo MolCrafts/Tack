@@ -77,7 +77,8 @@ function withBridgeEvents(session: Session, listeners: Set<(event: HarnessEvent)
 
 export class HarnessSessions {
   private readonly live = new Map<string, Live>();
-  private readonly opening = new Map<string, Promise<Bound>>();
+  /** The latest open or close of each session; the next one waits for it. */
+  private readonly busy = new Map<string, Promise<unknown>>();
   private bindings: Record<string, Binding>;
   private readonly file: string;
 
@@ -94,15 +95,29 @@ export class HarnessSessions {
       return { session, fresh: true, ephemeral: true };
     }
     const key = request.dshSessionId;
-    // Steps of one session are sequential; a second caller waits for the first open.
-    const inflight = this.opening.get(key);
-    if (inflight !== undefined) await inflight.catch(() => {});
-    const opening = this.open(key, request);
-    this.opening.set(key, opening);
+    return this.inOrder(key, () => this.open(key, request));
+  }
+
+  /**
+   * The DSH session's agent is gone: stop its engine and bridge. The binding
+   * stays, so a session that takes another step resumes the same native one.
+   */
+  async end(dshSessionId: string): Promise<void> {
+    await this.inOrder(dshSessionId, async () => {
+      const live = this.live.get(dshSessionId);
+      if (live !== undefined) await this.drop(dshSessionId, live);
+    });
+  }
+
+  /** One job at a time per session: two engines must never hold the same native session. */
+  private async inOrder<T>(key: string, job: () => Promise<T>): Promise<T> {
+    const run = (this.busy.get(key) ?? Promise.resolve()).then(job);
+    const settled = run.catch(() => {});
+    this.busy.set(key, settled);
     try {
-      return await opening;
+      return await run;
     } finally {
-      this.opening.delete(key);
+      if (this.busy.get(key) === settled) this.busy.delete(key);
     }
   }
 
@@ -120,27 +135,28 @@ export class HarnessSessions {
     });
     const spec = await this.spec(request, this.deps.cwd(key), bridge?.url, join(this.deps.stateDir, "records", key));
     const harness = this.deps.harnesses[request.engine];
-    let session: Session | undefined;
+    let native: Session | undefined;
     let fresh = true;
     if (stored !== undefined && stored.engine === request.engine) {
       try {
-        session = await harness.resume(stored.nativeId, spec);
+        native = await harness.resume(stored.nativeId, spec);
         fresh = false;
       } catch (error) {
         this.deps.warn?.(`tack-main: could not resume ${request.engine} session ${stored.nativeId}; starting a new one: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     try {
-      session ??= await harness.start(spec);
+      native ??= await harness.start(spec);
     } catch (error) {
       await bridge?.close();
       throw error;
     }
+    const session = withBridgeEvents(native, listeners);
     const binding: Binding = { engine: request.engine, nativeId: session.id, ...(request.model !== undefined && { model: request.model }) };
     this.live.set(key, { binding, session, ...(request.effort !== undefined && { effort: request.effort }), ...(bridge !== undefined && { bridge }) });
     this.bindings[key] = binding;
     this.save();
-    return { session: withBridgeEvents(session, listeners), fresh, ephemeral: false, key };
+    return { session, fresh, ephemeral: false, key };
   }
 
   private async spec(request: BindRequest, cwd: string, toolsUrl: string | undefined, record: string) {
@@ -163,7 +179,7 @@ export class HarnessSessions {
 
   private async drop(key: string, live: Live): Promise<void> {
     this.live.delete(key);
-    await live.session.close({ force: true }).catch(() => {});
+    await live.session.close({ force: true }).catch((error: unknown) => this.deps.warn?.(`tack-main: closing the ${live.binding.engine} session of ${key}: ${error instanceof Error ? error.message : String(error)}`));
     await live.bridge?.close().catch(() => {});
   }
 
@@ -174,6 +190,6 @@ export class HarnessSessions {
   }
 
   async close(): Promise<void> {
-    for (const [key, live] of [...this.live]) await this.drop(key, live);
+    await Promise.all([...new Set([...this.live.keys(), ...this.busy.keys()])].map((key) => this.end(key)));
   }
 }

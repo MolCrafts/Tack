@@ -6,8 +6,9 @@
  * Unattended: permission prompts are skipped (`--dangerously-skip-permissions`,
  * with `IS_SANDBOX=1` so the CLI accepts it as root inside a container).
  *
- * Tack wraps no SDK (tests/unit/architecture.test.ts), so this speaks to the
- * CLI rather than importing the Agent SDK.
+ * It speaks to the installed CLI rather than through `@tack/harness`, whose Claude
+ * Code session is one long process of the Agent SDK with the host's tools
+ * mounted; a worker needs neither, and its login is the CLI's own.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";

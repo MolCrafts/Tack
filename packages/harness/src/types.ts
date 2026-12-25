@@ -94,6 +94,9 @@ export interface Turn {
   /** The agent's final message of the turn. */
   answer?: string;
   error?: string;
+  /** The engine's own code for the error (Codex's `codexErrorInfo`), when it gives one. */
+  errorCode?: string;
+  /** What this turn alone used. */
   usage?: TurnUsage;
 }
 
@@ -112,14 +115,18 @@ export type HarnessEvent =
 export interface Session {
   readonly id: string;
   readonly harness: string;
-  /** Send one user message; resolves when that turn ends. Messages queue while a turn runs. */
-  send(message: string): Promise<Turn>;
+  /**
+   * Send one user message; resolves when that turn ends. Messages queue while a
+   * turn runs. An abort of `signal` stops this message's turn whenever it comes:
+   * still queued, it never runs; running, it is interrupted.
+   */
+  send(message: string, signal?: AbortSignal): Promise<Turn>;
   interrupt(): Promise<void>;
   status(): SessionStatus;
   /** Subscribe to events; returns an unsubscribe function. */
   on(listener: (event: HarnessEvent) => void): () => void;
   /**
-   * Copy the harness's native transcript into the record directory and stop.
+   * Stop, and copy the harness's native transcript into the record directory.
    * By default it waits for queued turns; `force` stops now (the harness's own
    * session store keeps the conversation for a later resume).
    */

@@ -21,8 +21,7 @@ import {
 } from "@deepseek-ai/dsh-subagent";
 import type { SessionId } from "@deepseek-ai/dsh-session";
 import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
-import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.js";
-import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
+import type { JsonValue, ThreadTokenUsage } from "@tack/harness/codex";
 import { appServerArgv, CODEX_VERSION } from "./binary.js";
 import { dropOptionalNulls, strictSchema } from "./strict-schema.js";
 import { CodexAppServer, describeTurnError, errorMessage, isTransient, type Activity, type PermissionMode, type ThreadOptions, type TurnOutcome } from "./wire.js";
@@ -147,7 +146,7 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
     stderr = (stderr + chunk.toString()).slice(-STDERR_TAIL_BYTES);
   });
   child.stderr?.on("error", () => {});
-  const server = new CodexAppServer(stdout, stdin, spec.permissionMode);
+  const server = new CodexAppServer(stdout, stdin);
   const exited = child.done.then((outcome) => {
     throw new Error(`codex: app-server exited (code ${outcome.exitCode ?? "none"}, signal ${outcome.signal ?? "none"})`);
   });
@@ -181,7 +180,6 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   const requestCancel = (): void => {
     if (cancel.signal.aborted) return;
     cancel.abort(new Error("codex: run cancelled"));
-    server.interrupt();
   };
   const onAbort = (): void => requestCancel();
   request.signal.addEventListener("abort", onAbort, { once: true });

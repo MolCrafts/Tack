@@ -48,7 +48,8 @@ interface Ctx {
   get(name: string): unknown;
   logger?(name: string): { warn(message: string): void };
   effect?(execute: () => () => void | Promise<void>): void;
-  on?(event: string, listener: () => void): void;
+  on?(event: "agent/disposed", listener: (event: { agent: { session: { id: unknown } } }) => void): void;
+  on?(event: "dispose", listener: () => void): void;
 }
 
 /** Whether Codex's OS sandbox starts here (Linux bubblewrap / macOS Seatbelt). */
@@ -96,6 +97,11 @@ export function apply(ctx: Ctx, config: Config): void {
     cwd: (id) => sessionCwd(ctx, id),
     tools: (id) => dshTools(ctx.tools, ctx.agents.get(id)),
     warn,
+  });
+  // Without this every finished in-process subagent would keep its engine process until Tack exits.
+  ctx.on?.("agent/disposed", ({ agent }) => {
+    const id = String(agent.session.id);
+    sessions.end(id).catch((error: unknown) => warn(`tack-main: could not stop the engine of ${id}: ${error instanceof Error ? error.message : String(error)}`));
   });
   let codexModels: { at: number; models: Promise<{ id: string }[]> } | undefined;
   const adapter = new MainAdapter({

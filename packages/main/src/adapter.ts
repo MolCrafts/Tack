@@ -105,6 +105,10 @@ export class MainAdapter extends LlmAdapter {
       yield { type: "finish", reason: { kind: "error", failure: { message: `${ROUTES[engine]} does not serve ${options.purpose} requests`, code: "AUXILIARY_UNSUPPORTED" } } } as StreamChunk;
       return;
     }
+    if (options.signal?.aborted) {
+      yield ABORTED;
+      return;
+    }
     const model = options.model === DEFAULT_MODEL ? undefined : options.model;
     const effort = options.reasoningEffort;
     const input = pendingInput(options.messages);
@@ -125,7 +129,9 @@ export class MainAdapter extends LlmAdapter {
   }
 }
 
-/** Drive one native turn and translate its events into stream chunks. */
+const ABORTED = { type: "finish", reason: { kind: "aborted", failure: { message: "interrupted", code: "ABORTED" } } } as StreamChunk;
+
+/** Drive one native turn and translate its events into stream chunks. An abort of `signal`, even one before the turn starts, stops the turn. */
 export async function* runTurn(session: Session, message: string, signal?: AbortSignal): AsyncGenerator<StreamChunk> {
   const queue: (HarnessEvent | { type: "settled"; turn?: Turn; error?: unknown })[] = [];
   let wake: (() => void) | undefined;
@@ -134,9 +140,7 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
     wake?.();
   };
   const off = session.on(push);
-  const onAbort = (): void => void session.interrupt().catch(() => {});
-  signal?.addEventListener("abort", onAbort, { once: true });
-  session.send(message).then(
+  session.send(message, signal).then(
     (turn) => push({ type: "settled", turn }),
     (error: unknown) => push({ type: "settled", error }),
   );
@@ -192,12 +196,11 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
         yield { type: "usage", usage: { inputTokens: Math.max(0, (turn.usage.inputTokens ?? 0) - cached), outputTokens: turn.usage.outputTokens ?? 0, ...(cached > 0 && { cacheReadTokens: cached }) } } as StreamChunk;
       }
       if (turn.status === "completed") yield { type: "finish", reason: { kind: "stop" } } as StreamChunk;
-      else if (turn.status === "interrupted" || signal?.aborted) yield { type: "finish", reason: { kind: "aborted", failure: { message: "interrupted", code: "ABORTED" } } } as StreamChunk;
+      else if (turn.status === "interrupted" || signal?.aborted) yield ABORTED;
       else yield { type: "finish", reason: { kind: "error", failure: { message: turn.error ?? "the turn failed", code: "HARNESS_FAILED" } } } as StreamChunk;
       return;
     }
   } finally {
     off();
-    signal?.removeEventListener("abort", onAbort);
   }
 }

@@ -45,7 +45,9 @@ reasoning; DSH's other tools (`ask_user_question`, `schedule_*`, `job_*`,
 per-session MCP bridge and run under DSH's policy. The binding is kept in
 `$TACK_HOME/tack-main/sessions.json`, so a session resumes the same native
 session after a restart; switching the engine in the model picker starts a new
-one with the conversation so far, and switching the model keeps it. The
+one with the conversation so far, and switching the model keeps it. When DSH
+disposes of a session's agent, as it does once an in-process subagent has
+finished, its engine process stops; another step resumes it. The
 default is `codex/default` in every profile (`tack model use` changes it; the
 web model picker changes one session). Codex runs in its `workspace-write`
 sandbox, or without one where the sandbox cannot start (a container without

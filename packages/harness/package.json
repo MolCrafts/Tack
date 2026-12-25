@@ -9,6 +9,10 @@
       "types": "./src/index.ts",
       "default": "./lib/index.js"
     },
+    "./codex": {
+      "types": "./src/codex/app-server.ts",
+      "default": "./lib/codex/app-server.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

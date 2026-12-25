@@ -1,7 +1,7 @@
 /**
  * The pins a runtime upgrade has to move together: every workspace manifest
- * names DSH at one exact version, and the vendored Codex protocol is the one
- * generated from the Codex release that is installed.
+ * names DSH at one exact version, and the vendored Codex protocol (one copy, in
+ * `@tack/harness`) is the one generated from the Codex release that is installed.
  */
 import { describe, expect, it } from "@rstest/core";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -43,7 +43,7 @@ describe("runtime pins", () => {
   });
 
   it("vendors the app-server protocol of the installed Codex release", () => {
-    const vendored = readFileSync(join(REPO_ROOT, "packages", "codex", "src", "protocol", "VERSION"), "utf8").trim();
+    const vendored = readFileSync(join(REPO_ROOT, "packages", "harness", "src", "codex", "protocol", "VERSION"), "utf8").trim();
     expect(readJson<{ version: string }>(join(REPO_ROOT, "node_modules", "@openai", "codex", "package.json")).version).toBe(vendored);
   });
 });

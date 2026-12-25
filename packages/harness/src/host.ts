@@ -214,7 +214,7 @@ function wrap(session: Session, bridgeListeners: Set<(event: HarnessEvent) => vo
       return session.id;
     },
     harness: session.harness,
-    send: (message: string): Promise<Turn> => session.send(message),
+    send: (message: string, signal?: AbortSignal): Promise<Turn> => session.send(message, signal),
     interrupt: () => session.interrupt(),
     status: () => session.status(),
     on(listener) {

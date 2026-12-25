@@ -5,9 +5,10 @@
  * `sessions/projects/<cwd-slug>/<id>.jsonl` for Claude Code). Transcripts are
  * copied from where the CLI keeps them, never rewritten.
  */
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { cp, mkdir, open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 
 export function codexHome(env: Record<string, string | undefined> = process.env): string {
   return env.CODEX_HOME ?? join(homedir(), ".codex");
@@ -22,26 +23,38 @@ export function claudeProjectSlug(cwd: string): string {
   return cwd.replace(/[^A-Za-z0-9-]/g, "-");
 }
 
-function walk(dir: string, out: string[]): void {
-  if (!existsSync(dir)) return;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) walk(path, out);
-    else out.push(path);
-  }
+const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** The files under `dir`; none when it does not exist. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true, recursive: true }).catch((error: unknown) => {
+    if (missing(error)) return [];
+    throw error;
+  });
+  return entries.filter((entry) => !entry.isDirectory()).map((entry) => join(entry.parentPath, entry.name));
 }
 
+/** Each rollout's parent thread, read once: its first line never changes, and the store only grows. */
+const parents = new Map<string, string | undefined>();
+
 /** The parent thread a rollout names in its first line (`session_meta`), if it is a subagent's. */
-function rolloutParent(file: string): string | undefined {
-  const fd = openSync(file, "r");
+async function rolloutParent(file: string): Promise<string | undefined> {
+  if (parents.has(file)) return parents.get(file);
+  const handle = await open(file, "r").catch((error: unknown) => {
+    if (missing(error)) return undefined; // Codex moved or deleted it since the listing
+    throw error;
+  });
+  if (handle === undefined) return undefined;
   try {
     const buffer = Buffer.alloc(256 * 1024);
-    const text = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString("utf8");
-    const line = text.split("\n", 1)[0] ?? "";
-    const match = /"parent_thread_id":"([^"]+)"/.exec(line);
-    return match?.[1];
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const line = buffer.toString("utf8", 0, bytesRead).split("\n", 1)[0] ?? "";
+    const parent = /"parent_thread_id":"([^"]+)"/.exec(line)?.[1];
+    // An empty file is a rollout Codex has just created.
+    if (line !== "") parents.set(file, parent);
+    return parent;
   } finally {
-    closeSync(fd);
+    await handle.close();
   }
 }
 
@@ -53,56 +66,46 @@ const ROLLOUT_NAME = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/
  * copied paths. Descendants are found from each rollout's own `session_meta`
  * (`parent_thread_id`), so subagents spawned before a resume are kept too.
  */
-export function copyCodexRollouts(home: string, threadIds: Iterable<string>, record: string): string[] {
+export async function copyCodexRollouts(home: string, threadIds: Iterable<string>, record: string): Promise<string[]> {
   const ids = new Set(threadIds);
   const sessions = join(home, "sessions");
-  const files: string[] = [];
-  walk(sessions, files);
-  const rollouts = new Map<string, string>();
-  for (const file of files) {
-    const match = ROLLOUT_NAME.exec(file.split("/").pop() ?? "");
-    if (match !== null) rollouts.set(file, match[1]!);
+  const rollouts: { file: string; id: string; parent?: string }[] = [];
+  for (const file of await filesUnder(sessions)) {
+    const id = ROLLOUT_NAME.exec(basename(file))?.[1];
+    if (id !== undefined) rollouts.push({ file, id, ...(!ids.has(id) && { parent: await rolloutParent(file) }) });
   }
-  const parents = new Map<string, string | undefined>();
   for (let grew = true; grew; ) {
     grew = false;
-    for (const [file, id] of rollouts) {
-      if (ids.has(id)) continue;
-      if (!parents.has(file)) parents.set(file, rolloutParent(file));
-      const parent = parents.get(file);
-      if (parent !== undefined && ids.has(parent)) {
-        ids.add(id);
-        grew = true;
-      }
+    for (const { id, parent } of rollouts) {
+      if (ids.has(id) || parent === undefined || !ids.has(parent)) continue;
+      ids.add(id);
+      grew = true;
     }
   }
   const copied: string[] = [];
-  for (const [file, id] of rollouts) {
+  for (const { file, id } of rollouts) {
     if (!ids.has(id)) continue;
     const target = join(record, "sessions", relative(sessions, file));
-    mkdirSync(dirname(target), { recursive: true });
-    cpSync(file, target);
+    await mkdir(dirname(target), { recursive: true });
+    await cp(file, target);
     copied.push(target);
   }
   return copied;
 }
 
 /** Copy one Claude Code session (with its subagent transcripts) into `<record>/sessions/projects/<slug>/`. */
-export function copyClaudeSession(configDir: string, cwd: string, sessionId: string, record: string): string[] {
+export async function copyClaudeSession(configDir: string, cwd: string, sessionId: string, record: string): Promise<string[]> {
   const slug = claudeProjectSlug(cwd);
-  const source = join(configDir, "projects", slug);
-  const target = join(record, "sessions", "projects", slug);
   const copied: string[] = [];
-  const transcript = join(source, `${sessionId}.jsonl`);
-  if (existsSync(transcript)) {
-    mkdirSync(target, { recursive: true });
-    cpSync(transcript, join(target, `${sessionId}.jsonl`));
-    copied.push(join(target, `${sessionId}.jsonl`));
-  }
-  const children = join(source, sessionId);
-  if (existsSync(children) && statSync(children).isDirectory()) {
-    cpSync(children, join(target, sessionId), { recursive: true });
-    copied.push(join(target, sessionId));
+  // The transcript, and the directory of its subagents' transcripts; either may be absent.
+  for (const name of [`${sessionId}.jsonl`, sessionId]) {
+    const target = join(record, "sessions", "projects", slug, name);
+    try {
+      await cp(join(configDir, "projects", slug, name), target, { recursive: true });
+      copied.push(target);
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
   }
   return copied;
 }

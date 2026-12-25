@@ -1,6 +1,6 @@
 // A minimal `codex app-server` stand-in: newline-delimited JSON-RPC on stdio.
 // Records every client message to $FAKE_LOG; each turn writes turn-<n>.txt in
-// cwd and answers with a final message. Input text "hang" never completes.
+// cwd and answers with a final message. Input text "hang" never completes; "die" exits mid-turn.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -37,6 +37,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       // Ask for an approval the client must decline.
       send({ id: 900 + turns, method: "item/commandExecution/requestApproval", params: { threadId: thread, turnId, command: "rm -rf /" } });
       if (text === "hang") return;
+      if (text === "die") process.exit(7);
       writeFileSync(`turn-${turns}.txt`, text);
       send({ method: "item/completed", params: { threadId: thread, turnId, item: { type: "commandExecution", command: "ls", cwd: ".", status: "completed", exitCode: 0 } } });
       send({ method: "item/completed", params: { threadId: thread, turnId, item: { type: "agentMessage", phase: "final_answer", text: `done: ${text}` } } });

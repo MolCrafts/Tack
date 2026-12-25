@@ -60,6 +60,7 @@
   },
   "dependencies": {
     "@tack/devkit": "0.1.0",
+    "@tack/harness": "0.1.0",
     "@tack/lab": "0.1.0",
     "liquidjs": "10.31.0",
     "yaml": "2.9.1",
