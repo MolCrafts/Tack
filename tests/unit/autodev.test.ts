@@ -453,6 +453,13 @@ describe("autodev workflow", () => {
     expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "verify-fix-stale-build-dir", "simplify-fix-stale-build-dir", "confirm-fix-stale-build-dir", "census-w3"]);
     expect(run.calls.find((c) => c.label === "impl-fix-stale-build-dir")!.prompt).toContain("loosen no test, tolerance, pin, benchmark or gate");
     expect(run.value.landed).toEqual(["fix-stale-build-dir"]);
+
+    // With one slot, wave 2 still asks for a feature and runs the fix beside it.
+    let census = 0;
+    const picks = () => ({ gaps_remaining: 2, summary: "", items: [{ ...ITEM, slug: census++ === 0 ? "df-mp2" : "rpa" }] });
+    const beside = await runAutodev({ optimize_rounds: 0, max_waves: 2, staff: 1 }, happy({ retro: retro(2), census: picks }));
+    expect(beside.calls.find((c) => c.label === "census-w2")!.prompt).toContain("Pick at most 1 independent items");
+    expect(beside.labels).toEqual(expect.arrayContaining(["impl-fix-stale-build-dir", "impl-rpa"]));
   });
 
   it("trusts a verification skill only once it has driven a feature", async () => {

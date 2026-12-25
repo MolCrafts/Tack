@@ -572,7 +572,7 @@ let failStreak = 0
 let stop = "max_waves"
 
 while (wave < maxWaves) {
-  if (budgetLeft() < 5 + staff * (6 + verifiers + optimizeRounds + usableNames.length)) {
+  if (budgetLeft() < 5 + (staff + 1) * (6 + verifiers + optimizeRounds + usableNames.length)) {
     stop = "budget"
     break
   }
@@ -581,11 +581,14 @@ while (wave < maxWaves) {
 
   // ── Census ─────────────────────────────────────────────────────────────────
   phase("Census")
-  const continuing = carry.slice(0, staff)
-  // The durable fix an earlier retro proposed takes a slot like any other item.
-  const queued = durable !== undefined && continuing.length < staff ? [durable] : []
+  // Tooling runs beside the staff, one item a wave: it never takes a slot from the work the goal asks for.
+  const isTooling = (c) => c.item.kind === "tooling"
+  const continuingWork = carry.filter((c) => !isTooling(c)).slice(0, staff)
+  const continuingTooling = carry.filter(isTooling).slice(0, 1)
+  const continuing = [...continuingWork, ...continuingTooling]
+  const queued = durable !== undefined && continuingTooling.length === 0 ? [durable] : []
   if (queued.length > 0) durable = undefined
-  const slots = staff - continuing.length - queued.length
+  const slots = staff - continuingWork.length
   const skip = [...landed, ...audit.flatMap((e) => e.closes), ...handedOver.flatMap((h) => [h.slug, ...h.closes]), ...blocked.map((b) => b.slug), ...carry.map((c) => c.item.slug), ...proposed]
   const census = await run(
     law + `GAP CENSUS wave ${wave} on ${branch}. Compare ${oracle} (and the gap sources) with this tree as it is now. Backends here: ${JSON.stringify(usableNames)} (${runnable.join(", ")} can run). ` +
@@ -610,7 +613,7 @@ while (wave < maxWaves) {
   if (census !== null) lastGaps = census.gaps_remaining
   const fresh = groupByCause((census?.items ?? []).filter((item) => !skip.includes(item.slug))).slice(0, slots)
   const items = [...continuing.map((c) => ({ ...c.item, continue: c })), ...queued, ...fresh]
-  carry = carry.slice(continuing.length)
+  carry = carry.filter((c) => !continuing.includes(c))
   log(`census ${w}: ${census?.summary ?? "census failed"} (gaps ${lastGaps}, taking ${items.map((i) => (i.continue ? `${i.slug} (continued)` : i.slug)).join(", ") || "none"})`)
   if (items.length === 0) {
     noWork += 1
