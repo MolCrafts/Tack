@@ -27,6 +27,8 @@ export const firstLine = (error: unknown): string => (error instanceof Error ? e
 const TRIES = 2;
 const PAUSE = 30_000;
 const LONGEST_PAUSE = 15 * 60_000;
+/** Tries at a step the run cannot do without, with growing pauses: they outlast an outage of about three quarters of an hour. */
+export const PATIENCE = 8;
 
 export class Calls {
   /** Calls made, those of the run this one carries on included. */
@@ -68,6 +70,18 @@ export class Calls {
       return null;
     });
 
+  /** Asks until there is an answer; null when there is still none after PATIENCE tries. */
+  async insist<T>(ask: () => Promise<T | null>): Promise<T | null> {
+    for (let tried = 1; ; tried += 1) {
+      const answer = await ask();
+      if (answer !== null || tried >= PATIENCE) return answer;
+      await this.rest(tried);
+    }
+  }
+
+  /** The pause after so many tries in a row that gave nothing. */
+  readonly rest = (lost: number): Promise<void> => this.deps.wait(Math.min(PAUSE * 2 ** (lost - 1), LONGEST_PAUSE));
+
   private async once<T>(prompt: string, call: Omit<AgentCall, "prompt">, key: string): Promise<T | null> {
     const { places, journal, signal } = this.deps;
     const rank = rankOf(call.phase);
@@ -89,6 +103,7 @@ export class Calls {
           throw error;
         }
         this.used -= 1;
+        journal.write({ e: "refused", key });
       } finally {
         places.give();
       }

@@ -11,7 +11,7 @@
  * whenever something finished and fills every free place: there are no waves.
  */
 import type { HostSteps } from "../core/engine.js";
-import { Calls, firstLine } from "./calls.js";
+import { Calls, firstLine, PATIENCE } from "./calls.js";
 import { gates as gatesOf, green } from "./gates.js";
 import type { Repository } from "./git.js";
 import type { Journal, Office } from "./journal.js";
@@ -35,7 +35,7 @@ export interface LoopDeps {
 
 /** What one census can describe well in one answer; a full one is followed by the next at once. */
 const CENSUS_ITEMS = 40;
-/** Merge rounds without an answer, in a row, before their branches go back to their authors. */
+/** Merge rounds that may go wrong in a row, before the branches are merged one at a time to find the one that breaks them. */
 const MERGE_TRIES = 3;
 /** Attempts at one item that may end because a step got no answer, before it is left for a person. */
 const SILENT_ATTEMPTS = 4;
@@ -95,7 +95,6 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   let lastFull = false;
   let settledSinceCensus = 0;
   let emptyCensus = 0;
-  let failedCensus = 0;
   let failStreak = 0;
   let mergesLost = 0;
   /** Set once: no further census (`dry`), or no further item at all (`halt`). */
@@ -112,7 +111,11 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
 
   // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
   const conflict = (task: Task) => {
+    // Two unfinished items that rest on each other's files would both wait for ever: one that has its files yields only to an item at work.
+    const has = claims.has(task.item.slug);
+    const atWork = (slug: string) => writing.has(slug) || [...merging, ...mergeQueue].some((entry) => entry.task.item.slug === slug);
     for (const [slug, other] of claims) {
+      if (has && !atWork(slug)) continue;
       const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches));
       if (path !== undefined) return { slug, path };
     }
@@ -292,7 +295,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   function onward(task: Task, work: Work, retry: Omit<Retry, "worktree">): Task & { retry: Retry } {
     const worktree = work.impl?.worktree_path ?? task.retry?.worktree;
     const next: Retry = { ...retry, ...(worktree !== undefined && { worktree }) };
-    return { ...task, retry: next, silent: 0, work: { item: task.item, retry: next, required: work.required, research: work.research } };
+    return { ...task, retry: next, silent: 0, carried: false, work: { item: task.item, retry: next, required: work.required, research: work.research } };
   }
 
   /** Set an item aside until what it waits for is merged. It was no attempt, and it keeps no file from the item it waits for. */
@@ -388,28 +391,23 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const round = begin("census");
     settledSinceCensus = 0;
     const wanted = Math.min(Math.max(room(), 1), CENSUS_ITEMS);
-    const { found, known } = await withLedger(async () => {
+    let known = new Set<string>();
+    const ask = () => {
       phase("Census");
       const mine = held();
-      const known = new Set([
-        ...settled.filter((entry) => entry.outcome !== "in_progress").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]),
-        ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]),
-        ...proposed,
-      ]);
+      known = new Set([...settled.filter((entry) => entry.outcome !== "in_progress").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]), ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]), ...proposed]);
       const rewritten = new Set([...claims.values()].flatMap((claim) => claim.rewrites));
       const merged = landed();
       const level = areas.map(({ id, name }) => `${id} (${name}): ${mine.filter((task) => task.item.area === id).length} now, ${merged.filter((slug) => areaOf.get(slug) === id).length} merged`).join("; ");
-      return { known, found: await office.census({ round, wanted, known: [...known], mine, parked: [...parked].map(([slug, { on }]) => [slug, on] as const), taken: [...rewritten], level }) };
-    });
+      return office.census({ round, wanted, known: [...known], mine, parked: [...parked].map(([slug, { on }]) => [slug, on] as const), taken: [...rewritten], level });
+    };
+    const found = await calls.insist(() => withLedger(ask));
     busy.census = false;
     if (found === null) {
-      failedCensus += 1;
-      lastFull = true;
       log(`census w${round}: census failed (gaps ${lastGaps}, taking none)`);
-      if (failedCensus >= maxFailWaves) dry = "census_failed";
+      dry = "census_failed";
       return;
     }
-    failedCensus = 0;
     lastGaps = found.gaps_remaining;
     // A retried or newly queued item may have changed hands while the census ran; the slug decides.
     const offered = gates.groupByCause(found.items.filter((one) => !known.has(one.slug) && !taken.has(one.slug))).map((one): Task => ({ item: one, round, touches: [], rewrites: [] }));
@@ -449,7 +447,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const round = begin("merge");
     phase("Deliver");
     const batch: Queued[] = [];
-    merging = mergeQueue.splice(0, mergeBatch);
+    merging = mergeQueue.splice(0, mergesLost >= MERGE_TRIES ? 1 : mergeBatch);
     for (const entry of merging) {
       // Cut off between the merge and its record: there is nothing left to do for this one.
       if (entry.task.begun && entry.done.why === undefined && (await holds(entry.done))) land(entry, round);
@@ -465,6 +463,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     if (answer?.prs?.length) log(`PRs: ${answer.prs.join(" ")}`);
     merging = [];
     mergesLost = answer === null ? mergesLost + 1 : 0;
+    // No answer says nothing about the branches: they are still verified, so only the merge is tried again. Only one that
+    // breaks its merge alone, again and again, while other agents answer, goes back to its author.
+    const breaks = answer === null && batch.length === 1 && mergesLost >= 2 * MERGE_TRIES && calls.silent < mergesLost;
+    const lost = answer === null && !breaks;
     // The target branch says what landed, also when the step died after the merge; the step's word counts where git cannot tell.
     const arrived = new Map(await Promise.all(greens.map(async ({ done }) => [done.slug, await holds(done)] as const)));
     for (const entry of batch) {
@@ -472,16 +474,20 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       const { slug } = done;
       const reported = answer?.merged.includes(slug) ?? false;
       const inside = arrived.get(slug);
-      if (done.why !== undefined && (answer !== null || mergesLost >= MERGE_TRIES)) finish(task, work, "handed_over", done);
-      else if (done.why === undefined && (inside ?? reported)) land(entry, round);
-      else if (answer === null && mergesLost < MERGE_TRIES) mergeQueue.push(entry);
+      if (done.why === undefined && (inside ?? reported)) land(entry, round);
+      else if (lost) mergeQueue.push(entry);
+      else if (done.why !== undefined) finish(task, work, "handed_over", done);
       else if (reported && done.why === undefined && (entry.doubted ?? 0) + 1 < MERGE_TRIES) {
         log(`deliver-w${round} calls ${slug} merged, but ${branch} does not hold ${done.branch}: it is merged again`);
         mergeQueue.push({ ...entry, doubted: (entry.doubted ?? 0) + 1 });
       } else giveBack(task, work, `${deliver === "merge" ? "merge" : "PR"} failed: ${why(answer, slug)}`);
     }
-    // No answer says nothing about the branches: they are still verified, so only the merge is tried again.
-    if (answer === null && mergeQueue.length > 0 && mergesLost < MERGE_TRIES) log(`deliver-w${round} gave no answer: what it left out goes back to the merge queue`);
+    if (lost && mergesLost >= PATIENCE) halt ??= "no_answers";
+    else if (lost && mergeQueue.length > 0) {
+      log(`deliver-w${round} gave no answer: what it left out goes back to the merge queue`);
+      await calls.rest(mergesLost);
+    }
+    if (breaks) mergesLost = 0;
     busy.merge = false;
   }
   const why = (answer: Deliver | null, slug: string) => (answer === null ? "the merge step died" : (answer.reasons?.find((reason) => reason.slug === slug)?.why ?? answer.summary));
@@ -490,7 +496,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   async function closeRound(): Promise<void> {
     const round = begin("close");
     const batch = settled.slice(booked);
-    const upto = settled.length;
+    const [from, upto] = [booked, settled.length];
     booked = upto;
     const merged = of("merged", batch);
     const mergedSlugs = merged.map((entry) => entry.slug);
@@ -520,21 +526,27 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const cleanup = async () => {
       if (gone.length === 0) return;
       phase("Cleanup");
-      await office.cleanup({ round, gone, merged: mergedSlugs, held: handed });
+      await calls.insist(() => office.cleanup({ round, gone, merged: mergedSlugs, held: handed }));
     };
-    const book = () =>
+    const record = () =>
       withLedger(() => {
         phase("Ledger");
         return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable });
       });
-    await Promise.all([cleanup(), book()]);
-    journal.write({ e: "closed", upto, sightings, proposed, regressions });
+    const [written] = await Promise.all([calls.insist(record), cleanup()]);
+    if (written !== null) journal.write({ e: "closed", upto, sightings, proposed, regressions });
+    else {
+      // The next run reads the ledger: what is not in it is written when this one is carried on.
+      log(`ledger w${round}: not written, ${upto - from} results wait`);
+      booked = from;
+      halt ??= "no_answers";
+    }
     busy.close = false;
   }
 
   // ── Dispatch: called whenever something finished ───────────────────────────
-  /** After the last census round the run winds down: a kept branch waits for the next run. */
-  const resting = (task: Task) => task.retry !== undefined && rounds.census >= maxWaves;
+  /** After the last census round the run winds down: what fails now waits for the next run. What an earlier part of this run left gets its attempt. */
+  const resting = (task: Task) => task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves;
   /** Places no item holds. Merges, censuses and bookkeeping keep none: they go first when one frees. */
   const open = () => agents - plain(writing.values()) - plain(researching.values());
 
@@ -544,7 +556,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     if (calls.silent >= Math.max(agents, 4) * 3) halt ??= "no_answers";
     if (!busy.merge && mergeQueue.length > 0 && halt !== "no_answers") spawn(mergeRound());
     const quiet = inFlight() === 0 && !busy.merge && mergeQueue.length === 0;
-    if (!busy.close && settled.length > booked && (quiet || settled.length - booked >= Math.ceil(agents / 6))) spawn(closeRound());
+    if (!busy.close && halt !== "no_answers" && settled.length > booked && (quiet || settled.length - booked >= Math.ceil(agents / 6))) spawn(closeRound());
     if (halt !== undefined) return;
     let short = false;
 
@@ -664,7 +676,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   }
   if (early.length > 0) log(`verified in an earlier run, to be merged first: ${early.map((one) => one.slug).join(", ")}`);
   for (const { item: one, round, retry, on = [], steps: done } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
-    const task: Task = { item: one, round, touches: [], rewrites: [], ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
+    const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
     if (on.length > 0) parked.set(one.slug, { task, on });
     else pool.push(task);
     taken.add(one.slug);

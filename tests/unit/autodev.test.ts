@@ -798,10 +798,87 @@ describe("autodev workflow", () => {
       expect(run.logs).toContain(`${role} broke off: connection reset`);
       expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
     }
-    // A merge that never answers gives the branch back after three rounds instead of looping.
-    const lost = await runAutodev({ optimize_rounds: 0, max_item_attempts: 1 }, happy({ deliver: () => null }));
-    expect(lost.labels.filter((label) => label.startsWith("deliver-"))).toHaveLength(3);
-    expect(lost.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2" }] });
+    // A merge step that never answers says nothing about the branch: it stays verified, and the run stops instead of looping.
+    const lost = await runAutodev({ optimize_rounds: 0 }, happy({ deliver: () => null }));
+    expect(lost.labels.filter((label) => label.startsWith("deliver-"))).toHaveLength(8);
+    expect(lost.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
+    expect(lost.value).toMatchObject({ status: "no_answers", landed: [], blocked: [], unfinished: [{ slug: "df-mp2", attempt: 0 }] });
+  });
+
+  it("waits out a short outage of the census and the merge step, with growing pauses", async () => {
+    let censuses = 0;
+    let merges = 0;
+    const run = await runAutodev(
+      { optimize_rounds: 0, max_waves: 2, agents: 16 },
+      happy({
+        census: () => {
+          censuses += 1;
+          if (censuses >= 2 && censuses <= 6) throw new Error("spawn failed");
+          return { gaps_remaining: censuses === 1 ? 1 : 0, summary: "", items: censuses === 1 ? [ITEM] : [] };
+        },
+        deliver: () => {
+          merges += 1;
+          if (merges <= 4) throw new Error("spawn failed");
+          return { status: "ok", summary: "", merged: ["df-mp2"], failed: [] };
+        },
+      }),
+    );
+    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"] });
+    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
+    // The failed tries are one census, not five.
+    expect(run.labels.filter((label) => label.startsWith("census-"))).toEqual(["census-w1", ...Array(6).fill("census-w2")]);
+    expect(run.pauses).toContain(240_000);
+  });
+
+  it("finds the one branch that breaks the merge step, and merges the others", async () => {
+    const items = ["aa", "bb", "cc"].map((slug) => ({ ...ITEM, slug }));
+    const base = happy({}, items);
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, agents: 16 }, (prompt, label) => {
+      const own = label.split("-")[1]!;
+      if (label.startsWith("impl-")) return { status: "green", summary: "", worktree_path: `/w/${own}`, branch: `autodev/${own}` };
+      if (!label.startsWith("deliver-")) return base(prompt, label);
+      const mine = items.map((item) => item.slug).filter((slug) => prompt.includes(`"slug":"${slug}"`));
+      return mine.includes("bb") ? null : { status: "ok", summary: "", merged: mine, failed: [] };
+    });
+    expect(run.value.landed.sort()).toEqual(["aa", "cc"]);
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toHaveLength(3);
+  });
+
+  it("keeps two unfinished items that changed each other's files from waiting for each other", async () => {
+    const items = ["aa", "bb"].map((slug) => ({ ...ITEM, slug }));
+    const tries: Record<string, number> = {};
+    const base = happy({ census: () => ({ gaps_remaining: 0, summary: "", items: items.filter(({ slug }) => tries[slug] === undefined) }) });
+    const run = await runAutodev(
+      { optimize_rounds: 0, max_waves: null, agents: 4 },
+      async (prompt, label) => {
+        await new Promise((next) => setTimeout(next, 2));
+        const own = label.split("-")[1]!;
+        if (label.startsWith("research-")) return { status: "ok", algorithm: "", oracle_files: "", plan: "", touches: own === "aa" ? ["x.cpp"] : ["y.cpp"], rewrites: own === "aa" ? ["x.cpp"] : [] };
+        if (label.startsWith("impl-")) {
+          tries[own] = (tries[own] ?? 0) + 1;
+          return { status: "green", summary: "", worktree_path: `/w/${own}`, branch: `autodev/${own}` };
+        }
+        if (label.startsWith("simplify-")) return { status: tries[own]! > 1 ? "green" : "red", summary: "lint" };
+        if (label.startsWith("deliver-")) return { status: "ok", summary: "", failed: [], merged: items.map((item) => item.slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)) };
+        return base(prompt, label);
+      },
+      // The plan of bb did not name the file its branch really changed.
+      { repository: { contains: async () => undefined, changed: async (_target, branch) => (branch === "autodev/bb" ? ["y.cpp", "x.cpp"] : ["x.cpp"]) } },
+    );
+    expect(run.value.landed.sort()).toEqual(["aa", "bb"]);
+  });
+
+  it("does not pass a backend at the speed gate that ran and was not timed, and keeps verify's time when the last step leaves it out", async () => {
+    const backends = (cuda: object) => [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.5 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, ...cuda }];
+    const verify = (cuda: object) => () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, backends: backends(cuda) });
+    const args = { optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, min_oracle_speedup: { cpu: 1.2, cuda: 5 } };
+    const untimed = await runAutodev(args, happy({ verify: verify({}) }));
+    expect(untimed.value).toMatchObject({ landed: [], blocked: [{ why: expect.stringContaining("no cuda timing") }] });
+    const only = { status: "green", summary: "", t_oracle_s: 1, backends: backends({}).slice(0, 1) };
+    const slow = await runAutodev(args, happy({ verify: verify({ t_s: 9 }), simplify: () => only }));
+    expect(slow.value).toMatchObject({ landed: [], blocked: [{ why: expect.stringContaining("speed gate") }] });
+    const fast = await runAutodev(args, happy({ verify: verify({ t_s: 0.1 }), simplify: () => only }));
+    expect(fast.value).toMatchObject({ landed: ["df-mp2"] });
   });
 
   it("takes a second census at once when one answer cannot fill the places", async () => {

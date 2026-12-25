@@ -375,6 +375,53 @@ describe("what the repository says", () => {
   });
 });
 
+describe("carrying a run on after its last census", () => {
+  const ARGS = { optimize_rounds: 0, max_waves: 1, agents: 3 };
+
+  it("gives an item that waited for a person its attempt", async () => {
+    const dir = scratch();
+    const undecided = happy({ impl: () => ({ status: "blocked", summary: "name undecided", waits_for: ["owner"], worktree_path: "/w", branch: "autodev/df-mp2" }) });
+    const first = Journal.open("one", { dir });
+    expect((await runAutodev(ARGS, undecided, { journal: first })).value).toMatchObject({ landed: [], unfinished: [{ slug: "df-mp2" }] });
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    expect((await runAutodev(ARGS, happy(), { journal: second })).value).toMatchObject({ landed: ["df-mp2"], unfinished: [] });
+    second.close();
+  });
+
+  it("gives it one attempt, not a new series of them", async () => {
+    const dir = scratch();
+    const red = happy({ simplify: () => ({ status: "red", summary: "lint" }) });
+    const first = Journal.open("one", { dir });
+    expect((await runAutodev(ARGS, red, { journal: first })).value.unfinished).toMatchObject([{ attempt: 1 }]);
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    const run = await runAutodev(ARGS, red, { journal: second });
+    second.close();
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toHaveLength(1);
+    expect(run.value.unfinished).toMatchObject([{ attempt: 2 }]);
+  });
+
+  it("writes to the ledger what a dead ledger step left out", async () => {
+    const dir = scratch();
+    const first = Journal.open("one", { dir });
+    expect((await runAutodev(ARGS, happy({ ledger: () => null }), { journal: first })).value).toMatchObject({ status: "no_answers", landed: ["df-mp2"] });
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    const run = await runAutodev(ARGS, happy(), { journal: second });
+    second.close();
+    expect(run.calls.find(({ label }) => label.startsWith("ledger-"))?.prompt).toContain("df-mp2");
+    expect(run.value).toMatchObject({ landed: ["df-mp2"] });
+  });
+
+  it("counts no call the host did not take", () => {
+    const journal = Journal.open("x");
+    for (let i = 0; i < 3; i += 1) for (const e of ["begin", "refused"] as const) journal.write({ e, key: "k" });
+    journal.write({ e: "begin", key: "k" });
+    expect(journal.past().calls).toBe(1);
+  });
+});
+
 describe("autodev schemas", () => {
   it("are all accepted by a strict structured-output service, with and without areas", () => {
     const loose: string[] = [];

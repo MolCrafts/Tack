@@ -308,12 +308,14 @@ back and goes on at that step, and no attempt is counted. After four times it is
 blocked, unless the other agents are silent too. The pauses grow, up to 15 minutes,
 as more agents in a row stay silent. After three times as many silent calls as
 there are agents the run ends with status `no_answers` and everything kept: carry
-it on when the service is back.
+it on when the service is back. The census, the merge step and the ledger are asked
+up to eight times, over about three quarters of an hour; no verified branch is
+worked on again because a merge step died.
 
 **Stopping.** The run stops when no gaps remain, the census stalls, items keep
 ending blocked (`max_fail_waves` × half of `agents` in a row), no agent answers, or
 `max_agents` runs out. After `max_waves` census rounds it finishes what it picked and retries
-nothing. With `"max_waves": null` there is no such limit: it goes on until no gap is
+nothing; carried on, it gives each unfinished item one more attempt. With `"max_waves": null` there is no such limit: it goes on until no gap is
 left or `stall_waves` censuses in a row (default 2) find nothing new. Set `max_agents`
 beside it to bound the cost. Items still unfinished at the end are returned as
 `unfinished`.

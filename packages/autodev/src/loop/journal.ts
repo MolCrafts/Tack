@@ -20,6 +20,8 @@ export type Office = "census" | "merge" | "close";
 export type Entry =
   | { e: "run"; v: number; run: string; from?: string; args?: unknown }
   | { e: "begin"; key: string }
+  /** The host took no further agent just then: the step did not start after all. */
+  | { e: "refused"; key: string }
   | { e: "answer"; key: string; value: unknown }
   | { e: "queued"; item: Item; round: number }
   | { e: "census"; round: number; gaps: number }
@@ -125,6 +127,7 @@ export class Journal {
     for (const entry of this.entries) {
       if (entry.e === "queued") items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
       else if (entry.e === "begin") past.calls += 1;
+      else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
       else if (entry.e === "round") past.rounds[entry.office] = entry.round;
       else if (entry.e === "settled") {

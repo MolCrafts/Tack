@@ -21,7 +21,7 @@ export interface Args {
   verified?: Verified[];
   shared_files?: string[];
   areas?: (string | { id: string; name?: string })[];
-  max_agents?: number;
+  max_agents?: number | null;
   min_oracle_speedup?: number | Record<string, number>;
   max_item_attempts?: number;
   require_perf?: boolean;
@@ -116,7 +116,7 @@ export function readSettings(a: Args = {}) {
   for (const one of verified) if (!one?.slug || !/^[0-9a-f]{7,64}$/.test(one.commit ?? "")) throw new Error(`autodev: verified needs a slug and the verified commit, got ${JSON.stringify(one)}`);
   // Agent calls the whole run may make: no limit unless the caller sets one. The census rounds already bound the work, and a
   // run that nears its limit takes fewer and fewer items.
-  const maxAgents = a.max_agents === undefined ? Infinity : Math.max(a.max_agents, 16);
+  const maxAgents = a.max_agents == null ? Infinity : Math.max(a.max_agents, 16);
   // How much faster than the oracle each backend must run (t_oracle / t_backend): one number for
   // every backend, or per backend, e.g. {"cpu": 1.2, "cuda": 3, "default": 1.2}. Default 1.2.
   const speedArg = a.min_oracle_speedup;

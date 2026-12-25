@@ -337,7 +337,7 @@ export function itemSteps(deps: StepsDeps) {
           " Commit. status=green only if they pass; slow timings never make it red. Then time the benchmark on every backend that runs and the oracle, same threads and input, best of 3 warm: report backends (t_s each) and t_oracle_s. These final timings decide the speed gate. Report the branch head in head_sha.",
         { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: schemas.simplify },
       );
-      const timed = simp?.t_oracle_s && byName(simp.backends, "cpu")?.t_s ? { ...s.verify!, t_oracle_s: simp.t_oracle_s, backends: simp.backends! } : s.verify!;
+      const timed = gates.finalTimings(s.verify!, simp);
       const speed = speedVerdict(s.item, s.required, timed);
       // What the branch did not take goes to the ledger with the reason; the ledger step drops what the reason refutes.
       const answers = simp?.review ?? [];

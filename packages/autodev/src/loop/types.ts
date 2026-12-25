@@ -278,6 +278,8 @@ export interface Task {
   work?: Work;
   /** Its writing began before the run was cut off: it goes first. */
   begun?: boolean;
+  /** An earlier part of the run left it: it gets its attempt also when no census is left. */
+  carried?: boolean;
   /** How often a step of it got no answer. That is the service's fault: it costs the item no attempt. */
   silent?: number;
 }

@@ -1,6 +1,6 @@
 /** The judgements that are the loop's own: pure, over what the agents answered. */
 import type { Settings } from "./settings.js";
-import type { BackendResult, Evidence, Gate, Item, Optimize, Problem, Retro, Verifier, Verify } from "./types.js";
+import type { BackendResult, Evidence, Gate, Item, Optimize, Problem, Retro, Simplify, Verifier, Verify } from "./types.js";
 
 export type Gates = ReturnType<typeof gates>;
 
@@ -130,6 +130,16 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   /** "2.00x faster than X" or "4.00x slower than X" from a speedup (t_reference / t). */
   const pace = (speedup: number, than: string): string => (speedup >= 1 ? `${speedup.toFixed(2)}x faster than ${than}` : `${(1 / speedup).toFixed(2)}x slower than ${than}`);
 
+  /** Verify's report with the timings taken after the last change. CPU and oracle go together: only a pair of one session compares. */
+  function finalTimings(verify: Verify, last: Simplify | null): Verify {
+    const paired = Boolean(last?.t_oracle_s && byName(last.backends, "cpu")?.t_s);
+    const backends = verify.backends.map((b) => {
+      const t_s = byName(last?.backends, b.backend)?.t_s;
+      return t_s && (b.backend !== "cpu" || paired) ? { ...b, t_s } : b;
+    });
+    return { ...verify, backends, ...(paired && { t_oracle_s: last!.t_oracle_s }) };
+  }
+
   /** The speed gate: capability work on every backend that ran at least its min_oracle_speedup faster than the oracle; perf work beats the target branch; a GPU that ran must not lose to CPU. */
   function speedVerdict(item: Item, required: readonly string[], v: Verify): Gate {
     if (item.kind === "tooling") return { ok: true, note: "tooling, untimed" };
@@ -159,7 +169,8 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     let ok = speedup >= oracleSpeedup("cpu");
     for (const name of required.filter((n) => n !== "cpu")) {
       const r = byName(v.backends, name);
-      if (r?.ran !== true || !r.t_s) continue;
+      if (r?.ran !== true) continue;
+      if (!r.t_s) return { ok: false, note: `${notes.join(", ")}: no ${name} timing` };
       notes.push(`${name} ${pace(tOracle / r.t_s, "oracle")}`);
       needs.push(`${name} ${oracleSpeedup(name)}x`);
       if (tOracle / r.t_s < oracleSpeedup(name)) ok = false;
@@ -176,5 +187,5 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return gain >= minRoundGain ? { keep: true, revert: false, note: `${gain.toFixed(2)}x on ${o.backend ?? "?"}` } : { keep: false, revert: true, note: `only ${gain.toFixed(2)}x` };
   }
 
-  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, speedVerdict, roundKept };
+  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, speedVerdict, roundKept };
 }
