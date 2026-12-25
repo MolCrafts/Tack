@@ -543,6 +543,29 @@ describe("autodev workflow", () => {
     expect(remote.calls.find((c) => c.label === "impl-df-mp2")!.prompt).not.toContain("BUILD SLOTS");
   });
 
+  it("queues for a place when the host allows fewer agents than staff, and reads an item again when its researcher died", async () => {
+    const files = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`i${i}`, [`f${i}`]]));
+    const base = crew(files, {});
+    let live = 0;
+    let most = 0;
+    let died = false;
+    const reply: Reply = async (prompt, label) => {
+      if (live >= 2) throw new Error("agent() could not start a child: Error: subagent limit reached (active child limit: 2)\n    at x");
+      most = Math.max(most, (live += 1));
+      try {
+        await new Promise((next) => setTimeout(next, 1));
+        if (label === "research-i3" && !died) return ((died = true), null);
+        return await base(prompt, label);
+      } finally {
+        live -= 1;
+      }
+    };
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 6 }, reply);
+    expect(most).toBe(2);
+    expect([...run.value.landed].sort()).toEqual(Object.keys(files));
+    expect(run.value.blocked).toEqual([]);
+  });
+
   it("ends by itself when the agent budget runs out, with nothing in flight lost", async () => {
     const files = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`i${i}`, [`f${i}`]]));
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, staff: 12, max_agents: 60 }, crew(files, {}));

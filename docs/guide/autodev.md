@@ -171,7 +171,8 @@ work where a wrong green is expensive. `max_agents` still bounds the run.
 
 <a id="many-agents"></a>
 **Many agents at once.** `staff` (1 to 100) is how many items are written at
-the same time; the bundle lets one run have 120 agents. What usually limits a
+the same time; the bundle lets one run have 120 agents (`maxConcurrentAgents` in
+the `workflow-ptc` row, `maxActiveSubagents` in the `subagent` row). What usually limits a
 run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits. Two items that edit the same

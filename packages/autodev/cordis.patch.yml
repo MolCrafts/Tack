@@ -18,6 +18,14 @@
     maxConcurrentAgents: 120
     maxTotalAgents: 10000
 
+# The subagent host has a ceiling of its own, 8 live children per session, and
+# refuses the ninth instead of queueing it. All of a run's agents are children
+# of the one session that owns the run. This also lifts the ceiling for the
+# model's own subagent tools.
+- id: subagent
+  config:
+    maxActiveSubagents: 128
+
 - insert:
     - id: tack-autodev
       name: '@tack/autodev'

@@ -107,10 +107,26 @@ const feedback = a.feedback === undefined ? [] : [a.feedback].flat().map((f) => 
 
 let agentsUsed = 0
 const budgetLeft = () => maxAgents - agentsUsed
+const live = new Set()
 const run = async (prompt, opts) => {
   agentsUsed += 1
-  return agent(prompt, opts)
+  for (;;) {
+    const call = agent(prompt, opts)
+    const ended = call.then(() => undefined, () => undefined)
+    live.add(ended)
+    try {
+      return await call
+    } catch (error) {
+      // The host refused one more child (a lower ceiling than `staff` wants): wait for a place, as a queue would.
+      live.delete(ended)
+      if (!/limit reached/.test(String(error?.message ?? error)) || live.size === 0) throw error
+      await Promise.race(live)
+    } finally {
+      live.delete(ended)
+    }
+  }
 }
+const firstLine = (error) => String(error?.message ?? error).split("\n")[0]
 
 // Agents are many, cores are few: heavy commands on this host queue for a slot, and the wait is on record.
 const slots = a.build_slots ?? {}
@@ -805,9 +821,14 @@ async function researchTask(task) {
   try {
     s = await research(task)
   } catch (error) {
-    log(`research of ${task.item.slug} broke off: ${String(error?.message ?? error)}`)
+    log(`research of ${task.item.slug} broke off: ${firstLine(error)}`)
   }
   researching.delete(task.item.slug)
+  // An agent that died says nothing about the item: it is read again.
+  if (s === null || s.research === null) {
+    attempts[task.item.slug] = (attempts[task.item.slug] ?? 0) + 1
+    if (attempts[task.item.slug] < maxItemAttempts) return void pool.push(task)
+  }
   if (s?.research?.status !== "ok") return settle(task, s ?? { ...task, research: null })
   ready.push({ ...task, s, touches: claimOf(s.research.touches) })
 }
@@ -817,7 +838,7 @@ async function writeTask(task) {
   try {
     for (const step of writeSteps) s = await step(s)
   } catch (error) {
-    s = { ...s, crashed: String(error?.message ?? error) }
+    s = { ...s, crashed: firstLine(error) }
   }
   writing.delete(task.item.slug)
   settle(task, s)
