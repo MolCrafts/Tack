@@ -244,7 +244,10 @@ rejected: every optimization must hold on the general path.
 kept branch (too slow, a backend off, a failed port or verify) is not blocked:
 it takes the next free place on that branch and in its worktree, reusing its
 research, and the worker is told where the last attempt stopped. The ledger lists it under `## in_progress`. After
-`max_item_attempts` attempts (default 4) it is blocked. Only items with no
+`max_item_attempts` attempts (default 4) it is blocked. An item that says it
+waits for another one (`waits_for`), or for a person's decision, is set aside
+without using up an attempt; the census then picks what it waits for first, and
+the item goes on when that is merged. Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.

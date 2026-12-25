@@ -173,6 +173,7 @@ law += "Never commit run logs, Tack job ids, host paths, timing tables, speed ve
 law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. "
 law += "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. "
 law += "Before a step that changed files reports green, run the project's own formatter and linter on them exactly as its merge gate does, and commit the result: a branch that fails there comes back from the merge queue. "
+law += "When a step cannot finish because another item must be merged first, or because a person must decide, finish and commit all the rest, record the reason in the ledger's ## proposals or ## pending, and return blocked with waits_for naming it: the item is set aside without using up an attempt. "
 law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. "
 law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `
 law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. "
@@ -303,6 +304,7 @@ const stageSchema = {
     head_sha: { type: "string" },
     build_command: { type: "string" },
     test_commands: { type: "string" },
+    waits_for: { type: "array", items: { type: "string" }, description: "only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or \"owner\" for a decision only a person may take; [] when another attempt can finish it now" },
   },
 }
 const backendResultSchema = {
@@ -691,6 +693,8 @@ const mergeQueue = []
 // slug → { touches, rewrites }, from its first edit until its branch is merged or given up.
 const claims = new Map()
 const waits = new Set()
+// slug → { task, on }: unfinished items that cannot go on before the slugs in `on` are merged ("owner": before a person decides).
+const parked = new Map()
 // slug → area, for every item a census picked.
 const areaOf = {}
 // What finished since the last bookkeeping round.
@@ -970,6 +974,9 @@ function settle(task, r) {
     !green(r.simplify) || usedForbidden(r.simplify.test_commands) ? `simplify: ${r.simplify?.summary ?? "failed"}` :
     !r.speed.ok ? `speed gate: ${r.speed.note}` :
     r.confirm !== undefined && !green(r.confirm) ? `confirm: ${r.confirm?.summary ?? "failed"}` : undefined
+  // Trying again changes nothing while another item is missing: that is no attempt, and it goes on when the other is merged.
+  const on = [r.impl, ...(r.ports ?? []).map((p) => p.result)].filter((step) => step && !green(step)).flatMap((step) => step.waits_for ?? []).filter((slug) => slug !== item.slug && !landed.includes(slug))
+  if (on.length > 0 && r.impl?.branch) return park(task, r, why, [...new Set(on)])
   attempts[item.slug] = (attempts[item.slug] ?? 0) + 1
   if (why !== undefined) return giveBack(task, r, why)
   const evidence = r.evidence ?? []
@@ -987,6 +994,32 @@ function settle(task, r) {
   mergeQueue.push({ task, r, done })
 }
 
+/** The item with what its next attempt needs: the kept branch and why the last one stopped. */
+function continued(task, r, branch, why) {
+  const { item } = task
+  const retry = { branch, worktree: r.impl?.worktree_path ?? task.retry?.worktree, why, research: r.research, attempt: attempts[item.slug] ?? 0 }
+  return { ...task, retry, s: { item, retry, required: r.required, research: r.research } }
+}
+
+/** Set an item aside until what it waits for is merged. */
+function park(task, r, why, on) {
+  const { slug } = task.item
+  parked.set(slug, { task: continued(task, r, r.impl.branch, why), on })
+  log(`${slug}: set aside until ${on.join(", ")}: ${why}`)
+  finish(task, r, "in_progress", { why, branch: r.impl.branch, waits_for: on })
+}
+
+/** Take up the items that waited only for what is merged now. */
+function unpark() {
+  const there = new Set([...landed, ...audit.flatMap((entry) => entry.closes)])
+  for (const [slug, { task, on }] of parked) {
+    if (on.some((one) => !there.has(one))) continue
+    parked.delete(slug)
+    ready.unshift(task)
+    log(`${slug}: goes on, ${on.join(", ")} merged`)
+  }
+}
+
 /** An item that did not make it: once more on its kept branch, or blocked. */
 function giveBack(task, r, why) {
   const { item } = task
@@ -999,9 +1032,8 @@ function giveBack(task, r, why) {
     log(`${item.slug}: ${reason}`)
     return finish(task, r, "blocked", { why: reason, branch: kept })
   }
-  const retry = { branch: kept, worktree: r.impl?.worktree_path ?? task.retry?.worktree, why, research: r.research, attempt: attempts[item.slug] }
   log(`${item.slug}: continues next (attempt ${attempts[item.slug]}/${maxItemAttempts}): ${why}`)
-  ready.unshift({ ...task, retry, s: { item, retry, required: r.required, research: r.research } })
+  ready.unshift(continued(task, r, kept, why))
   finish(task, r, "in_progress", { why, branch: kept, attempt: attempts[item.slug] })
 }
 
@@ -1025,7 +1057,7 @@ async function censusRound() {
   const wanted = clamp(room(), 1, CENSUS_ITEMS)
   const census = await withLedger(() => {
     phase("Census")
-    const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task)]
+    const mine = [...pool, ...ready, ...researching.values(), ...writing.values(), ...mergeQueue.map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)]
     const known = [...landed, ...audit.flatMap((e) => e.closes), ...handedOver.flatMap((h) => [h.slug, ...h.closes]), ...blocked.map((b) => b.slug), ...mine.flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]), ...proposed]
     const taken = [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))]
     const level = areas.map(({ id, name }) => `${id} (${name}): ${mine.filter((task) => task.item.area === id).length} now, ${landed.filter((slug) => areaOf[slug] === id).length} merged`).join("; ")
@@ -1038,6 +1070,7 @@ async function censusRound() {
         "List every gap first, then group the gaps that share one cause (the same missing kernel, interface or entry point) BEFORE picking: one item closes a group, with shared_cause and the ids of the others in closes. Name each item's public entry_point, and in irreversible any effect a git revert would not undo. " +
         `Entries of ## pending marked (review) are improvements an independent review left (kind refactor or perf): candidates whatever the mode, at most one for every four other picks, and only when they make the coming items cheaper or a hot path faster. A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over wait for a person: leave them until their branch is merged; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
         (mine.length ? `Being worked on right now, by this run: ${mine.map((task) => `${task.item.slug}${task.retry ? ` (branch ${task.retry.branch}: ${task.retry.why})` : ""}`).join("; ")}; leave them as in progress. ` : "") +
+        (parked.size ? `PREREQUISITES: ${[...parked].map(([slug, { on }]) => `${slug} stands still until ${on.join(" and ")}`).join("; ")}. Pick what they wait for before anything else, except "owner" and what the project's rules leave to a person. ` : "") +
         (areas.length ? `AREAS: ${level}. All of them move forward together: this comes before value and ease. Set area on every item, look for gaps in every area, and pick from the areas with the fewest items first, so that they end up level; pick more in one area only when the others have no open gap left, and say in the summary which these are and why. ` : "") +
         `Pick at most ${wanted} items, ${areas.length ? "within an area the " : ""}largest value first; give each the backends it must deliver. They are built in parallel, so among items of similar value prefer ones in different files${taken.length ? `; these files are being restructured now, and an item that edits one waits: ${taken.join(", ")}` : ""}. Fewer is fine when fewer are worth doing. Rewrite the ## pending section of ${ledger} with the full ranked list, grouped the same way, and save it (it is outside the repository: commit nothing in this step). ` +
         "gaps_remaining counts every open gap you found, including those you did not pick.",
@@ -1118,6 +1151,7 @@ async function mergeRound() {
       finish(task, r, "merged", done)
     } else giveBack(task, r, `${deliver === "merge" ? "merge" : "PR"} failed: ${m === null ? "the merge step died" : (m.reasons ?? []).find((f) => f.slug === slug)?.why ?? m.summary}`)
   }
+  unpark()
 }
 
 // ── Bookkeeping: retro, cleanup, ledger, for whatever finished meanwhile ─────
@@ -1275,7 +1309,7 @@ return {
   landed,
   handed_over: handedOver,
   blocked,
-  unfinished: ready.map((task) => ({ slug: task.item.slug, branch: task.retry?.branch ?? null, attempt: attempts[task.item.slug] ?? 0, why: task.retry?.why ?? "researched, not started" })),
+  unfinished: [...ready, ...[...parked.values()].map((entry) => entry.task)].map((task) => ({ slug: task.item.slug, branch: task.retry?.branch ?? null, attempt: attempts[task.item.slug] ?? 0, why: task.retry?.why ?? "researched, not started" })),
   gaps_remaining: lastGaps,
   // For a person to read after the fact: the landed items that needed most repair first, then the newest.
   audit: [...audit].sort((x, y) => y.repairs - x.repairs || y.wave - x.wave).slice(0, auditSample),

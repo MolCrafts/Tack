@@ -315,6 +315,30 @@ describe("autodev workflow", () => {
     expect(JSON.parse(JSON.stringify(never.value))).toEqual(never.value);
   });
 
+  it("sets an item aside while it waits for another, without using up its attempts, and goes on when that is merged", async () => {
+    let tries = 0;
+    let census = 0;
+    const base = happy({
+      deliver: (prompt) => ({ status: "ok", summary: "", merged: ["gw", "solver"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
+      census: () => ({ gaps_remaining: 3, summary: "", items: ((census += 1) === 1 ? ["gw", "asks", "rpa"] : ["solver"]).map((slug) => ({ ...ITEM, slug })) }),
+    });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 9, max_item_attempts: 2 }, (prompt, label) => {
+      const at = { branch: `autodev/${label.slice(5)}`, worktree_path: `/w/${label.slice(5)}` };
+      if (label === "impl-asks") return { status: "blocked", summary: "public name undecided", waits_for: ["owner"], ...at };
+      if (label === "impl-gw" && (tries += 1) === 1) return { status: "blocked", summary: "needs the device loop", waits_for: ["solver"], ...at };
+      return label.startsWith("impl-") ? { ...(base(prompt, label) as object), ...at } : base(prompt, label);
+    });
+    expect(run.logs).toContain("gw: set aside until solver: implement: needs the device loop");
+    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("gw stands still until solver");
+    expect(run.logs).toContain("gw: goes on, solver merged");
+    // Waiting was no attempt, and nobody tried again meanwhile.
+    expect(run.calls.filter((c) => c.label === "impl-gw").map((c) => c.prompt.match(/attempt \d+/)?.[0])).toEqual([undefined, "attempt 1"]);
+    expect(run.labels.filter((label) => label === "impl-asks")).toHaveLength(1);
+    expect(run.value.landed).toEqual(expect.arrayContaining(["solver", "gw"]));
+    expect(run.value.blocked.map((entry: { slug: string }) => entry.slug)).not.toContain("asks");
+    expect(run.value.unfinished).toContainEqual({ slug: "asks", branch: "autodev/asks", attempt: 0, why: "implement: public name undecided" });
+  });
+
   it("continues unfinished work from an earlier run that the census returns with continue_branch", async () => {
     const census = [{ ...ITEM, continue_branch: "autodev/df-mp2", continue_why: "SiC deck missing" }];
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({}, census));
