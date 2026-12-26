@@ -20,9 +20,8 @@ export interface Compute {
     sessionId: string;
     requestKey: string;
     argv: string[];
-    image: string;
     cpus: number;
-    mounts: NonNullable<Deployment["remote"]>["mounts"];
+    env: Record<string, string>;
   }): Promise<Job>;
   get(id: string): Job | undefined;
   onChange(listener: (job: Job) => void): () => void;
@@ -100,6 +99,11 @@ export class Evaluator {
     this.runtime.signal.throwIfAborted();
     if (treeHash(this.config.evaluator) !== this.hash) throw new Error("Evaluator changed during the run");
   }
+  /** The commit and every tracked or new file that differs from it. */
+  private async checkoutState(signal: AbortSignal): Promise<string> {
+    const git = (...args: string[]) => command("git", ["--no-optional-locks", ...args], { cwd: this.config.checkout, signal });
+    return (await git("rev-parse", "HEAD")) + (await git("status", "--porcelain=v2", "--untracked-files=all"));
+  }
   async request<T>(op: "prepare" | "profile" | "measure" | "check", input: Record<string, unknown>): Promise<T> {
     this.check();
     const { local, compute, signal, sessionId, log } = this.runtime;
@@ -129,14 +133,14 @@ export class Evaluator {
       };
       await command(program, [request, result], { cwd: task, signal: limit, env, timeout: 7200000 });
     } else {
-      if (!compute || !remote) throw new Error("tackCompute service or shared mounts unavailable");
-      // Molq stages the job directory, never a writable host mount. The
-      // evaluator and checkout are shared read-only at their original paths.
-      const mounts = [evaluator, checkout, inputs].map((source) => ({ source, target: source, read_only: true }));
+      if (!compute || !remote) throw new Error("tackCompute service or remote settings unavailable");
+      // The job sees the same storage at the same paths and may write there:
+      // a job that changed what it measures does not count.
+      const before = await this.checkoutState(limit);
       const job = await compute.submit({
         ...remote,
         projectRoot: task,
-        mounts: [...mounts, ...remote.mounts],
+        env: { PYTHONDONTWRITEBYTECODE: "1" },
         label: "autodev · " + op,
         sessionId,
         plugin: "@tack/autodev",
@@ -145,6 +149,8 @@ export class Evaluator {
       });
       log("molq job " + job.id);
       await waitForJob(compute, job, limit);
+      if ((await this.checkoutState(limit)) !== before) throw new Error("Checkout changed during the job");
+      if (readFileSync(request, "utf8") !== JSON.stringify(payload)) throw new Error("Request changed during the job");
       const ref = (compute.get(job.id) ?? job).ref?.run_id;
       if (typeof ref !== "string" || !/^[A-Za-z0-9][\w.-]*$/.test(ref))
         throw new Error("Invalid molq staging reference");

@@ -47,8 +47,10 @@ When molq's configuration names a shared service (`serve` and `client` in
 `~/.molcrafts/molq/config.json`), `tack web` keeps `molq serve` running. Only
 that service needs the scheduler keys, and waiting jobs start only while it runs.
 
-A job with an image takes a spec, on stdin: `--spec @- <<'EOF' … EOF`. There is
-no script file and no job directory to make. Agents read the exact commands,
+A longer script goes inside a spec, on stdin: `--spec @- <<'EOF' … EOF`. There is
+no script file and no job directory to make. A cluster can be a machine that molq
+opens for the first job and closes when it has been idle (`lifecycle` in its
+definition); jobs are submitted to it like to any other. Agents read the exact commands,
 and what the machine's owner set in molq, from the `compute_guide` tool; autodev's workers have
 them in their instructions. These jobs are molq's: see them with `molq job list
 <cluster> --project-root <project>/.tack`.

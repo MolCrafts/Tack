@@ -299,24 +299,21 @@ describe("shared discovery and strategy order", () => {
       mkdirSync(dir, { recursive: true });
       const spec = JSON.parse(readFileSync(argv[6]!.slice(1), "utf8"));
       const [program, request, response] = spec.execution.units[0].command.argv;
-      expect(spec.execution.container.mounts).toHaveLength(3);
-      expect(spec.execution.container.mounts.map((m: { read_only: boolean }) => m.read_only)).toEqual([
-        true,
-        true,
-        true,
-      ]);
+      expect(spec.execution).not.toHaveProperty("container");
       expect(response).toBe("response.json");
       expect(JSON.parse(readFileSync(request, "utf8")).work).toBe(".");
       execFileSync(program, [request, response], { cwd: dir });
+      if (stray) writeFileSync(join(f.d.checkout, "stray"), "x");
       return { ok: true, result: { ref: { run_id: "demo-job" }, snapshot: { state: "completed" } } };
     });
+    let stray = false;
     const compute = new ComputeService({
       config,
       table: new MemoryTable<ComputeJob>(),
       molq,
       logger: { warn: () => {} },
     });
-    f.d.remote = { image: "cpu-image", cpus: 2, mounts: [] };
+    f.d.remote = { cpus: 2 };
     const study = await openStudy(
       f.d,
       {
@@ -334,6 +331,8 @@ describe("shared discovery and strategy order", () => {
     try {
       expect((await study.measure(f.base, "b".repeat(40), true, "final")).verdict.ok).toBe(true);
       expect(compute.list({ sessionId: "remote" }).map((j) => j.plugin)).toEqual(["@tack/autodev", "@tack/autodev"]);
+      stray = true;
+      await expect(study.measure(f.base, "b".repeat(40), true, "final")).rejects.toThrow(/Checkout changed/);
     } finally {
       study.close("succeeded");
     }

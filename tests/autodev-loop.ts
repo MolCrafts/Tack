@@ -80,7 +80,7 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
     if (key) return overrides[key]!(prompt);
     if (label === "bootstrap")
       return {
-        status: "ok", summary: "", branch: "dev", cluster: "lavas-gpu", image: "harbor.will/x/cuda@sha256:" + "a".repeat(64),
+        status: "ok", summary: "", branch: "dev",
         backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }],
       };
     if (label === "verifier") return PROVEN;

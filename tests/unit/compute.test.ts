@@ -77,11 +77,11 @@ describe("compute ledger and watcher", () => {
   it("submits through molq to its default cluster, records the job in its session and carries it as a DSH job until molq says it ended", async () => {
     const dir = home();
     const t = service(dir);
-    const job = await t.svc.submit({ label: "smoke", sessionId: "session-a", plugin: "agent", argv: ["nvidia-smi"], image: "img@sha256:1", gpus: 1 });
+    const job = await t.svc.submit({ label: "smoke", sessionId: "session-a", plugin: "agent", argv: ["nvidia-smi"], cwd: "/w", gpus: 1 });
     expect(job).toMatchObject({ state: "queued", cluster: "main", sessionId: "session-a", ref: { run_id: "r1" }, dshJobId: "compute-1" });
     expect(t.molq.calls[0]!.slice(0, 5)).toEqual(["job", "submit", "main", "--project-root", join(dir, ".tack")]);
-    const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: { container: { image: string } }; resources: { accelerators: unknown[] } };
-    expect(spec.execution.container.image).toBe("img@sha256:1");
+    const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: { cwd: string }; resources: { accelerators: unknown[] } };
+    expect(spec.execution.cwd).toBe("/w");
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
     expect(t.jobs.started[0]).toMatchObject({ owner: "session-a", label: "smoke (main)" });
     await t.svc.poll();
@@ -292,8 +292,6 @@ describe("compute ledger and watcher", () => {
     expect(parseReply('noise\n{"id":1,"result":{"a":1}}')).toEqual({ ok: true, result: { a: 1 } });
     expect(parseReply('{"error":{"message":"m","data":{"kind":"K","message":"detail"}}}')).toEqual({ ok: false, error: { kind: "K", message: "detail" } });
     expect(() => buildSpec({})).toThrow(/argv/);
-    expect(() => buildSpec({ argv: ["x"], mounts: [{ source: "/a", target: "/b" }] })).toThrow(/image/);
-    expect(() => buildSpec({ argv: ["x"], image: "i@sha256:1", cwd: "/w" })).toThrow(/cwd/);
   });
 });
 
@@ -412,13 +410,12 @@ describe("molq errors in the ledger", () => {
   });
 });
 
-it("takes a job for a named cluster, without an image", async () => {
+it("takes a job for a named cluster", async () => {
   const t = service(home());
   await t.svc.submit({ label: "build", sessionId: "s", plugin: "agent", argv: ["make"], cluster: "box", cwd: "/w", cpus: 8 });
   expect(t.molq.calls[0]![2]).toBe("box");
   const spec = JSON.parse(t.molq.calls[0]![6]!) as { execution: Record<string, unknown> };
   expect(spec.execution).toMatchObject({ cwd: "/w", env: {} });
-  expect(spec.execution).not.toHaveProperty("container");
 });
 
 describe("the molq service", () => {

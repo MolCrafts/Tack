@@ -42,8 +42,6 @@ export interface Boot {
   summary: string;
   branch: string;
   backends: Backend[];
-  cluster?: string;
-  image?: string;
 }
 
 export interface Verifier {

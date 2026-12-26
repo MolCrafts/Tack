@@ -530,7 +530,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     if (items.length === 0 || deps.finisher === undefined) return;
     phase("Finish");
     const others = working.filter((slug) => !items.some((one) => one.slug === slug));
-    const { done, left } = await deps.finisher.finish({ items, others, keep, root: settings.workRoot, target: branch, evidenceRoot: settings.evidenceRoot, clusters: settings.clusters, buildCluster: settings.buildCluster });
+    const { done, left } = await deps.finisher.finish({ items, others, keep, root: settings.workRoot, target: branch, evidenceRoot: settings.evidenceRoot, clusters: settings.clusters });
     // What is left is tried again with the next items, and once more at the end.
     for (const { slug } of items) if (!left.some((one) => one.slug === slug)) owed.delete(slug);
     unswept = left;
@@ -775,7 +775,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     branch,
     deliver,
     backends: usable.map((b) => ({ name: b.name, where: where(b) })),
-    compute: ground.remote.length > 0 ? { image: ground.compute.image } : null,
+    compute: ground.remote.length > 0 ? { cluster: settings.compute.cluster } : null,
     waves: rounds.census,
     merge_rounds: rounds.merge,
     landed: landed(),

@@ -2,7 +2,7 @@
  * The last stage of an item: what it left on disk goes, by code and not by
  * asking an agent. When an item has ended, `finish` cancels its compute jobs
  * and removes its worktree (with every build in it), its branch once the target
- * branch holds it, and its work directories here and on the building machine.
+ * branch holds it, and its work directories here and on the machines its jobs ran on.
  *
  * Nothing unique is lost: a branch that is not merged stays, and what was never
  * committed is kept as `<evidence>/<slug>/leftover.patch`. What could not be
@@ -14,7 +14,7 @@ import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import type { MolqClient } from "@tack/compute";
 
-/** Every build directory and scratch file of item <slug> is in <WORK>/<run>/<slug>/, here and on the machine that builds. */
+/** Every build directory and scratch file of item <slug> is in <WORK>/<run>/<slug>/, here and on every machine that builds. */
 export const WORK = "/tmp/tack-work";
 
 export interface Ended {
@@ -38,10 +38,8 @@ export interface Finish {
   /** Branches that stay whatever is named here. */
   keep: readonly string[];
   evidenceRoot: string;
-  /** Where the items' jobs ran. */
+  /** Where the items' jobs ran, and left their work directories. */
   clusters: readonly string[];
-  /** The one of them whose machine holds the same work directories. */
-  buildCluster?: string;
 }
 
 export interface Finished {
@@ -65,7 +63,7 @@ const plain = (name: string) => /^\w[\w.-]*$/.test(name);
 const first = (error: unknown) => String((error as { stderr?: string }).stderr || (error as Error).message || error).trim().split("\n")[0]!;
 const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 
-/** What the building machine runs: these items' directories, and any that nothing changed in for two days. */
+/** What such a machine runs: these items' directories, and any that nothing changed in for two days. */
 export const remoteScript = (root: string, slugs: readonly string[]): string =>
   `rm -rf -- ${slugs.map((slug) => `${root}/${slug}`).join(" ")}; for d in ${WORK}/*/*/; do [ -d "$d" ] && [ -z "$(find "$d" -cmin -2880 -print -quit)" ] && rm -rf -- "$d"; done; rmdir ${WORK}/*/ 2>/dev/null; true`;
 
@@ -157,7 +155,7 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
     }
   }
 
-  async function removeWork({ items, root, buildCluster }: Finish): Promise<void> {
+  async function removeWork({ items, root, clusters }: Finish): Promise<void> {
     const mine = items.map(({ slug }) => slug).filter(plain);
     if (mine.length === 0 || !root.startsWith(`${WORK}/`) || !plain(root.slice(WORK.length + 1))) return;
     await Promise.all(mine.flatMap((slug) => [join(root, slug), join(cwd, ".tack", "tmp", slug)]).map((path) => rm(path, { recursive: true, force: true })));
@@ -166,9 +164,13 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
     } catch {
       // Other items are still at work there.
     }
-    if (buildCluster === undefined || !plain(buildCluster)) return;
     const project = `'${join(cwd, ".tack").replaceAll("'", "'\\''")}'`;
-    await shell(`${molq.command} job submit ${buildCluster} --project-root ${project} --name autodev-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, mine)}'`);
+    for (const cluster of new Set(clusters.filter(plain))) {
+      // A machine molq closed took its disk along, and a job would open it again.
+      const { result } = JSON.parse(await shell(`${molq.command} cluster get ${cluster}`)) as { result: { machine?: { state: string } | null } };
+      if (result.machine != null && result.machine.state !== "open") continue;
+      await shell(`${molq.command} job submit ${cluster} --project-root ${project} --name autodev-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, mine)}'`);
+    }
   }
 
   const untracked = async () => {

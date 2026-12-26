@@ -76,7 +76,7 @@ and have absolute paths. Example values are in
 | `tests` | Required names of passing test suites, each with a positive count and no failures or skips |
 | `policy` | `pairs` (7–100), `minReduction` and `maxRegression`, both fractions |
 | `attempts`, `maxAccepted` | Proposal budget per stage (1–10, default 3), maximum accepted opt commits (default 1) |
-| `local`, `remote` | Explicitly allowed local execution or an installed molq image, CPU count and dependency mounts |
+| `local`, `remote` | Explicitly allowed local execution or molq jobs with this many CPUs (`{"cpus": 16}`) |
 | `publish` | Permit opt-in delivery through Git and `gh` on this host |
 
 An agent supplies structured source replacements. Tack verifies paths,
@@ -90,15 +90,16 @@ builds. Use a trusted, isolated worker with dedicated credentials, filesystem
 permissions and network controls for unfamiliar code. Local execution
 requires both deployment permission and `compute.local: true` on the request.
 
-For molq, omit `compute.local` and configure `remote` with `image`, `cpus`
-and `mounts`. Install `@tack/compute` and register a cluster as described in
+For molq, omit `compute.local` and configure `remote` with `cpus`.
+Install `@tack/compute` and register a cluster as described in
 [Compute](compute.md). Checkout, evaluator and request directory must be
-under cluster shared roots and are mounted read-only at their host paths.
-Provide any extra source dependencies or linked Git directories in `mounts`.
-Use a self-contained checkout where possible. The job runs in a fresh
-directory and writes `response.json` there for molq to stage back. The
+on storage the cluster's machine sees at the same paths. The job may write
+there, so Tack compares the evaluator, the request and the checkout (commit,
+tracked and new files) before and after it and drops the result when one
+changed. The job runs in a fresh
+directory and writes `response.json` there. The
 adapter should resolve its relative `work` directory before switching cwd.
-Pin the runtime image and machine configuration. A changed environment
+Pin the machine's image and configuration in molq. A changed environment
 invalidates a frozen contract.
 
 ## Evaluator protocol

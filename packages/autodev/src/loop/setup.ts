@@ -13,8 +13,7 @@ export type Ground = Exclude<Awaited<ReturnType<typeof setUp>>, { stopped: unkno
 export async function setUp({ settings, schemas, gates, ask, phase, log }: { settings: Settings; schemas: Schemas; gates: Gates; ask: Ask; phase(title: string): void; log(message: string): void }) {
   const { target, oracle, targetBranch, agents, maxWaves, areas, requestedBackends, allowBuildOnly, deliver, ledger, branchPrefix, remoteOn, localOn, verificationSkill, createSkill, evidenceRoot, namedBackends } = settings;
   const { provenSkill } = gates;
-  // The smoke job may name the image the later jobs run in.
-  const compute = { ...settings.compute };
+  const { compute } = settings;
   let law = settings.law;
   // ── Bootstrap ────────────────────────────────────────────────────────────────
   phase("Bootstrap");
@@ -24,14 +23,13 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
       `Make sure ${ledger} exists (sections ## pending, ## in_progress, ## done, ## blocked, ## handed_over, ## findings; git ignores it and it is never committed). ` +
       (localOn
         ? `Backends: for each of ${JSON.stringify(requestedBackends)}, check whether the toolchain is installed (nvcc / hipcc / xcrun metal / icpx ...) and the project can be configured for it, and whether a device is present (nvidia-smi / rocm-smi / system_profiler ...). Name the scoped build and test command per backend. `
-        : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE molq smoke job (not on this host) whether the image has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
+        : `Backends: for each of ${JSON.stringify(requestedBackends)}, check inside ONE molq smoke job (not on this host) whether the machine has its toolchain (cmake --version, nvcc --version / hipcc ...) and whether the job sees a device of that kind (nvidia-smi / rocm-smi ...). Report device=false for every backend (nothing runs on this host) and remote=true for each one the job can build and run (cpu: whenever the job ran). Name the scoped build and test command per backend. `) +
       (remoteOn && localOn
-        ? "Remote compute: if a backend has no device on this host (its toolchain may be missing here too: the job image brings one), check that the cluster answers (" +
+        ? "Remote compute: if a backend has no device on this host (its toolchain may be missing here too: the cluster's machine brings one), check that the cluster answers (" +
           `${settings.molq.command} cluster get ${compute.cluster || "<none registered>"}; when it does not, the backend is build-only and you say so). ` +
-          `Image: ${compute.image || "none is configured, so name one the project gives"}. ` +
-          "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi, without copying /src) and wait for it: only a job that saw the device makes the backend remote=true. Report the job's cluster and image. "
+          "Then submit one smoke job (the recipe in REMOTE COMPUTE, running only the device query, e.g. nvidia-smi) and wait for it: only a job that saw the device makes the backend remote=true. "
         : remoteOn
-          ? `Image: ${compute.image || "none is configured, so name one the project gives"}. The smoke job follows the recipe in REMOTE COMPUTE but only queries toolchains and devices, without copying /src; when ${settings.molq.command} cluster get ${compute.cluster || "<none registered>"} fails there is no cluster: then report status blocked. Report the job's cluster and image. `
+          ? `The smoke job follows the recipe in REMOTE COMPUTE but only queries toolchains and devices; when ${settings.molq.command} cluster get ${compute.cluster || "<none registered>"} fails there is no cluster: then report status blocked. `
           : "") +
       "List leftover worktrees and branches under " +
       branchPrefix +
@@ -42,7 +40,6 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
   if (boot === null || boot.status === "blocked") return { stopped: { status: "blocked", summary: boot?.summary ?? "bootstrap failed" } };
   const branch = boot.branch || targetBranch || "the current branch";
   const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && ((remoteOn && b.remote === true) || (b.toolchain === true && ((localOn && b.device === true) || (allowBuildOnly && b.name !== "cpu")))));
-  if (remoteOn && !compute.image && boot.image) compute.image = boot.image;
   const where = (b: Backend): string => (localOn && b.device === true ? "local" : remoteOn && (b.remote === true || (!localOn && b.name === "cpu")) ? "remote" : "build-only");
   if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: localOn, remote: !localOn });
   const usableNames = usable.map((b) => b.name);
@@ -60,7 +57,7 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
   const localBackend = usable.find((b) => where(b) === "local")?.name;
   const remoteNote =
     remote.length > 0
-      ? ` REMOTE BACKENDS (molq jobs, image ${compute.image}): ${remote.join(", ")} — their tests and timings run as molq jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.`
+      ? ` REMOTE BACKENDS (molq jobs): ${remote.join(", ")} — their tests and timings run as molq jobs per REMOTE COMPUTE; t_s for them is measured inside the job, and CPU numbers compared with them must come from the same job.`
       : "";
   log(`target ${target}, ${deliver} into ${branch}, backends ${usable.map((b) => `${b.name} (${where(b)})`).join(", ")}, agents ${agents}, census rounds ${maxWaves === Infinity ? "unlimited" : `≤ ${maxWaves}`}`);
   if (areas.length) log(`areas ${areas.map(({ id, name }) => `${id}=${name}`).join("; ")}`);
@@ -94,5 +91,5 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
   law += `EVIDENCE: ${evidenceRoot}/<slug>/ holds what a verification captured. Git ignores it, it is never committed, and no step deletes it (Tack does, after 30 days). `;
   log(`verifier: ${proven ? `proven on ${verifier!.proof!.feature}` : verifier?.status === "missing" || !skillPath ? "no verification skill" : "draft, not trusted"}`);
 
-  return { branch, usable, usableNames, where, runnable, remote, remoteNote, law, compute, verifier, proven, skillPath };
+  return { branch, usable, usableNames, where, runnable, remote, remoteNote, law, verifier, proven, skillPath };
 }

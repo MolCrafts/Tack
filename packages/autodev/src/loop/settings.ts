@@ -45,13 +45,10 @@ export interface Args {
     cluster?: string;
     enabled?: boolean;
     local?: boolean;
-    image?: string;
     gpus?: number;
-    gpu_model?: string;
     cpus?: number;
     memory_gib?: number;
     time_limit_seconds?: number;
-    mounts?: { source: string; target: string }[];
   };
   intermediates?: string[];
   verification?: { skill?: string; create?: boolean };
@@ -165,15 +162,11 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const localOn = !remoteOn || c.local === true;
   const compute = {
     cluster: c.cluster ?? molq.cluster ?? "",
-    image: c.image ?? "",
     gpus: c.gpus ?? 1,
-    gpuModel: c.gpu_model ?? "",
     cpus: c.cpus ?? 16,
     memoryGib: c.memory_gib ?? 64,
     timeLimit: c.time_limit_seconds ?? 7200,
   };
-  // Extra read-only inputs every job gets, e.g. pre-fetched build dependencies: [{source, target}].
-  const extraMounts = Array.isArray(c.mounts) ? c.mounts : [];
   const intermediates =
     Array.isArray(a.intermediates) && a.intermediates.length > 0
       ? a.intermediates
@@ -242,8 +235,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
         buildSpec(
           {
             argv: ["bash", "-c", "<script>"],
-            image: compute.image || "<image>",
-            mounts: [{ source: "<worktree>", target: "/src" }, ...extraMounts],
+            cwd: "<worktree>",
             ...(compute.gpus > 0 && { gpus: compute.gpus }),
             cpus: compute.cpus,
             memory_gib: compute.memoryGib,
@@ -252,8 +244,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
           },
         ),
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
-      `The script: JOB=$PWD first (the job starts in its own directory, the only one that comes back); then rsync -a --exclude '/build*/' --exclude '/.git/' --exclude '/.tack/' /src/ /src-copy/ && cd /src-copy (never copy build directories: they are gigabytes and the copy alone can exhaust the time limit); build, test, benchmark; print results as JSON lines to stdout and write them to "$JOB/results.json". ` +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Then read stdout, stderr and results.json in ${jobsDir} (run_id is in the ref). They are removed some days after the job: copy what is evidence. Mount sources must lie under the cluster's shared roots. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
+      `Leave accelerators out of a job that needs no device: it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Then read stdout and stderr in ${jobsDir} (run_id is in the ref). They are removed some days after the job: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }
   if (localOn && slots)
@@ -312,7 +304,6 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     workRoot,
     /** Where jobs of this run may still be at work when their item ends. */
     clusters: [...(remoteOn ? [compute.cluster] : []), ...(localOn && slots ? [slots.cluster] : [])].filter(Boolean),
-    buildCluster: localOn ? slots?.cluster : undefined,
     molq,
     verifiers,
     reviewOn,

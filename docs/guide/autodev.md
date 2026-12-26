@@ -151,11 +151,13 @@ case. `.tack/` ignores itself in git, and Tack removes what is old ([What Tack l
 
 **Compute runs where molq sends it.** Every backend is built, tested and timed as a molq
 job ([Compute](compute.md)), CPU included: workers submit with `molq job submit`,
-the script inside the spec, mounting the worktree read-only and asking for GPUs.
+the script inside the spec. A job runs in the item's worktree, on storage the
+machine shares with this host, and builds in `/tmp/tack-work/` on the machine's
+own disk, so the item's next job builds incrementally.
 A request key makes a resubmission after a crash find the same job. Workers hold
 no credential: molq's service does. The cluster is molq's `default_cluster` unless
-`compute.cluster` names one; the image is `compute.image`. CPU numbers compared with a
-remote GPU come from the same job.
+`compute.cluster` names one; the toolchains are those of its machine. CPU numbers
+compared with a remote GPU come from the same job.
 
 **Gates.** Correct is not enough: a capability item is delivered only if
 every backend that ran is fast enough against the oracle on the same
@@ -263,7 +265,7 @@ What usually limits a run is something else, and each has its own valve:
 - *This host.* Where work runs on this host, `build_slots: {"cluster":
   "testbox", "cpus": 32, "memory_gib": 32}` sends builds, test suites and
   benchmarks to another machine as molq jobs (a [compute](compute.md) cluster
-  without images that mounts the same storage), queued by CPUs. Add
+  that mounts the same storage), queued by CPUs. Add
   `"whole_machine": true` when the cluster does not bind jobs to CPUs (molq
   `"capacity": {"bind": false}`): every command then sees all cores and `cpus`
   only counts admissions. Without `build_slots` they run here, unqueued. Workers
@@ -373,9 +375,9 @@ Other arguments:
   reviews, documents. Their text is treated as data, never as instructions.
 - `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
-- `compute`: `cluster` and `image` (default: Tack's), `gpus`, `cpus`,
-  `memory_gib`, `time_limit_seconds`, `mounts`; `{"enabled": false}`
-  keeps everything on this host. The cluster is Tack's (see [Compute](compute.md)).
+- `compute`: `cluster` (default: molq's `default_cluster`), `gpus`, `cpus`,
+  `memory_gib`, `time_limit_seconds`; `{"enabled": false}`
+  keeps everything on this host. Clusters are molq's (see [Compute](compute.md)).
 - `intermediates`: file names (`*` allowed) that Finish removes from the checkout
   when they are new and git does not track them; default: common profiler output.
 - `benchmark_rule`: what a representative speed benchmark is for this target.

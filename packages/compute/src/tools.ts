@@ -26,15 +26,13 @@ async function guide(service: ComputeService, molq: Molq, config: ComputeConfig,
   const command = config.molq;
   const known = await molq.preferences();
   const root = await service.projectRootOf(sessionOf(exec));
-  const common = { argv: ["bash", "-c", "<script>"], name: "<name>" };
   return [
     `What this machine's owner set in molq (clusters, budgets, presets with their notes, accounts by project). Follow it; do not work around it:`,
     JSON.stringify(known),
     `Submit, with the script inside the spec (no script file, no job directory of your own):`,
     `  ${command} job submit <cluster> --project-root ${root} --request-key <key> [--preset <name>] --spec @- <<'EOF'`,
-    `  in a container image: ${JSON.stringify(buildSpec({ ...common, image: "<repo@sha256:...>", mounts: [{ source: "<dir on shared storage>", target: "/src" }], gpus: 1 }))}`,
-    `  on the machine itself (scheduler shell): ${JSON.stringify(buildSpec({ ...common, cwd: "<dir>" }))}`,
-    `Build the JSON with jq (--arg script "$script") so the script is quoted right. A second submit with the same request key finds the same job. Keep .result.ref of the answer (one line of JSON): it names the job.`,
+    `  ${JSON.stringify(buildSpec({ argv: ["bash", "-c", "<script>"], name: "<name>", cwd: "<dir>", gpus: 1 }))}`,
+    `Build the JSON with jq (--arg script "$script") so the script is quoted right; leave accelerators out when the job needs no GPU. A second submit with the same request key finds the same job. Keep .result.ref of the answer (one line of JSON): it names the job.`,
     `Wait: ${command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded). State and exit code: ${command} job status --ref '<ref>'. Stop: ${command} job cancel --ref '<ref>'. Running jobs: ${command} job list <cluster> --project-root ${root}.`,
     `A job in state queued waits for its turn, on the cluster or under a budget: wait for it, do not submit it again.`,
     `Output: ${root}/.molq/jobs/<run_id>/ has stdout, stderr and what the job wrote in its own directory. It is removed 3 days after the job ended: copy what must stay.`,

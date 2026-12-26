@@ -45,17 +45,18 @@ describe("autodev workflow", () => {
       "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "review-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
       "confirm-df-mp2", "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
     ]);
-    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { image: "harbor.will/x/cuda@sha256:" + "a".repeat(64) } });
+    expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas" } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
     // Every job is submitted with molq itself, its script inside the spec: no wrapper, no file, no job directory.
     expect(port.prompt).toContain("molq job submit lavas --project-root <repo>/.tack --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'");
     const spec = JSON.parse(port.prompt.split("--spec @- <<'EOF'\n")[1]!.split("\nEOF")[0]!) as { execution: Record<string, unknown>; resources: Record<string, unknown> };
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
-    expect(spec.execution).toMatchObject({ container: { mounts: [{ source: "<worktree>", target: "/src", read_only: true }] }, units: [{ command: { argv: ["bash", "-c", "<script>"] } }] });
+    expect(spec.execution).toEqual({ env: {}, cwd: "<worktree>", units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", "<script>"] } }] });
     expect(port.prompt).toContain("<repo>/.tack/.molq/jobs/<run_id>/");
     for (const { prompt } of run.calls) expect(prompt).not.toMatch(/tack compute|autodev slot|run\.sh/);
-    expect(port.prompt).toContain("--exclude '/build*/'");
-    expect(port.prompt).toContain("REMOTE BACKENDS (molq jobs, image harbor.will/x/cuda@sha256:");
+    expect(port.prompt).toContain("Build outside the sources, in /tmp/tack-work/atomiverse/<slug>/ on the machine's own disk");
+    expect(port.prompt).toContain("REMOTE BACKENDS (molq jobs): cpu, cuda");
+    for (const { prompt } of run.calls) expect(prompt).not.toMatch(/\/src\/|<image>|digest-pinned/);
     expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["research-df-mp2"]);
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("design it yourself");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("fixes the observable and the tolerance, not the method");
@@ -271,11 +272,6 @@ describe("autodev workflow", () => {
     expect(impl).toContain("CONTINUE df-mp2 (capability), attempt 1: check out the existing branch autodev/df-mp2");
     expect(impl).toContain("The last attempt stopped at: SiC deck missing");
     expect(run.value).toMatchObject({ landed: ["df-mp2"] });
-  });
-
-  it("adds the configured read-only mounts to every compute job", async () => {
-    const run = await runAutodev({ target: "Atomiverse", oracle: "QE", optimize_rounds: 0, compute: { mounts: [{ source: "/mdata/fc", target: "/opt/fc" }] } }, happy());
-    expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).toContain('{"source":"/mdata/fc","target":"/opt/fc","read_only":true}');
   });
 
   it("keeps a backend with no device anywhere as build-only, and delivers as a PR labeled for the superagent", async () => {

@@ -24,8 +24,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       summary: { type: "string" },
       branch: { type: "string" },
       backends: { type: "array", items: backendSchema },
-      cluster: { type: "string", description: "the cluster Tack compute ran the smoke job on ('' if none works)" },
-      image: { type: "string", description: "digest-pinned image (repo@sha256:...) with the GPU toolchain, for remote jobs" },
     },
   };
   const verifierSchema = {

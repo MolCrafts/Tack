@@ -17,7 +17,7 @@ export interface Deployment {
   tests: string[];
   publish: boolean;
   local: boolean;
-  remote?: { image: string; cpus: number; mounts: { source: string; target: string; read_only?: boolean }[] };
+  remote?: { cpus: number };
   policy: Policy;
   attempts: number;
   extensions?: Selection;
@@ -74,17 +74,7 @@ export function deployments(value: unknown): Deployment[] {
     )
       throw new Error("Invalid attempt or measurement policy");
     if (d.local !== true && !d.remote) throw new Error("Configure a molq target or explicitly allow local execution");
-    if (
-      d.remote &&
-      (typeof d.remote.image !== "string" ||
-        !d.remote.image.trim() ||
-        !Number.isSafeInteger(d.remote.cpus) ||
-        d.remote.cpus < 1 ||
-        !Array.isArray(d.remote.mounts) ||
-        d.remote.mounts.some((m) => !isAbsolute(m.source) || !isAbsolute(m.target) || m.read_only === false))
-    ) {
-      throw new Error("Configure a molq image, CPU count and read-only dependency mounts");
-    }
+    if (d.remote && (!Number.isSafeInteger(d.remote.cpus) || d.remote.cpus < 1)) throw new Error("Configure the CPU count of a molq job");
     return {
       ...d,
       checkout,

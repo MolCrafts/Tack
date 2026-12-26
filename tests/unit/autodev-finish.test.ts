@@ -84,15 +84,27 @@ describe("the last stage of an item", () => {
     const r = repo([]);
     for (const slug of ["mp2", "ccsd"]) mkdirSync(join(r.dir, ".tack", "tmp", slug), { recursive: true });
     const jobs: string[] = [];
-    const it = finisher(r.dir, molq, async (command) => (jobs.push(command), NONE));
-    await it.finish(ask([{ slug: "mp2" }, { slug: ".." }, { slug: "a b" }, { slug: "$(x)" }], { buildCluster: "testbox" }));
+    let machine: { state: string } | null = null;
+    const it = finisher(r.dir, molq, async (command) => {
+      if (command.includes(" cluster get ")) return JSON.stringify({ result: { machine } });
+      if (command.includes(" job submit ")) jobs.push(command);
+      return NONE;
+    });
+    await it.finish(ask([{ slug: "mp2" }, { slug: ".." }, { slug: "a b" }, { slug: "$(x)" }], { clusters: ["testbox"] }));
     expect([existsSync(join(r.dir, ".tack/tmp/mp2")), existsSync(join(r.dir, ".tack/tmp/ccsd"))]).toEqual([false, true]);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toContain(`molq job submit testbox --project-root '${join(r.dir, ".tack")}'`);
     expect(jobs[0]).toContain("rm -rf -- /tmp/tack-work/unit-test-none/mp2; ");
-    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp", buildCluster: "testbox" }));
-    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp/tack-work/..", buildCluster: "testbox" }));
+    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp", clusters: ["testbox"] }));
+    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp/tack-work/..", clusters: ["testbox"] }));
     expect(jobs).toHaveLength(1);
+    // A closed machine has nothing left, and a job would open it again.
+    machine = { state: "closed" };
+    await it.finish(ask([{ slug: "mp2" }], { clusters: ["testbox"] }));
+    expect(jobs).toHaveLength(1);
+    machine = { state: "open" };
+    await it.finish(ask([{ slug: "mp2" }], { clusters: ["testbox"] }));
+    expect(jobs).toHaveLength(2);
   });
 
   it("has the build machine drop what nothing changed in for two days, and nothing younger", () => {
@@ -129,7 +141,7 @@ describe("the last stage in the loop", () => {
     const run = await runAutodev(args, happy(), { finisher: it });
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.some((label) => label.startsWith("cleanup"))).toBe(false);
-    expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine", target: "dev", clusters: ["testbox"], buildCluster: "testbox", items: [{ slug: "df-mp2", branch: "autodev/df-mp2", worktree: "/w/df", merged: true }] });
+    expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "autodev/df-mp2", worktree: "/w/df", merged: true }] });
     expect(asked[0]!.keep).toEqual(["dev", "autodev/merge-queue", "autodev/verification"]);
     expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue", "verification"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
