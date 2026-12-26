@@ -24,7 +24,7 @@ import { type Args, readSettings } from "./settings.js";
 import type { Ended, Finisher } from "./finish.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
-import { type Deliver, type Done, type Item, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Work } from "./types.js";
+import { type Deliver, type Done, type Item, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Verify, type Work } from "./types.js";
 
 export interface LoopDeps {
   /** How a worker calls molq here, and where its jobs go by default. */
@@ -108,6 +108,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   let lastFresh = past.open.length;
   let lastFull = false;
   let settledSinceCensus = 0;
+  /** A merge may free what the ledger holds back until then. */
+  let landedSinceCensus = false;
   let emptyCensus = 0;
   let failStreak = 0;
   let mergesLost = 0;
@@ -127,11 +129,9 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
 
   // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
   const conflict = (task: Task) => {
-    // Two unfinished items that rest on each other's files would both wait for ever: one that has its files yields only to an item at work.
-    const has = claims.has(task.item.slug);
-    const atWork = (slug: string) => writing.has(slug) || [...merging, ...mergeQueue].some((entry) => entry.task.item.slug === slug);
+    // A branch that goes on has its edits already: waiting would spare no conflict.
+    if (task.retry !== undefined || task.item.continue_branch) return undefined;
     for (const [slug, other] of claims) {
-      if (has && !atWork(slug)) continue;
       const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches));
       if (path !== undefined) return { slug, path };
     }
@@ -194,7 +194,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   }
 
   async function writeTask(task: Task): Promise<void> {
-    let work = task.work!;
+    let work: Work = { ...task.work!, pass: { at: -1 } };
     try {
       for (const step of item.write) {
         work = await step(work);
@@ -309,7 +309,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   function waitsFor(task: Task, work: Work): string[] {
     if (!work.impl?.branch) return [];
     const merged = there();
-    const named = [work.impl, ...(work.ports ?? []).map((port) => port.result)].flatMap((step) => (green(step) ? [] : ((step as Stage | null)?.waits_for ?? [])));
+    const slow = work.speed?.ok === false ? (work.waits ?? []) : [];
+    const named = [work.impl, ...(work.ports ?? []).map((port) => port.result), work.verify].flatMap((step) => (green(step) ? [] : ((step as Stage | Verify | null)?.waits_for ?? []))).concat(slow);
     return [...new Set(named)].filter((slug) => slug !== task.item.slug && !merged.has(slug));
   }
 
@@ -416,6 +417,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const round = begin("census");
     fact({ fact: "census", round });
     settledSinceCensus = 0;
+    landedSinceCensus = false;
     const wanted = Math.min(Math.max(room(), 1), CENSUS_ITEMS);
     let known = new Set<string>();
     const ask = () => {
@@ -467,6 +469,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   function land({ task, work, done }: Queued, round: number): void {
     log(`merged ${done.slug} (round ${round})`);
     finish(task, work, "merged", done);
+    landedSinceCensus = true;
+    emptyCensus = 0;
   }
 
   async function mergeRound(): Promise<void> {
@@ -679,7 +683,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     // Census: when the pool runs low, or the last one could not fill it in one answer, and something changed since.
     const idle = quiet && inFlight() === 0 && settled.length === booked && !busy.close;
     const low = backlog() < ahead || (lastFull && room() >= Math.ceil(agents / 4));
-    const changed = rounds.census === 0 || lastFull || (lastFresh > 0 && settledSinceCensus > 0) || idle;
+    const changed = rounds.census === 0 || lastFull || (lastFresh > 0 && settledSinceCensus > 0) || landedSinceCensus || idle;
     if (dry === undefined && !busy.census && rounds.census < maxWaves && low && changed) {
       if (!affordable()) {
         if (inFlight() === 0) halt = "budget";

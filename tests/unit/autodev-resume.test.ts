@@ -160,6 +160,26 @@ describe("carrying a run on", () => {
     third.close();
   });
 
+  it("checks again what changed: an answer given before the step ahead of it was done anew judged other code", async () => {
+    const dir = scratch();
+    const w = world(["a"]);
+    const abort = new AbortController();
+    const first = Journal.open("one", { dir });
+    // Everything but its merge is done when the run is stopped; carried on, it gets an Optimize round it did not have.
+    const cut: Reply = (prompt, label) => {
+      if (label.startsWith("deliver-")) abort.abort("restart");
+      abort.signal.throwIfAborted();
+      return w.reply(prompt, label);
+    };
+    await expect(runAutodev({ ...ARGS, optimize_rounds: 0 }, cut, { journal: first, repository: w.git, signal: abort.signal })).rejects.toBe("restart");
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    const rest = await runAutodev(ARGS, w.reply, { journal: second, repository: w.git });
+    second.close();
+    expect(rest.labels.filter((label) => label.endsWith("-a") || label.includes("-a-"))).toEqual(["optimize-a-1", "simplify-a", "confirm-a"]);
+    expect(rest.value.landed).toEqual(["a"]);
+  });
+
   it("keeps an item set aside across a restart until what it waits for is merged, and asks again where a person was to decide", async () => {
     const dir = scratch();
     const w = world(["gw", "asks", "solver"]);

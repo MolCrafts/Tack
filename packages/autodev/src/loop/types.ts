@@ -4,6 +4,7 @@
  * and only `required` fields are sure to be there.
  */
 import type { Speed } from "../facts.js";
+import type { Pass } from "./calls.js";
 
 export interface Item {
   slug: string;
@@ -117,6 +118,9 @@ export interface Verify {
   irreversible?: string;
   tolerance?: string;
   t_oracle_s?: number;
+  /** The oracle cannot run this at all: no comparison with it, every other speed rule holds. */
+  no_oracle_time?: string;
+  waits_for?: string[];
   perf_exempt?: boolean;
   perf_exempt_reason?: string;
 }
@@ -169,6 +173,7 @@ export interface Optimize {
   t_before_s?: number;
   t_after_s?: number;
   accuracy_ok?: boolean;
+  waits_for?: string[];
 }
 
 export interface Simplify {
@@ -176,6 +181,7 @@ export interface Simplify {
   summary: string;
   test_commands?: string;
   head_sha?: string;
+  no_oracle_time?: string;
   review?: { title: string; taken: boolean; why: string }[];
   t_oracle_s?: number;
   backends?: BackendResult[];
@@ -186,6 +192,9 @@ export interface Confirm {
   summary: string;
   evidence: Evidence[];
   problems?: Problem[];
+  /** Timed again after a repair in this step. */
+  t_oracle_s?: number;
+  backends?: BackendResult[];
 }
 
 export interface Census {
@@ -235,6 +244,8 @@ export const OWNER = "owner";
 
 /** Everything the steps of one attempt at an item have found so far. */
 export interface Work {
+  /** Where this walk through the steps stands in the journal (calls.ts). */
+  pass?: Pass;
   item: Item;
   retry?: Retry;
   required: string[];
@@ -260,6 +271,8 @@ export interface Work {
   suggestions?: Suggestion[];
   rounds?: { round: number; kept: boolean; note: string }[];
   untried?: Suggestion[];
+  /** What a blocked Optimize waits for. */
+  waits?: string[];
   simplify?: Simplify | null;
   speed?: Gate;
   followUps?: Suggestion[];

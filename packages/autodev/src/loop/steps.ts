@@ -39,7 +39,7 @@ export function itemSteps(deps: StepsDeps) {
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, speedVerdict, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
-  const run = <T>({ item, retry }: { item: Item; retry?: Retry }, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label));
+  const run = <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass);
 
   const scopeOf = (item: Item): string =>
     (item.closes?.length ? `It closes a group of gaps with one cause (${item.shared_cause || "see the ledger"}): ${item.closes.join(", ")}; fix the cause, and cover every one of them. ` : "") +
@@ -109,10 +109,10 @@ export function itemSteps(deps: StepsDeps) {
           (s.item.kind === "tooling"
             ? `2) Check the acceptance (${s.item.acceptance}): the tool or check catches the finding it is for and passes on the clean tree; report that as accuracy_ok on cpu. 3) Do not time it. `
             : `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
-              `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. perf_exempt only when timing cannot mean anything (say why). `) +
+              `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `) +
           `4) Drive it as a user would, on every backend that runs, through the public entry point (${s.item.entry_point || "find it: the public API, command or input file"}), not an internal setter, a test hook or the unit test. For each backend save the command, its output and the resulting state under ${evidenceRoot}/${s.item.slug}/ (copy a remote job's results there) and report it in evidence with the path, checked to exist. If no public entry point reaches it, report no evidence and say so. Run the examples of the documentation this branch added or changed exactly as written: one that does not do what the text says makes the head red. ` +
           "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
-          "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened, and in irreversible any effect a git revert would not undo. " +
+          "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
           remoteNote +
           " A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (Optimize comes next). Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.",
         { label: `${label}${suffix}`, phase: "Verify", schema: schemas.verify },
@@ -216,7 +216,8 @@ export function itemSteps(deps: StepsDeps) {
     // Check: verify, then review, by agents that wrote none of it. What they find is repaired and checked again, as often as the item's rounds allow.
     async (s) => {
       if (!green(s.impl) || s.ports!.some((p) => !green(p.result))) return { ...s, verify: null };
-      const limit = roundsOf(s.item);
+      let limit = roundsOf(s.item);
+      let unread = true;
       let work: Work = { ...s, repairs: 0, suggestions: [] };
       let open: Problem[] = [];
       let whole = true;
@@ -233,6 +234,9 @@ export function itemSteps(deps: StepsDeps) {
             const review = await reviewed(work, suffix, open);
             const { open: next, faults } = sift(work, "review", review.problems);
             open = next;
+            // The first review of an item whose rounds went into red tests: what it finds gets one repair too.
+            if (unread && round > 0 && open.length > 0) limit = Math.max(limit, round + 1);
+            unread = false;
             work = { ...work, faults, suggestions: review.suggestions.slice(0, 6) };
           } else open = [];
           found = `An independent verification found: ${fault}. Its report: ${verify.summary || "none"}. Its commands: ${verify.test_commands || "none"}.`;
@@ -267,6 +271,7 @@ export function itemSteps(deps: StepsDeps) {
       const ideas = s.suggestions!.filter((x) => x.area === "performance" && x.when === "now");
       const planned = Math.max(optimizeRounds, Math.min(ideas.length, maxOptimizeRounds));
       let misses = 0;
+      let waits: string[] | undefined;
       let cpuT = byName(s.verify!.backends, "cpu")?.t_s;
       const tOracle = s.verify!.t_oracle_s;
       const gpuT: Record<string, number> = Object.fromEntries(
@@ -278,14 +283,14 @@ export function itemSteps(deps: StepsDeps) {
           }),
       );
       // Below the speed gate (CPU vs oracle, or a GPU losing to CPU) the item keeps optimizing past optimize_rounds, up to max_optimize_rounds.
-      const cpuBehind = () => againstOracle(s.item) && s.verify!.perf_exempt !== true && !(cpuT && tOracle && tOracle / cpuT >= oracleSpeedup("cpu"));
+      const cpuBehind = () => againstOracle(s.item) && s.verify!.perf_exempt !== true && Boolean(cpuT && tOracle && tOracle / cpuT < oracleSpeedup("cpu"));
       const gpuOracle = againstOracle(s.item) && tOracle;
       const gpuBehind = () => (s.verify!.perf_exempt === true || !cpuT ? [] : Object.entries(gpuT).filter(([n, t]) => cpuT! / t < gpuMinSpeedup || (gpuOracle && tOracle / t < oracleSpeedup(n))));
       const behind = () => cpuBehind() || gpuBehind().length > 0;
       for (let round = 1; s.item.kind !== "tooling" && (round <= planned || (behind() && round <= maxOptimizeRounds)) && !low(); round += 1) {
         const target =
           (cpuBehind()
-            ? `SPEED TARGET: the CPU path must run at least ${oracleSpeedup("cpu")}x faster than ${oracle}; it is now ${cpuT && tOracle ? pace(tOracle / cpuT, oracle) : "untimed against it"}. Work on the CPU path until it is. `
+            ? `SPEED TARGET: the CPU path must run at least ${oracleSpeedup("cpu")}x faster than ${oracle}; it is now ${pace(tOracle! / cpuT!, oracle)}. Work on the CPU path until it is. `
             : "") +
           gpuBehind()
             .map(
@@ -315,9 +320,14 @@ export function itemSteps(deps: StepsDeps) {
         if (kept.keep && o?.t_after_s && tuned === "cpu") cpuT = o.t_after_s;
         else if (kept.keep && o?.t_after_s && tuned in gpuT) gpuT[tuned] = o.t_after_s;
         misses = kept.keep ? 0 : misses + 1;
+        // Another round would meet the same obstacle.
+        if (o?.status === "blocked") {
+          waits = o.waits_for;
+          break;
+        }
         if (misses >= (behind() ? 3 : 2)) break;
       }
-      return { ...s, rounds, untried: ideas.slice(rounds.length) };
+      return { ...s, rounds, waits, untried: ideas.slice(rounds.length) };
     },
     async (s) => {
       if (!s.verify || s.fault !== undefined || s.unresolved !== undefined) return { ...s, simplify: null };
@@ -334,7 +344,7 @@ export function itemSteps(deps: StepsDeps) {
           s.verify!.test_commands +
           "." +
           remoteNote +
-          " Commit. status=green only if they pass; slow timings never make it red. Then time the benchmark on every backend that runs and the oracle, same threads and input, best of 3 warm: report backends (t_s each) and t_oracle_s. These final timings decide the speed gate. Report the branch head in head_sha.",
+          " Commit. status=green only if they pass; slow timings never make it red. Then time the benchmark on every backend that runs and the oracle, same threads and input, best of 3 warm: report backends (t_s each) and t_oracle_s, or in no_oracle_time why ${oracle} cannot run it at all. These final timings decide the speed gate. Report the branch head in head_sha.",
         { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: schemas.simplify },
       );
       const timed = gates.finalTimings(s.verify!, simp);
@@ -358,13 +368,13 @@ export function itemSteps(deps: StepsDeps) {
           work,
           law +
             `CONFIRM ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there. You wrote none of this code. The branch changed after it was verified (Optimize, Simplify, repairs). Build its head, run ${s.verify!.test_commands} once and replay this evidence through the same public entry points: ${JSON.stringify(s.verify!.evidence ?? [])}. ` +
-            `Save the new output under ${evidenceRoot}/${s.item.slug}/final/ and report it in evidence.${remoteNote} No timing: speed was judged before this step, so a missing or earlier timing never makes it red; leave timing commands out. A negative control breaks a copy on purpose: it passes when it fails as intended, so its nonzero exit never makes the head red; one that unexpectedly succeeds does. ` +
+            `Save the new output under ${evidenceRoot}/${s.item.slug}/final/ and report it in evidence.${remoteNote} ${round > (s.repairs ?? 0) ? `A repair changed the code after its speed was judged: time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) again on every backend that runs and ${oracle}, same threads and input, best of 3 warm, and report backends and t_oracle_s; slow timings never make it red. ` : "No timing: speed was judged before this step, so a missing or earlier timing never makes it red; leave timing commands out. "}A negative control breaks a copy on purpose: it passes when it fails as intended, so its nonzero exit never makes the head red; one that unexpectedly succeeds does. ` +
             (reviewOn ? `Then read what changed since ${work.checked ?? "it was verified"} (git diff there), documentation included: nobody but its author has seen it. ${PROBLEMS}` : "") +
             "Fix nothing. status=green only if every other command passed and every state still matches within the tolerance.",
           { label: `confirm-${s.item.slug}${round > (s.repairs ?? 0) ? `-r${round}` : ""}`, phase: "Simplify", schema: schemas.confirm },
         );
         const { open, faults } = sift(work, "confirm", reviewOn ? c?.problems : []);
-        work = { ...work, confirm: c, evidence: c?.evidence ?? [], followUps: [...(s.followUps ?? []), ...faults.slice(s.faults?.length ?? 0)], faults };
+        work = { ...work, confirm: c, ...(c?.backends && { speed: speedVerdict(s.item, s.required, gates.finalTimings(gates.finalTimings(s.verify!, s.simplify!), c)) }), evidence: c?.evidence ?? [], followUps: [...(s.followUps ?? []), ...faults.slice(s.faults?.length ?? 0)], faults };
         if (c === null || c.status === "blocked") return work;
         const failed = c.status !== "green";
         if (!failed && open.length === 0) return work;

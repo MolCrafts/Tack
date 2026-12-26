@@ -128,6 +128,12 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       risks: { type: "string" },
     },
   };
+  const waitsForSchema = {
+    type: "array",
+    items: { type: "string" },
+    description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision only a person may take; [] when another attempt can finish it now',
+  };
+  const noOracleTime = { type: "string", description: "only when the oracle cannot run this calculation at all: what it lacks, and how you made sure; never because timing it is laborious. '' when t_oracle_s is given" };
   const stageSchema = {
     type: "object",
     required: ["status", "summary"],
@@ -140,11 +146,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       build_command: { type: "string" },
       test_commands: { type: "string" },
       docs: { type: "string", description: "the user documentation this step changed, or why none was needed" },
-      waits_for: {
-        type: "array",
-        items: { type: "string" },
-        description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision only a person may take; [] when another attempt can finish it now',
-      },
+      waits_for: waitsForSchema,
     },
   };
   const backendResultSchema = {
@@ -176,10 +178,12 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         required: ["command", "broke", "failed"],
         properties: { command: { type: "string" }, broke: { type: "string", description: "what was broken on purpose, in a scratch copy" }, failed: { type: "boolean", description: "the check failed on the broken code" } },
       },
-      gates_weakened: { type: "string", description: "existing assertion, tolerance, pin, benchmark or map requirement this branch loosened; '' when none" },
+      gates_weakened: { type: "string", description: "existing assertion, tolerance, pin, benchmark or map requirement this branch loosened although neither the item's acceptance nor PROJECT LAW asks for it; '' when none" },
       irreversible: { type: "string", description: "effects of this branch a git revert would not undo; '' when none" },
       tolerance: { type: "string" },
       t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input" },
+      no_oracle_time: noOracleTime,
+      waits_for: waitsForSchema,
       backends: { type: "array", items: backendResultSchema },
       perf_exempt: { type: "boolean" },
       perf_exempt_reason: { type: "string" },
@@ -234,6 +238,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         description: "each review suggestion given to this step, by its title",
       },
       t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in this step" },
+      no_oracle_time: noOracleTime,
       backends: { type: "array", items: backendResultSchema, description: "final timings of the simplified branch" },
     },
   };
@@ -251,13 +256,14 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       t_before_s: { type: "number" },
       t_after_s: { type: "number" },
       accuracy_ok: { type: "boolean" },
+      waits_for: waitsForSchema,
       test_commands: { type: "string" },
     },
   };
   const confirmSchema = {
     type: "object",
     required: ["status", "summary", "evidence"],
-    properties: { status: { type: "string", enum: ["green", "red", "blocked"] }, summary: { type: "string" }, evidence: evidenceSchema, problems: problemsSchema },
+    properties: { status: { type: "string", enum: ["green", "red", "blocked"] }, summary: { type: "string" }, evidence: evidenceSchema, problems: problemsSchema, t_oracle_s: { type: "number" }, backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" } },
   };
   const retroSchema = {
     type: "object",

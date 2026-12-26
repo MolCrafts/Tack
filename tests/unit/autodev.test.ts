@@ -189,6 +189,13 @@ describe("autodev workflow", () => {
     expect(port.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("Work on the CPU path until it is.");
     const untimed = await runAutodev({ max_item_attempts: 1, optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: () => ({ ...verify(1, 0.4)(), t_oracle_s: undefined }) }));
     expect((untimed.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/no CPU timing against the oracle/);
+    // Nobody optimizes towards a time that was not taken; where the oracle cannot run it at all, only that comparison falls away.
+    const alone = (cuda: number) => runAutodev({ max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: () => ({ ...verify(1, cuda)(), t_oracle_s: undefined, no_oracle_time: "it has no CUDA polarization" }) }));
+    const [free, loses] = [await alone(0.4), await alone(3)];
+    expect(free.labels.filter((label) => label.startsWith("optimize-"))).toEqual([]);
+    expect(free.value.landed).toEqual(["df-mp2"]);
+    expect(free.logs.join("\n")).toContain("not compared with the oracle: it has no CUDA polarization");
+    expect((loses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda below 2x faster than cpu/);
     const gpuLoses = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
     expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda below 2x faster than cpu/);
   });
@@ -535,6 +542,66 @@ describe("autodev workflow", () => {
     const run = await runAutodev(QUICK, happy({ confirm }));
     expect(checks(run.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "confirm-df-mp2", "repair-df-mp2-1", "confirm-df-mp2-r1"]);
     expect(run.value.landed).toEqual(["df-mp2"]);
+  });
+
+  it("times a repair of the last check again: one that made it slow does not pass", async () => {
+    let n = 0;
+    const slow = [{ backend: "cpu", built: true, ran: true, t_s: 80 }, { backend: "cuda", built: true, ran: true, t_s: 1 }];
+    const confirm = () => (n++ === 0 ? { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [problem("wrong at zero")] } : { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [], t_oracle_s: 8, backends: slow });
+    const run = await runAutodev({ ...QUICK, max_item_attempts: 1 }, happy({ confirm }));
+    expect(run.calls.filter((c) => c.label.startsWith("confirm-")).map((c) => c.prompt.includes("again on every backend"))).toEqual([false, true]);
+    expect((run.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 10\.00x slower than oracle/);
+  });
+
+  it("repairs once what the first review finds after red tests used up the rounds", async () => {
+    let red = 0;
+    const base = happy({ review: reviewOf(problem("odd electrons")) }, [{ ...ITEM, rounds: 1 } as typeof ITEM]);
+    const run = await runAutodev(QUICK, (prompt, label) => (label.startsWith("verify-") && red++ === 0 ? { ...(base(prompt, label) as object), status: "red", summary: "nan" } : base(prompt, label)));
+    expect(checks(run.labels).filter((label) => label.startsWith("repair-"))).toEqual(["repair-df-mp2-1", "repair-df-mp2-2"]);
+    expect(run.value.landed).toEqual(["df-mp2"]);
+  });
+
+  it("stops optimizing when that waits for somebody, and sets the item aside", async () => {
+    const run = await runAutodev({ ...QUICK, max_optimize_rounds: 3 }, happy({
+      verify: () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 20 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.1 }] }),
+      optimize: () => ({ status: "blocked", summary: "the hotspot is shared", committed: false, waits_for: ["owner"] }),
+    }));
+    expect(run.labels.filter((label) => label.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1"]);
+    expect(run.logs.some((line) => line.startsWith("df-mp2: set aside until owner: speed gate"))).toBe(true);
+  });
+
+  it("takes a census after a merge: what waited for it in the ledger does not wait for the slowest item", async () => {
+    const slow = Promise.withResolvers<unknown>();
+    let landed = 0;
+    let census = 0;
+    const base = happy({
+      census: () => ((census += 1) === 1 ? { gaps_remaining: 3, items: ["base", "slow"].map((slug) => ({ ...ITEM, slug })), summary: "" } : landed > 0 && census < 4 ? { gaps_remaining: 1, items: [{ ...ITEM, slug: "next" }], summary: "" } : { gaps_remaining: 0, items: [], summary: "" }),
+      deliver: (prompt) => {
+        const merged = ["base", "slow", "next"].filter((slug) => prompt.includes(`"slug":"${slug}"`));
+        landed += merged.length;
+        return { status: "ok", summary: "", merged, failed: [] };
+      },
+    });
+    const run = await runAutodev({ ...QUICK, max_waves: 9, agents: 4 }, async (prompt, label) => {
+      if (label === "impl-slow") await slow.promise;
+      if (label === "impl-next") slow.resolve(undefined);
+      const answer = base(prompt, label);
+      return label.startsWith("impl-") ? { ...(answer as object), branch: `autodev/${label.slice(5)}`, worktree_path: `/w/${label.slice(5)}` } : answer;
+    });
+    expect([...run.value.landed].sort()).toEqual(["base", "next", "slow"]);
+  });
+
+  it("does not hold back a branch that has its edits already", async () => {
+    const files = { a: ["x.cpp"], b: ["x.cpp"] };
+    const both = Promise.withResolvers<unknown>();
+    const base = crew(files, {}, { census: () => ({ gaps_remaining: 2, summary: "", items: [{ ...ITEM, slug: "a" }, { ...ITEM, slug: "b", continue_branch: "autodev/b" }] }) }, { a: ["x.cpp"], b: ["x.cpp"] });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 4 }, async (prompt, label) => {
+      if (label === "impl-b") both.resolve(undefined);
+      if (label === "confirm-a" || label === "simplify-a") await both.promise;
+      return base(prompt, label);
+    });
+    expect(run.logs.filter((line) => line.startsWith("waiting b"))).toEqual([]);
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
   });
 
   it("takes censuses without limit when max_waves is null, and still ends when no gap is left", async () => {

@@ -132,13 +132,13 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   const pace = (speedup: number, than: string): string => (speedup >= 1 ? `${speedup.toFixed(2)}x faster than ${than}` : `${(1 / speedup).toFixed(2)}x slower than ${than}`);
 
   /** Verify's report with the timings taken after the last change. CPU and oracle go together: only a pair of one session compares. */
-  function finalTimings(verify: Verify, last: Simplify | null): Verify {
+  function finalTimings(verify: Verify, last: Pick<Simplify, "backends" | "t_oracle_s"> & { no_oracle_time?: string } | null): Verify {
     const paired = Boolean(last?.t_oracle_s && byName(last.backends, "cpu")?.t_s);
     const backends = verify.backends.map((b) => {
       const t_s = byName(last?.backends, b.backend)?.t_s;
       return t_s && (b.backend !== "cpu" || paired) ? { ...b, t_s } : b;
     });
-    return { ...verify, backends, ...(paired && { t_oracle_s: last!.t_oracle_s }) };
+    return { ...verify, backends, ...(paired && { t_oracle_s: last!.t_oracle_s }), ...(last?.no_oracle_time && { no_oracle_time: last.no_oracle_time }) };
   }
 
   /** Held to the oracle's speed: a new capability, and a new backend of one, whose CPU path everybody runs without that device. */
@@ -174,6 +174,10 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
       return verdict(best >= minSpeedup, notes.join(", "));
     }
     if (!againstOracle(item)) return verdict(true, notes.join(", ") || "untimed (not gated)");
+    if (speedup === undefined && v.no_oracle_time && !v.t_oracle_s) {
+      const blind = required.find((name) => (name === "cpu" || byName(v.backends, name)?.ran === true) && !byName(v.backends, name)?.t_s);
+      return verdict(blind === undefined, `${[...notes, `not compared with the oracle: ${v.no_oracle_time}`].join(", ")}${blind === undefined ? "" : `: no ${blind} timing`}`);
+    }
     if (speedup === undefined) return { ok: false, note: "no CPU timing against the oracle" };
     const tOracle = v.t_oracle_s!;
     needs.cpu = oracleSpeedup("cpu");

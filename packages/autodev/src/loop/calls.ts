@@ -4,10 +4,15 @@
  * about the service, nothing about the item.
  */
 import type { AgentCall } from "../core/engine.js";
-import type { Journal } from "./journal.js";
+import type { Journal, Kept } from "./journal.js";
 import { type Places, rankOf } from "./places.js";
 
-export type Ask = <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string) => Promise<T | null>;
+/** One walk through the steps of an item: the place in the journal of the last answer it used. */
+export interface Pass {
+  at: number;
+}
+
+export type Ask = <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string, pass?: Pass) => Promise<T | null>;
 
 export interface CallsDeps {
   call(request: AgentCall): Promise<unknown>;
@@ -42,11 +47,16 @@ export class Calls {
     this.used = deps.journal.past().calls;
   }
 
-  /** A step whose answer is kept under `key`: asked again when it gave none, and null when it still gives none. */
-  readonly step: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string): Promise<T | null> => {
+  /** A step whose answer is kept under `key`: asked again when it gave none, and null when it still gives none. In a `pass`, an answer older than the one before it judged other code and does not count. */
+  readonly step: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string, pass?: Pass): Promise<T | null> => {
     const { journal, log, places, wait } = this.deps;
     if (key === undefined) return this.once<T>(prompt, call, call.label);
-    if (journal.has(key)) return journal.answer(key) as T;
+    const use = (kept: Kept): T => {
+      if (pass !== undefined) pass.at = kept.at;
+      return kept.value as T;
+    };
+    const kept = journal.answer(key);
+    if (kept !== undefined && kept.at > (pass?.at ?? -1)) return use(kept);
     for (let tried = 1; ; tried += 1) {
       const text = journal.cutOff(key) ? CUT_OFF + prompt : prompt;
       const answer = await this.once<T>(text, call, key).catch((error: unknown) => {
@@ -56,7 +66,7 @@ export class Calls {
       });
       if (answer !== null) {
         journal.write({ e: "answer", key, value: answer });
-        return answer;
+        return use(journal.answer(key)!);
       }
       if (tried >= TRIES) return null;
       // One dead agent is asked again soon; when they all die, the run holds its breath.

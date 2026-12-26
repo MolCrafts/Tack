@@ -7,6 +7,7 @@
  * step; and what became of every item. Carrying on needs no saved program
  * state: the items without an outcome go through their steps again, and each
  * step that has an answer returns it at once, so the item is back where it was.
+ * A step done anew makes the answers after it stale: they judged other code.
  */
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -69,15 +70,22 @@ function parse(text: string): Written[] {
   return out;
 }
 
+/** An answer and its place in the journal: a later one was given later. */
+export interface Kept {
+  value: unknown;
+  at: number;
+}
+
 export class Journal {
-  private readonly answers = new Map<string, unknown>();
-  private readonly begun = new Set<string>();
+  /** The last answer and the last begin of each step, with their place in the journal. */
+  private readonly answers = new Map<string, Kept>();
+  private readonly begun = new Map<string, number>();
 
   private constructor(
     private readonly entries: Entry[],
     private file: number | undefined,
   ) {
-    for (const entry of entries) this.index(entry);
+    entries.forEach((entry, at) => this.index(entry, at));
   }
 
   /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
@@ -99,22 +107,17 @@ export class Journal {
   }
 
   write(entry: Entry): void {
-    this.entries.push(entry);
-    this.index(entry);
+    this.index(entry, this.entries.push(entry) - 1);
     if (this.file !== undefined) appendFileSync(this.file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
   }
 
-  has(key: string): boolean {
-    return this.answers.has(key);
-  }
-
-  answer(key: string): unknown {
+  answer(key: string): Kept | undefined {
     return this.answers.get(key);
   }
 
   /** An agent started on this step and gave no answer: what it did may still be lying around. */
   cutOff(key: string): boolean {
-    return this.begun.has(key) && !this.answers.has(key);
+    return (this.begun.get(key) ?? -1) > (this.answers.get(key)?.at ?? -1);
   }
 
   close(): void {
@@ -160,9 +163,9 @@ export class Journal {
     return past;
   }
 
-  private index(entry: Entry): void {
-    if (entry.e === "answer") this.answers.set(entry.key, entry.value);
-    else if (entry.e === "begin") this.begun.add(entry.key);
+  private index(entry: Entry, at: number): void {
+    if (entry.e === "answer") this.answers.set(entry.key, { value: entry.value, at });
+    else if (entry.e === "begin") this.begun.set(entry.key, at);
   }
 }
 

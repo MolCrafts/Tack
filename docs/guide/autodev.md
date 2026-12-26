@@ -255,7 +255,8 @@ assumption the two shared.
 The census gives each item its number of rounds: 1 for a small change with a clear
 reference, 2 as a rule, 3 for a new algorithm, several backends or a changed public
 interface. `max_repair_rounds` is the most any item gets. Verify, Review and the
-final check share them. When they are used up the item is not tried again and its
+final check share them; when red tests used them up, what the first review finds
+still gets one repair. When they are used up the item is not tried again and its
 branch is kept: it is blocked if a test or the accuracy still fails, and handed over
 to a person if only review problems are left.
 
@@ -275,7 +276,8 @@ What usually limits a run is something else, and each has its own valve:
   file at the same time: git merges them, the merge queue settles a conflict,
   and what it cannot settle goes back to its author. Once an item has a branch, the
   files that branch really changed count too. Only a file being rewritten
-  is kept from everybody else until that item is merged. Files every item adds a
+  is kept from everybody else until that item is merged; a kept branch goes on all
+  the same, since its edits are made. Files every item adds a
   line to (`CMakeLists.txt`, a registry) belong in `shared_files`: nobody
   rewrites those.
 - *Areas.* A census ranks by value, so a run left alone digs where it started.
