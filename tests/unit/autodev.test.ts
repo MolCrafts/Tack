@@ -125,6 +125,13 @@ describe("autodev workflow", () => {
     expect(won.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("SPEED TARGET: the CPU path must run at least 1.5x faster than");
     expect((won.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(won.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("ACCEPTANCE: correct is not enough");
+    // Nothing is compiled or tested twice for want of a rule: builds go on, steps run what the change reaches, the merge runs all.
+    const checking = won.calls.find((c) => c.label.startsWith("verify-"))!.prompt;
+    expect(checking).toContain("named after the configuration and never after a step, commit or attempt");
+    expect(checking).toContain("TESTS OF A STEP: run only the tests the change can reach");
+    expect(checking).toContain("one job on one machine");
+    expect(checking).not.toContain("Wipe build directories");
+    expect(won.calls.find((c) => c.label.startsWith("deliver-"))!.prompt).toContain("run the complete test suite once");
 
     const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5, max_item_attempts: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
     expect(stuck.labels.filter((l) => l.startsWith("optimize-"))).toHaveLength(3);

@@ -113,7 +113,8 @@ and a free place takes the next one at once (see
 7. **Verify**, by an agent that did not write the code: CPU against the pin,
    every other backend against CPU and the pin, timings per backend and for the
    oracle, a drive of the public entry point on every backend that runs, and a
-   negative control. The examples in the documentation are run as written. A red
+   negative control. It runs the tests the change can reach, not the whole suite.
+   The examples in the documentation are run as written. A red
    result is [repaired and checked again](#repair-rounds).
 8. **Review**, by another agent with a fresh context: it gets the task and the
    verified diff, documentation included, not the author's plan. Problems it can
@@ -131,7 +132,8 @@ and a free place takes the next one at once (see
     commands. If the branch moved since Verify, a fresh agent replays the
     evidence on its final commit and reads what changed since the last check.
 11. **Deliver**: a merge queue takes all branches that are green by then, up to
-    `merge_batch`, merges and tests them together on `autodev/merge-queue`, and
+    `merge_batch`, merges them on `autodev/merge-queue`, runs the complete test
+    suite there once for all of them, and
     moves the target branch forward to the tested commit. The loop then checks in git that each branch is in. A branch that breaks
     the set is found by halves and goes back to its author with the reason.
     With `"deliver": "pr"` it pushes the branches and opens PRs. Some work is
@@ -185,6 +187,12 @@ by `min_speedup` (default 1.05×). A GPU path must reach `gpu_min_speedup`
 that match the CPU reference within tolerance. Every backend that ran must
 pass its tests and stay within tolerance. A backend that could not run anywhere is reported
 `build-only` and stays pending in the ledger.
+
+**Builds and git.** An item keeps one branch, one worktree and one build directory
+per configuration from its first step to its merge, so each step compiles only what
+changed since the last. Steps do not rebase, stash or switch branches: that rewrites
+files, and the build starts over. Times that are compared come from one job on one
+machine, in alternation, with the same threads and convergence.
 
 <a id="verification"></a>
 **Verification.** Tests written next to the code share its blind spots, so an

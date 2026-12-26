@@ -105,7 +105,7 @@ export function itemSteps(deps: StepsDeps) {
         s,
         law +
           `VERIFY ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You did not write this code: judge what it does, not what its author says. Backends: ${s.required.join(", ")} (devices: ${runnable.join(", ") || "cpu only"}). ${scopeOf(s.item)}` +
-          "1) Run only the unit tests this branch added or changed, and the one regression case it owns, on every backend that has a device. " +
+          "1) Run the unit tests the change can reach (TESTS OF A STEP), and the one regression case it owns, on every backend that has a device. " +
           (s.item.kind === "tooling"
             ? `2) Check the acceptance (${s.item.acceptance}): the tool or check catches the finding it is for and passes on the clean tree; report that as accuracy_ok on cpu. 3) Do not time it. `
             : `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
@@ -114,7 +114,7 @@ export function itemSteps(deps: StepsDeps) {
           "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
           "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened, and in irreversible any effect a git revert would not undo. " +
           remoteNote +
-          " A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (Optimize comes next). Put every command in test_commands and the commit in head_sha. Wipe build directories you made only after timing.",
+          " A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (Optimize comes next). Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.",
         { label: `${label}${suffix}`, phase: "Verify", schema: schemas.verify },
       );
     const seen: Verify[] = [];
