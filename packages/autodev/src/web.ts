@@ -78,7 +78,9 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
     if (body.action === "resume") {
       if (typeof body.run !== "string") return Response.json({ error: "Name the run to carry on." }, { status: 400, headers: HEADERS });
       if (body.agents !== undefined && !(Number.isSafeInteger(body.agents) && (body.agents as number) > 0)) return Response.json({ error: "agents must be a positive whole number" }, { status: 400, headers: HEADERS });
-      const started = await resumeRun(board, deps.workflows, (sessionId) => agentOf<Agent>((service) => deps.get(service), sessionId), body.run, body.agents === undefined ? {} : { agents: body.agents as number });
+      if (body.args !== undefined && !isRecord(body.args)) return Response.json({ error: "args must be a JSON object" }, { status: 400, headers: HEADERS });
+      const change = { ...(body.args !== undefined && { args: body.args }), ...(body.agents !== undefined && { agents: body.agents as number }) };
+      const started = await resumeRun(board, deps.workflows, (sessionId) => agentOf<Agent>((service) => deps.get(service), sessionId), body.run, change);
       started.result.catch(() => undefined);
       return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });
     }

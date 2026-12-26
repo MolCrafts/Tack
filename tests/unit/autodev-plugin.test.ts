@@ -13,8 +13,10 @@ import { Followers, launch, type WorkflowResult } from "../../packages/autodev/s
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
 import { autodevRequest } from "../../packages/autodev/src/web.ts";
 import { parseConfig, type Workflows } from "../../packages/autodev/src/host.ts";
+import { Journal } from "../../packages/autodev/src/loop/journal.ts";
+import { TEARDOWN } from "../../packages/autodev/src/launch.ts";
 import { resumeInterrupted } from "../../packages/autodev/src/resume.ts";
-import type { RunView } from "../../packages/autodev/src/runs.ts";
+import type { BoardStore, RunView } from "../../packages/autodev/src/runs.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -104,11 +106,11 @@ function fakeJobs() {
   };
 }
 
-function setup(recorder?: RunRecorder) {
+function setup(recorder?: RunRecorder, store?: BoardStore) {
   const events = bus();
   const engine = fakeEngine(events);
   const jobs = fakeJobs();
-  const board = new RunBoard(undefined, recorder);
+  const board = new RunBoard(undefined, recorder, store);
   board.listen(events as never);
   const warnings: string[] = [];
   const logger = { warn: (message: string) => void warnings.push(message) };
@@ -337,21 +339,21 @@ describe("resumeOnStart", () => {
     const workflows = { run: (request: (typeof started)[number]) => { started.push(request); return { runId: `new-${started.length}`, result: Promise.resolve() }; } };
     const agents: Record<string, unknown> = { s1: { id: "agent-s1" } };
     const logs: string[] = [];
-    await resumeInterrupted(board, workflows as never, async (id) => {
+    await resumeInterrupted({ board, workflows: workflows as never, journals: undefined, agentOf: async (id) => {
       if (agents[id] === undefined) throw new Error(`session ${id} cannot be opened`);
       return agents[id] as never;
-    }, { info: (m) => void logs.push(m), warn: (m) => void logs.push(`warn ${m}`) });
+    }, logger: { info: (m) => void logs.push(m), warn: (m) => void logs.push(`warn ${m}`) } });
 
     expect(started).toEqual([{ args: { target: "s1" }, resume: "old-1", provider: "claude-code", parent: { id: "agent-s1" } }]);
     board.flush();
     expect(kept.find((r) => r.id === "old-1")).toMatchObject({ status: "error", resumedAs: "new-1", error: expect.stringContaining("resumed as new-1") });
-    expect(kept.find((r) => r.id === "old-2")!.error).not.toContain("resumed");
+    expect(kept.find((r) => r.id === "old-2")!.error).toBe("interrupted: tack web stopped while the run was going; not carried on: session gone cannot be opened");
     expect(logs.some((m) => m.startsWith("warn") && m.includes("old-2") && m.includes("cannot be opened"))).toBe(true);
   });
 
   it("carries one run on from the panel once, with another number of agents, and refuses what cannot go on", async () => {
     const publishing = { ...saved("s1"), args: { pipeline: ["dev"], deliver: "pr" } };
-    const stored = [run("cut", "running", saved("s1")), run("pr", "running", publishing), run("local", "running", { ...publishing, args: { pipeline: ["dev"], deliver: "local" } })];
+    const stored = [run("cut", "running", saved("s1")), run("changed", "cancelled", saved("s1")), run("pr", "running", publishing), run("local", "running", { ...publishing, args: { pipeline: ["dev"], deliver: "local" } })];
     const board = new RunBoard(undefined, undefined, { load: () => structuredClone(stored), save: () => undefined });
     const started: Record<string, unknown>[] = [];
     const workflows = { board, run: (request: Record<string, unknown>) => {
@@ -368,6 +370,9 @@ describe("resumeOnStart", () => {
     expect(await post({ action: "resume", run: "cut", agents: 40 })).toMatchObject({ status: 200, runId: "new-1" });
     expect(started[0]).toMatchObject({ args: { target: "s1", agents: 40 }, resume: "cut", parent: agent });
     expect((await post({ action: "resume", run: "cut" })).error).toContain("carried on as new-1: name that one");
+    expect(await post({ action: "resume", run: "changed", args: ["x"] })).toMatchObject({ status: 400 });
+    expect(await post({ action: "resume", run: "changed", args: { goal: "new" }, agents: 5 })).toMatchObject({ status: 200, runId: "new-2" });
+    expect(started.pop()!.args).toEqual({ goal: "new", agents: 5 });
     expect((await post({ action: "resume", run: "new-1" })).error).toMatch(/not started by autodev/);
     expect((await post({ action: "resume", run: "pr" })).error).toContain("it publishes: check its delivery first");
     // A pipeline has no journal: it starts over.
@@ -376,8 +381,58 @@ describe("resumeOnStart", () => {
     expect(started).toHaveLength(2);
   });
 
-  it("is off unless asked, and needs the board to be kept", () => {
-    expect(parseConfig({}).resumeOnStart).toBe(false);
+  it("goes on after Tack was stopped in order, not after someone cancelled it", async () => {
+    // The words are DSH's: a new version that changes them must fail here.
+    const registry = readFileSync(join(import.meta.dirname, "../../node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js"), "utf8");
+    for (const reason of TEARDOWN) expect(registry).toContain(`cancelForTeardown(${reason === "owner disposed" ? "owned" : "all"}, "${reason}")`);
+    let kept: RunView[] = [];
+    const t = setup(undefined, { load: () => [], save: (runs) => void (kept = structuredClone(runs)) });
+    const ids: string[] = [];
+    for (const reason of [...TEARDOWN, "cancelled by the user", undefined]) {
+      ids.push(launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd: "/w" }).runId);
+      await Promise.resolve();
+      t.jobs.jobs.at(-1)!.hooks!.cancel(reason);
+      await t.jobs.jobs.at(-1)!.outcome;
+    }
+    expect(ids.map((id) => t.board.get(id)!.status)).toEqual(["error", "error", "cancelled", "cancelled"]);
+    expect(t.board.get(ids[0]!)!.error).toContain("interrupted: tack web stopped");
+    const next = new RunBoard(undefined, undefined, { load: () => structuredClone(kept), save: (runs) => void (kept = structuredClone(runs)) });
+    expect(next.interrupted.map((one) => one.id)).toEqual(ids.slice(0, 2));
+    // Until each was carried on or refused; then never again.
+    next.resumedAs(ids[0]!, "new-1");
+    next.notResumed(ids[1]!, "no session");
+    next.flush();
+    expect(new RunBoard(undefined, undefined, { load: () => structuredClone(kept), save: () => undefined }).interrupted).toEqual([]);
+  });
+
+  it("stops carrying a run on by itself when three starts in a row finished nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autodev-fruitless-"));
+    dirs.push(dir);
+    const attempt = async (id: string) => {
+      const board = new RunBoard(undefined, undefined, { load: () => [run(id, "running", saved("s1"))], save: () => undefined });
+      const started: string[] = [];
+      const warned: string[] = [];
+      await resumeInterrupted({ board, journals: dir, workflows: { run: () => { started.push(id); return { runId: "new", result: Promise.resolve() }; } } as never, agentOf: async () => ({}) as never, logger: { info: () => undefined, warn: (m) => void warned.push(m) } });
+      return [started.length, warned.join()];
+    };
+    const open = (id: string, from?: string) => Journal.open(id, { dir, ...(from !== undefined && { from }) });
+    const first = open("r1");
+    first.write({ e: "answer", key: "a/0/impl-a", value: 1 });
+    first.close();
+    for (const n of [2, 3]) open(`r${n}`, `r${n - 1}`).close();
+    expect(await attempt("r3")).toEqual([1, ""]);
+    open("r4", "r3").close();
+    expect(await attempt("r4")).toEqual([0, expect.stringContaining("tack autodev resume r4")]);
+    const fifth = open("r5", "r4");
+    fifth.write({ e: "answer", key: "a/0/verify-a", value: 1 });
+    fifth.close();
+    expect(await attempt("r5")).toEqual([1, ""]);
+  });
+
+  it("is on unless turned off, and needs the board to be kept", () => {
+    expect(parseConfig({}).resumeOnStart).toBe(true);
+    expect(parseConfig({ persist: false }).resumeOnStart).toBe(false);
+    expect(parseConfig({ resumeOnStart: false }).resumeOnStart).toBe(false);
     expect(parseConfig({ resumeOnStart: true }).resumeOnStart).toBe(true);
     expect(() => parseConfig({ resumeOnStart: "yes" })).toThrow(/must be a boolean/);
     expect(() => parseConfig({ resumeOnStart: true, persist: false })).toThrow(/needs persist/);

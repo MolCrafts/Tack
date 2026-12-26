@@ -102,6 +102,9 @@ export interface Launched {
   result: Promise<WorkflowResult>;
 }
 
+/** What the jobs service says when it cancels a job because Tack stops or the session's agent is closed, not because someone killed it (DSH `dsh-jobs-local`, `cancelForTeardown`). */
+export const TEARDOWN = ["jobs service disposed", "owner disposed"];
+
 export function renderResult(name: string, result: WorkflowResult, maxChars: number): string {
   const count = `${result.agentsStarted} agent${result.agentsStarted === 1 ? "" : "s"}`;
   if (result.stopReason === "cancelled") return `workflow "${name}" was cancelled (${count})${result.error === undefined ? "" : `: ${result.error}`}`;
@@ -221,7 +224,10 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
     run: (job) => {
       run = begin(job);
       return {
-        cancel: (reason) => run!.cancel(reason ?? "workflow job killed"),
+        cancel: (reason) => {
+          if (reason !== undefined && TEARDOWN.includes(reason)) deps.board.cutOff(String(run!.id));
+          run!.cancel(reason ?? "workflow job killed");
+        },
         done: settled!.then((result) => {
           if (result.stopReason === "completed") return { status: "completed", detail: `${result.agentsStarted} agent${result.agentsStarted === 1 ? "" : "s"}`, result: renderResult(name, result, deps.maxResultChars) };
           if (result.stopReason === "cancelled") return { status: "killed" };

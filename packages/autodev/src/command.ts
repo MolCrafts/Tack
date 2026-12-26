@@ -34,9 +34,11 @@ Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
   cancel <run-id>              cancel a run
-  resume <run-id> [--agents <n>]
+  resume <run-id> [--agents <n>] [--args-file <file>]
                                carry on a run that was cancelled, cut off or
-                               ended early: finished steps are not done again
+                               ended early: finished steps are not done again.
+                               With --args or --args-file the new args replace
+                               the old ones for everything still to do
   stats [<run-id>...]          agents at once, agent time per feature, time and
                                failures per step, waits for files and merges;
                                without an id, every run that is going, and
@@ -242,11 +244,11 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
     const agents = values.agents === undefined ? {} : { agents: Number(values.agents) };
     if (command === "run" && values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
-    const given = command === "run" ? readArgs(values, deps.cwd) : undefined;
+    const given = readArgs(values, deps.cwd);
     const started = await webApi(deps, connection, API, {
       body:
         command === "resume"
-          ? { action: "resume", run: target, ...agents }
+          ? { action: "resume", run: target, ...(given !== undefined && { args: given }), ...agents }
           : {
               action: "run",
               ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),

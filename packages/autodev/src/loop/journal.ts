@@ -179,6 +179,16 @@ export function hasJournal(dir: string, run: string): boolean {
   }
 }
 
+/** How many times in a row the run was carried on, or begun, without one step being finished. */
+export function fruitless(dir: string, run: string): number {
+  let times = 0;
+  for (const entry of parse(readFileSync(journalPath(dir, run), "utf8"))) {
+    if (entry.e === "run") times += 1;
+    else if (entry.e === "answer") times = 0;
+  }
+  return times;
+}
+
 /** Journals kept, newest first: as many as the board keeps runs. */
 const KEEP = 50;
 

@@ -35,7 +35,8 @@ DSH already logs.
 **Unfinished work resumes on start only when asked.** A plugin that does work
 itself takes `resumeOnStart` in its row config, a plain DSH loader key set in
 a patch like any other (`- id: tack-superagent` / `config: { resumeOnStart:
-true }`). It is off by default.
+true }`). It is off by default, except for autodev runs, which cost hours when
+they stop unseen.
 - On: what was running or queued when `tack web` stopped carries on when it
   starts again: superagent tasks, taskforge batches, autodev runs.
 - Off: that work is left stopped (a superagent task blocked, a batch stopped,
