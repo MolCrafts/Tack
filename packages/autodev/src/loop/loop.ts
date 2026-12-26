@@ -69,7 +69,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const gates = gatesOf(settings);
   const schemas = schemasOf(areas);
   const past = journal.past();
-  const calls = new Calls({ call: steps.call, places: new Places(agents), journal, log, signal, wait: (ms) => deps.wait(ms, signal), queued: (slug, phase) => fact({ fact: "next", slug, phase }) });
+  const places = new Places(agents);
+  const calls = new Calls({ call: steps.call, places, journal, log, signal, wait: (ms) => deps.wait(ms, signal), queued: (slug, phase) => fact({ fact: "next", slug, phase }) });
 
   const ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
   if (ground.stopped !== undefined) return ground.stopped;
@@ -748,6 +749,18 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   for (const { slug } of settled) taken.add(slug);
   unpark();
   if (past.calls > 0) log(`carrying on: ${landed().length} merged before, ${past.open.length} items go on where they were${past.open.length ? `: ${past.open.map((one) => one.item.slug).join(", ")}` : ""}`);
+
+  signal.addEventListener("abort", () => places.open(), { once: true });
+  const end = async () => {
+    log(`ending: ${agents - places.free} steps are under way and finish first, none starts`);
+    await places.drain();
+    // What the last answers lead to (a journal line, a look at the repository) takes a moment.
+    await deps.wait(5_000, signal);
+    steps.cancel("ended after its steps");
+  };
+  const onEnding = () => void end().catch(() => undefined);
+  if (steps.ending.aborted) onEnding();
+  else steps.ending.addEventListener("abort", onEnding, { once: true });
 
   const before = (await deps.finisher?.untracked()) ?? new Set<string>();
   const cancelled = new Promise<never>((_, reject) => {

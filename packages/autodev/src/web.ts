@@ -75,6 +75,10 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       if (typeof body.run !== "string" || !board.cancel(body.run)) return Response.json({ error: "Only a live autodev run can be cancelled here." }, { status: 409, headers: HEADERS });
       return Response.json({ cancelled: body.run }, { headers: HEADERS });
     }
+    if (body.action === "end") {
+      if (typeof body.run !== "string" || !board.end(body.run)) return Response.json({ error: "Only a live run of the autodev loop can end after its steps." }, { status: 409, headers: HEADERS });
+      return Response.json({ ending: body.run }, { headers: HEADERS });
+    }
     if (body.action === "resume") {
       if (typeof body.run !== "string") return Response.json({ error: "Name the run to carry on." }, { status: 400, headers: HEADERS });
       if (body.agents !== undefined && !(Number.isSafeInteger(body.agents) && (body.agents as number) > 0)) return Response.json({ error: "agents must be a positive whole number" }, { status: 400, headers: HEADERS });
@@ -84,7 +88,7 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       started.result.catch(() => undefined);
       return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });
     }
-    if (body.action !== "run") return Response.json({ error: "action must be run, resume or cancel" }, { status: 400, headers: HEADERS });
+    if (body.action !== "run") return Response.json({ error: "action must be run, resume, cancel or end" }, { status: 400, headers: HEADERS });
     const hasSession = typeof body.session === "string" && body.session !== "";
     const hasWorkspace = typeof body.workspace === "string" && body.workspace !== "";
     if (hasSession === hasWorkspace) return Response.json({ error: "Pick a conversation first (session), or name a workspace directory to open a new one in: the run belongs to its session." }, { status: 400, headers: HEADERS });

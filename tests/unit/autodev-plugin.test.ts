@@ -200,6 +200,7 @@ describe("Autodev panel API", () => {
     expect((await post({ action: "run", session: "s" })).status).toBe(503);
     expect((await post({ action: "run", session: "s", args: [1] })).status).toBe(400);
     expect((await post({ action: "cancel", run: "nope" })).status).toBe(409);
+    expect((await post({ action: "end", run: "nope" })).status).toBe(409);
     expect((await post({ action: "explode" })).status).toBe(400);
     expect((await post({ action: "run", session: "s", workspace: "/w" })).status).toBe(400);
     expect((await post({ action: "run", workspace: "relative" })).status).toBe(503);

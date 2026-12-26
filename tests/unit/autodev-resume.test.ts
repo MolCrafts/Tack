@@ -101,6 +101,36 @@ describe("carrying a run on", () => {
     }
   });
 
+  it("ends after the steps under way: every answer is kept, and the run that carries on takes over no half-done step", async () => {
+    const whole = world(slugs);
+    const total = (await runAutodev(ARGS, whole.reply, { repository: whole.git })).calls.length;
+    for (let at = 1; at <= total; at += 1) {
+      const dir = scratch();
+      const w = world(slugs);
+      const [abort, ending] = [new AbortController(), new AbortController()];
+      let [begun, answered] = [0, 0];
+      const first = Journal.open("one", { dir, args: ARGS });
+      const slow: Reply = async (prompt, label) => {
+        begun += 1;
+        if (begun === at) ending.abort();
+        await new Promise((next) => setTimeout(next, 1));
+        abort.signal.throwIfAborted();
+        answered += 1;
+        return w.reply(prompt, label);
+      };
+      const end = await runAutodev(ARGS, slow, { journal: first, repository: w.git, signal: abort.signal, ending: ending.signal, cancel: (reason) => abort.abort(reason) }).then(() => "ended", (error: unknown) => error);
+      first.close();
+      if (!ending.signal.aborted) continue;
+      expect([at, end, answered]).toEqual([at, "ended after its steps", begun]);
+
+      const second = Journal.open("two", { dir, from: "one", args: ARGS });
+      const rest = await runAutodev(ARGS, w.reply, { journal: second, repository: w.git });
+      second.close();
+      expect([at, [...rest.value.landed].sort(), [...w.merges].sort()]).toEqual([at, slugs, slugs]);
+      expect([at, rest.calls.filter((call) => call.prompt.startsWith(CUT_OFF)).map((call) => call.label)]).toEqual([at, []]);
+    }
+  });
+
   it("tells the next agent that one was cut off on this step, and takes the last word of a torn journal", async () => {
     const dir = scratch();
     const w = world(["a"]);

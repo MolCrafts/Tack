@@ -21,7 +21,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, finisher }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; finisher?: Finisher } = {}) {
+export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -31,6 +31,8 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
     {
       runId: "test",
       signal,
+      ending,
+      cancel,
       phase: () => undefined,
       log: (line) => void logs.push(line),
       fact: (fact) => apply(facts, fact, new Date((clock += 1000)).toISOString()),

@@ -44,6 +44,9 @@ export interface HostSteps extends Steps {
   call(request: AgentCall): Promise<unknown>;
   /** Tell the board something it is to know as data. */
   fact(fact: Fact): void;
+  /** Aborted when the run is to end once the steps under way have answered; it then calls `cancel`. */
+  ending: AbortSignal;
+  cancel(reason: string): void;
 }
 
 /** The host coordinates the trusted checks between DSH scripts. Forward their
@@ -95,6 +98,7 @@ export class SeriesEvents {
         const id = randomUUID();
         const info = { id, meta: request.meta };
         const abort = new AbortController();
+        const ending = new AbortController();
         const signal = request.signal ? AbortSignal.any([abort.signal, request.signal]) : abort.signal;
         let count = 0;
         const call = async (step: AgentCall): Promise<unknown> => {
@@ -145,6 +149,8 @@ export class SeriesEvents {
           phase: (title) => this.events.emit("workflow/phase", info, title),
           log: (message) => this.events.emit("workflow/log", info, message),
           fact: (fact) => this.events.emit("workflow/fact", info, fact),
+          ending: ending.signal,
+          cancel: (reason) => abort.abort(reason),
         };
         this.events.emit("workflow/start", info);
         const result = Promise.resolve()
@@ -174,6 +180,7 @@ export class SeriesEvents {
           meta: request.meta,
           result,
           cancel: (reason) => abort.abort(reason),
+          end: () => ending.abort(),
           dispose: async () => {
             await result;
           },

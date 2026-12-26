@@ -10,6 +10,9 @@ import type { RunRecord, RunRecorder } from "./record.js";
  * written to the session's workspace by the recorder (./record.ts).
  */
 
+/** How a run started here is ended (./launch.ts `WorkflowRun`). */
+type Ending = { cancel(reason?: string): void; end?(): void };
+
 export type RunStatus = "running" | "completed" | "cancelled" | "error";
 export type AgentOutcome = "running" | "completed" | "failed" | "cancelled";
 
@@ -89,7 +92,7 @@ const MAX_RUNS = 20;
 export class RunBoard {
   private readonly runs = new Map<string, RunView>();
   private readonly pending = new Map<string, NonNullable<RunView["saved"]>>();
-  private readonly cancels = new Map<string, (reason?: string) => void>();
+  private readonly live = new Map<string, Ending>();
   private readonly records = new Map<string, RunRecord>();
   /** Runs started here that Tack's last stop or an error cut off, oldest first (./resume.ts). */
   readonly interrupted: RunView[] = [];
@@ -220,13 +223,13 @@ export class RunBoard {
   }
 
   /** Mark the run the engine is about to announce as started here; called right after `start()` returns. */
-  adopt(runId: string, saved: NonNullable<RunView["saved"]>, cancel: (reason?: string) => void): void {
+  adopt(runId: string, saved: NonNullable<RunView["saved"]>, live: Ending): void {
     const run = this.runs.get(runId);
     if (run !== undefined) {
       run.saved = saved;
       this.record(run);
     } else this.pending.set(runId, saved);
-    this.cancels.set(runId, cancel);
+    this.live.set(runId, live);
     this.changed();
   }
 
@@ -253,7 +256,7 @@ export class RunBoard {
         agent.endedAt ??= run.endedAt;
       }
     }
-    this.cancels.delete(runId);
+    this.live.delete(runId);
     this.flush();
     const record = this.records.get(runId);
     if (final && record !== undefined) {
@@ -264,14 +267,21 @@ export class RunBoard {
 
   /** Cancel a run started here. */
   cancel(runId: string, reason = "cancelled by its owner (Autodev panel or tack autodev cancel)"): boolean {
-    const cancel = this.cancels.get(runId);
-    if (cancel === undefined) return false;
-    cancel(reason);
-    return true;
+    const live = this.live.get(runId);
+    live?.cancel(reason);
+    return live !== undefined;
+  }
+
+  /** End a run started here once the steps under way have answered: nothing they did is lost. */
+  end(runId: string): boolean {
+    // A pipeline has no steps to stop between.
+    const live = (this.runs.get(runId)?.saved?.args as { pipeline?: unknown } | undefined)?.pipeline === undefined ? this.live.get(runId) : undefined;
+    live?.end?.();
+    return live?.end !== undefined;
   }
 
   canCancel(runId: string): boolean {
-    return this.cancels.has(runId);
+    return this.live.has(runId);
   }
 
   get(runId: string): RunView | undefined {

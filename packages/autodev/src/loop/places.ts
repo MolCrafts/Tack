@@ -12,6 +12,7 @@ interface Waiter {
 export class Places {
   private taken = 0;
   private readonly waiting: Waiter[] = [];
+  private drained?: () => void;
 
   constructor(readonly size: number) {}
 
@@ -21,7 +22,7 @@ export class Places {
 
   /** Resolves once a place is taken. Lower ranks go first; the same rank in the order asked. */
   take(rank: number): Promise<void> {
-    if (this.taken < this.size) {
+    if (this.taken < this.size && this.drained === undefined) {
       this.taken += 1;
       return Promise.resolve();
     }
@@ -32,9 +33,27 @@ export class Places {
   }
 
   give(): void {
-    const next = this.waiting.shift();
-    if (next === undefined) this.taken -= 1;
-    else next.start();
+    const next = this.drained === undefined ? this.waiting.shift() : undefined;
+    if (next !== undefined) return next.start();
+    this.taken -= 1;
+    if (this.taken === 0) this.drained?.();
+  }
+
+  /** Gives no place any more; resolves when every one that is taken has come back. */
+  drain(): Promise<void> {
+    return new Promise((resolve) => {
+      this.drained = resolve;
+      if (this.taken === 0) resolve();
+    });
+  }
+
+  /** Lets everyone who still waits go: for a run that was cancelled, where each of them finds that out and leaves. */
+  open(): void {
+    this.drained = undefined;
+    for (const { start } of this.waiting.splice(0)) {
+      this.taken += 1;
+      start();
+    }
   }
 }
 

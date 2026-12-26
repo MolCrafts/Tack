@@ -33,7 +33,10 @@ panel and the session's conversation show it live.
 Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
-  cancel <run-id>              cancel a run
+  cancel <run-id> [--after-steps]
+                               cancel a run; the steps under way are lost and
+                               done again when it is carried on. With
+                               --after-steps they finish first and none starts
   resume <run-id> [--agents <n>] [--args-file <file>]
                                carry on a run that was cancelled, cut off or
                                ended early: finished steps are not done again.
@@ -156,6 +159,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         follow: { type: "boolean" },
         url: { type: "string" },
         "no-start": { type: "boolean" },
+        "after-steps": { type: "boolean" },
         json: { type: "boolean" },
         window: { type: "string" },
         every: { type: "string" },
@@ -237,8 +241,9 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       }
     }
     if (command === "cancel") {
-      await webApi(deps, connection, API, { body: { action: "cancel", run: target } });
-      ctx.out(json ? `${JSON.stringify({ cancelled: target })}\n` : `cancelled ${target}\n`);
+      const after = values["after-steps"] === true;
+      const done = await webApi(deps, connection, API, { body: { action: after ? "end" : "cancel", run: target } });
+      ctx.out(json ? `${JSON.stringify(done)}\n` : after ? `${target} ends when the steps under way are done; tack autodev status ${target} --follow waits for it\n` : `cancelled ${target}\n`);
       return 0;
     }
     if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);

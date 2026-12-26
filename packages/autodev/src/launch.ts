@@ -21,6 +21,8 @@ export interface WorkflowRun {
   readonly meta: WorkflowMeta;
   readonly result: Promise<WorkflowResult>;
   cancel(reason?: string): void;
+  /** Ends the run once the steps under way have answered; absent where a run cannot. */
+  end?(): void;
   dispose(): Promise<void>;
 }
 
@@ -189,7 +191,7 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
       ...(request.labRoot && { labRoot: request.labRoot }),
       ...(request.args !== undefined && { args: request.args }),
       ...(job !== undefined && { jobId: job.id }),
-    }, (reason) => started.cancel(reason));
+    }, started);
     settled = started.result.then(async (result) => {
       try {
         await started.dispose();

@@ -46,7 +46,9 @@ panel, goes on with a run that was cancelled, was cut off by a restart, or ended
 with items unfinished. It opens a new run in the same session, with the same args
 and provider. `--agents <n>` changes how many agents work. `--args-file <file>`
 gives new args in place of the old ones: other rules, a wider goal, more rounds.
-To change a run that is going, cancel it and carry it on.
+To change a run that is going, end it with `tack autodev cancel <run> --after-steps`
+and carry it on: no new step starts, those under way answer first, and none of
+their work is lost. A plain `cancel` breaks them off, and they are done again.
 
 *By itself.* A run that nobody asked to end goes on without a command:
 
