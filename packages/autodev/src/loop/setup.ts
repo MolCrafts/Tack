@@ -38,7 +38,8 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
     "bootstrap",
   );
   if (boot === null || boot.status === "blocked") return { stopped: { status: "blocked", summary: boot?.summary ?? "bootstrap failed" } };
-  const branch = boot.branch || targetBranch || "the current branch";
+  // The answer may be that of an earlier part of the run, given before the arguments named another branch.
+  const branch = targetBranch || boot.branch || "the current branch";
   const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && ((remoteOn && b.remote === true) || (b.toolchain === true && ((localOn && b.device === true) || (allowBuildOnly && b.name !== "cpu")))));
   const where = (b: Backend): string => (localOn && b.device === true ? "local" : remoteOn && (b.remote === true || (!localOn && b.name === "cpu")) ? "remote" : "build-only");
   if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: localOn, remote: !localOn });

@@ -174,8 +174,9 @@ describe("carrying a run on", () => {
     await expect(runAutodev({ ...ARGS, optimize_rounds: 0 }, cut, { journal: first, repository: w.git, signal: abort.signal })).rejects.toBe("restart");
     first.close();
     const second = Journal.open("two", { dir, from: "one" });
-    const rest = await runAutodev(ARGS, w.reply, { journal: second, repository: w.git });
+    const rest = await runAutodev({ ...ARGS, target_branch: "next" }, w.reply, { journal: second, repository: w.git });
     second.close();
+    expect(rest.logs[0]).toContain("merge into next");
     expect(rest.labels.filter((label) => label.endsWith("-a") || label.includes("-a-"))).toEqual(["optimize-a-1", "simplify-a", "confirm-a"]);
     expect(rest.value.landed).toEqual(["a"]);
   });
