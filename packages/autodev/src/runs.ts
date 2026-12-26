@@ -49,6 +49,8 @@ export interface RunView {
   endedAt?: string;
   agentsStarted?: number;
   error?: string;
+  /** It was cut off and nobody has carried it on or said why not (./resume.ts). */
+  interrupted?: true;
   /** The run that carries this one on. */
   resumedAs?: string;
   /** The return value of a completed run started here. */
@@ -80,6 +82,7 @@ export interface BoardStore {
   save(runs: RunView[]): void;
 }
 
+const CUT_SHORT = "interrupted: tack web stopped while the run was going";
 const MAX_LINES = 4000;
 const MAX_RUNS = 50;
 
@@ -88,7 +91,7 @@ export class RunBoard {
   private readonly pending = new Map<string, NonNullable<RunView["saved"]>>();
   private readonly cancels = new Map<string, (reason?: string) => void>();
   private readonly records = new Map<string, RunRecord>();
-  /** Runs started here that the last restart cut off, oldest first (./resume.ts). */
+  /** Runs started here that Tack's last stop or an error cut off, oldest first (./resume.ts). */
   readonly interrupted: RunView[] = [];
 
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -98,15 +101,16 @@ export class RunBoard {
     private readonly recorder?: RunRecorder,
     private readonly store?: BoardStore,
   ) {
-    // Runs kept from an earlier process: one still running then was cut off by the restart.
+    // Runs kept from an earlier process: one still running then was cut off when it died, one marked when it stopped in order.
     for (const run of store?.load() ?? []) {
       if (run.status === "running") {
+        run.interrupted = true;
         run.status = "error";
-        run.error ??= "interrupted: tack web stopped while the run was going";
+        run.error ??= CUT_SHORT;
         run.endedAt ??= this.stamp();
         for (const agent of run.agents) if (agent.outcome === "running") agent.outcome = "cancelled";
-        if (run.saved !== undefined) this.interrupted.push(run);
       }
+      if (run.interrupted && run.saved !== undefined) this.interrupted.push(run);
       this.runs.set(run.id, run);
     }
   }
@@ -188,11 +192,29 @@ export class RunBoard {
     ctx.on("workflow/end", (info, result) => this.settle(String(info.id), result));
   }
 
+  /** This run is about to end, or ended, without anyone having asked for it. */
+  cutOff(id: string): void {
+    const run = this.runs.get(id);
+    if (run === undefined) return;
+    run.interrupted = true;
+    this.changed();
+  }
+
+  /** Say on a run why it did not go on by itself. */
+  notResumed(id: string, why: string): void {
+    const run = this.runs.get(id);
+    if (run === undefined) return;
+    delete run.interrupted;
+    run.error = `${run.error ?? run.status}; not carried on: ${why}`;
+    this.changed();
+  }
+
   /** Say on a run that ended which run carries it on. */
   resumedAs(id: string, runId: string): void {
     const run = this.runs.get(id);
     if (run === undefined) return;
     run.resumedAs = runId;
+    delete run.interrupted;
     run.error = `${run.error ?? run.status}; resumed as ${runId}`;
     this.changed();
   }
@@ -215,12 +237,15 @@ export class RunBoard {
   settle(runId: string, result: { stopReason: RunStatus; error?: string; agentsStarted: number; value?: unknown }, final = false): void {
     const run = this.runs.get(runId);
     if (run === undefined) return;
+    // The jobs service cancels what is going when Tack stops: nobody asked for this run to end.
+    const cut = run.interrupted === true && result.stopReason === "cancelled";
     if (run.status === "running") {
-      run.status = result.stopReason;
+      run.status = cut ? "error" : result.stopReason;
       run.endedAt = this.stamp();
     }
     run.agentsStarted = result.agentsStarted;
-    if (result.error !== undefined) run.error = result.error;
+    if (cut) run.error = CUT_SHORT;
+    else if (result.error !== undefined) run.error = result.error;
     if (result.value !== undefined) run.value = result.value;
     for (const agent of run.agents) {
       if (agent.outcome === "running" && run.status !== "running") {

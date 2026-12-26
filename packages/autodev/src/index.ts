@@ -35,7 +35,7 @@ import { finisher } from "./loop/finish.js";
 import { LOOP } from "./loop/meta.js";
 import type { Args } from "./loop/settings.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { resumeInterrupted } from "./resume.js";
+import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
 
 export { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
@@ -155,15 +155,27 @@ export function apply(ctx: Context, rawConfig: unknown): void {
         ...(request.background !== undefined && { background: request.background }),
         ...(request.signal !== undefined && { signal: request.signal }),
       });
+      if (config.resumeOnStart && !plan && launched.jobId !== undefined) void launched.result.then(({ stopReason }) => stopReason === "error" && again(launched.runId));
       return { ...launched, provider, name: meta.name };
     },
   };
-  if (config.resumeOnStart) {
-    ctx.effect(() => {
-      void resumeInterrupted(board, workflows, (sessionId) => agentOf<Agent>((service) => ctx.get(service), sessionId), ctx.logger);
-      return () => undefined;
-    }, "tack-autodev: resume interrupted runs");
-  }
+  const resumer: Resumer = { board, workflows, agentOf: (sessionId) => agentOf<Agent>((service) => ctx.get(service), sessionId), journals: config.persist ? journalDirectory() : undefined, logger: ctx.logger };
+  // An error ended the run: whatever was wrong gets a minute to pass. Stopped before that, Tack does it on its next start.
+  const pauses = new Set<ReturnType<typeof setTimeout>>();
+  const again = (id: string): void => {
+    board.cutOff(id);
+    const pause = setTimeout(() => {
+      pauses.delete(pause);
+      void carryOn(resumer, id);
+    }, 60_000);
+    pauses.add(pause);
+  };
+  ctx.effect(() => () => {
+    for (const pause of pauses) clearTimeout(pause);
+  }, "tack-autodev: carry on interrupted runs");
+  // Only `tack web` has sessions, and the web app comes up after the plugins that open them and run their agents.
+  if (!config.resumeOnStart) for (const { id } of board.interrupted) board.notResumed(id, "resumeOnStart is off");
+  else ctx.inject?.(["sessionController", "subagents", "webApp"], () => void resumeInterrupted(resumer));
 
   const run = defineTool({
     name: "autodev_run",

@@ -44,8 +44,21 @@ going when Tack stopped shows as interrupted.
 **Carrying a run on.** `tack autodev resume <run>`, or **Carry on this run** in the
 panel, goes on with a run that was cancelled, was cut off by a restart, or ended
 with items unfinished. It opens a new run in the same session, with the same args
-and provider. `--agents <n>` changes how many agents work: to change that number
-in a run that is going, cancel it and carry it on.
+and provider. `--agents <n>` changes how many agents work. `--args-file <file>`
+gives new args in place of the old ones: other rules, a wider goal, more rounds.
+To change a run that is going, cancel it and carry it on.
+
+*By itself.* A run that nobody asked to end goes on without a command:
+
+- when `tack web` was stopped, restarted or died: on its next start;
+- when an error ended the run: after a minute.
+
+A run you cancelled stays cancelled. One that finished no step in three starts in a
+row waits for you, so that a broken setup is not tried forever. A pipeline, which
+would start over, waits too. `resumeOnStart: false` in the `tack-autodev` row config
+turns all of this off.
+
+Either way:
 
 - *Nothing finished is done again.* Each answer is written to
   `$TACK_HOME/autodev/journals/<run>.jsonl` as it arrives. An item's finished steps
@@ -55,8 +68,6 @@ in a run that is going, cancel it and carry it on.
   what the last one left. Work inside that one step may be repeated.
 - *Nothing is merged twice.* The loop asks git whether the target branch already
   holds a branch.
-- With `resumeOnStart: true` in the `tack-autodev` row config, Tack does this on
-  start for every run the restart cut off. It is off by default.
 
 Runs from before journals existed cannot be carried on: start a new one, and its
 census follows the ledger. Pipeline runs keep no journal either: they start over,
