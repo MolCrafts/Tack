@@ -68,7 +68,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
         law +
           (deliver === "merge"
             ? `MERGE QUEUE round ${round}: bring these verified branches into ${branch}: ${JSON.stringify(greens)}. ` +
-              `Work in the worktree of the branch ${branchPrefix}merge-queue (create both from ${branch} if missing; keep the worktree and its build directories for the next round, so builds stay incremental), first fast-forwarded to ${branch}. ` +
+              `Work in the worktree of the branch ${branchPrefix}merge-queue (create both from ${branch} if missing; keep the worktree and its build directories for the next round, so builds stay incremental), first set to ${branch} with git reset --hard: a merge an earlier round left there and did not deliver is dropped. ` +
               (greens.some((one) => one.verified_commit)
                 ? "An entry with verified_commit was verified in an earlier run, at that commit only: when the head of its branch is another commit, leave it out and list it in failed with the new head. "
                 : "") +
