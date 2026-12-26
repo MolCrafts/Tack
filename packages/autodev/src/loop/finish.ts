@@ -174,7 +174,8 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
   }
 
   const untracked = async () => {
-    const out = await git(cwd, "status", "--porcelain", "--ignored", "-z").catch(() => "");
+    // "matching" names an ignored directory without walking it: .tack holds hundreds of thousands of files, and a run starts here.
+    const out = await git(cwd, "status", "--porcelain", "--ignored=matching", "-z").catch(() => "");
     return new Set(out.split("\0").filter((line) => line.startsWith("?? ") || line.startsWith("!! ")).map((line) => line.slice(3)));
   };
 
