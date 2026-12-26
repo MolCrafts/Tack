@@ -38,23 +38,6 @@ export const execMolq: MolqRunner = (config, args, timeoutMs) =>
     });
   });
 
-/** `molq-image <args>` (no `--json`: it always prints one JSON object). */
-export const execMolqImage: MolqRunner = (config, args, timeoutMs) =>
-  new Promise((settle) => {
-    execFile(config.molqImage, [...args], { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
-      const reply = parseReply(`${stdout}`, `molq-image ${args[0] ?? ""} failed: ${error?.message ?? ""} ${`${stderr}`.slice(-1500)}`.trim());
-      if (reply.ok || stdout.trim() === "") return settle(reply);
-      // molq-image prints its result bare, not as JSON-RPC.
-      try {
-        const line = `${stdout}`.trim().split("\n").filter((text) => text.trim().startsWith("{")).at(-1);
-        const value = JSON.parse(line ?? "") as Record<string, unknown>;
-        settle(error === null ? { ok: true, result: value } : { ok: false, error: { message: String(value.error ?? value.message ?? error.message), ...value } });
-      } catch {
-        settle(reply);
-      }
-    });
-  });
-
 /** `run` with JSON values as `@file` arguments in a temporary directory, removed when it settles: molq keeps what it needs. */
 async function withFiles<T>(run: (file: (kind: string, value: unknown) => string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "tack-molq-"));
@@ -87,23 +70,16 @@ export class Molq {
   constructor(
     private readonly config: () => ComputeConfig,
     private readonly runner: MolqRunner = execMolq,
-    private readonly imageRunner: MolqRunner = execMolqImage,
   ) {}
 
-  /** `molq-image plan|prepare|resolve` for the default cluster, with the one preparer molq has installed. */
-  async image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }): Promise<MolqReply> {
-    const config = this.config();
-    const found = await this.imageRunner(config, ["list"], 60_000);
-    if (!found.ok) return found;
-    const preparers = (found.result?.preparers ?? []) as string[];
-    if (preparers.length !== 1) return { ok: false, error: { message: `molq has ${preparers.length === 0 ? "no image preparer" : `several image preparers (${preparers.join(", ")})`}: images need exactly one` } };
-    const cluster = await this.defaultCluster();
-    const args = [action, "--preparer", preparers[0]!, ...(cluster === undefined ? [] : ["--target", cluster])];
+  /** `molq image plan|build|resolve`: the cluster names the program that makes its images. */
+  image(cluster: string, action: "plan" | "build" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }): Promise<MolqReply> {
     return withFiles((file) => {
+      const args = ["image", action, cluster];
+      if (input.reference !== undefined) args.push(input.reference);
       if (input.profile !== undefined) args.push("--profile", file("profile", input.profile));
       if (input.lock !== undefined) args.push("--lock", file("lock", input.lock));
-      if (input.reference !== undefined) args.push("--reference", input.reference);
-      return this.imageRunner(config, args, action === "plan" ? 600_000 : 7_200_000);
+      return this.call(args, action === "plan" ? 600_000 : 7_200_000);
     });
   }
 

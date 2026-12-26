@@ -137,13 +137,13 @@ describe("model accounts", () => {
       const explicit = parseConfig({ ...base, solver: { ...base.solver, account: { id: "a", endpoints: { codex: "http://a.example/v1" }, tokenFile: join(dir, "a.token") } } });
       const first = solverSpec(explicit, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
       expect(first.account).toBe("a");
-      expect((first.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-a");
+      expect((first.spec.execution as { env: Record<string, string> }).env.MODEL_API_KEY).toBe("tok-a");
       expect(JSON.stringify(first.summary)).not.toContain("tok-a");
       // The operator switches the config to a wagent account: the next round uses it.
       const switched = parseConfig({ ...base, solver: { ...base.solver, account: { wagent: "codex-b" } } });
       const second = solverSpec(switched, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
       expect(second.account).toBe("wagent:codex-b");
-      expect((second.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-b");
+      expect((second.spec.execution as { env: Record<string, string> }).env.MODEL_API_KEY).toBe("tok-b");
       expect(resolveAccount({ wagent: "codex-b" }, "codex")).toMatchObject({ baseUrl: "http://b.example/v1", gateway: true });
       expect(resolveAccount({ wagent: "codex-main" }, "codex")).toBeUndefined();
       expect(() => resolveAccount({ wagent: "codex-b" }, "claude-code")).toThrow(/not for claude-code/);
@@ -194,26 +194,27 @@ describe("job specs", () => {
     writeFileSync(companion, "official-companion-fixture");
     cfg.solver.cliBinaries["codex-code-mode-host"] = companion;
     const plan = solverSpec(cfg, task, frozen, "blind", headless, { harness: "codex", model: "model-x" });
-    const container = (plan.spec.execution as { container: { image: string; mounts: { source: string; target: string; read_only?: boolean }[]; env: Record<string, string> } }).container;
+    const { container, env } = plan.spec.execution as { container: { image: string; mounts: { source: string; target: string }[] }; env: Record<string, string> };
     expect(container.image).toBe(IMAGE);
     const targets = container.mounts.map((mount) => mount.target);
     expect(targets).toEqual(["/q-task/environment", "/q-task/instruction.md", "/q-agent/bin/codex", "/q-agent/bin/codex-code-mode-host"]);
-    expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host", read_only: true });
+    expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host" });
     expect(container.mounts.some((mount) => mount.source.includes("/tests") || mount.source.includes("/solution"))).toBe(false);
-    expect(container.env.MODEL_KEY).toBe("sk-test-secret");
-    expect(container.env.HTTPS_PROXY).toBe("http://proxy.example:1");
+    expect(env.MODEL_KEY).toBe("sk-test-secret");
+    expect(env.HTTPS_PROXY).toBe("http://proxy.example:1");
     const script = (plan.spec.execution as { units: { command: { argv: string[] } }[] }).units[0]!.command.argv[2]!;
     expect(script).toContain("/q-agent/bin/codex exec");
     expect(script).toContain("timeout -k 30 600");
+    expect(script).toContain("no blind round can run on it"); // where the machine mounts the answers
     expect(JSON.stringify(plan.spec).toLowerCase()).not.toMatch(/tack/);
     expect(JSON.stringify(plan.summary)).not.toContain("sk-test-secret");
     const oracle = solverSpec(cfg, task, frozen, "oracle", headless, { harness: "codex", model: "model-x" });
     expect(JSON.stringify(oracle.spec)).toContain("/q-task/solution");
     expect(JSON.stringify(oracle.spec)).not.toContain("sk-test-secret");
     const verifier = verifierSpec(cfg, task, frozen, join(roundsRoot(task, 1, "blind"), "round-01"));
-    const vmounts = (verifier.spec.execution as { container: { mounts: { target: string }[]; env: Record<string, string> } }).container;
-    expect(vmounts.mounts.map((mount) => mount.target)).toEqual(["/q-task/environment", "/tests", "/q-submission"]);
-    expect(vmounts.env.MODEL_KEY).toBeUndefined();
+    const verified = verifier.spec.execution as { container: { mounts: { target: string }[] }; env: Record<string, string> };
+    expect(verified.container.mounts.map((mount) => mount.target)).toEqual(["/q-task/environment", "/tests", "/q-submission"]);
+    expect(verified.env.MODEL_KEY).toBeUndefined();
   });
 });
 

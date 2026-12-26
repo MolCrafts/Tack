@@ -22,9 +22,9 @@ const AGENT_MOUNT = "/q-agent";
 const SUBMISSION_MOUNT = "/q-submission";
 const AGENT_LOGS = "/logs/agent";
 const VERIFIER_LOGS = "/logs/verifier";
-/** Job wall clock beyond the agent's limit: image pull, setup, staging back. */
-const SOLVER_OVERHEAD_SEC = 2400;
-const VERIFIER_OVERHEAD_SEC = 1800;
+/** Job wall clock beyond the agent's limit: setup and collecting. molq counts neither the machine's start nor the copying. */
+const SOLVER_OVERHEAD_SEC = 900;
+const VERIFIER_OVERHEAD_SEC = 900;
 
 export interface Artifact {
   source: string;
@@ -85,9 +85,7 @@ function collectLines(facts: PackageFacts): string[] {
     // Preserve sessions/events, but do not archive these process-local shims.
     `rm -rf "$RUN/logs/agent/tmp"`,
     ...facts.artifacts.map((artifact) => `mkdir -p "$RUN/artifacts/${artifact.destination}" && cp -a ${q(artifact.source)}/. "$RUN/artifacts/${artifact.destination}/" 2>/dev/null || true`),
-    // The stage-out refuses links pointing outside the run directory, which
-    // would turn a real result into a platform failure: keep no links at all
-    // (a submission is regular files; a link is not graded content).
+    // A submission is regular files; a link is not graded content.
     `find "$RUN/logs" "$RUN/artifacts" -type l -print -delete > "$RUN/removed-links.txt" 2>/dev/null || true`,
   ];
 }
@@ -106,9 +104,9 @@ const ACCOUNT_KEY_ENV = "MODEL_API_KEY";
 export function solverSpec(config: TaskforgeConfig, task: string, frozen: Frozen, mode: "blind" | "oracle", headless: Headless, solver: { harness: string; model: string; effort?: string }): SolverPlan {
   const facts = packageFacts(frozen);
   const root = frozen.root;
-  const mounts: { source: string; target: string; read_only: boolean }[] = [
-    { source: join(root, "environment"), target: `${TASK_MOUNT}/environment`, read_only: true },
-    { source: join(root, "instruction.md"), target: `${TASK_MOUNT}/instruction.md`, read_only: true },
+  const mounts: { source: string; target: string }[] = [
+    { source: join(root, "environment"), target: `${TASK_MOUNT}/environment` },
+    { source: join(root, "instruction.md"), target: `${TASK_MOUNT}/instruction.md` },
   ];
   const env: Record<string, string> = { ...config.jobEnv };
   let run: string;
@@ -116,20 +114,20 @@ export function solverSpec(config: TaskforgeConfig, task: string, frozen: Frozen
   let account: Account | undefined;
   if (mode === "oracle") {
     if (!existsSync(join(root, "solution", "solve.sh"))) throw new Error(`v${frozen.version} has no solution/solve.sh to calibrate with`);
-    mounts.push({ source: join(root, "solution"), target: `${TASK_MOUNT}/solution`, read_only: true });
+    mounts.push({ source: join(root, "solution"), target: `${TASK_MOUNT}/solution` });
     run = `timeout -k 30 ${facts.agentTimeout} bash ${TASK_MOUNT}/solution/solve.sh > "$RUN/solve.stdout" 2> "$RUN/solve.stderr"`;
   } else {
     const cliName = solver.harness === "claude-code" ? "claude" : solver.harness;
     const binary = config.solver.cliBinaries[cliName];
     if (binary === undefined || !existsSync(binary)) throw new Error(`no ${cliName} binary configured for solver jobs (solver.cliBinaries.${cliName})`);
-    mounts.push({ source: binary, target: `${AGENT_MOUNT}/bin/${cliName}`, read_only: true });
+    mounts.push({ source: binary, target: `${AGENT_MOUNT}/bin/${cliName}` });
     const codeModeHost = config.solver.cliBinaries["codex-code-mode-host"];
     if (cliName === "codex" && codeModeHost !== undefined) {
       if (!existsSync(codeModeHost)) throw new Error("configured codex-code-mode-host binary does not exist");
-      mounts.push({ source: codeModeHost, target: `${AGENT_MOUNT}/bin/codex-code-mode-host`, read_only: true });
+      mounts.push({ source: codeModeHost, target: `${AGENT_MOUNT}/bin/codex-code-mode-host` });
     }
     if (config.solver.caFile !== undefined) {
-      mounts.push({ source: config.solver.caFile, target: `${AGENT_MOUNT}/ca.crt`, read_only: true });
+      mounts.push({ source: config.solver.caFile, target: `${AGENT_MOUNT}/ca.crt` });
       env.SSL_CERT_FILE = `${AGENT_MOUNT}/ca.crt`;
     }
     // The configured account (read now, so a switch in the config applies to the next round), else the fixed provider.
@@ -157,6 +155,8 @@ export function solverSpec(config: TaskforgeConfig, task: string, frozen: Frozen
   const script = [
     "set -u",
     'RUN="$PWD"',
+    // A machine that mounts the host's storage would show the solver the answers.
+    ...(mode === "blind" ? [`if [ -e ${q(join(root, "instruction.md"))} ]; then echo "this machine mounts the questions' storage: no blind round can run on it" >&2; exit 1; fi`] : []),
     ...setupLines(facts),
     "start=$(date +%s)",
     `${run}`,
@@ -169,7 +169,7 @@ export function solverSpec(config: TaskforgeConfig, task: string, frozen: Frozen
   ].join("\n");
   return {
     spec: {
-      execution: { container: { image: facts.image, mounts, env }, units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", script] } }] },
+      execution: { container: { image: facts.image, mounts }, env, units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", script] } }] },
       resources: resources(facts.cpus, facts.memoryMb, facts.agentTimeout + SOLVER_OVERHEAD_SEC),
       scheduling: { name: `q-${mode}-${facts.name.replace(/[^A-Za-z0-9_.-]/g, "-")}`.slice(0, 100) },
     },
@@ -188,9 +188,9 @@ export function verifierSpec(config: TaskforgeConfig, task: string, frozen: Froz
   const facts = packageFacts(frozen);
   const root = frozen.root;
   const mounts = [
-    { source: join(root, "environment"), target: `${TASK_MOUNT}/environment`, read_only: true },
-    { source: join(root, "tests"), target: "/tests", read_only: true },
-    { source: join(roundDir, "artifacts"), target: SUBMISSION_MOUNT, read_only: true },
+    { source: join(root, "environment"), target: `${TASK_MOUNT}/environment` },
+    { source: join(root, "tests"), target: "/tests" },
+    { source: join(roundDir, "artifacts"), target: SUBMISSION_MOUNT },
   ];
   const script = [
     "set -u",
@@ -205,7 +205,7 @@ export function verifierSpec(config: TaskforgeConfig, task: string, frozen: Froz
   ].join("\n");
   return {
     spec: {
-      execution: { container: { image: facts.image, mounts, env: { ...config.jobEnv } }, units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", script] } }] },
+      execution: { container: { image: facts.image, mounts }, env: { ...config.jobEnv }, units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", script] } }] },
       resources: resources(facts.cpus, facts.memoryMb, facts.verifierTimeout + VERIFIER_OVERHEAD_SEC),
       scheduling: { name: `q-verify-${facts.name.replace(/[^A-Za-z0-9_.-]/g, "-")}`.slice(0, 100) },
     },

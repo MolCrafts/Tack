@@ -52,7 +52,7 @@ describe("autodev workflow", () => {
     const spec = JSON.parse(port.prompt.split("--spec @- <<'EOF'\n")[1]!.split("\nEOF")[0]!) as { execution: Record<string, unknown>; resources: Record<string, unknown> };
     expect(spec.resources.accelerators).toEqual([{ kind: "gpu", quantity: 1, scope: "per_node" }]);
     expect(spec.execution).toEqual({ env: {}, cwd: "<worktree>", units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", "<script>"] } }] });
-    expect(port.prompt).toContain("<repo>/.tack/.molq/jobs/<run_id>/");
+    expect(port.prompt).toContain("job logs --ref");
     for (const { prompt } of run.calls) expect(prompt).not.toMatch(/tack compute|autodev slot|run\.sh/);
     expect(port.prompt).toContain("Build outside the sources, in /tmp/tack-work/atomiverse/<slug>/ on the machine's own disk");
     expect(port.prompt).toContain("REMOTE BACKENDS (molq jobs): cpu, cuda");

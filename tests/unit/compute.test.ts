@@ -43,6 +43,7 @@ function fakeMolq(states: string[] = ["running", "succeeded"], values?: Record<s
       return { ok: true, result: { snapshots: [{ state, raw_state: state.toUpperCase(), terminal: state === "succeeded" || state === "failed", exit_code: state === "succeeded" ? 0 : null }] } };
     }
     if (args[0] === "job" && args[1] === "cancel") return { ok: true, result: {} };
+    if (args[0] === "job" && args[1] === "logs") return { ok: true, result: { text: "GPU 0: A100\n" } };
     if (args[0] === "cluster") return { ok: true, result: [{ name: "main", scheduler: "external", revision: 4, external: { config: { user_group: "g" } } }, { name: "box", scheduler: "shell", capacity: { cpus: 8 } }] as never };
     if (args[0] === "preset") return { ok: true, result: [{ key: "one-gpu", value: { note: "for tests" } }] as never };
     if (args[0] === "project") return { ok: true, result: [{ path: "/p", defaults: { scheduling: { account: "chem" } } }] as never };
@@ -92,10 +93,18 @@ describe("compute ledger and watcher", () => {
     expect(outcome.status).toBe("completed");
     expect(outcome.result).toContain(`results: ${join(dir, ".tack", ".molq", "jobs", "r1")}`);
     expect(t.jobs.started[0]!.progress).toEqual(["queued", "running", "completed"]);
-    // molq serves no logs here: the staged stdout is read instead.
-    mkdirSync(join(dir, ".tack", ".molq", "jobs", "r1"), { recursive: true });
-    writeFileSync(join(dir, ".tack", ".molq", "jobs", "r1", "stdout"), "GPU 0: A100\n");
     expect(await t.svc.logs(job.id)).toBe("GPU 0: A100\n");
+  });
+
+  it("says why a queued job does not start, once molq knows", async () => {
+    const said: { native_diagnostic?: unknown } = {};
+    const runner: MolqRunner = async (_config, args) =>
+      settings(args) ?? { ok: true, result: args[1] === "submit" ? { ref: { run_id: "r1" }, snapshot: { state: "queued", raw_state: "MOLQ_WAITING" } } : { snapshots: [{ state: "queued", raw_state: "MOLQ_WAITING", ...said }] } };
+    const t = service(home(), { runner, calls: [] });
+    const job = await t.svc.submit({ label: "x", sessionId: "s", plugin: "cli", argv: ["true"] });
+    said.native_diagnostic = { error: { message: "no such image" } };
+    await t.svc.poll();
+    expect(t.svc.get(job.id)).toMatchObject({ state: "queued", diagnostic: said.native_diagnostic });
   });
 
   it("returns the same job for the same request key, and records a refused submit as failed", async () => {
@@ -267,10 +276,10 @@ describe("compute ledger and watcher", () => {
     const runner: MolqRunner = async (_config, args) => {
       paths.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => arg.slice(1)));
       during.push(...args.filter((arg) => arg.startsWith("@")).map((arg) => `${args.slice(0, 2).join(" ")} ${given(arg)}`));
-      if (args[0] === "prepare") throw new Error("killed");
-      return settings(args) ?? { ok: true, result: { preparers: ["p"] } };
+      if (args[1] === "build") throw new Error("killed");
+      return settings(args) ?? { ok: true, result: {} };
     };
-    const molq = new Molq(() => loadConfig({}, { TACK_HOME: dir }), runner, runner);
+    const molq = new Molq(() => loadConfig({}, { TACK_HOME: dir }), runner);
     const seen: string[][] = [];
     const refs = new Molq(() => loadConfig({}, { TACK_HOME: dir }), async (_config, args, timeoutMs) => (seen.push([...args, String(timeoutMs)]), { ok: true, result: {} }));
     await refs.status({ run_id: "r1" });
@@ -279,9 +288,9 @@ describe("compute ledger and watcher", () => {
     expect(seen.map((args) => args[3])).toEqual(Array(3).fill('{"run_id":"r1"}'));
     expect(seen[0]!.at(-1)).toBe("60000");
     await molq.submit("main", dir, { a: 1 }, "k");
-    await molq.image("plan", { profile: { c: 1 }, lock: { d: 1 } });
-    await expect(molq.image("prepare", { profile: { e: 1 } })).rejects.toThrow("killed");
-    expect(during).toEqual(['job submit {"a":1}', 'plan --preparer {"c":1}', 'plan --preparer {"d":1}', 'prepare --preparer {"e":1}']);
+    await molq.image("main", "plan", { profile: { c: 1 }, lock: { d: 1 } });
+    await expect(molq.image("main", "build", { profile: { e: 1 } })).rejects.toThrow("killed");
+    expect(during).toEqual(['job submit {"a":1}', 'image plan {"c":1}', 'image plan {"d":1}', 'image build {"e":1}']);
     expect(paths).toHaveLength(4);
     for (const path of paths) expect([path.startsWith(join(tmpdir(), "tack-molq-")), existsSync(join(path, ".."))]).toEqual([true, false]);
   });
@@ -371,7 +380,7 @@ describe("compute API", () => {
 describe("tack compute", () => {
   it("keeps no cluster: a compute.json that still names one is refused with the place it belongs to", () => {
     expect(() => loadConfig({}, { TACK_HOME: home({ cluster: "main", maxLive: { main: 1 } }) })).toThrow(/set in molq, not here/);
-    expect(loadConfig({}, { TACK_HOME: home() })).toEqual({ molq: "molq", molqImage: "molq-image", pollMs: 30_000 });
+    expect(loadConfig({}, { TACK_HOME: home() })).toEqual({ molq: "molq", pollMs: 30_000 });
   });
 
   it("submits nothing: molq does", async () => {

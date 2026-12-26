@@ -21,7 +21,7 @@
 
 ### `@tack/compute`（所有 profile 都加载）
 
-- **配置**：集群、额度、排队、账号和预设都是 molq 在本机的配置，Tack 不认识任何集群，默认集群也是问 molq。`$TACK_HOME/compute.json` 只剩 `molq`、`molqImage` 两个路径和 `pollMs`。
+- **配置**：集群、额度、排队、账号和预设都是 molq 在本机的配置，Tack 不认识任何集群，默认集群也是问 molq。`$TACK_HOME/compute.json` 只剩 `molq` 的路径和 `pollMs`。
 - **后端（运行在 tack web 里）**：
   - 账本放在 storage domain `compute` 里，每个任务一行：`{id, ref, sessionId, plugin, label, projectRoot, state, ...}`。
   - 提交统一用 `molq job submit --request-key`，同一请求重试不会重复提交。

@@ -138,7 +138,7 @@ last change.
 
 | What | Kept |
 | --- | --- |
-| `.tack/.molq/jobs/` finished jobs | 3 days, and the newest 500 |
+| `.tack/.molq/jobs/` files of finished jobs | 3 days, and the newest 500 |
 | `.tack/.molq/jobs/` jobs that never said they ended | 14 days |
 | `.tack/worktrees/` | 7 idle days; never one with uncommitted work, and the branch always stays |
 | `.tack/autodev/evidence/` | one archive per item after 2 idle days, removed after 30 |

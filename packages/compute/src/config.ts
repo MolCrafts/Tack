@@ -1,5 +1,5 @@
 /**
- * What Tack itself has to know about compute: where the molq programs are, and
+ * What Tack itself has to know about compute: where the molq program is, and
  * how often to look at a job. Clusters, accounts, limits and preferences are
  * molq's (`molq --help`); Tack asks molq and keeps none of them.
  * `$TACK_HOME/compute.json` holds these few keys, if they differ from the defaults.
@@ -12,8 +12,6 @@ import { z } from "zod";
 export const ComputeConfigSchema = z.strictObject({
   /** The molq executable. */
   molq: z.string().min(1).default("molq"),
-  /** molq-image, for image preparation. */
-  molqImage: z.string().min(1).default("molq-image"),
   /** How often unfinished jobs are polled. */
   pollMs: z.number().int().min(1000).default(30_000),
 });

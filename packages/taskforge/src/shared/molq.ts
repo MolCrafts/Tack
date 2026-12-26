@@ -71,12 +71,12 @@ function find(ref: Record<string, unknown>): ComputeJob | undefined {
 
 const unknown = (ref: Record<string, unknown>): MolqReply => ({ ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id)}` } });
 
-export async function submitJob(_config: TaskforgeConfig, projectRoot: string, spec: Record<string, unknown>, requestKey: string, owner?: JobOwner): Promise<MolqReply> {
+export async function submitJob(config: TaskforgeConfig, projectRoot: string, spec: Record<string, unknown>, requestKey: string, owner?: JobOwner): Promise<MolqReply> {
   const service = compute();
   const label = owner?.label ?? String((spec.scheduling as { name?: unknown } | undefined)?.name ?? "taskforge");
   const sessionId = (owner !== undefined ? await sessionFor(owner) : undefined) ?? "";
   try {
-    const job = await service.submit({ label, sessionId, plugin: "taskforge", projectRoot, spec, requestKey });
+    const job = await service.submit({ label, sessionId, plugin: "taskforge", projectRoot, spec, requestKey, ...(config.cluster !== undefined && { cluster: config.cluster }) });
     if (job.ref === undefined) return { ok: false, error: { message: job.error ?? "the compute service could not submit the job" } };
     return { ok: true, result: { ref: job.ref, snapshot: snapshotOf(job) } };
   } catch (error) {
@@ -113,16 +113,16 @@ export async function jobLogs(_config: TaskforgeConfig, ref: Record<string, unkn
   }
 }
 
-export function prepareImage(_config: TaskforgeConfig, profile: Record<string, unknown>, lock?: Record<string, unknown>): Promise<MolqReply> {
-  return compute().image("prepare", { profile, ...(lock !== undefined && { lock }) });
+export function buildImage(config: TaskforgeConfig, profile: Record<string, unknown>, lock?: Record<string, unknown>): Promise<MolqReply> {
+  return compute().image(config.cluster, "build", { profile, ...(lock !== undefined && { lock }) });
 }
 
-export function planImage(_config: TaskforgeConfig, profile: Record<string, unknown>): Promise<MolqReply> {
-  return compute().image("plan", { profile });
+export function planImage(config: TaskforgeConfig, profile: Record<string, unknown>): Promise<MolqReply> {
+  return compute().image(config.cluster, "plan", { profile });
 }
 
-export function resolveImage(_config: TaskforgeConfig, reference: string): Promise<MolqReply> {
-  return compute().image("resolve", { reference });
+export function resolveImage(config: TaskforgeConfig, reference: string): Promise<MolqReply> {
+  return compute().image(config.cluster, "resolve", { reference });
 }
 
 /** A molq snapshot's state facts, from `job status` (or a snapshot list). */

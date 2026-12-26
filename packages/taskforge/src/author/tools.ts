@@ -10,7 +10,7 @@ import { join, relative, resolve } from "node:path";
 import type { ToolCallContext, ToolDefinition } from "@tack/harness";
 import type { TaskforgeConfig } from "../shared/config.js";
 import { openJobs } from "../shared/jobs.js";
-import { prepareImage, resolveImage, planImage } from "../shared/molq.js";
+import { buildImage, planImage, resolveImage } from "../shared/molq.js";
 import { appendJsonl, inside, readJson, readJsonl, requireTask, writeJson } from "../shared/task.js";
 import { computeStatus, submitCompute, taskJobs, type ComputeRequest } from "./compute.js";
 import { exportTaskAtif, regrade } from "../grade/index.js";
@@ -99,7 +99,7 @@ export function authorTools(config: TaskforgeConfig): ToolDefinition[] {
         inputs: { type: "array", items: { type: "string" } },
         cpus: int("submit: CPUs (default 8)."),
         memory_gib: int("submit: memory in GiB (default 16)."),
-        time_limit_seconds: int("submit: wall clock including ~20 min staging (default 7200, max 86400)."),
+        time_limit_seconds: int("submit: wall clock of the command (default 7200, max 86400)."),
         image: str("submit: repo@sha256 image (default: the configured base image)."),
         name: str("submit: job name."),
         results_dir: str("submit: directory inside the task to copy the results to."),
@@ -118,7 +118,7 @@ export function authorTools(config: TaskforgeConfig): ToolDefinition[] {
     ),
     tool(
       "taskforge_image",
-      "Images for computations and task packages, through the compute layer's image preparer. `build`: context is a directory inside the task with a Dockerfile whose external FROM lines are digest-pinned and that does not COPY/ADD local files (install software online; ship data with the package instead); family is a short name ([a-z0-9-]). Returns repo@sha256:... (may take many minutes). `plan`: what a build would do. `resolve`: a tagged reference to its current digest (private projects are read with the user's own account)." + imageBuildNote(config),
+      "Images for computations and task packages, made the way the compute cluster says. `build`: context is a directory inside the task with a Dockerfile whose external FROM lines are digest-pinned and that does not COPY/ADD local files (install software online; ship data with the package instead); family is a short name ([a-z0-9-]). Returns repo:tag@sha256:... (may take many minutes). `plan`: what a build would do. `resolve`: a tagged reference to its current digest (private projects are read with the user's own account)." + imageBuildNote(config),
       { task_dir: taskArg, action: { type: "string", enum: ["build", "plan", "resolve"] }, context: str("build/plan: build-context directory inside the task."), family: str("build/plan: image family."), reference: str("resolve: repo:tag.") },
       ["task_dir", "action"],
       async (args) => {
@@ -133,7 +133,7 @@ export function authorTools(config: TaskforgeConfig): ToolDefinition[] {
         if (!inside(task, context) || !existsSync(join(context, "Dockerfile"))) throw new Error("context must be a directory inside the task with a Dockerfile");
         if (typeof args.family !== "string" || !/^[a-z0-9][a-z0-9-]{0,48}$/.test(args.family)) throw new Error("family must match [a-z0-9][a-z0-9-]{0,48}");
         const profile = { context, family: args.family };
-        const reply = args.action === "plan" ? await planImage(config, profile) : await prepareImage(config, profile);
+        const reply = args.action === "plan" ? await planImage(config, profile) : await buildImage(config, profile);
         if (!reply.ok) throw new Error(`${String(args.action)} failed: ${JSON.stringify(reply.error).slice(0, 2000)}`);
         if (args.action === "build") writeJson(join(task, "work", "images", `${args.family}.json`), reply.result);
         return reply.result;

@@ -6,7 +6,7 @@
  * restart the unfinished jobs are carried again.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { projectDir, report } from "@tack/devkit";
 import type { ComputeConfig } from "./config.js";
@@ -104,12 +104,18 @@ export class ComputeService {
     return projectDir(workspace);
   }
 
-  /** Image preparation (`molq-image`). */
-  image(action: "plan" | "prepare" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }) {
-    return this.deps.molq.image(action, input);
+  /** Images (`molq image`), made the way `cluster` says; default molq's `default_cluster`. */
+  async image(cluster: string | undefined, action: "plan" | "build" | "resolve", input: { profile?: unknown; lock?: unknown; reference?: string }): Promise<MolqReply> {
+    return this.deps.molq.image(await this.clusterOr(cluster), action, input);
   }
 
-  /** Drop the oldest finished jobs beyond `KEPT`; what molq staged back stays on disk. */
+  private async clusterOr(named: string | undefined): Promise<string> {
+    const cluster = named ?? (await this.deps.molq.defaultCluster());
+    if (cluster === undefined) throw new Error("name a cluster, or set molq's default_cluster (`molq cluster list` shows what is registered)");
+    return cluster;
+  }
+
+  /** Drop the oldest finished jobs beyond `KEPT`; the files they wrote stay on disk. */
   private async trim(): Promise<void> {
     const ended = (job: ComputeJob) => job.endedAt ?? job.updatedAt;
     const finished = this.list().filter((job) => TERMINAL.has(job.state)).sort((a, b) => ended(b).localeCompare(ended(a)));
@@ -139,8 +145,7 @@ export class ComputeService {
   async submit(request: SubmitRequest): Promise<ComputeJob> {
     const requestKey = request.requestKey ?? `tack-${randomUUID()}`;
     // Both before the look at the ledger: nothing may come between that and the job's own entry.
-    const cluster = request.cluster ?? (await this.deps.molq.defaultCluster());
-    if (cluster === undefined) throw new Error("name a cluster, or set molq's default_cluster (`molq cluster list` shows what is registered)");
+    const cluster = await this.clusterOr(request.cluster);
     const projectRoot = request.projectRoot ?? (await this.projectRootOf(request.sessionId));
     const existing = this.list().find((job) => job.requestKey === requestKey);
     if (existing !== undefined) return existing;
@@ -276,12 +281,7 @@ export class ComputeService {
     const job = this.get(id);
     if (job?.ref === undefined) throw new Error(`no submitted compute job ${id}`);
     const reply = await this.deps.molq.logs(job.ref, stream);
-    if (!reply.ok) {
-      // Some clusters serve no live logs: read what molq staged back into the job directory.
-      const staged = runDir(job) === undefined ? undefined : join(runDir(job)!, stream);
-      if (staged !== undefined && existsSync(staged)) return readFileSync(staged, "utf8");
-      throw new Error(`${reply.error?.message ?? "molq could not read the logs"}${TERMINAL.has(job.state) ? "" : " (the output is staged back when the job ends)"}`);
-    }
+    if (!reply.ok) throw new Error(reply.error?.message ?? "molq could not read the logs");
     const text = reply.result?.text ?? reply.result?.content ?? reply.result?.data;
     return typeof text === "string" ? text : JSON.stringify(reply.result, null, 2);
   }
@@ -311,8 +311,9 @@ export class ComputeService {
         const snapshots = (reply.result?.snapshots as Record<string, unknown>[] | undefined) ?? [];
         const snapshot = snapshots[0] ?? (reply.result as Record<string, unknown>);
         const state: JobState = stateOf(snapshot);
-        const changed = state !== job.state || snapshot.raw_state !== job.rawState;
-        if (!changed) continue;
+        // The diagnostic too: it says why a queued job does not start.
+        const said = JSON.stringify(snapshot.native_diagnostic) !== JSON.stringify(job.diagnostic);
+        if (state === job.state && snapshot.raw_state === job.rawState && !said) continue;
         job.state = state;
         job.rawState = snapshot.raw_state as string | undefined;
         job.diagnostic = snapshot.native_diagnostic;
@@ -361,7 +362,7 @@ export function errorText(error: { message?: string } & Record<string, unknown> 
   return `${message ?? "molq error"}${context}`;
 }
 
-/** Where molq stages the job's results back: `<project root>/.molq/jobs/<run id>`. */
+/** Where the files are that the job wrote in its own directory: `<project root>/.molq/jobs/<run id>`. Its output is in molq. */
 export function runDir(job: ComputeJob): string | undefined {
   const runId = job.ref?.run_id;
   return typeof runId === "string" ? join(job.projectRoot, ".molq", "jobs", runId) : undefined;

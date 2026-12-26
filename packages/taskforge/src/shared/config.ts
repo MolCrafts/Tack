@@ -1,6 +1,6 @@
 /**
  * The taskforge plugin's configuration: the jobs' network environment, the
- * solver, accounts. Clusters and their credentials are not here: every job
+ * solver, accounts. Of clusters only a name is here: every job
  * goes through \`@tack/compute\` to molq, which owns them.
  *
  * Read from the plugin config, else the JSON file named by
@@ -52,6 +52,12 @@ export interface SolverConfig {
 export interface TaskforgeConfig {
   /** Where the plugin keeps its job records and notices. */
   stateDir: string;
+  /**
+   * The molq cluster of the jobs and image builds, by name; default molq's own
+   * `default_cluster`. It must open a machine for each job's image, and that
+   * machine must not mount the storage the questions are on.
+   */
+  cluster?: string;
   /** Environment every job gets (e.g. the machine's egress proxy). */
   jobEnv: Record<string, string>;
   /** Image for computations that name none (digest-pinned). */
@@ -132,6 +138,7 @@ export function parseConfig(raw: unknown): TaskforgeConfig {
   const number = (input: unknown, fallback: number) => (typeof input === "number" && Number.isFinite(input) && input > 0 ? input : fallback);
   return {
     stateDir: expand(text(value.stateDir, DEFAULTS.stateDir)),
+    ...(text(value.cluster, "") !== "" && { cluster: text(value.cluster, "") }),
     jobEnv: stringMap(value.jobEnv),
     defaultImage: text(value.defaultImage, DEFAULTS.defaultImage),
     imageBuild: {

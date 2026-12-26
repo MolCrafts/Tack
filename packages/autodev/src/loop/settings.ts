@@ -191,8 +191,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const jobRoot = "<repo>/.tack";
   /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts). */
   const workRoot = `${WORK}/${a.target ? targetSlug : checkout.replace(/[^\w.-]+/g, "-").replace(/^[.-]+/, "") || "run"}`;
-  const jobsDir = `${jobRoot}/.molq/jobs/<run_id>/`;
   const following = `Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'.`;
+  const output = `its output with ${molq.command} job logs --ref '<ref>' [--stream stderr] (.result.text)`;
 
   let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `;
   law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. ";
@@ -245,14 +245,14 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
         ),
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
       `Leave accelerators out of a job that needs no device: it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Then read stdout and stderr in ${jobsDir} (run_id is in the ref). They are removed some days after the job: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Then read ${output}. molq keeps it 30 days: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }
   if (localOn && slots)
     law +=
       `HEAVY COMMANDS: many agents share this host, so every configure, build, test suite, oracle run and benchmark is a molq job on ANOTHER MACHINE, ${slots.cluster}, which queues them; submit with molq and in no other way: ` +
       `${molq.command} job submit ${slots.cluster} --project-root ${jobRoot} --name <slug>-<step> --cpus-per-task ${slots.cpus ?? 16} --memory-bytes ${(slots.memory_gib ?? 32) * 1024 ** 3} --time-limit-seconds ${slots.time_limit_seconds ?? 7200} -- bash -c 'cd <worktree> && <commands>'. ` +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Output: stdout and stderr in ${jobsDir} (run_id is in the ref). ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Read ${output}. ` +
       `It has the same ${slots.shared_root ?? "repository"} storage and toolchains, but none of your shell's variables (set PATH and whatever else the command needs in it) and its own /tmp: a build directory under /tmp exists only there, so read it, run its binaries and remove it with further jobs. ${slots.whole_machine ? "Every command may use the WHOLE machine: nproc shows all its cores, --cpus-per-task only counts how many commands it takes at once. Others use it too, so time a benchmark against its counterpart in alternation (A B A B), never one after the other hours apart." : `Ask for the CPUs the command uses (never more than ${slots.max_cpus ?? 64}): they are yours alone and nproc says how many. Time a benchmark with as many as it has threads.`} No device there. `;
   if (localOn)
     law +=

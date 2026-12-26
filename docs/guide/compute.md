@@ -33,8 +33,8 @@ A job without room under `gpu_budget` or `cpu_budget` is `queued` in molq
 (`MOLQ_WAITING`) and starts when an earlier one ends. molq's own documentation
 (`docs/configuration.md` there) has the details.
 
-Tack's optional `$TACK_HOME/compute.json` holds only `molq` and `molqImage`
-(paths, if they are not on `PATH`) and `pollMs`; anything else in it is refused.
+Tack's optional `$TACK_HOME/compute.json` holds only `molq` (its
+path, if it is not on `PATH`) and `pollMs`; anything else in it is refused.
 
 **Jobs are submitted with molq, and with nothing else**, agents included:
 
@@ -55,9 +55,11 @@ and what the machine's owner set in molq, from the `compute_guide` tool; autodev
 them in their instructions. These jobs are molq's: see them with `molq job list
 <cluster> --project-root <project>/.tack`.
 
-**Output** is in `<project>/.tack/.molq/jobs/<run>/` (git ignores `.tack/`; the
-project must lie under the cluster's shared roots) and is removed three days
-after the job ended, sooner when a project has more than 500 finished jobs.
+**Output** is read with `molq job logs --ref '<ref>'`; molq keeps it 30 days in
+its own database. Files a job writes in its own directory are in
+`<project>/.tack/.molq/jobs/<run>/` (git ignores `.tack/`; the project must lie
+under the cluster's shared roots) and are removed three days after the job ended,
+sooner when a project has more than 500 finished jobs.
 
 **The ledger** (DSH storage domain `compute`, one file,
 `$TACK_HOME/storages/compute.json`) has the jobs Tack's own plugins submit

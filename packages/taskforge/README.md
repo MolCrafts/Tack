@@ -16,11 +16,13 @@ task (schema 1.3). Design: `docs/specs/taskforge.md`.
   takes replies. The browser, the agent and `tack taskforge batch ...` all
   read the same batches (`/api/tack/taskforge`); see
   `docs/specs/normalization.md`.
-- All computation goes through `@tack/compute` (molq, to its
-  `default_cluster`). Every job lands in its ledger and
+- All computation goes through `@tack/compute` (molq, to `cluster` of the
+  configuration, else molq's `default_cluster`). Each job brings its image, so
+  the cluster must be one whose machines molq opens (`lifecycle`), and they must
+  not mount the questions' storage: a blind round refuses to run where they do. Every job lands in its ledger and
   is carried in the item's session. Taskforge reads job state from that
   ledger and runs no molq itself; images also go through the compute service
-  (`molq-image` with its preparer). The plugin names no platform
+  (`molq image`, with the program the cluster names). The plugin names no platform
   (`npm run lint:taskforge`).
 - Compute jobs never contain Tack: a blind round is the task image plus the
   official agent CLI (`codex exec` / `claude -p`), the statement and
@@ -35,7 +37,7 @@ task (schema 1.3). Design: `docs/specs/taskforge.md`.
 | `taskforge_brief` / `taskforge_author` | author | Stage02 design brief; Stage03 initial package, published to `artifacts/<question_id>/v1/problems` |
 | `taskforge_experience` / `taskforge_reconstruct` | author | Stage06 why a round was solved; Stage07 the next revision vN+1 |
 | `taskforge_publish` | author | Stage08 freeze (author-only) or publication, delivered to an output directory |
-| `taskforge_compute` / `taskforge_image` | author | computations as molq jobs (shards, results dir; a notice when they end); images through molq's preparer |
+| `taskforge_compute` / `taskforge_image` | author | computations as molq jobs (shards, results dir; a notice when they end); images through `molq image` |
 | `taskforge_decide` | author | a decision only the user or operator can make, with options and a recommendation |
 | `taskforge_solve` | solve | Stage04 execution service: readiness receipt, blind and oracle rounds as jobs, status, regrade |
 | `taskforge_blind` | grade | Stage04 records: receipt, round results, routing decisions, review resolution |
