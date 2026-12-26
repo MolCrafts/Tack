@@ -36,8 +36,8 @@ const DOUBTFUL = 2;
 
 export function itemSteps(deps: StepsDeps) {
   const { settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, log, low } = deps;
-  const { oracle, requirePerf, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
-  const { usedForbidden, evidenceVerdict, verifyFault, blocking, pace, speedVerdict, roundKept } = gates;
+  const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
+  const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, speedVerdict, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
   const run = <T>({ item, retry }: { item: Item; retry?: Retry }, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label));
 
@@ -278,8 +278,8 @@ export function itemSteps(deps: StepsDeps) {
           }),
       );
       // Below the speed gate (CPU vs oracle, or a GPU losing to CPU) the item keeps optimizing past optimize_rounds, up to max_optimize_rounds.
-      const cpuBehind = () => requirePerf && s.item.kind === "capability" && s.verify!.perf_exempt !== true && !(cpuT && tOracle && tOracle / cpuT >= oracleSpeedup("cpu"));
-      const gpuOracle = requirePerf && s.item.kind === "capability" && tOracle;
+      const cpuBehind = () => againstOracle(s.item) && s.verify!.perf_exempt !== true && !(cpuT && tOracle && tOracle / cpuT >= oracleSpeedup("cpu"));
+      const gpuOracle = againstOracle(s.item) && tOracle;
       const gpuBehind = () => (s.verify!.perf_exempt === true || !cpuT ? [] : Object.entries(gpuT).filter(([n, t]) => cpuT! / t < gpuMinSpeedup || (gpuOracle && tOracle / t < oracleSpeedup(n))));
       const behind = () => cpuBehind() || gpuBehind().length > 0;
       for (let round = 1; s.item.kind !== "tooling" && (round <= planned || (behind() && round <= maxOptimizeRounds)) && !low(); round += 1) {

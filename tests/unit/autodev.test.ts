@@ -182,6 +182,13 @@ describe("autodev workflow", () => {
     const fast = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(0.5, 0.25) }));
     expect((fast.value as { blocked: unknown[] }).blocked).toEqual([]);
     expect(fast.logs.join("\n")).toContain("cpu 2.00x faster than oracle, cuda 2.00x faster than cpu");
+    // A new backend of an existing capability is held to it too: its CPU path is what everybody without that device runs.
+    const backend = { census: () => ({ gaps_remaining: 1, summary: "", items: [{ ...ITEM, kind: "backend" }] }), optimize: () => ({ status: "green", summary: "", committed: false }) };
+    const port = await runAutodev({ min_oracle_speedup: 1, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: verify(20, 0.5) }));
+    expect((port.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 20\.00x slower than oracle/);
+    expect(port.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("Work on the CPU path until it is.");
+    const untimed = await runAutodev({ max_item_attempts: 1, optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: () => ({ ...verify(1, 0.4)(), t_oracle_s: undefined }) }));
+    expect((untimed.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/no CPU timing against the oracle/);
     const gpuLoses = await runAutodev({ min_oracle_speedup: 1.5, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ verify: verify(2, 3) }));
     expect((gpuLoses.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cuda below 2x faster than cpu/);
   });

@@ -141,7 +141,10 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return { ...verify, backends, ...(paired && { t_oracle_s: last!.t_oracle_s }) };
   }
 
-  /** The speed gate: capability work on every backend that ran at least its min_oracle_speedup faster than the oracle; perf work beats the target branch; a GPU that ran must not lose to CPU. */
+  /** Held to the oracle's speed: a new capability, and a new backend of one, whose CPU path everybody runs without that device. */
+  const againstOracle = (item: Item): boolean => requirePerf && (item.kind === "capability" || item.kind === "backend");
+
+  /** The speed gate: capability and backend work on every backend that ran at least its min_oracle_speedup faster than the oracle; perf work beats the target branch; a GPU that ran must not lose to CPU. */
   function speedVerdict(item: Item, required: readonly string[], v: Verify): Gate {
     if (item.kind === "tooling") return { ok: true, note: "tooling, untimed" };
     if (v.perf_exempt === true) return { ok: true, note: `perf exempt: ${v.perf_exempt_reason ?? "no reason given"}` };
@@ -170,7 +173,7 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
       notes.push(`speedup ${best.toFixed(2)}x`);
       return verdict(best >= minSpeedup, notes.join(", "));
     }
-    if (!requirePerf || item.kind === "backend" || item.kind === "refactor") return verdict(true, notes.join(", ") || "untimed (not gated)");
+    if (!againstOracle(item)) return verdict(true, notes.join(", ") || "untimed (not gated)");
     if (speedup === undefined) return { ok: false, note: "no CPU timing against the oracle" };
     const tOracle = v.t_oracle_s!;
     needs.cpu = oracleSpeedup("cpu");
@@ -200,5 +203,5 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return gain >= minRoundGain ? { keep: true, revert: false, note: `${gain.toFixed(2)}x on ${o.backend ?? "?"}` } : { keep: false, revert: true, note: `only ${gain.toFixed(2)}x` };
   }
 
-  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, speedVerdict, roundKept };
+  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, againstOracle, speedVerdict, roundKept };
 }

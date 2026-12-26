@@ -172,7 +172,7 @@ no credential: molq's service does. The cluster is molq's `default_cluster` unle
 `compute.cluster` names one; the toolchains are those of its machine. CPU numbers
 compared with a remote GPU come from the same job.
 
-**Gates.** Correct is not enough: a capability item is delivered only if
+**Gates.** Correct is not enough: an item that adds a capability, or a backend to one, is delivered only if
 every backend that ran is fast enough against the oracle on the same
 benchmark, threads and input, timed on the final, simplified branch.
 `min_oracle_speedup` sets how much faster (t_oracle / t_backend): one number
