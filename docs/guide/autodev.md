@@ -366,7 +366,7 @@ beside it to bound the cost. Items still unfinished at the end are returned as
   "backend_commands": { "cuda": "cmake -B build-cuda -DATOMIVERSE_CUDA=ON && cmake --build build-cuda --target <touched>" },
   "test": "ctest -R '^(<changed tests>|<domain>/<case>)$'",
   "forbidden_commands": ["ctest -L regression", "--gtest_filter=*"],
-  "compute": { "gpus": 1 },
+  "compute": { "gpus": 1, "gpu_budget": 4 },
   "target_branch": "dev",
   "agents": 16,
   "max_waves": 3
@@ -377,6 +377,12 @@ Other arguments:
 
 - `agents`: how many work at once, default 16; `research_ahead`,
   `merge_batch`, `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+- `compute.gpu_budget`: how many GPUs may be in use at once. Every new run needs
+  it, and only a person can say it: `autodev_run` asks in the conversation, `tack
+  autodev run` takes `--gpus` or asks in the terminal, the panel has a field. It
+  becomes molq's `gpu_budget`, which holds all GPU jobs of the machine to it.
+- `report_every`: minutes between two reports the run writes to its log (agents at
+  work, merged and per hour, what waits, GPU jobs), default 15, 0 for none.
 - `verified`: branches an earlier run verified and did not merge, as
   `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
   `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight

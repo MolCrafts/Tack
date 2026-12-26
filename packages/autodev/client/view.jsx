@@ -37,6 +37,7 @@ function Start({ data, sessionId, close, select, refresh }) {
       const args = JSON.parse(form.get("args") || "{}");
       const strategy = form.get("strategy");
       if (strategy) args.pipeline = String(strategy).split(",");
+      if (form.get("gpus")) args.compute = { ...args.compute, gpu_budget: Number(form.get("gpus")) };
       act({ action: "run", session: sessionId, provider: form.get("provider"), args }, (result) => {
         select(result.runId);
         close();
@@ -66,6 +67,10 @@ function Start({ data, sessionId, close, select, refresh }) {
             <label>
               Args (JSON object)
               <TextArea name="args" defaultValue="{}" spellCheck={false} />
+            </label>
+            <label>
+              GPUs in use at the same time
+              <input name="gpus" type="number" min="0" step="1" />
             </label>
             <label>
               Worker provider

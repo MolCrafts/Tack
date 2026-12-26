@@ -121,13 +121,16 @@ decorators are enabled for `@tack/attach`.
 ## Build and gates
 
 ```bash
-npm run setup              # npm ci, build, link `tack`, run `tack doctor`
+npm run setup              # commit hooks, npm ci, build, link `tack`, run `tack doctor`
 npm run build              # every workspace package (attach regenerates its Typert contracts)
 npm run lint               # rslint --type-check, then lint:taskforge (taskforge stays runtime-neutral)
 npm run typecheck          # tsc -p tsconfig.json --noEmit
 npm test                   # build, then every test (tests/unit)
 node scripts/runtime-closure.ts diff     # unreviewed / stale / forbidden runtime packages
 ```
+
+Every commit and merge runs lint and typecheck (`.githooks/`); never skip them with
+`--no-verify`.
 
 CI (`.github/workflows/test.yml`, MolCrafts CI pinned at `f545bed`) runs on
 every push and on PRs to `dev` and `master`: build, lint, typecheck and

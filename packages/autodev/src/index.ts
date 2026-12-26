@@ -14,7 +14,7 @@ import { basename } from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { realpathSync } from "node:fs";
-import { loadConfig, molqClient } from "@tack/compute";
+import { loadConfig, Molq, molqClient } from "@tack/compute";
 import { agentOf, projectDir, REVIEW_SERVICE, type Reviewer, sessionCwd } from "@tack/devkit";
 import { deployments, planFor } from "./core/config.js";
 import { stages } from "./core/pipeline.js";
@@ -22,7 +22,9 @@ import { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
 import { SeriesEvents } from "./core/engine.js";
 import { runSeries } from "./core/series.js";
 import type { Compute } from "./benchmark/execute.js";
+import { ASK_GPUS, gpuBudget, withGpus } from "./gpus.js";
 import { parseConfig, providers, type Workflows } from "./host.js";
+import { every, pulse } from "./pulse.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { labRecorder } from "./record.js";
@@ -33,7 +35,7 @@ import { hasJournal, Journal } from "./loop/journal.js";
 import { runLoop } from "./loop/loop.js";
 import { finisher } from "./loop/finish.js";
 import { LOOP } from "./loop/meta.js";
-import type { Args } from "./loop/settings.js";
+import { AGENTS, type Args } from "./loop/settings.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
@@ -46,6 +48,9 @@ export type { Deployment } from "./core/config.js";
 export type { Pipeline, Decision } from "./core/pipeline.js";
 export const name = "tack-autodev";
 export const inject = ["tools", "workflowEngine"];
+
+/** Minutes between two reports a run gives of itself. */
+const REPORT_EVERY = 15;
 
 /** Tack's `tack run` command-line service (`@tack/plugins/headless-startup`), present only in a headless run. */
 const HEADLESS_SERVICE = "headlessStartup";
@@ -109,6 +114,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
           }
         : LOOP;
+      const gpus = gpuBudget(request.args);
+      // A run that is carried on was asked when it began.
+      if (gpus === "unasked" && request.resume === undefined) throw new Error(ASK_GPUS);
       const journals = config.persist ? journalDirectory() : undefined;
       if (request.resume !== undefined && (journals === undefined || !hasJournal(journals, request.resume))) throw new Error(`run ${request.resume} left no journal to carry on from; start a new run: its ledger says where the work stands`);
       const engine = plan
@@ -124,10 +132,21 @@ export function apply(ctx: Context, rawConfig: unknown): void {
             // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
             projectDir(cwd, "autodev");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
+            const args = request.args as Args | undefined;
+            const machine = new Molq(loadConfig);
+            const clusters = args?.compute?.clusters ?? [];
+            const minutes = args?.report_every ?? REPORT_EVERY;
+            const quiet = every(minutes, async () => {
+              const states = (["running", "queued"] as const).map(async (state) => (await Promise.all(clusters.map((cluster) => machine.jobs(cluster, state)))).reduce((sum, n) => sum + n, 0));
+              const gpu = clusters.length === 0 ? undefined : await Promise.all(states).then(([running, queued]) => ({ running: running!, queued: queued! }), () => undefined);
+              const view = board.get(steps.runId);
+              if (view !== undefined) steps.log(pulse(view, args?.agents ?? AGENTS, minutes, gpu));
+            });
             try {
+              if (typeof gpus === "number" && request.resume === undefined) await machine.setGpuBudget(gpus);
               const molq = await molqClient(loadConfig());
               return await runLoop(steps, {
-                args: request.args as Args | undefined,
+                args,
                 molq,
                 journal,
                 repository: repository(cwd),
@@ -137,6 +156,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });
             } finally {
+              quiet();
               journal.close();
             }
           }, Infinity);
@@ -184,18 +204,20 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     parameters: {
       args: { type: "object", additionalProperties: true, description: "autodev's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
       agents: { type: "integer", description: "How many agents work at the same time. Set it when the user names a number or a scale, to that number (\"about a hundred agents\": 100). Leave it out when they say nothing: the default is 16." },
+      gpu_budget: { type: "integer", description: "How many GPUs may be in use at the same time. Ask the person before you start a run, every time; never guess it. molq holds all GPU jobs of this machine to it." },
       provider: { type: "string", description: "Subagent provider for agent() calls that name none: codex, claude-code, spawn, ..." },
       background: { type: "boolean", description: "Run as a background job (default under tack web). A headless `tack run` waits for the run instead, since it exits when the turn ends." },
     },
     output: { schema: { type: "json" }, render: (_args: unknown, value: unknown) => [{ type: "text" as const, text: (value as { text: string }).text }] },
-    execute: async (args: { args?: Record<string, unknown>; agents?: number; provider?: string; background?: boolean }, exec: ToolExec) => {
+    execute: async (args: { args?: Record<string, unknown>; agents?: number; gpu_budget?: number; provider?: string; background?: boolean }, exec: ToolExec) => {
       if (exec.agent === undefined) throw new Error("autodev_run needs a calling agent");
       // A headless run (`tack run`) ends with its turn and keeps only subagent children alive, never jobs: wait there.
       const background = args.background ?? ctx.get(HEADLESS_SERVICE) === undefined;
+      const given = { ...args.args, ...(args.agents !== undefined && { agents: args.agents }) };
       const started = workflows.run({
         background,
         signal: exec.signal,
-        ...((args.args !== undefined || args.agents !== undefined) && { args: { ...args.args, ...(args.agents !== undefined && { agents: args.agents }) } }),
+        args: args.gpu_budget === undefined ? given : withGpus(given, args.gpu_budget),
         ...(args.provider !== undefined && { provider: args.provider }),
         parent: exec.agent,
         toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },

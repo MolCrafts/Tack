@@ -12,10 +12,12 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
 import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
+import { gpuBudget, withGpus } from "./gpus.js";
 import { loadDirectory, readLoad, sampleHost } from "./load.js";
 import { renderReport, runReport } from "./report.js";
 import { renderStats, runStats, together } from "./stats.js";
@@ -60,6 +62,8 @@ Options for run:
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
   --title <title>              the new session's title (default: "Autodev")
+  --gpus <n>                   how many GPUs may be in use at once (molq's gpu_budget);
+                               asked for when it is missing
   --agents <n>                 how many agents work at once (default: args.agents, else 16;
                                for resume: as before)
   --provider <provider>        subagent provider for agent() (default: the plugin's, normally codex)
@@ -124,6 +128,18 @@ async function follow(deps: WebClientDeps, connection: WebConnection, runId: str
   }
 }
 
+async function askGpus(): Promise<string> {
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    for (;;) {
+      const answer = (await terminal.question("How many GPUs may this run use at the same time? ")).trim();
+      if (/^\d+$/.test(answer)) return answer;
+    }
+  } finally {
+    terminal.close();
+  }
+}
+
 function readArgs(values: { args?: string; "args-file"?: string }, cwd: string): Record<string, unknown> | undefined {
   if (values.args !== undefined && values["args-file"] !== undefined) throw new CommandError("pass --args or --args-file, not both");
   const text = values["args-file"] !== undefined ? readFileSync(resolve(cwd, values["args-file"]), "utf8") : values.args;
@@ -156,6 +172,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         title: { type: "string" },
         provider: { type: "string" },
         agents: { type: "string" },
+        gpus: { type: "string" },
         follow: { type: "boolean" },
         url: { type: "string" },
         "no-start": { type: "boolean" },
@@ -249,7 +266,12 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
     const agents = values.agents === undefined ? {} : { agents: Number(values.agents) };
     if (command === "run" && values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
-    const given = readArgs(values, deps.cwd);
+    if (values.gpus !== undefined && !/^\d+$/.test(values.gpus)) throw new CommandError(`--gpus must be a whole number (got "${values.gpus}")`);
+    let given = readArgs(values, deps.cwd);
+    if (command === "run") {
+      const gpus = values.gpus ?? (gpuBudget(given) === "unasked" && process.stdin.isTTY ? await askGpus() : undefined);
+      if (gpus !== undefined) given = withGpus(given, Number(gpus));
+    }
     const started = await webApi(deps, connection, API, {
       body:
         command === "resume"

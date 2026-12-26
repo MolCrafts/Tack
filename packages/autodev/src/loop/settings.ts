@@ -6,12 +6,17 @@ import { WORK } from "./finish.js";
 import { buildSpec, type MolqClient } from "@tack/compute";
 import type { Item } from "./types.js";
 
+/** Agents at the same time when nobody says how many. */
+export const AGENTS = 16;
+
 export interface Args {
   target?: string;
   goal?: string;
   oracle?: string;
   mode?: string;
   target_branch?: string;
+  /** Minutes between two reports the run writes to its log; 0 for none. */
+  report_every?: number;
   /** How many agents work at the same time. */
   agents?: number;
   research_ahead?: number;
@@ -46,6 +51,8 @@ export interface Args {
     /** Several clusters with one machine each: every item keeps to one of them, chosen by its slug, so its builds stay there. */
     clusters?: string[];
     enabled?: boolean;
+    /** GPUs in use at once, as the person who started the run said (../gpus.ts). */
+    gpu_budget?: number;
     local?: boolean;
     gpus?: number;
     cpus?: number;
@@ -99,7 +106,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     return value;
   };
   // How many agents work at the same time: the one number that sets the scale; unsaid, 16.
-  const agents = count("agents") ?? 16;
+  const agents = count("agents") ?? AGENTS;
   // Items kept waiting beyond those at work: below that the next census starts, so that a free place always finds one.
   const ahead = count("research_ahead") ?? Math.ceil(agents / 3);
   // Branches one merge round takes together: one build and one test run for all of them.
@@ -256,7 +263,9 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
       `Leave accelerators out of a job that needs no device: it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
       (spread
-        ? `<cluster> is the one PROJECT LAW gives the item; when it names none, the one this prints: c=(${clusters.join(" ")}); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % ${clusters.length}]}". Every step of the item uses that one and no other: each is a machine of its own with its own queue, and the item's build directory is there. `
+        ? slots
+          ? `<cluster> is the one with the fewest jobs at that moment: for c in ${clusters.join(" ")}; do echo "$c $(for s in queued running; do ${molq.command} job list $c --state $s; done | jq -s 'map(.result.snapshots | length) | add')"; done. The item's builds are on ${slots.cluster}, so each job may go to another one. `
+          : `<cluster> is the one PROJECT LAW gives the item; when it names none, the one this prints: c=(${clusters.join(" ")}); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % ${clusters.length}]}". Every step of the item uses that one and no other: each is a machine of its own with its own queue, and the item's build directory is there. `
         : "") +
       `Keep .result.ref of the answer (one line of JSON). ${following} Then read ${output}. molq keeps it 3 days: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";

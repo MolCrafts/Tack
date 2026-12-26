@@ -62,6 +62,9 @@ describe("tack autodev", () => {
     // The number the user names is the run's `agents`; unsaid, the loop's default applies.
     expect(await run(["run", "--session", "session-2", "--agents", "120", "--args", "{\"a\":1}"], t.ctx, deps)).toBe(0);
     expect(posts[1]).toEqual({ action: "run", session: "session-2", args: { a: 1, agents: 120 } });
+    expect(await run(["run", "--session", "session-2", "--gpus", "4", "--args", "{\"compute\":{\"gpus\":1}}"], t.ctx, deps)).toBe(0);
+    expect(posts[2]).toEqual({ action: "run", session: "session-2", args: { compute: { gpus: 1, gpu_budget: 4 } } });
+    expect(await run(["run", "--session", "session-2", "--gpus", "all"], t.ctx, deps)).toBe(1);
     expect(await run(["run", "--session", "session-2", "--agents", "many"], t.ctx, deps)).toBe(1);
     const fresh = context();
     expect(await run(["run", "--no-start"], fresh.ctx, deps)).toBe(1);

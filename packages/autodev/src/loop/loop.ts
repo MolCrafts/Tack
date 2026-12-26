@@ -108,8 +108,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   let lastFresh = past.open.length;
   let lastFull = false;
   let settledSinceCensus = 0;
-  /** A merge may free what the ledger holds back until then. */
-  let landedSinceCensus = false;
+  /** A merge may free what the ledger holds back until then; so may whatever happened before the run was carried on. */
+  let landedSinceCensus = past.rounds.census > 0;
   let emptyCensus = 0;
   let failStreak = 0;
   let mergesLost = 0;

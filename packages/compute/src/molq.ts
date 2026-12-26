@@ -116,6 +116,19 @@ export class Molq {
     return typeof value === "string" && value !== "" ? value : undefined;
   }
 
+  /** The GPUs all jobs of this machine may use at once; what is above it waits in molq. */
+  async setGpuBudget(value: number): Promise<void> {
+    const reply = await this.call(["rpc", "config.set", "--params", JSON.stringify({ key: "gpu_budget", value })], 60_000);
+    if (!reply.ok) throw new Error(`molq did not take gpu_budget ${value}: ${reply.error?.message ?? "?"}`);
+  }
+
+  /** How many jobs are in one state on a cluster. */
+  async jobs(cluster: string, state: "running" | "queued"): Promise<number> {
+    const reply = await this.call(["job", "list", cluster, "--state", state], 60_000);
+    if (!reply.ok) throw new Error(`molq did not list the jobs of ${cluster}: ${reply.error?.message ?? "?"}`);
+    return (reply.result!.snapshots as unknown[]).length;
+  }
+
   /** What this machine's owner wrote down in molq, for an agent to read before it submits. */
   async preferences(): Promise<Record<string, unknown>> {
     const clusters = await this.call(["cluster", "list"], 60_000);

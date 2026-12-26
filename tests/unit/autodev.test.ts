@@ -15,6 +15,8 @@ describe("autodev workflow", () => {
     expect(law).toContain("job submit <cluster> ");
     expect(law).toContain(`c=(gpu-1 gpu-2); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % 2]}"`);
     expect(readSettings({ compute: { cluster: "gpu-1" } }).law).toContain("job submit gpu-1 ");
+    // Built on a machine of its own, an item is tied to no GPU: its jobs go where the fewest wait.
+    expect(readSettings({ compute: { local: true, clusters: ["gpu-1", "gpu-2"] }, build_slots: { cluster: "builder" } }).law).toContain("<cluster> is the one with the fewest jobs at that moment: for c in gpu-1 gpu-2;");
   });
 
   it("keeps all compute off this host by default, CPU included; compute.local lets a local device run", async () => {

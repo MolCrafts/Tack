@@ -1,0 +1,5 @@
+#!/bin/sh
+# Every commit, a merge included, passes the linter and the type check. `npm run setup` turns this on; by hand: git config core.hooksPath .githooks
+npm run -s lint & lint=$!
+npm run -s typecheck; types=$?
+wait $lint && exit $types
