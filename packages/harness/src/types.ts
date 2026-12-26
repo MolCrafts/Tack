@@ -76,9 +76,12 @@ export interface SessionSpec {
   account?: Account;
   /**
    * The session's record directory, laid out as Harbor's agent logs directory
-   * (`sessions/...`), so Harbor's own converter turns it into ATIF.
+   * (`sessions/...`), so Harbor's own converter turns it into ATIF. Absent: no
+   * copy, the conversation is in the harness's own session store only.
    */
-  record: string;
+  record?: string;
+  /** Nobody resumes this session: the harness keeps nothing of it either. */
+  ephemeral?: boolean;
 }
 
 export type TurnStatus = "completed" | "interrupted" | "failed";
@@ -126,7 +129,7 @@ export interface Session {
   /** Subscribe to events; returns an unsubscribe function. */
   on(listener: (event: HarnessEvent) => void): () => void;
   /**
-   * Stop, and copy the harness's native transcript into the record directory.
+   * Stop, and copy the harness's native transcript into the record directory, if there is one.
    * By default it waits for queued turns; `force` stops now (the harness's own
    * session store keeps the conversation for a later resume).
    */

@@ -21,7 +21,7 @@ export const name = "tack-main";
 export const inject = ["llm", "tools", "agents"];
 
 export interface Config {
-  /** Where session bindings and native records live. */
+  /** Where session bindings live. */
   stateDir: string;
   /**
    * The engines' sandbox: workspace-write, full, read-only. Default: workspace-write

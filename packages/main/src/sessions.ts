@@ -92,7 +92,7 @@ export class HarnessSessions {
   /** The native session for this step (opened, resumed, or switched as needed). */
   async bind(request: BindRequest): Promise<Bound> {
     if (request.dshSessionId === undefined) {
-      const session = await this.deps.harnesses[request.engine].start(await this.spec(request, tmpdir(), undefined, join(this.deps.stateDir, "records", "ephemeral")));
+      const session = await this.deps.harnesses[request.engine].start(await this.spec(request, tmpdir(), undefined, true));
       return { session, fresh: true, ephemeral: true };
     }
     const key = request.dshSessionId;
@@ -134,7 +134,7 @@ export class HarnessSessions {
     bridge?.bind(key, (event) => {
       for (const listener of listeners) listener(event);
     });
-    const spec = await this.spec(request, this.deps.cwd(key), bridge?.url, join(this.deps.stateDir, "records", key));
+    const spec = await this.spec(request, this.deps.cwd(key), bridge?.url, false);
     const harness = this.deps.harnesses[request.engine];
     let native: Session | undefined;
     let fresh = true;
@@ -161,7 +161,7 @@ export class HarnessSessions {
     return { session, fresh, ephemeral: false, key };
   }
 
-  private async spec(request: BindRequest, cwd: string, toolsUrl: string | undefined, record: string) {
+  private async spec(request: BindRequest, cwd: string, toolsUrl: string | undefined, ephemeral: boolean) {
     const permissions = await this.deps.permissions();
     return {
       cwd,
@@ -170,7 +170,7 @@ export class HarnessSessions {
       instructions: request.instructions,
       ...(toolsUrl !== undefined && { toolsUrl }),
       permissions,
-      record,
+      ephemeral,
     };
   }
 

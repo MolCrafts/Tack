@@ -252,7 +252,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
       (spread
         ? `<cluster> is the one PROJECT LAW gives the item; when it names none, the one this prints: c=(${clusters.join(" ")}); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % ${clusters.length}]}". Every step of the item uses that one and no other: each is a machine of its own with its own queue, and the item's build directory is there. `
         : "") +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Then read ${output}. molq keeps it 30 days: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
+      `Keep .result.ref of the answer (one line of JSON). ${following} Then read ${output}. molq keeps it 3 days: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }
   if (localOn && slots)

@@ -88,11 +88,11 @@ class CodexSession implements Session {
     try {
       await server.initialize({ version: clientVersion });
       const settings = threadSettings(this.spec);
-      const { thread } = resume === undefined ? await server.startThread({ ...settings, ephemeral: false }) : await server.resumeThread({ threadId: resume, ...settings });
+      const { thread } = resume === undefined ? await server.startThread({ ...settings, ephemeral: this.spec.ephemeral === true }) : await server.resumeThread({ threadId: resume, ...settings });
       this.id = thread.id;
       this.threads.add(this.id);
       this.state = "idle";
-      writeSessionInfo(this.spec.record, { harness: "codex", session_id: this.id, cwd: this.spec.cwd, model: this.spec.model ?? null, account: this.spec.account?.id ?? null, rollout: thread.path ?? null });
+      if (this.spec.record !== undefined) writeSessionInfo(this.spec.record, { harness: "codex", session_id: this.id, cwd: this.spec.cwd, model: this.spec.model ?? null, account: this.spec.account?.id ?? null, rollout: thread.path ?? null });
     } catch (error) {
       await this.process.stop();
       const { stderr } = this.process;
@@ -124,7 +124,7 @@ class CodexSession implements Session {
     if (this.state === "closed") return;
     this.state = "closed";
     await this.process.stop();
-    await copyCodexRollouts(codexHome({ ...process.env, ...this.spec.env }), this.threads, this.spec.record);
+    if (this.spec.record !== undefined) await copyCodexRollouts(codexHome({ ...process.env, ...this.spec.env }), this.threads, this.spec.record);
   }
 
   private emit(event: HarnessEvent): void {

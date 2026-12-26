@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { apply, KEPT_JOBS, run, tidy } from "../../packages/plugins/src/tidy.ts";
+import { apply, run, tidy } from "../../packages/plugins/src/tidy.ts";
 
 const DAY = 86_400_000;
 const now = Date.now();
@@ -30,12 +30,12 @@ describe("tack-tidy", () => {
     const { home, project, tmp } = scene();
     const jobs = ".tack/.molq/jobs";
     const gone = [
-      put(project, `${jobs}/done/exit`, 4), put(project, `${jobs}/plugin/.molq-any.json`, 4), put(project, `${jobs}/silent/stdout`, 15),
+      put(project, `${jobs}/done/results.json`, 8),
       put(project, ".tack/autodev/evidence/t/old/a.txt", 31), put(project, ".tack/tmp/old/x", 3), put(tmp, "tack-work/run/old/x", 3),
-      put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "autodev/journals/old.jsonl", 31), put(home, "autodev/load/gpu.jsonl", 8),
+      put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "autodev/journals/old.jsonl", 8), put(home, "autodev/load/gpu.jsonl", 8),
     ];
     const stay = [
-      put(project, `${jobs}/fresh/exit`, 2), put(project, `${jobs}/running/stdout`, 4), put(project, `${jobs}/started/.molq-any-submit.json`, 4), put(project, ".tack/autodev/ledgers/t.md", 400),
+      put(project, `${jobs}/fresh/results.json`, 6), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/autodev/ledgers/t.md", 400),
       put(project, ".tack/autodev/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
       put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "autodev/journals/new.jsonl", 3),
     ];
@@ -47,16 +47,6 @@ describe("tack-tidy", () => {
     expect(done.removed).toHaveLength(gone.length);
     for (const path of gone) expect([path, existsSync(path)]).toEqual([path, false]);
     for (const path of stay) expect([path, existsSync(path)]).toEqual([path, true]);
-  });
-
-  it("keeps a bounded number of finished jobs, the newest ones", async () => {
-    const { home, project, tmp } = scene();
-    for (let i = 0; i < KEPT_JOBS + 5; i += 1) put(project, `.tack/.molq/jobs/j${i}/exit`, i / 1000);
-    await tidy({ home, projects: [project], tmp, now });
-    const left = readdirSync(join(project, ".tack/.molq/jobs"));
-    expect(left).toHaveLength(KEPT_JOBS);
-    expect(left).toContain("j0");
-    expect(left).not.toContain(`j${KEPT_JOBS}`);
   });
 
   it("makes one archive of an item's evidence once it is idle, and that goes after 30 days", async () => {

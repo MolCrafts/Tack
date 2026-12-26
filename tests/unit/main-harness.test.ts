@@ -4,7 +4,7 @@
  * a restart, a switched engine), and which DSH tools the bridge serves.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -123,6 +123,9 @@ describe("main harness", () => {
 
     const oneOff = await restarted.bind({ engine: "codex", instructions: "" });
     expect(oneOff.ephemeral).toBe(true);
+    expect(codex.started.map(({ ephemeral }) => ephemeral)).toEqual([false, true]);
+    // The conversation is in the engine's own store: only the binding is written here.
+    expect(readdirSync(stateDir)).toEqual(["sessions.json"]);
     await restarted.close();
   });
 

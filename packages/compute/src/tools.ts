@@ -35,7 +35,7 @@ async function guide(service: ComputeService, molq: Molq, config: ComputeConfig,
     `Build the JSON with jq (--arg script "$script") so the script is quoted right; leave accelerators out when the job needs no GPU. A second submit with the same request key finds the same job. Keep .result.ref of the answer (one line of JSON): it names the job.`,
     `Wait: ${command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded). State and exit code: ${command} job status --ref '<ref>'. Stop: ${command} job cancel --ref '<ref>'. Running jobs: ${command} job list <cluster> --project-root ${root}.`,
     `A job in state queued waits for its turn, on the cluster or under a budget: wait for it, do not submit it again.`,
-    `Output: ${command} job logs --ref '<ref>' [--stream stderr] (.result.text; molq keeps it 30 days, the last part when it is very long). Files the job wrote in its own directory: ${root}/.molq/jobs/<run_id>/, removed 3 days after it ended. Copy what must stay.`,
+    `Output: ${command} job logs --ref '<ref>' [--stream stderr] (.result.text; molq keeps it 3 days, the last part when it is very long). Files the job wrote in its own directory: ${root}/.molq/jobs/<run_id>/, removed after 7 days without a change. Copy what must stay.`,
   ].join("\n");
 }
 

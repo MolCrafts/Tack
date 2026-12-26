@@ -27,7 +27,7 @@ session; the latest run comes first.
 
 One file, `$TACK_HOME/footage.db` (SQLite, readable by its owner only), however
 many agents there are; while Tack runs, SQLite's own `-wal` and `-shm` files lie
-beside it. It gets no bigger than 200 MB and no older than 30 days: the oldest
+beside it. It gets no bigger than 50 MB and no older than 7 days: the oldest
 rows go first, and the space goes back to the disk. To change that, in a patch
 layer:
 

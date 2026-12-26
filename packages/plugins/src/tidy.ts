@@ -3,8 +3,8 @@
  * it starts and every six hours, over the projects DSH knows and Tack's home;
  * `tack tidy [--dry-run] [<project>...]` does the same by hand.
  *
- *   <project>/.tack/.molq/jobs/       finished jobs: 3 days, and the newest 500
- *                                     jobs that never said they ended: 14 days
+ *   <project>/.tack/.molq/jobs/       7 days: what a job itself wrote in its
+ *                                     directory (molq removes its own files)
  *   <project>/.tack/worktrees/        7 days idle, and only when git finds
  *                                     nothing uncommitted (the branch stays)
  *   <project>/.tack/autodev/evidence/ one archive per item after 2 idle days,
@@ -12,7 +12,7 @@
  *   <project>/.tack/tmp/, /tmp/tack-work/  2 days; tack-work 100 GiB in all,
  *                                     the longest idle go first
  *   Tack's own temporary directories  1 day
- *   $TACK_HOME/autodev/journals/      30 days;  load/ 7 days
+ *   $TACK_HOME/autodev/journals/, load/  7 days
  *
  * Ages count from the last change. Ledgers and Tack's settings are kept.
  */
@@ -26,14 +26,10 @@ import { projectRoot } from "@tack/devkit";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** Finished jobs a project keeps, however young. */
-export const KEPT_JOBS = 500;
 /** What /tmp/tack-work may hold; more goes when it is idle for three hours. */
 const WORK_LIMIT = 100 * 2 ** 30;
 /** Directories Tack makes in the system's temporary directory and removes itself, unless it is killed. */
 const OWN_TMP = /^(tack-(molq|patch|index)|molplot-chart)-\w+$/;
-/** What molq writes beside a job's output when the job has ended: `exit`, or a scheduler plugin's `.molq-<plugin>.json` (its `-submit` file is there from the start). */
-const ENDED = /^(exit|\.molq-(?!.*-submit\.json$).+\.json)$/;
 
 export interface TidyRequest {
   home: string;
@@ -74,12 +70,6 @@ function changed(path: string, depth: number): number {
 
 const older = (dir: string, before: number, depth: number, which: (name: string) => boolean = () => true): string[] =>
   entries(dir).filter(({ name }) => which(name)).map(({ name }) => join(dir, name)).filter((path) => changed(path, depth) < before);
-
-function dueJobs(dir: string, now: number): string[] {
-  const jobs = entries(dir).map(({ name }) => join(dir, name)).map((path) => ({ path, at: changed(path, 1), ended: entries(path).some(({ name }) => ENDED.test(name)) }));
-  const ended = jobs.filter((job) => job.ended).sort((a, b) => b.at - a.at);
-  return [...ended.filter((job, i) => i >= KEPT_JOBS || job.at < now - 3 * DAY), ...jobs.filter((job) => !job.ended && job.at < now - 14 * DAY)].map(({ path }) => path);
-}
 
 /** Work directories idle for two days, and beyond `limit` bytes the longest idle ones nobody touched for three hours. */
 async function dueWork(dirs: readonly string[], now: number, limit: number): Promise<string[]> {
@@ -130,12 +120,12 @@ export async function tidy({ home, projects, tmp = tmpdir(), now = Date.now(), d
   const due: string[] = [
     ...older(tmp, now - DAY, 1, (name) => OWN_TMP.test(name)),
     ...(await dueWork(work, now, workLimit)),
-    ...older(join(home, "autodev", "journals"), now - 30 * DAY, 0),
+    ...older(join(home, "autodev", "journals"), now - 7 * DAY, 0),
     ...older(join(home, "autodev", "load"), now - 7 * DAY, 0, (name) => name.endsWith(".jsonl")),
   ];
   for (const project of new Set(projects.map(projectRoot))) {
     const root = join(project, ".tack");
-    due.push(...dueJobs(join(root, ".molq", "jobs"), now), ...older(join(root, "tmp"), now - 2 * DAY, 2));
+    due.push(...older(join(root, ".molq", "jobs"), now - 7 * DAY, 2), ...older(join(root, "tmp"), now - 2 * DAY, 2));
     for (const target of entries(join(root, "autodev", "evidence"))) {
       const dir = join(root, "autodev", "evidence", target.name);
       const old = older(dir, now - 30 * DAY, 3);

@@ -55,11 +55,11 @@ and what the machine's owner set in molq, from the `compute_guide` tool; autodev
 them in their instructions. These jobs are molq's: see them with `molq job list
 <cluster> --project-root <project>/.tack`.
 
-**Output** is read with `molq job logs --ref '<ref>'`; molq keeps it 30 days in
+**Output** is read with `molq job logs --ref '<ref>'`; molq keeps it 3 days in
 its own database. Files a job writes in its own directory are in
 `<project>/.tack/.molq/jobs/<run>/` (git ignores `.tack/`; the project must lie
-under the cluster's shared roots) and are removed three days after the job ended,
-sooner when a project has more than 500 finished jobs.
+under the cluster's shared roots) and are removed after seven days without
+a change.
 
 **The ledger** (DSH storage domain `compute`, one file,
 `$TACK_HOME/storages/compute.json`) has the jobs Tack's own plugins submit

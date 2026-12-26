@@ -84,7 +84,7 @@ export interface BoardStore {
 
 const CUT_SHORT = "interrupted: tack web stopped while the run was going";
 const MAX_LINES = 4000;
-const MAX_RUNS = 50;
+const MAX_RUNS = 20;
 
 export class RunBoard {
   private readonly runs = new Map<string, RunView>();

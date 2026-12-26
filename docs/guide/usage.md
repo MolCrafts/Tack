@@ -138,14 +138,13 @@ last change.
 
 | What | Kept |
 | --- | --- |
-| `.tack/.molq/jobs/` files of finished jobs | 3 days, and the newest 500 |
-| `.tack/.molq/jobs/` jobs that never said they ended | 14 days |
+| `.tack/.molq/jobs/` what a job itself wrote in its directory | 7 days; molq removes its own files when the job ends |
 | `.tack/worktrees/` | 7 idle days; never one with uncommitted work, and the branch always stays |
 | `.tack/autodev/evidence/` | one archive per item after 2 idle days, removed after 30 |
 | `.tack/tmp/` | 2 days |
 | `/tmp/tack-work/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |
 | Tack's own temporary directories in `/tmp` | 1 day |
-| `$TACK_HOME/autodev/journals/`, `load/` | 30 days, 7 days |
-| `$TACK_HOME/footage.db` ([Footage](footage.md)) | 30 days, and 200 MB in all |
+| `$TACK_HOME/autodev/journals/`, `load/` | 7 days |
+| `$TACK_HOME/footage.db` ([Footage](footage.md)) | 7 days, and 50 MB in all |
 
 `tack tidy [<project>...]` does it at once, and `--dry-run` only lists.

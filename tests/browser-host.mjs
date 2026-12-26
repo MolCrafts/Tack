@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { chromium } from "playwright";
 import { startFakeMolab } from "./fake-molab.ts";
+// Everything the tests put in the temporary directory is in one place, gone when they are.
+const scratch = mkdtempSync(join(tmpdir(), "browser-tests-"));
+process.env.TMPDIR = scratch;
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+
 export async function browserTests(profile, run) {
   const output = process.env.TACK_SCREENSHOTS;
   if (output) mkdirSync(output, { recursive: true });

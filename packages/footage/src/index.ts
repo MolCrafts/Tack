@@ -25,9 +25,9 @@ export { FOOTAGE_API, footageRequest } from "./web.js";
 const Config = z
   .object({
     /** The file gets no bigger than this; the oldest rows go first. */
-    maxMb: z.number().min(1).default(200),
+    maxMb: z.number().min(1).default(50),
     /** Rows older than this go. */
-    days: z.number().min(1).default(30),
+    days: z.number().min(1).default(7),
   })
   .strict();
 

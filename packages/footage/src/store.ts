@@ -90,7 +90,7 @@ export class Footage {
 
   constructor(
     readonly db: DatabaseSync,
-    private readonly limits: Limits = { bytes: 200 * 2 ** 20, days: 30 },
+    private readonly limits: Limits = { bytes: 50 * 2 ** 20, days: 7 },
     private readonly now: () => number = Date.now,
   ) {
     // Before the first table: space freed later goes back to the disk.

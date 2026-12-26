@@ -95,13 +95,14 @@ class ClaudeSession implements Session {
         agents: Object.fromEntries(spec.roles.map((role) => [role.name, { description: role.description, prompt: role.instructions, ...(role.model !== undefined && { model: role.model }) }])),
       }),
       ...(resume ? { resume: id } : { sessionId: id }),
+      ...(spec.ephemeral === true && { persistSession: false }),
       env: { ...(process.env as Record<string, string>), ...spec.env, ...(spec.account !== undefined && claudeAccountEnv(spec.account, spec.account.token)) },
       pathToClaudeCodeExecutable: binary,
       settingSources: [],
     };
     this.stream = query({ prompt: this.inbox, options });
     this.pump = this.read();
-    writeSessionInfo(spec.record, { harness: "claude-code", session_id: id, cwd: spec.cwd, model: spec.model ?? null, account: spec.account?.id ?? null });
+    if (spec.record !== undefined) writeSessionInfo(spec.record, { harness: "claude-code", session_id: id, cwd: spec.cwd, model: spec.model ?? null, account: spec.account?.id ?? null });
   }
 
   status(): SessionStatus {
@@ -131,7 +132,7 @@ class ClaudeSession implements Session {
     if (options.force !== true) await this.ended(CLOSE_MS);
     this.stream.close();
     await this.ended(STOP_MS);
-    await copyClaudeSession(claudeConfigDir({ ...process.env, ...this.spec.env }), this.spec.cwd, this.id, this.spec.record);
+    if (this.spec.record !== undefined) await copyClaudeSession(claudeConfigDir({ ...process.env, ...this.spec.env }), this.spec.cwd, this.id, this.spec.record);
   }
 
   /** Wait for the stream to end, at most `ms`. */
