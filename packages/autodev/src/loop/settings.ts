@@ -43,6 +43,8 @@ export interface Args {
   compute?: {
     /** Default: the cluster Tack registered. */
     cluster?: string;
+    /** Several clusters with one machine each: every item keeps to one of them, chosen by its slug, so its builds stay there. */
+    clusters?: string[];
     enabled?: boolean;
     local?: boolean;
     gpus?: number;
@@ -161,12 +163,14 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   // host build and run here.
   const localOn = !remoteOn || c.local === true;
   const compute = {
-    cluster: c.cluster ?? molq.cluster ?? "",
+    cluster: c.clusters?.[0] ?? c.cluster ?? molq.cluster ?? "",
     gpus: c.gpus ?? 1,
     cpus: c.cpus ?? 16,
     memoryGib: c.memory_gib ?? 64,
     timeLimit: c.time_limit_seconds ?? 7200,
   };
+  const clusters = c.clusters?.length ? [...new Set(c.clusters)] : [compute.cluster].filter(Boolean);
+  const spread = clusters.length > 1;
   const intermediates =
     Array.isArray(a.intermediates) && a.intermediates.length > 0
       ? a.intermediates
@@ -230,8 +234,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   }
   if (remoteOn) {
     law +=
-      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on the cluster ${compute.cluster || "(molq has no default_cluster and the run names none: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
-      `${molq.command} job submit ${compute.cluster} --project-root ${jobRoot} --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'\n${JSON.stringify(
+      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on ${spread ? "one of the clusters" : "the cluster"} ${clusters.join(", ") || "(molq has no default_cluster and the run names none: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
+      `${molq.command} job submit ${spread ? "<cluster>" : compute.cluster} --project-root ${jobRoot} --request-key autodev-<slug>-<backend>-<step> --spec @- <<'EOF'\n${JSON.stringify(
         buildSpec(
           {
             argv: ["bash", "-c", "<script>"],
@@ -245,6 +249,9 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
         ),
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
       `Leave accelerators out of a job that needs no device: it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
+      (spread
+        ? `<cluster> is the one PROJECT LAW gives the item; when it names none, the one this prints: c=(${clusters.join(" ")}); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % ${clusters.length}]}". Every step of the item uses that one and no other: each is a machine of its own with its own queue, and the item's build directory is there. `
+        : "") +
       `Keep .result.ref of the answer (one line of JSON). ${following} Then read ${output}. molq keeps it 30 days: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
       "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
   }
@@ -303,7 +310,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     jobRoot,
     workRoot,
     /** Where jobs of this run may still be at work when their item ends. */
-    clusters: [...(remoteOn ? [compute.cluster] : []), ...(localOn && slots ? [slots.cluster] : [])].filter(Boolean),
+    clusters: [...(remoteOn ? clusters : []), ...(localOn && slots ? [slots.cluster] : [])].filter(Boolean),
     molq,
     verifiers,
     reviewOn,

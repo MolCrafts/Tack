@@ -387,7 +387,9 @@ Other arguments:
 - `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
 - `compute`: `cluster` (default: molq's `default_cluster`), `gpus`, `cpus`,
-  `memory_gib`, `time_limit_seconds`; `{"enabled": false}`
+  `memory_gib`, `time_limit_seconds`; `clusters` instead of `cluster` spreads
+  the items over several machines, each item staying on one (`law` may say
+  which); `{"enabled": false}`
   keeps everything on this host. Clusters are molq's (see [Compute](compute.md)).
 - `intermediates`: file names (`*` allowed) that Finish removes from the checkout
   when they are new and git does not track them; default: common profiler output.

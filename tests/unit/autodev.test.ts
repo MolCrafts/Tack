@@ -5,8 +5,18 @@
  */
 import { describe, expect, it } from "@rstest/core";
 import { drive, EVIDENCE, happy, ITEM, PROVEN, type Reply, runAutodev } from "../autodev-loop.ts";
+import { readSettings } from "../../packages/autodev/src/loop/settings.ts";
 
 describe("autodev workflow", () => {
+  it("several clusters: each item keeps to one, and all of them are cleaned up", () => {
+    const { law, clusters, compute } = readSettings({ compute: { clusters: ["gpu-1", "gpu-2", "gpu-1"] } });
+    expect(clusters).toEqual(["gpu-1", "gpu-2"]);
+    expect(compute.cluster).toBe("gpu-1");
+    expect(law).toContain("job submit <cluster> ");
+    expect(law).toContain(`c=(gpu-1 gpu-2); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % 2]}"`);
+    expect(readSettings({ compute: { cluster: "gpu-1" } }).law).toContain("job submit gpu-1 ");
+  });
+
   it("keeps all compute off this host by default, CPU included; compute.local lets a local device run", async () => {
     const remote = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 0 }, happy());
     const boot = remote.calls.find((c) => c.label === "bootstrap")!;
