@@ -28,7 +28,7 @@ import { schemas as schemasOf } from "./schemas.js";
 import { type Args, readSettings } from "./settings.js";
 import type { Ended, Finisher } from "./finish.js";
 import { every } from "../pulse.js";
-import { nextSize, type Traffic, WINDOW_MIN } from "./throttle.js";
+import { firstSize, nextSize, type Traffic, WINDOW_MIN } from "./throttle.js";
 import type { Refused, Trunk } from "./trunk.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
@@ -93,7 +93,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const gates = gatesOf(settings);
   const schemas = schemasOf(areas);
   const past = journal.past();
-  const places = new Places(agents);
+  const places = new Places(deps.traffic === undefined ? agents : firstSize(agents));
   const calls = new Calls({ call: steps.call, places, journal, log, signal, wait: (ms) => deps.wait(ms, signal), queued: (slug, phase) => fact({ fact: "next", slug, phase }), first: (slug) => knownRed.has(slug) });
 
   const ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
@@ -1064,10 +1064,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
 
   signal.addEventListener("abort", () => places.open(), { once: true });
   const end = async () => {
-    log(`ending: ${agents - places.free} steps are under way and finish first, none starts`);
+    log(`ending: ${places.size - places.free} steps are under way and finish first, none starts`);
     // One long step may not keep all other places empty: what it did stays in its worktree, and it is taken over there.
     const patience = new AbortController();
-    const late = deps.wait(END_PATIENCE, AbortSignal.any([signal, patience.signal])).then(() => log(`ending: ${agents - places.free} steps take too long and are taken over when the run is carried on`), () => undefined);
+    const late = deps.wait(END_PATIENCE, AbortSignal.any([signal, patience.signal])).then(() => log(`ending: ${places.size - places.free} steps take too long and are taken over when the run is carried on`), () => undefined);
     await Promise.race([places.drain(), late]);
     patience.abort();
     // What the last answers lead to (a journal line, a look at the repository) takes a moment.
@@ -1085,12 +1085,14 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   cancelled.catch(() => undefined);
   // The run's own number of agents is a ceiling: when the model service cannot serve them all, fewer get more done.
   let seen = { ...(deps.traffic?.() ?? { served: 0, lost: 0 }), finished: calls.finished, last: 0 };
+  let crowded: number | undefined;
   const steady = every(deps.traffic === undefined ? 0 : WINDOW_MIN, async () => {
     const now = deps.traffic!();
     const window = { served: now.served - seen.served, lost: now.lost - seen.lost, finished: calls.finished - seen.finished };
-    const size = nextSize({ size: places.size, limit: agents, ...window, finishedBefore: seen.last });
+    const size = nextSize({ size: places.size, limit: agents, ...window, finishedBefore: seen.last, ...(crowded !== undefined && { crowded }) });
     seen = { ...now, finished: calls.finished, last: window.finished };
     if (size === places.size) return;
+    if (size < places.size) crowded = places.size;
     log(`agents at once: ${places.size} → ${size} of at most ${agents} (${window.lost} of ${window.lost + window.served} model requests got no answer in ${WINDOW_MIN} min, ${window.finished} steps finished)`);
     places.resize(size);
     wake();

@@ -12,7 +12,7 @@ import { Calls } from "../../packages/autodev/src/loop/calls.ts";
 import { repository } from "../../packages/autodev/src/loop/git.ts";
 import { Journal } from "../../packages/autodev/src/loop/journal.ts";
 import { Places } from "../../packages/autodev/src/loop/places.ts";
-import { nextSize } from "../../packages/autodev/src/loop/throttle.ts";
+import { firstSize, nextSize } from "../../packages/autodev/src/loop/throttle.ts";
 import { trunk } from "../../packages/autodev/src/loop/trunk.ts";
 import type { Message } from "../../packages/autodev/src/loop/types.ts";
 import { happy, ITEM, type Reply, runAutodev } from "../autodev-loop.ts";
@@ -449,9 +449,13 @@ describe("how many agents work at once", () => {
   it("follows the service: fewer when many requests are lost and no more gets done, up to the given number again after", () => {
     const at = { size: 64, limit: 64, served: 200, lost: 0, finished: 10, finishedBefore: 10 };
     expect(nextSize(at)).toBe(64);
-    expect(nextSize({ ...at, lost: 100 })).toBe(54);
+    expect(nextSize({ ...at, lost: 100 })).toBe(42);
+    expect(nextSize({ ...at, lost: 60 })).toBe(49);
+    expect(nextSize({ ...at, lost: 600 })).toBe(32);
     expect(nextSize({ ...at, lost: 100, finished: 12 })).toBe(64);
-    expect(nextSize({ ...at, size: 40 })).toBe(44);
+    expect(nextSize({ ...at, size: firstSize(64) })).toBe(40);
+    // Near the size that was too much it feels its way.
+    expect([40, 50, 54, 63, 64].map((size) => nextSize({ ...at, size, crowded: 64 }))).toEqual([44, 54, 55, 64, 64]);
     expect(nextSize({ ...at, size: 40, lost: 35 })).toBe(40);
     expect(nextSize({ ...at, served: 1, lost: 9 })).toBe(64);
   });

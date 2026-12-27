@@ -344,10 +344,11 @@ What usually limits a run is something else, and each has its own valve:
 - *The model service.* It serves so many requests at once and no more; agents
   beyond that only wait in its queue. A worker that hits a rate limit, an
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
-  (`retries`, default 10, in the `@tack/codex` row). `agents` is the most: every
-  five minutes the run looks at how many model requests got no answer. Over a
-  fifth, with no more steps finished than before, it goes on with 15 % fewer
-  agents; under a tenth it goes back up.
+  (`retries`, default 10, in the `@tack/codex` row). `agents` is the most: a run
+  starts with half of it, and every five minutes it looks at how many model requests
+  got no answer. Over a fifth, with no more steps finished than before, it goes on
+  with that much fewer agents (15 to 50 %); under a tenth it goes up again, slowly
+  near the number that was too much.
 
 `tack autodev report` prints the run in short as tables: agents online, features
 merged, agent time per feature, first agent to merge, and CPU and GPU load, each
