@@ -128,7 +128,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       changes: {
         type: "array",
         items: { type: "string" },
-        description: "existing functions, classes or kernels whose own lines the plan changes, each as path#name; not those it only calls or adds beside. Two items that change the same one are done one after the other",
+        description: "existing functions, classes or kernels whose own lines the plan changes, each as path#name; not those it only calls or adds beside, nor one that only registers things and gets a few lines more from every item. Two items that change the same one are done one after the other",
       },
       risks: { type: "string" },
     },
