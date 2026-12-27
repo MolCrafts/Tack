@@ -290,7 +290,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     properties: {
       cause: { type: "string", enum: ["branches", "machine", "older"], description: "branches: merged ones broke it; machine: the code is right (disk, network, a killed job, a timeout under load); older: it failed before any of them" },
       summary: { type: "string" },
-      culprits: { type: "array", items: { type: "object", required: ["slug", "why"], properties: { slug: { type: "string" }, why: { type: "string", description: "the failing test, the file, and what its author must change" } } } },
+      culprits: { type: "array", items: { type: "object", required: ["slug", "tests", "why"], properties: { slug: { type: "string" }, tests: { type: "array", items: { type: "string" }, description: "the failures it causes, by their names in FAILING; [] when none were given" }, why: { type: "string", description: "the failing test, the file, and what its author must change" } } } },
     },
   };
   const retroSchema = {

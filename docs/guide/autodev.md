@@ -289,7 +289,12 @@ go into the target branch at once, with the complete tests after that:
   `autodev/green`. **Publish only that one.** New items start from it.
 - *Red.* An agent finds which merge broke the suites, running only the failing
   tests; Tack reverts that merge, and the item goes on with its author, who is
-  told how to bring the changes back.
+  told how to bring the changes back. A merge that later ones build on cannot be
+  taken out: its author repairs it on the target branch, before all other work.
+  Until then the failures it causes are known, also after the run is carried on:
+  when the suites fail in nothing else, nobody looks for the cause again, and the
+  branch still counts as red. For that a suite prints one line `failing: <name>`
+  per failure; without such lines an agent looks every time.
 
 A file in which branches conflict `split_after` times (default 6) becomes an item
 of its own that splits it; nobody new starts on that file until then.
@@ -426,7 +431,7 @@ Other arguments:
   recurring findings then stay in the ledger.
 - `new_items`: `false` finishes what was begun and starts nothing else: no
   census, no follow-up items; what nobody has worked on stays in the journal for
-  a later `resume` without it. The run ends when the last begun item has.
+  a later `resume` without it, and shows as `later`. The run ends when the last begun item has.
 - `compute.gpu_budget`: how many GPUs may be in use at once. Every new run needs
   it, and only a person can say it: `autodev_run` asks in the conversation, `tack
   autodev run` takes `--gpus` or asks in the terminal, the panel has a field. It

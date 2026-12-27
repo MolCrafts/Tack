@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Calls } from "../../packages/autodev/src/loop/calls.ts";
 import { repository } from "../../packages/autodev/src/loop/git.ts";
 import { Journal } from "../../packages/autodev/src/loop/journal.ts";
 import { Places } from "../../packages/autodev/src/loop/places.ts";
@@ -24,7 +25,7 @@ afterEach(() => {
 /** The quick check fails where left and right are together; the complete suite where the file `bad` is. */
 const MERGE = { check: "! { test -f left && test -f right; } || { echo left and right clash; exit 1; }", suites: ["test ! -f bad || { echo 'test_total FAILED'; exit 1; }", "true"] };
 
-function world(files: Record<string, Record<string, string>>, answers: Record<string, (tree: string, prompt: string) => unknown> = {}) {
+function world(files: Record<string, Record<string, string>>, answers: Record<string, (tree: string, prompt: string) => unknown> = {}, merge = MERGE) {
   const dir = mkdtempSync(join(tmpdir(), "autodev-trunk-"));
   dirs.push(dir);
   const git = (at: string, ...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
@@ -58,8 +59,8 @@ function world(files: Record<string, Record<string, string>>, answers: Record<st
     return base(prompt, label);
   };
   const signal = new AbortController().signal;
-  const its = trunk(dir, MERGE, { target: "dev", prefix: "autodev/" }, signal);
-  const run = (args: object = {}, more: Parameters<typeof runAutodev>[2] = {}) => runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 4, backends: ["cpu"], merge: MERGE, target_branch: "dev", ...args }, reply, { repository: repository(dir), trunk: its, ...more });
+  const its = trunk(dir, merge, { target: "dev", prefix: "autodev/" }, signal);
+  const run = (args: object = {}, more: Parameters<typeof runAutodev>[2] = {}) => runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 4, backends: ["cpu"], merge, target_branch: "dev", ...args }, reply, { repository: repository(dir), trunk: its, ...more });
   const inDev = () => git(dir, "ls-tree", "--name-only", "dev").split("\n");
   return { dir, git: (...args: string[]) => git(dir, ...args), at: git, commit, treeOf, run, inDev, trunk: its };
 }
@@ -158,6 +159,94 @@ describe("merging first and testing afterwards", () => {
     expect(w.git("rev-parse", "autodev/green")).toBe(w.git("rev-parse", "dev"));
     expect(journal.past()).toMatchObject({ open: [] });
     journal.close();
+  });
+
+  /** Every file bad-* is a failure with a name. */
+  const NAMED = { check: "true", suites: ["r=0; for f in bad-*; do [ ! -f $f ] || { echo \"failing: $f\"; r=1; }; done; exit $r", "true"] };
+
+  it("remembers what a merge broke that cannot be taken out: only other failures are looked into, and red stays red", async () => {
+    const suites: (string[] | undefined)[] = [];
+    const asked: string[] = [];
+    const found = Promise.withResolvers<undefined>();
+    const until = async (true_: () => boolean) => {
+      while (!true_()) await new Promise((next) => setTimeout(next, 10));
+    };
+    let green: string | undefined = "";
+    const begin = (slug: string, tree: string, files: Record<string, string>) => {
+      w.git("worktree", "add", "-q", "-b", `autodev/${slug}`, tree, "dev");
+      w.commit(slug, files);
+    };
+    const repair = (slug: string, tree: string, prompt: string) => {
+      w.at(tree, "merge", "-q", "--no-edit", "dev");
+      const revert = /git revert (\w+) there/.exec(prompt)?.[1];
+      if (revert !== undefined) w.at(tree, "revert", "--no-edit", revert);
+      w.at(tree, "rm", "-q", `bad-${slug}`);
+      w.commit(slug, {}, "repair");
+    };
+    const journal = Journal.open("known");
+    const w = world(
+      { b: { list: "b", "bad-b": "1" }, d: { "bad-d": "1" } },
+      {
+        "culprits-": (_dir, prompt) => {
+          asked.push(prompt);
+          if (asked.length > 1) return { cause: "branches", summary: "d", culprits: [{ slug: "d", tests: ["bad-d"], why: "bad-d" }] };
+          // Something was built on b meanwhile, so it cannot be reverted.
+          writeFileSync(join(w.dir, "list"), "b and more");
+          w.git("commit", "-qam", "built on b");
+          found.resolve(undefined);
+          return { cause: "branches", summary: "b", culprits: [{ slug: "b", tests: ["bad-b"], why: "bad-b" }] };
+        },
+        "impl-b": async (tree, prompt) => {
+          if (!prompt.includes("CONTINUE")) begin("b", tree, { list: "b", "bad-b": "1" });
+          else {
+            expect(journal.past().broken).toEqual({ b: ["bad-b"] });
+            await until(() => suites.some((failing, i) => i > suites.findIndex((one) => one?.includes("bad-d")) && failing?.join() === "bad-b" && asked.length === 2));
+            green = await w.trunk.green();
+            repair("b", tree, prompt);
+          }
+          return { status: "green", summary: "", worktree_path: tree, branch: "autodev/b" };
+        },
+        "impl-d": async (tree, prompt) => {
+          if (!prompt.includes("CONTINUE")) {
+            await found.promise;
+            begin("d", tree, { "bad-d": "1", d: "1" });
+          } else repair("d", tree, prompt);
+          return { status: "green", summary: "", worktree_path: tree, branch: "autodev/d" };
+        },
+      },
+      NAMED,
+    );
+    const test = async (commit: string) => {
+      const ran = await w.trunk.test(commit);
+      suites.push(ran.failing);
+      return ran;
+    };
+    const run = await w.run({ max_waves: 2 }, { journal, trunk: { ...w.trunk, test } });
+    expect(run.logs.some((line) => line.includes("b: broke dev and cannot be taken out"))).toBe(true);
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).not.toContain("KNOWN already");
+    expect(asked[1]).toContain('{"b":["bad-b"]}');
+    expect(run.logs.some((line) => line.startsWith("dev fails only what is known, broken by b"))).toBe(true);
+    // The known failure alone did not make dev green.
+    expect(w.git("ls-tree", "--name-only", green ?? "dev~99")).not.toContain("bad-b");
+    expect([...run.value.landed].sort()).toEqual(["b", "d"]);
+    expect(w.git("rev-parse", "autodev/green")).toBe(w.git("rev-parse", "dev"));
+    expect(journal.past().broken).toEqual({});
+  });
+
+  it("still knows it when the run is carried on, and an agent looks when a suite gives no names", async () => {
+    for (const [merge, looked] of [[NAMED, false], [{ check: "true", suites: ["test ! -f bad-b"] }, true]] as const) {
+      const w = world({ a: { a: "1" } }, { "culprits-": () => ({ cause: "older", summary: "", culprits: [] }) }, { check: merge.check, suites: [...merge.suites] });
+      writeFileSync(join(w.dir, "bad-b"), "1");
+      w.git("add", "bad-b");
+      w.git("commit", "-qm", "b");
+      const journal = Journal.open("carried");
+      journal.write({ e: "broken", slug: "b", tests: ["bad-b"] });
+      const run = await w.run({}, { journal });
+      expect(run.value.landed).toEqual(["a"]);
+      expect(run.labels.some((l) => l.startsWith("culprits-"))).toBe(looked);
+      expect(await w.trunk.green()).not.toBe(w.git("rev-parse", "dev"));
+    }
   });
 
   it("asks no author when the machine failed, and gives up testing the same commit after a while", async () => {
@@ -308,6 +397,7 @@ describe("what keeps branches from meeting", () => {
     const run = await runAutodev({ optimize_rounds: 0, agents: 4, new_items: false, cpu_first: true }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["old", "branch"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }), { journal });
     expect([...run.value.landed].sort()).toEqual(["branch", "old"]);
     expect(run.logs).toContain("new: left for later: nobody has begun it");
+    expect(run.facts.items.new).toMatchObject({ state: "later" });
     expect(run.labels.filter((label) => /^census|-new$/.test(label))).toEqual([]);
     expect(run.value.status).toBe("finished_begun");
   });
@@ -322,6 +412,17 @@ describe("how many agents work at once", () => {
     expect(nextSize({ ...at, size: 40 })).toBe(44);
     expect(nextSize({ ...at, size: 40, lost: 35 })).toBe(40);
     expect(nextSize({ ...at, served: 1, lost: 9 })).toBe(64);
+  });
+
+  it("gives the next free place to what repairs the target branch", async () => {
+    const places = new Places(1);
+    const order: string[] = [];
+    const calls = new Calls({ call: async ({ label }) => (order.push(label), {}), places, journal: Journal.open("first"), log: () => undefined, wait: async () => undefined, signal: new AbortController().signal, first: (slug) => slug === "repair" });
+    await places.take(0);
+    const all = [["a", "Verify"], ["repair", "Implement"]].map(([item, phase]) => calls.step("", { label: item!, item, phase: phase!, schema: {} }));
+    places.give();
+    await Promise.all(all);
+    expect(order).toEqual(["repair", "a"]);
   });
 
   it("starts whoever waits when places are added, and stops nobody when they are taken away", async () => {

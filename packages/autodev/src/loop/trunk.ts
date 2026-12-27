@@ -17,6 +17,8 @@ export interface Ran {
   ok: boolean;
   /** The end of what it printed, and where all of it is. */
   output: string;
+  /** The failures it named in lines of their own, `failing: <name>`; undefined when a command that failed named none. */
+  failing?: string[];
 }
 
 /** A branch that did not go in: the files in conflict, or what git said. */
@@ -57,6 +59,12 @@ const LIMIT = 3 * 3_600_000;
 const tail = (path: string) => {
   const text = readFileSync(path, "utf8");
   return `${text.length > TAIL ? "… " : ""}${text.slice(-TAIL)}\n(all of it: ${path})`;
+};
+
+/** The failures a command named, or nothing when it named none: then only an agent can tell what it was. */
+const named = (path: string): string[] | undefined => {
+  const names = [...readFileSync(path, "utf8").matchAll(/^failing: (.+)$/gm)].map((line) => line[1]!.trim());
+  return names.length > 0 ? names : undefined;
 };
 
 /** What a failed command said: its last words first, they are what a log line shows. */
@@ -122,7 +130,7 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
       const end = (ok: boolean, note = "") => {
         clearTimeout(timer);
         signal.removeEventListener("abort", stop);
-        file.end(note, () => resolve({ ok, output: ok ? "" : failed(command, path) }));
+        file.end(note, () => resolve(ok ? { ok, output: "" } : { ok, output: failed(command, path), failing: named(path) }));
       };
       child.once("error", (error) => end(false, String(error)));
       child.once("close", (code, by) => end(code === 0, by === null ? "" : `\nstopped by ${by}`));
@@ -186,7 +194,8 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
       const all = await Promise.all(commands.suites.map((command, i) => run(command, dir, base ?? commit, `suite-${i + 1}`)));
       const ok = all.every((one) => one.ok);
       if (ok) await must(cwd, "update-ref", `refs/heads/${prefix}green`, commit);
-      return { ok, output: all.map((one) => one.output).filter(Boolean).join("\n\n") };
+      const red = all.filter((one) => !one.ok);
+      return { ok, output: red.map((one) => one.output).join("\n\n"), failing: red.some((one) => one.failing === undefined) ? undefined : red.flatMap((one) => one.failing!) };
     },
     async green() {
       const { code, out } = await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${prefix}green`);

@@ -17,7 +17,7 @@ const factsOf = (said: [minute: number, fact: Fact][]) => {
   for (const [minute, fact] of said) apply(facts, fact, at(minute));
   return facts;
 };
-const item = (slug: string, state: "queued" | "writing" | "green" | "merged" | "blocked", more = {}): Fact => ({ fact: "item", slug, state, ...more });
+const item = (slug: string, state: "queued" | "writing" | "green" | "merged" | "blocked" | "later", more = {}): Fact => ({ fact: "item", slug, state, ...more });
 /** The item a label names, as the loop says it with every call. */
 const itemOf = (label: string) => (label.startsWith("census") || label.startsWith("deliver") ? {} : { item: label.replace(/^[a-z]+-/, "").replace(/-(?:r\d+|cuda)$/, "") });
 
@@ -27,10 +27,10 @@ describe("autodev run statistics", () => {
     const run: RunView = {
       id: "r", name: "autodev", description: "", phases: [], status: "running", startedAt: at(0), lines: [],
       agents: [call(1, "impl-a", 0, 10), call(2, "impl-b", 0, 50), call(3, "impl-c", 40)],
-      facts: factsOf([[0, item("a", "queued")], [20, item("a", "merged")], [55, item("b", "merged")], [58, item("d", "green")], [59, item("e", "blocked")]]),
+      facts: factsOf([[0, item("a", "queued")], [20, item("a", "merged")], [55, item("b", "merged")], [58, item("d", "green")], [59, item("e", "blocked")], [59, item("f", "later")]]),
     };
     expect(pulse(run, 64, 15, { running: 4, queued: 16 }, Date.parse(at(60)))).toBe(
-      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 blocked, 0 for a person; GPU jobs: 4 running, 16 waiting",
+      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left for later (new_items is off); 1 blocked, 0 for a person; GPU jobs: 4 running, 16 waiting",
     );
   });
 

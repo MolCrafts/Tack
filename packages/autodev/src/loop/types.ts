@@ -220,7 +220,7 @@ export interface Culprits {
   /** branches: merged ones. machine: nothing is wrong with the code. older: the fault was there before all of them. */
   cause: "branches" | "machine" | "older";
   summary: string;
-  culprits: { slug: string; why: string }[];
+  culprits: { slug: string; tests?: string[]; why: string }[];
 }
 
 export interface Census {

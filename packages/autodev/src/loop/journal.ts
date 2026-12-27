@@ -32,6 +32,10 @@ export type Entry =
   | { e: "decided"; slug: string; text: string }
   /** A merge met conflicts in these files. */
   | { e: "clash"; files: string[] }
+  /** A merge broke these tests on the target branch and could not be taken out of it. */
+  | { e: "broken"; slug: string; tests: string[] }
+  /** The complete suites passed again. */
+  | { e: "mended" }
   | { e: "settled"; settled: Settled; retry?: Retry; on?: string[] }
   /** The first `upto` settled attempts are in the ledger; what the retrospective left for later rounds. */
   | { e: "closed"; upto: number; sightings: Record<string, number>; proposed: string[]; regressions: string[] };
@@ -54,6 +58,8 @@ export interface Past {
   regressions: string[];
   /** Conflicts per file. */
   clashes: Record<string, number>;
+  /** The tests that fail on the target branch until these items are repaired. */
+  broken: Record<string, string[]>;
   /** Agent calls made. */
   calls: number;
 }
@@ -138,7 +144,7 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, calls: 0 };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
@@ -150,6 +156,7 @@ export class Journal {
       else if (entry.e === "settled") {
         const { slug } = entry.settled;
         past.settled.push(entry.settled);
+        if (entry.settled.outcome === "merged") for (const one of [slug, ...(entry.settled.note.closes ?? [])]) delete past.broken[one];
         if (entry.retry === undefined) items.delete(slug);
         else {
           // A merged item that was taken out of the target branch again is open once more.
@@ -167,6 +174,8 @@ export class Journal {
           open.on = open.on?.filter((one) => one !== OWNER);
         }
       } else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
+      else if (entry.e === "broken") past.broken[entry.slug] = entry.tests;
+      else if (entry.e === "mended") past.broken = {};
       else if (entry.e === "closed") {
         past.closed = entry.upto;
         past.sightings = entry.sightings;

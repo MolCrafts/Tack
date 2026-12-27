@@ -82,10 +82,12 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
       ),
 
     /** The target branch is red: which of the merges since the last green commit did it? */
-    culprits: ({ commit, green, output, tree, merged }: { commit: string; green: string | undefined; output: string; tree: string; merged: readonly { slug: string; merge: string; branch: string }[] }) =>
+    culprits: ({ commit, green, output, failing, known, tree, merged }: { commit: string; green: string | undefined; output: string; failing: readonly string[]; known: Readonly<Record<string, readonly string[]>>; tree: string; merged: readonly { slug: string; merge: string; branch: string }[] }) =>
       serve<Culprits>(
         law +
           `WHO BROKE IT. The complete suites failed on ${branch} at ${commit}. What they printed at the end: ${output}\n` +
+          (failing.length ? `FAILING, by name: ${JSON.stringify(failing)}. ` : "") +
+          (Object.keys(known).length ? `KNOWN already, by the item that broke them and is being repaired: ${JSON.stringify(known)}. Look only for what makes the others fail. ` : "") +
           `The last commit that passed them: ${green ?? "none yet in this run"}. Merged since: ${JSON.stringify(merged)}. ${tree} is yours for this step and has that commit checked out: look and test there and nowhere else, with git checkout --detach where another commit is needed. ` +
           "Find the merges that made the failing tests fail. The names of the tests and git diff <merge>^1 <merge> usually point at one or two; then prove it: the failing tests, and only those, fail with that merge and pass without it (git revert -m 1 --no-commit <merge> in that worktree, or its first parent). Never run a complete suite. " +
           "Two merges that are right alone can be wrong together: name the one that is easier to correct. cause=machine when the code is right and the run was not (a killed job, a full disk, a timeout on a loaded machine): the same test passes when repeated. cause=older when it fails at the last green commit, or before all of these merges, too. " +

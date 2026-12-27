@@ -55,7 +55,7 @@ export function runReport(run: RunView, samples: readonly LoadSample[], windowMi
       id,
       name,
       working: own.filter(({ slug }) => busy.has(slug)).length,
-      waiting: own.filter(({ slug, state }) => !busy.has(slug) && !["merged", "blocked", "handed_over"].includes(state)).length,
+      waiting: own.filter(({ slug, state }) => !busy.has(slug) && !["merged", "blocked", "handed_over", "later"].includes(state)).length,
       merged: merged.length,
       mergedRecently: merged.filter(({ slug }) => lately.has(slug)).length,
       // What an earlier part of the run merged has no agent time here.

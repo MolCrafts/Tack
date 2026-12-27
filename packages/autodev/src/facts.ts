@@ -11,8 +11,8 @@ export interface Speed {
   than: "oracle" | "cpu";
 }
 
-/** `again`: it goes on from its kept branch. `parked`: it waits for another item or a person. */
-export type ItemState = "queued" | "writing" | "green" | "merged" | "handed_over" | "blocked" | "again" | "parked";
+/** `again`: it goes on from its kept branch. `parked`: it waits for another item or a person. `later`: this run does not begin it. */
+export type ItemState = "queued" | "writing" | "green" | "merged" | "handed_over" | "blocked" | "again" | "parked" | "later";
 
 export interface ItemFact {
   slug: string;

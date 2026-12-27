@@ -89,7 +89,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const schemas = schemasOf(areas);
   const past = journal.past();
   const places = new Places(agents);
-  const calls = new Calls({ call: steps.call, places, journal, log, signal, wait: (ms) => deps.wait(ms, signal), queued: (slug, phase) => fact({ fact: "next", slug, phase }) });
+  const calls = new Calls({ call: steps.call, places, journal, log, signal, wait: (ms) => deps.wait(ms, signal), queued: (slug, phase) => fact({ fact: "next", slug, phase }), first: (slug) => knownRed.has(slug) });
 
   const ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
   if (ground.stopped !== undefined) return ground.stopped;
@@ -109,7 +109,9 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   /** Green, but an agent has to settle its merge first. */
   const reconciling = new Map<string, Queued>();
   /** Merged ones that broke the target branch, to be taken out of it. */
-  const breakers: { entry: Queued; why: string }[] = [];
+  const breakers: { entry: Queued; why: string; tests: string[] }[] = [];
+  /** The tests that fail on the target branch because of a merge that could not be taken out, by item. */
+  const knownRed = new Map<string, string[]>(Object.entries(past.broken));
   /** Unfinished items that cannot go on before the slugs in `on` are merged, or before a person decides (OWNER). */
   const parked = new Map<string, { task: Task; on: string[] }>();
   /** The files of every item from its first edit until its branch is merged or given up. */
@@ -545,13 +547,14 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   function land({ task, work, done }: Queued, round: number): void {
     log(`merged ${done.slug} (round ${round})`);
     finish(task, work, "merged", done);
+    for (const one of [done.slug, ...(done.closes ?? [])]) knownRed.delete(one);
     landedSinceCensus = true;
     emptyCensus = 0;
   }
 
   // ── Merging by program, testing afterwards ─────────────────────────────────
-  /** Those that may go in now: what failed on the target's own newest commit waits for another. */
-  const mergeable = () => mergeQueue.filter((entry) => entry.notOn === undefined || entry.notOn !== head);
+  /** Those that may go in now, repairs of the target branch first: what failed on its own newest commit waits for another. */
+  const mergeable = () => mergeQueue.filter((entry) => entry.notOn === undefined || entry.notOn !== head).sort((a, b) => Number(knownRed.has(b.done.slug)) - Number(knownRed.has(a.done.slug)));
 
   async function gatherRound(own: Trunk): Promise<void> {
     const round = begin("merge");
@@ -661,6 +664,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     testing = true;
     const among = [...untested];
     const commit = await own.head();
+    const before = Object.fromEntries(knownRed);
     const from = Date.now();
     const ran = await own.test(commit);
     signal.throwIfAborted();
@@ -671,6 +675,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       greenAt = commit;
       reds = 0;
       testing = false;
+      if (knownRed.size > 0) journal.write({ e: "mended" });
+      knownRed.clear();
       for (const [slug, { done, task, work }] of among) {
         untested.delete(slug);
         // Now nobody needs its branch or its build any more.
@@ -678,10 +684,18 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       }
       return;
     }
-    const answer: Culprits | null = await office.culprits({ commit, green: greenAt, output: ran.output, tree: await own.suiteTree(), merged: [...untested.values()].map(({ done }) => ({ slug: done.slug, merge: done.merge!, branch: done.branch! })) });
+    // When the branch moved during the test, what was repaired since is in no commit but the newer one.
+    const known = (await own.head()) === commit ? Object.fromEntries(knownRed) : before;
+    const fresh = ran.failing?.filter((name) => !Object.values(known).flat().includes(name));
+    if (fresh?.length === 0) {
+      log(`${branch} fails only what is known, broken by ${Object.keys(known).join(", ")}: nobody looks for it again`);
+      testing = false;
+      return;
+    }
+    const answer: Culprits | null = await office.culprits({ commit, green: greenAt, output: ran.output, failing: ran.failing ?? [], known, tree: await own.suiteTree(), merged: [...untested.values()].map(({ done }) => ({ slug: done.slug, merge: done.merge!, branch: done.branch! })) });
     log(`${branch} is red: ${answer?.summary ?? "nobody could say why"}`);
     const guilty = (answer?.culprits ?? []).filter(({ slug }) => untested.has(slug));
-    for (const { slug, why: reason } of guilty) breakers.push({ entry: untested.get(slug)!, why: reason });
+    for (const { slug, why: reason, tests } of guilty) breakers.push({ entry: untested.get(slug)!, why: reason, tests: (guilty.length === 1 ? fresh : fresh?.filter((name) => tests?.includes(name))) ?? [] });
     reds = guilty.length > 0 ? 0 : reds + 1;
     // Nobody broke it: the same commit once more, before it waits for the next merge.
     if (guilty.length === 0 && reds < RED_TRIES) tested = undefined;
@@ -689,12 +703,17 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   }
 
   /** Take one merge out of the target branch, and give the item back to its author. */
-  async function takeOut(own: Trunk, { entry, why: reason }: { entry: Queued; why: string }): Promise<void> {
+  async function takeOut(own: Trunk, { entry, why: reason, tests }: (typeof breakers)[number]): Promise<void> {
     const { task, work, done } = entry;
     const stuck = (await own.revert(done.merge!))?.files.join(", ");
     const out = stuck === undefined && (await own.land());
     head = await own.head();
     untested.delete(done.slug);
+    // It stays red until this item is repaired: nobody has to find that out again.
+    if (!out && tests.length > 0) {
+      knownRed.set(done.slug, tests);
+      journal.write({ e: "broken", slug: done.slug, tests });
+    }
     log(out ? `${done.slug}: taken out of ${branch} again: ${reason}` : `${done.slug}: broke ${branch} and cannot be taken out${stuck ? ` (${stuck})` : ""}: repaired on top of it`);
     giveBack(
       task,
@@ -991,6 +1010,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     }
     if (!newItems && retry === undefined && done === 0 && one.continue_branch === undefined) {
       log(`${one.slug}: left for later: nobody has begun it`);
+      tell(one.slug, { ...told(one, round), state: "later", note: "nobody has begun it, and new_items is off" });
       continue;
     }
     const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
