@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
 import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
+import type { Message } from "../loop/types.js";
 import type { WorkflowEvents } from "../runs.js";
 import type { Decide } from "./pipeline.js";
 import { workerPrompt } from "./prompt.js";
@@ -44,6 +45,8 @@ export interface HostSteps extends Steps {
   call(request: AgentCall): Promise<unknown>;
   /** Tell the board something it is to know as data. */
   fact(fact: Fact): void;
+  /** Who hears what the person tells the run while it is going; the answer goes back to them. */
+  receive(listener: (message: Message) => string): void;
   /** Aborted when the run is to end once the steps under way have answered; it then calls `cancel`. */
   ending: AbortSignal;
   cancel(reason: string): void;
@@ -99,6 +102,7 @@ export class SeriesEvents {
         const info = { id, meta: request.meta };
         const abort = new AbortController();
         const ending = new AbortController();
+        let listener: ((message: Message) => string) | undefined;
         const signal = request.signal ? AbortSignal.any([abort.signal, request.signal]) : abort.signal;
         let count = 0;
         const call = async (step: AgentCall): Promise<unknown> => {
@@ -149,6 +153,9 @@ export class SeriesEvents {
           phase: (title) => this.events.emit("workflow/phase", info, title),
           log: (message) => this.events.emit("workflow/log", info, message),
           fact: (fact) => this.events.emit("workflow/fact", info, fact),
+          receive: (one) => {
+            listener = one;
+          },
           ending: ending.signal,
           cancel: (reason) => abort.abort(reason),
         };
@@ -181,6 +188,10 @@ export class SeriesEvents {
           result,
           cancel: (reason) => abort.abort(reason),
           end: () => ending.abort(),
+          tell: (message) => {
+            if (listener === undefined) throw new Error("this run is not ready to be told anything yet");
+            return listener(message);
+          },
           dispose: async () => {
             await result;
           },

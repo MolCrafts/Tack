@@ -10,7 +10,7 @@ import { runReport } from "../../packages/autodev/src/report.ts";
 import { type RunAgent, RunBoard, type RunView } from "../../packages/autodev/src/runs.ts";
 import { happy, ITEM, runAutodev } from "../autodev-loop.ts";
 
-const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Verify", "Review", "Optimize", "Simplify", "Deliver", "Retro", "Ledger"].map((title) => ({ title }));
+const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify", "Deliver", "Retro", "Ledger"].map((title) => ({ title }));
 
 function builder() {
   let clock = 0;
@@ -46,7 +46,7 @@ describe("runProgress", () => {
     b.call("Research", "msd", "running");
     b.item("rdf", "writing");
     b.call("Implement", "rdf");
-    b.call("Verify", "rdf", "running");
+    b.call("Review", "rdf", "running");
     const progress = runProgress(b.run());
     expect(progress).toMatchObject({ wave: 1, maxWaves: 100, backends: [{ name: "cpu", where: "local" }] });
     expect(phase(progress, "Bootstrap")).toMatchObject({ wave: 0, current: 1, total: 1, status: "completed" });
@@ -63,10 +63,11 @@ describe("runProgress", () => {
     b.call("Implement", "eri");
     b.call("Optimize", "eri");
     expect(phase(runProgress(b.run()), "Optimize")).toMatchObject({ current: 0, total: 1 });
-    b.call("Simplify", "eri");
+    b.call("Verify", "eri");
     const after = runProgress(b.run());
     expect(phase(after, "Optimize")).toMatchObject({ current: 1, total: 1, status: "completed" });
-    expect(phase(after, "Simplify")).toMatchObject({ current: 1, total: 1, status: "completed" });
+    // It may be repaired and verified again until the item is merged.
+    expect(phase(after, "Verify")).toMatchObject({ current: 0, total: 1 });
   });
 
   it("starts over with the item's next attempt", () => {

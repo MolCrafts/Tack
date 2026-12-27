@@ -7,6 +7,7 @@
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { WorkflowMeta } from "./loop/meta.js";
+import type { Message } from "./loop/types.js";
 import type { RunBoard } from "./runs.js";
 
 export interface WorkflowResult {
@@ -23,6 +24,8 @@ export interface WorkflowRun {
   cancel(reason?: string): void;
   /** Ends the run once the steps under way have answered; absent where a run cannot. */
   end?(): void;
+  /** A decision or more work for a run that is going; returns what became of it. */
+  tell?(message: Message): string;
   dispose(): Promise<void>;
 }
 

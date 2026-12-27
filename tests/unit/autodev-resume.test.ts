@@ -4,6 +4,7 @@
  * finished step or a merge twice, a service that is down costs no item an
  * attempt, and the repository itself says what landed.
  */
+import type { Message } from "../../packages/autodev/src/loop/types.ts";
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { schemas } from "../../packages/autodev/src/loop/schemas.ts";
 import { strictSchema } from "../../packages/codex/src/strict-schema.ts";
@@ -177,11 +178,11 @@ describe("carrying a run on", () => {
     const rest = await runAutodev({ ...ARGS, target_branch: "next" }, w.reply, { journal: second, repository: w.git });
     second.close();
     expect(rest.logs[0]).toContain("merge into next");
-    expect(rest.labels.filter((label) => label.endsWith("-a") || label.includes("-a-"))).toEqual(["optimize-a-1", "simplify-a", "confirm-a"]);
+    expect(rest.labels.filter((label) => label.endsWith("-a") || label.includes("-a-"))).toEqual(["optimize-a-1", "verify-a"]);
     expect(rest.value.landed).toEqual(["a"]);
   });
 
-  it("keeps an item set aside across a restart until what it waits for is merged, and asks again where a person was to decide", async () => {
+  it("keeps an item set aside across a restart until what it waits for is merged, and a question to a person until it is answered", async () => {
     const dir = scratch();
     const w = world(["gw", "asks", "solver"]);
     const args = { ...ARGS, max_waves: 9, agents: 4 };
@@ -205,9 +206,22 @@ describe("carrying a run on", () => {
     first.close();
     after = true;
     const second = Journal.open("two", { dir, from: "one" });
-    expect(second.past().open.map(({ item, on }) => [item.slug, on]).sort()).toEqual([["asks", []], ["gw", ["solver"]], ["solver", undefined]]);
-    const rest = await runAutodev(args, waiting, { journal: second, repository: w.git });
+    expect(second.past().open.map(({ item, on }) => [item.slug, on]).sort()).toEqual([["asks", ["owner"]], ["gw", ["solver"]], ["solver", undefined]]);
+    let tell!: (message: Message) => string;
+    const asked: string[] = [];
+    const answering: Reply = (prompt, label) => {
+      if (label === "impl-solver") {
+        expect(() => tell({ kind: "answer", slug: "gw", text: "x" })).toThrow("those that do: asks");
+        tell({ kind: "answer", slug: "asks", text: "call it mp2" });
+      }
+      if (label === "impl-asks") asked.push(prompt);
+      return waiting(prompt, label);
+    };
+    const rest = await runAutodev(args, answering, { journal: second, repository: w.git, receive: (listener) => (tell = listener) });
+    expect(second.past().open).toEqual([]);
     second.close();
+    // It goes on in the same run, and its agent reads the answer.
+    expect(asked[0]).toContain("DECIDED by the person this run works for: call it mp2");
     expect(rest.logs).toContain("gw: goes on, solver merged");
     // Its research is not done again, the step that was set aside is; and waiting was no attempt.
     expect(rest.labels.filter((label) => label === "research-gw")).toEqual([]);
@@ -429,11 +443,12 @@ describe("what the repository says", () => {
 describe("carrying a run on after its last census", () => {
   const ARGS = { optimize_rounds: 0, max_waves: 1, agents: 3 };
 
-  it("gives an item that waited for a person its attempt", async () => {
+  it("gives an item that waited for a person its attempt when the answer is there", async () => {
     const dir = scratch();
     const undecided = happy({ impl: () => ({ status: "blocked", summary: "name undecided", waits_for: ["owner"], worktree_path: "/w", branch: "autodev/df-mp2" }) });
     const first = Journal.open("one", { dir });
     expect((await runAutodev(ARGS, undecided, { journal: first })).value).toMatchObject({ landed: [], unfinished: [{ slug: "df-mp2" }] });
+    first.write({ e: "decided", slug: "df-mp2", text: "mp2" });
     first.close();
     const second = Journal.open("two", { dir, from: "one" });
     expect((await runAutodev(ARGS, happy(), { journal: second })).value).toMatchObject({ landed: ["df-mp2"], unfinished: [] });

@@ -1,4 +1,5 @@
 import { apply, type Fact, noFacts, type RunFacts } from "./facts.js";
+import type { Message } from "./loop/types.js";
 import type { RunRecord, RunRecorder } from "./record.js";
 
 /**
@@ -11,7 +12,7 @@ import type { RunRecord, RunRecorder } from "./record.js";
  */
 
 /** How a run started here is ended (./launch.ts `WorkflowRun`). */
-type Ending = { cancel(reason?: string): void; end?(): void };
+type Ending = { cancel(reason?: string): void; end?(): void; tell?(message: Message): string };
 
 export type RunStatus = "running" | "completed" | "cancelled" | "error";
 export type AgentOutcome = "running" | "completed" | "failed" | "cancelled";
@@ -278,6 +279,13 @@ export class RunBoard {
     const live = (this.runs.get(runId)?.saved?.args as { pipeline?: unknown } | undefined)?.pipeline === undefined ? this.live.get(runId) : undefined;
     live?.end?.();
     return live?.end !== undefined;
+  }
+
+  /** Tell a run of the loop started here something; returns its answer, or throws with the reason. */
+  tell(runId: string, message: Message): string {
+    const live = this.live.get(runId);
+    if (live?.tell === undefined || isPipeline(this.runs.get(runId)!)) throw new Error(`run ${runId} is not a live run of the autodev loop`);
+    return live.tell(message);
   }
 
   canCancel(runId: string): boolean {

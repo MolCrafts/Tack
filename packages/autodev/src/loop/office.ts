@@ -7,7 +7,7 @@ import type { Ask } from "./calls.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
-import { type Census, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
+import { type Census, type Culprits, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask }) {
   const { target, oracle, mode, areas, deliver, handoffLabel, ledger, branchPrefix, feedback, intermediates, evidenceRoot, jobRoot, molq, compute } = settings;
@@ -81,6 +81,18 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
         { label: `deliver-w${round}`, phase: "Deliver", schema: schemas.deliver },
       ),
 
+    /** The target branch is red: which of the merges since the last green commit did it? */
+    culprits: ({ commit, green, output, tree, merged }: { commit: string; green: string | undefined; output: string; tree: string; merged: readonly { slug: string; merge: string; branch: string }[] }) =>
+      serve<Culprits>(
+        law +
+          `WHO BROKE IT. The complete suites failed on ${branch} at ${commit}. What they printed at the end: ${output}\n` +
+          `The last commit that passed them: ${green ?? "none yet in this run"}. Merged since: ${JSON.stringify(merged)}. ${tree} is yours for this step and has that commit checked out: look and test there and nowhere else, with git checkout --detach where another commit is needed. ` +
+          "Find the merges that made the failing tests fail. The names of the tests and git diff <merge>^1 <merge> usually point at one or two; then prove it: the failing tests, and only those, fail with that merge and pass without it (git revert -m 1 --no-commit <merge> in that worktree, or its first parent). Never run a complete suite. " +
+          "Two merges that are right alone can be wrong together: name the one that is easier to correct. cause=machine when the code is right and the run was not (a killed job, a full disk, a timeout on a loaded machine): the same test passes when repeated. cause=older when it fails at the last green commit, or before all of these merges, too. " +
+          "culprits is empty unless cause=branches; give each one's why precisely enough for its author. Fix nothing, commit nothing, move no branch.",
+        { label: `culprits-${commit.slice(0, 9)}`, phase: "Deliver", schema: schemas.culprits },
+      ),
+
     retro: ({ round, batch, merged, held, proposed }: { round: number; batch: readonly Settled[]; merged: readonly string[]; held: readonly Settled["note"][]; proposed: readonly string[] }) =>
       serve<Retro>(
         law +
@@ -115,7 +127,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
         law +
           `LEDGER round ${round}. Update ${ledger}: move ${JSON.stringify(merged.map((entry) => entry.slug))} to ## done with the date and their notes ${JSON.stringify(merged.map(({ note: g }) => ({ slug: g.slug, closes: g.closes, evidence: g.evidence, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
           `record ${JSON.stringify(blocked.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
-          (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far), never under blocked; ` : "") +
+          (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far), never under blocked, and out of ## done where one had got there: its merge was taken back; ` : "") +
           (merged.some(({ note }) => note.closes?.length) ? "remove from ## pending every gap a done item closes; " : "") +
           (held.length ? `put ${JSON.stringify(held.map((h) => ({ slug: h.slug, branch: h.branch, why: h.why, evidence: h.evidence })))} under ## handed_over (waiting for a person) with the reason; ` : "") +
           (followUps.length

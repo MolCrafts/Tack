@@ -125,6 +125,11 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         items: { type: "string" },
         description: "those of touches whose existing code the plan moves, renames or restructures, so that another branch's edits there could not be merged by git; [] when it only adds code or changes a few places",
       },
+      changes: {
+        type: "array",
+        items: { type: "string" },
+        description: "existing functions, classes or kernels whose own lines the plan changes, each as path#name; not those it only calls or adds beside. Two items that change the same one are done one after the other",
+      },
       risks: { type: "string" },
     },
   };
@@ -185,6 +190,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       no_oracle_time: noOracleTime,
       waits_for: waitsForSchema,
       backends: { type: "array", items: backendResultSchema },
+      problems: problemsSchema,
       perf_exempt: { type: "boolean" },
       perf_exempt_reason: { type: "string" },
     },
@@ -194,6 +200,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     required: ["summary", "problems", "suggestions"],
     properties: {
       summary: { type: "string", description: "the judgement in one or two sentences" },
+      head_sha: { type: "string", description: "the commit read" },
       problems: problemsSchema,
       suggestions: {
         type: "array",
@@ -222,6 +229,9 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       problems: problemsSchema,
       full_check: { type: "boolean", description: "the repair changed behaviour beyond the problems, or so much code that the whole branch must be verified and reviewed again" },
       head_sha: { type: "string", description: "the commit checked" },
+      evidence: evidenceSchema,
+      t_oracle_s: { type: "number" },
+      backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" },
     },
   };
   const simplifySchema = {
@@ -239,7 +249,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       },
       t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in this step" },
       no_oracle_time: noOracleTime,
-      backends: { type: "array", items: backendResultSchema, description: "final timings of the simplified branch" },
+      backends: { type: "array", items: backendResultSchema, description: "timings of the simplified branch: Optimize starts from them" },
     },
   };
   const optimizeSchema = {
@@ -260,10 +270,26 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       test_commands: { type: "string" },
     },
   };
-  const confirmSchema = {
+  const mergedSchema = {
     type: "object",
-    required: ["status", "summary", "evidence"],
-    properties: { status: { type: "string", enum: ["green", "red", "blocked"] }, summary: { type: "string" }, evidence: evidenceSchema, problems: problemsSchema, t_oracle_s: { type: "number" }, backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" } },
+    required: ["status", "summary", "rerun", "why"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      rerun: { type: "string", enum: ["nothing", "quick", "affected", "all"], description: "what has to be checked again after this merge" },
+      why: { type: "string", description: "one sentence: what makes that enough" },
+      elsewhere: { type: "boolean", description: "the target branch fails the same way without this branch" },
+      head_sha: { type: "string" },
+    },
+  };
+  const culpritsSchema = {
+    type: "object",
+    required: ["cause", "summary", "culprits"],
+    properties: {
+      cause: { type: "string", enum: ["branches", "machine", "older"], description: "branches: merged ones broke it; machine: the code is right (disk, network, a killed job, a timeout under load); older: it failed before any of them" },
+      summary: { type: "string" },
+      culprits: { type: "array", items: { type: "object", required: ["slug", "why"], properties: { slug: { type: "string" }, why: { type: "string", description: "the failing test, the file, and what its author must change" } } } },
+    },
   };
   const retroSchema = {
     type: "object",
@@ -335,7 +361,8 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     recheck: recheckSchema,
     simplify: simplifySchema,
     optimize: optimizeSchema,
-    confirm: confirmSchema,
+    merged: mergedSchema,
+    culprits: culpritsSchema,
     retro: retroSchema,
     deliver: deliverSchema,
     simple: simpleSchema,

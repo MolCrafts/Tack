@@ -42,6 +42,8 @@ export class Calls {
   used: number;
   /** Calls without an answer since the last one that had one: the service is down when it keeps growing. */
   silent = 0;
+  /** Calls that had an answer. */
+  finished = 0;
 
   constructor(private readonly deps: CallsDeps) {
     this.used = deps.journal.past().calls;
@@ -108,6 +110,7 @@ export class Calls {
         // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
         if (answer === null) signal.throwIfAborted();
         this.silent = answer === null ? this.silent + 1 : 0;
+        if (answer !== null) this.finished += 1;
         return answer;
       } catch (error) {
         // The host takes fewer agents than the run was given: wait and ask again, as in a queue.

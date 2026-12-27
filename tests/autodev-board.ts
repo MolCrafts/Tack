@@ -8,9 +8,9 @@ export function autodevBoard(now = Date.now()) {
     "Research",
     "Implement",
     "Port",
-    "Verify",
-    "Optimize",
     "Simplify",
+    "Optimize",
+    "Verify",
     "Deliver",
     "Ledger",
   ];

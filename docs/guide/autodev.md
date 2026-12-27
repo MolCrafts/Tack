@@ -66,6 +66,11 @@ Either way:
   `$TACK_HOME/autodev/journals/<run>.jsonl` as it arrives. An item's finished steps
   return their answers at once, and it goes on at the step that was cut off, on its
   branch and in its worktree.
+- *A change of version* needs no wait: cancel, restart `tack web`, resume. Steps
+  under way go on from what they left in their worktrees.
+- *More work* for a run that is going: `tack autodev add <run> --args-file f.json`
+  with `{"items": [{"slug", "kind", "title", "acceptance"}]}`. A checkout takes
+  one run at a time.
 - *A step that was cut off* is given to a new agent, which is told to look first at
   what the last one left. Work inside that one step may be repeated.
 - *Nothing is merged twice.* The loop asks git whether the target branch already
@@ -112,34 +117,32 @@ and a free place takes the next one at once (see
    offline oracle pin and the user documentation of what changed.
 6. **Port**: each further backend behind the same interface, with a test
    against the CPU path.
-7. **Verify**, by an agent that did not write the code: CPU against the pin,
-   every other backend against CPU and the pin, timings per backend and for the
-   oracle, a drive of the public entry point on every backend that runs, and a
-   negative control. It runs the tests the change can reach, not the whole suite.
-   The examples in the documentation are run as written. A red
-   result is [repaired and checked again](#repair-rounds).
-8. **Review**, by another agent with a fresh context: it gets the task and the
-   verified diff, documentation included, not the author's plan. Problems it can
-   show hold the merge up and are repaired (see [Repair rounds](#repair-rounds)).
+   Where `merge` is set, Tack then runs the project's quick check in the worktree
+   itself; what it finds is repaired before anybody reads the code.
+7. **Review**, by another agent with a fresh context: it gets the task and the
+   diff, documentation included, not the author's plan. Problems it can
+   show hold the merge up (see [Repair rounds](#repair-rounds)).
    It also proposes architecture and speed improvements, which hold nothing up:
    what fits this branch goes to the next two steps; larger ideas and those turned
    down with a reason go to the ledger as items a later census may pick.
    `"review": false` leaves the whole step out.
-9. **Optimize**: starts from the review's speed suggestions, one round each
-   within `max_optimize_rounds`: profile, make one change per round, and keep it
-   only if accuracy holds and it gains `min_round_gain` (default 1.03×).
-   Otherwise it is reverted.
-10. **Simplify**: apply the review's design suggestions that are right and fit
-    this diff, say why for the others, shrink the diff and rerun the same
-    commands. If the branch moved since Verify, a fresh agent replays the
-    evidence on its final commit and reads what changed since the last check.
-11. **Deliver**: a merge queue takes all branches that are green by then, up to
-    `merge_batch`, merges them on `autodev/merge-queue`, runs the complete test
-    suite there once for all of them, and
-    moves the target branch forward to the tested commit. The loop then checks in git that each branch is in. A branch that breaks
-    the set is found by halves and goes back to its author with the reason.
-    With `"deliver": "pr"` it pushes the branches and opens PRs. Some work is
-    [handed over](#verification) instead.
+8. **Simplify**: repair what the review showed to be wrong, apply its design
+   suggestions that are right and fit this diff, say why for the others, and
+   shrink the diff. Repaired code is looked at by another agent at once. It ends
+   with timings of every backend and the oracle.
+9. **Optimize**: starts from those timings and the review's speed suggestions,
+   one round each within `max_optimize_rounds`: profile, make one change per
+   round, and keep it only if accuracy holds and it gains `min_round_gain`
+   (default 1.03×). Otherwise it is reverted.
+10. **Verify**, once, on the code as it will be merged, by an agent that did not
+    write it: CPU against the pin, every other backend against CPU and the pin,
+    timings per backend and for the oracle, a drive of the public entry point on
+    every backend that runs, and a negative control. It runs the tests the change
+    can reach, not the whole suite, runs the examples in the documentation as
+    written, and reads what changed since the review. What it finds is
+    [repaired and checked again](#repair-rounds).
+11. **Deliver**: see [Merging](#merging). With `"deliver": "pr"` it pushes the
+    branches and opens PRs. Some work is [handed over](#verification) instead.
 12. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
     static check, or a skill edit) becomes an ordinary item, one at a time beside the others.
@@ -176,11 +179,11 @@ compared with a remote GPU come from the same job.
 
 **Gates.** Correct is not enough: an item that adds a capability, or a backend to one, is delivered only if
 every backend that ran is fast enough against the oracle on the same
-benchmark, threads and input, timed on the final, simplified branch.
+benchmark, threads and input, timed on the final branch.
 `min_oracle_speedup` sets how much faster (t_oracle / t_backend): one number
 for every backend, or one per backend, since CPU and GPU paths differ, e.g.
 `{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails a step (Implement, Port, Verify, Simplify): an item that builds,
-passes and holds accuracy goes on to Verify and Optimize. Below the target, or
+passes and holds accuracy goes on to Optimize. Below the target, or
 while a GPU path misses its speed target against CPU, Optimize keeps going past
 `optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
 three rounds without a kept gain. Performance work must beat the target branch
@@ -247,18 +250,51 @@ for a problem it can show:
 A problem without evidence is dropped. One the target branch already has goes to
 the ledger. One round is one repair and one check by another agent. After a repair
 of review problems that check is small: the evidence of those problems, the tests
-and the repair's own diff. The whole branch is verified and reviewed again when a
-test was red or the repair changed more than the problems. A problem that is still
+and the repair's own diff. The whole branch is checked again when a
+test was red or the repair changed more than the problems. Where only rules or words are
+wrong the correction uses up no round. A problem that is still
 there after two repairs is attacked at its premise: the next worker first tests the
 assumption the two shared.
 
-The census gives each item its number of rounds: 1 for a small change with a clear
+Rounds are counted per problem, so one found late has all of its own. The census
+sets how many: 1 for a small change with a clear
 reference, 2 as a rule, 3 for a new algorithm, several backends or a changed public
-interface. `max_repair_rounds` is the most any item gets. Verify, Review and the
-final check share them; when red tests used them up, what the first review finds
-still gets one repair. When they are used up the item is not tried again and its
-branch is kept: it is blocked if a test or the accuracy still fails, and handed over
+interface. `max_repair_rounds` is the most any problem gets. When they are used up,
+a fresh agent takes the item up again on its branch, up to `max_item_attempts` times; after
+the last it is blocked if a test or the accuracy still fails, and handed over
 to a person if only review problems are left.
+
+<a id="merging"></a>
+**Merging.** Give the run the project's own two commands, and finished branches
+go into the target branch at once, with the complete tests after that:
+
+```json
+{ "merge": { "check": "tools/quick.sh", "suites": ["tools/suite.sh cpu", "tools/suite.sh cuda"] } }
+```
+
+- *In.* Tack itself merges the branches that are green on `autodev/merge-queue`
+  and runs `check` there once for all of them: format and lint, the build, the
+  tests the change can reach. `TACK_BASE` is the commit the worktree left the
+  target branch at. Exit code 0 lets them in; when it fails, each half goes by
+  itself. No agent takes part.
+- *Conflicts.* A branch that conflicts, or fails the check alone, gets one agent
+  in its own worktree, beside everything else. It settles the merge and says in a
+  sentence what has to be checked again: nothing (only documents or lists were in
+  conflict), the quick check (both sides only added), the affected tests (an
+  interface or computing code was touched), or the whole verification (the
+  computations of two items meet). After three of these the item goes back to its author.
+- *Tested.* `suites` run on the target branch's newest commit in `autodev/suite`,
+  all at once and again after further merges. The last commit that passed them all is the branch
+  `autodev/green`. **Publish only that one.** New items start from it.
+- *Red.* An agent finds which merge broke the suites, running only the failing
+  tests; Tack reverts that merge, and the item goes on with its author, who is
+  told how to bring the changes back.
+
+A file in which branches conflict `split_after` times (default 6) becomes an item
+of its own that splits it; nobody new starts on that file until then.
+Without `merge`, one agent per round merges up to `merge_batch` branches on
+`autodev/merge-queue`, runs the complete suite there once and moves the target
+branch forward; a branch that breaks the set goes back to its author.
 
 <a id="many-agents"></a>
 **Many agents at once.** `agents` is how many work at the same time, and the one
@@ -271,10 +307,10 @@ next census starts while about a third as many items as agents still wait
 (`research_ahead` sets that number), so the places do not run dry.
 What usually limits a run is something else, and each has its own valve:
 
-- *Files.* Research names the files a plan edits (`touches`) and those whose
-  existing code it moves or restructures (`rewrites`). Items may edit the same
-  file at the same time: git merges them, the merge queue settles a conflict,
-  and what it cannot settle goes back to its author. Once an item has a branch, the
+- *Files.* Research names the files a plan edits (`touches`), those whose
+  existing code it moves or restructures (`rewrites`), and the existing functions
+  it changes (`changes`). Items may edit the same file at the same time, but two
+  that change the same function go one after the other. Once an item has a branch, the
   files that branch really changed count too. Only a file being rewritten
   is kept from everybody else until that item is merged; a kept branch goes on all
   the same, since its edits are made. Files every item adds a
@@ -299,7 +335,10 @@ What usually limits a run is something else, and each has its own valve:
 - *The model service.* It serves so many requests at once and no more; agents
   beyond that only wait in its queue. A worker that hits a rate limit, an
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
-  (`retries`, default 10, in the `@tack/codex` row).
+  (`retries`, default 10, in the `@tack/codex` row). `agents` is the most: every
+  five minutes the run looks at how many model requests got no answer. Over a
+  fifth, with no more steps finished than before, it goes on with 15 % fewer
+  agents; under a tenth it goes back up.
 
 `tack autodev report` prints the run in short as tables: agents online, features
 merged, agent time per feature, first agent to merge, and CPU and GPU load, each
@@ -331,8 +370,9 @@ research, and the worker is told where the last attempt stopped. The ledger list
 `max_item_attempts` attempts (default 4) it is blocked. An item that says it
 waits for another one (`waits_for`), or for a person's decision, is set aside
 without using up an attempt; the census then picks what it waits for first, and
-the item goes on when that is merged. One that waits for a person ends the run
-unfinished, with its branch kept: carry the run on once it is decided. Only items with no
+the item goes on when that is merged. One that waits for a person asks a question: `tack
+autodev questions` lists them all, and `tack autodev answer <run> <item> "<text>"`
+lets the item go on at once, in the same run. Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.
@@ -376,7 +416,12 @@ beside it to bound the cost. Items still unfinished at the end are returned as
 Other arguments:
 
 - `agents`: how many work at once, default 16; `research_ahead`,
-  `merge_batch`, `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+  `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
+- `merge`, `merge_batch`, `split_after`: see [Merging](#merging).
+- `cpu_first`: a new capability is merged as soon as its CPU path is done; its
+  other backends are an item of their own that starts after that.
+- `tooling`: `false` when the target branch takes no tooling for the loop itself:
+  recurring findings then stay in the ledger.
 - `compute.gpu_budget`: how many GPUs may be in use at once. Every new run needs
   it, and only a person can say it: `autodev_run` asks in the conversation, `tack
   autodev run` takes `--gpus` or asks in the terminal, the panel has a field. It

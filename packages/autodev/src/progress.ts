@@ -41,7 +41,7 @@ export interface RunProgress {
 }
 
 /** The steps every item goes through, in order. */
-export const ITEM_STEPS: readonly string[] = ["Research", "Implement", "Port", "Verify", "Review", "Optimize", "Simplify"];
+export const ITEM_STEPS: readonly string[] = ["Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify"];
 /** Steps an item may take again (another backend, another round): only a later step says it is through. */
 const REPEATED = new Set(["Port", "Verify", "Review", "Optimize"]);
 const ONCE = new Set(["Bootstrap", "Verifier"]);

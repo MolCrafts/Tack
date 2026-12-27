@@ -31,6 +31,7 @@ import { labRecorder } from "./record.js";
 import { reportRuns } from "./footage.js";
 import { fileBoardStore, journalDirectory } from "./persist.js";
 import { repository } from "./loop/git.js";
+import { trunk } from "./loop/trunk.js";
 import { hasJournal, Journal } from "./loop/journal.js";
 import { runLoop } from "./loop/loop.js";
 import { finisher } from "./loop/finish.js";
@@ -98,6 +99,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const followers = new Followers(events.taps, ctx.logger);
   const deps: Omit<LaunchDeps, "engine"> = { jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
 
+  // One entry per model request of a worker, from its provider (@tack/codex): was it served?
+  const traffic = { served: 0, lost: 0 };
+  (ctx as unknown as { on(event: string, listener: (served: boolean) => void): unknown }).on("tack/model-request", (served) => void (served ? (traffic.served += 1) : (traffic.lost += 1)));
+  /** Two runs in one checkout would merge past each other and share its worktrees. */
+  const working = new Map<string, string>();
+
   const workflows: Workflows = {
     board,
     run(request) {
@@ -114,6 +121,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
           }
         : LOOP;
+      const place = realpathSync(cwd);
+      const other = plan === undefined ? working.get(place) : undefined;
+      if (other !== undefined) throw new Error(`run ${other} is already at work in ${cwd}: give it the work (tack autodev add ${other} --args-file items.json), or end it and carry it on with new args (tack autodev resume)`);
       const gpus = gpuBudget(request.args);
       // A run that is carried on was asked when it began.
       if (gpus === "unasked" && request.resume === undefined) throw new Error(ASK_GPUS);
@@ -152,6 +162,8 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 repository: repository(cwd),
                 checkout: basename(cwd),
                 finisher: finisher(cwd, molq),
+                ...(args?.merge && { trunk: (names: { target: string; prefix: string }) => trunk(cwd, args.merge!, names, steps.signal) }),
+                traffic: () => ({ ...traffic }),
                 maxCalls: config.maxTotalAgents,
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });
@@ -175,6 +187,11 @@ export function apply(ctx: Context, rawConfig: unknown): void {
         ...(request.background !== undefined && { background: request.background }),
         ...(request.signal !== undefined && { signal: request.signal }),
       });
+      if (plan === undefined) {
+        working.set(place, launched.runId);
+        const free = () => void working.delete(place);
+        launched.result.then(free, free);
+      }
       if (config.resumeOnStart && !plan && launched.jobId !== undefined) void launched.result.then(({ stopReason }) => stopReason === "error" && again(launched.runId));
       return { ...launched, provider, name: meta.name };
     },

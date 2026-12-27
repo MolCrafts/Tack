@@ -15,6 +15,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
 import { describeWorkflow, providers, type Workflows, type WorkflowsConfig } from "./host.js";
 import { LOOP } from "./loop/meta.js";
+import type { Item } from "./loop/types.js";
 import { journalDirectory } from "./persist.js";
 import { resumable, resumeRun } from "./resume.js";
 
@@ -79,6 +80,17 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       if (typeof body.run !== "string" || !board.end(body.run)) return Response.json({ error: "Only a live run of the autodev loop can end after its steps." }, { status: 409, headers: HEADERS });
       return Response.json({ ending: body.run }, { headers: HEADERS });
     }
+    if (body.action === "answer" || body.action === "add") {
+      if (typeof body.run !== "string") return Response.json({ error: "Name the run." }, { status: 400, headers: HEADERS });
+      const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
+      if (body.action === "answer") {
+        if (!text(body.item) || !text(body.text)) return Response.json({ error: "answer needs an item and a text" }, { status: 400, headers: HEADERS });
+        return Response.json({ said: board.tell(body.run, { kind: "answer", slug: body.item as string, text: (body.text as string).trim() }) }, { headers: HEADERS });
+      }
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (items.length === 0 || !items.every((one) => isRecord(one) && /^[a-z0-9][a-z0-9-]*$/.test(String(one.slug)) && text(one.title) && text(one.acceptance) && ["capability", "backend", "perf", "refactor", "tooling"].includes(String(one.kind)))) return Response.json({ error: "items must be a list, each with a slug, kind, title and acceptance" }, { status: 400, headers: HEADERS });
+      return Response.json({ said: board.tell(body.run, { kind: "add", items: items as unknown as Item[] }) }, { headers: HEADERS });
+    }
     if (body.action === "resume") {
       if (typeof body.run !== "string") return Response.json({ error: "Name the run to carry on." }, { status: 400, headers: HEADERS });
       if (body.agents !== undefined && !(Number.isSafeInteger(body.agents) && (body.agents as number) > 0)) return Response.json({ error: "agents must be a positive whole number" }, { status: 400, headers: HEADERS });
@@ -88,7 +100,7 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       started.result.catch(() => undefined);
       return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });
     }
-    if (body.action !== "run") return Response.json({ error: "action must be run, resume, cancel or end" }, { status: 400, headers: HEADERS });
+    if (body.action !== "run") return Response.json({ error: "action must be run, resume, answer, add, cancel or end" }, { status: 400, headers: HEADERS });
     const hasSession = typeof body.session === "string" && body.session !== "";
     const hasWorkspace = typeof body.workspace === "string" && body.workspace !== "";
     if (hasSession === hasWorkspace) return Response.json({ error: "Pick a conversation first (session), or name a workspace directory to open a new one in: the run belongs to its session." }, { status: 400, headers: HEADERS });

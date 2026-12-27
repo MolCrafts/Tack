@@ -11,7 +11,7 @@
  */
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Item, OWNER, type Retry, type Settled } from "./types.js";
+import { decided, type Item, OWNER, type Retry, type Settled } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
 
@@ -28,6 +28,10 @@ export type Entry =
   | { e: "census"; round: number; gaps: number }
   | { e: "round"; office: Office; round: number }
   /** An attempt at an item ended. With `retry` the item goes on; with `on`, not before those are merged. */
+  /** A person answered what this item waited for. */
+  | { e: "decided"; slug: string; text: string }
+  /** A merge met conflicts in these files. */
+  | { e: "clash"; files: string[] }
   | { e: "settled"; settled: Settled; retry?: Retry; on?: string[] }
   /** The first `upto` settled attempts are in the ledger; what the retrospective left for later rounds. */
   | { e: "closed"; upto: number; sightings: Record<string, number>; proposed: string[]; regressions: string[] };
@@ -48,6 +52,8 @@ export interface Past {
   sightings: Record<string, number>;
   proposed: string[];
   regressions: string[];
+  /** Conflicts per file. */
+  clashes: Record<string, number>;
   /** Agent calls made. */
   calls: number;
 }
@@ -127,7 +133,7 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, calls: 0 };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
@@ -141,14 +147,22 @@ export class Journal {
         past.settled.push(entry.settled);
         if (entry.retry === undefined) items.delete(slug);
         else {
-          const open = items.get(slug);
+          // A merged item that was taken out of the target branch again is open once more.
+          const open = items.get(slug) ?? (past.taken[slug] && { ...past.taken[slug], steps: 0 });
           if (open !== undefined) {
+            items.set(slug, open);
             open.retry = entry.retry;
-            // Whoever carries the run on may have decided by now: only other items are still waited for.
-            open.on = entry.on?.filter((one) => one !== OWNER);
+            open.on = entry.on;
           }
         }
-      } else if (entry.e === "closed") {
+      } else if (entry.e === "decided") {
+        const open = items.get(entry.slug);
+        if (open?.retry !== undefined) {
+          open.retry = decided(open.retry, entry.text);
+          open.on = open.on?.filter((one) => one !== OWNER);
+        }
+      } else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
+      else if (entry.e === "closed") {
         past.closed = entry.upto;
         past.sightings = entry.sightings;
         past.proposed = entry.proposed;

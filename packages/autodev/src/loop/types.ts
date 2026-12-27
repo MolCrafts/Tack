@@ -26,7 +26,12 @@ export interface Item {
   /** Unfinished work of an earlier run: the branch to go on with, and where it stopped. */
   continue_branch?: string;
   continue_why?: string;
+  /** It starts when these items are merged. */
+  after?: string[];
 }
+
+/** What a person tells a run that is going (./loop.ts `receive`). */
+export type Message = { kind: "answer"; slug: string; text: string } | { kind: "add"; items: Item[] };
 
 export interface Backend {
   name: string;
@@ -66,6 +71,7 @@ export interface Research {
   pin_command?: string;
   touches?: string[];
   rewrites?: string[];
+  changes?: string[];
   risks?: string;
 }
 
@@ -121,6 +127,8 @@ export interface Verify {
   /** The oracle cannot run this at all: no comparison with it, every other speed rule holds. */
   no_oracle_time?: string;
   waits_for?: string[];
+  /** What must be fixed in what changed since the review. */
+  problems?: Problem[];
   perf_exempt?: boolean;
   perf_exempt_reason?: string;
 }
@@ -150,6 +158,7 @@ export interface Problem {
 
 export interface Review {
   summary: string;
+  head_sha?: string;
   problems?: Problem[];
   suggestions: Suggestion[];
 }
@@ -160,6 +169,10 @@ export interface Recheck {
   summary: string;
   problems: Problem[];
   head_sha?: string;
+  evidence?: Evidence[];
+  /** Timed again when the repair could change the speed. */
+  t_oracle_s?: number;
+  backends?: BackendResult[];
   /** The repair changed behaviour or much code: verify and review the whole branch again. */
   full_check: boolean;
 }
@@ -187,14 +200,24 @@ export interface Simplify {
   backends?: BackendResult[];
 }
 
-export interface Confirm {
+/** What the agent that settled a merge says. */
+export interface Merged {
   status: "green" | "red" | "blocked";
   summary: string;
-  evidence: Evidence[];
-  problems?: Problem[];
-  /** Timed again after a repair in this step. */
-  t_oracle_s?: number;
-  backends?: BackendResult[];
+  /** How much has to be checked again now, and why that is enough. */
+  rerun: "nothing" | "quick" | "affected" | "all";
+  why: string;
+  /** The target branch has the same fault without this branch. */
+  elsewhere?: boolean;
+  head_sha?: string;
+}
+
+/** Who broke the target branch, by the agent that looked. */
+export interface Culprits {
+  /** branches: merged ones. machine: nothing is wrong with the code. older: the fault was there before all of them. */
+  cause: "branches" | "machine" | "older";
+  summary: string;
+  culprits: { slug: string; why: string }[];
 }
 
 export interface Census {
@@ -235,12 +258,17 @@ export interface Retry {
   worktree?: string;
   why: string;
   attempt: number;
+  /** Its merge was taken out of the target branch again: without a new commit there is nothing to merge. */
+  reverted?: boolean;
   /** How often this attempt was set aside for another item: its steps are asked anew after each. */
   waited?: number;
 }
 
 /** What an item waits for when a person must decide. */
 export const OWNER = "owner";
+
+/** The attempt goes on with what the person decided. */
+export const decided = (retry: Retry, text: string): Retry => ({ ...retry, why: `${retry.why} DECIDED by the person this run works for: ${text}` });
 
 /** Everything the steps of one attempt at an item have found so far. */
 export interface Work {
@@ -254,12 +282,16 @@ export interface Work {
   ports?: { backend: string; result: Stage | null }[];
   verify?: Verify | null;
   fault?: string;
-  /** Repair rounds used, by whatever check asked for them. */
+  /** Repair rounds used on code, by whatever check asked for them. */
   repairs?: number;
-  /** All its repair rounds are used and it is still not right: it is not tried again. */
+  /** A problem was worked on as often as it may be in one attempt. */
   spent?: boolean;
-  /** Its tests pass and these problems of a review are still there: with its rounds used, a person decides. */
+  /** Its tests pass and these problems of a review are still there. */
   unresolved?: Problem[];
+  /** Found by the review and said to be repaired: the verification looks at them again. */
+  carried?: Problem[];
+  /** Suggestions the branch did not take, with the reason. */
+  left?: Suggestion[];
   /** How often each problem, by title, was worked on. */
   tried?: Record<string, number>;
   /** The last commit somebody other than its author checked. */
@@ -276,7 +308,6 @@ export interface Work {
   simplify?: Simplify | null;
   speed?: Gate;
   followUps?: Suggestion[];
-  confirm?: Confirm | null;
   evidence?: Evidence[];
   crashed?: string;
 }
@@ -289,12 +320,16 @@ export interface Task {
   /** The files its plan edits, and those of them it restructures; its real diff is added once there is one. */
   touches: string[];
   rewrites: string[];
+  /** Existing functions it changes, as path#name: two items that change the same one go one after the other. */
+  changes?: string[];
+  /** How often its merge was settled by an agent. */
+  merges?: number;
   retry?: Retry;
   /** What its research found; set once it may be written. */
   work?: Work;
   /** Its writing began before the run was cut off: it goes first. */
   begun?: boolean;
-  /** An earlier part of the run left it: it gets its attempt also when no census is left. */
+  /** An earlier part of the run left it, or it had to be taken out of the target branch: it gets its attempt also when no census is left. */
   carried?: boolean;
   /** How often a step of it got no answer. That is the service's fault: it costs the item no attempt. */
   silent?: number;
@@ -308,6 +343,8 @@ export interface Done {
   worktree?: string;
   /** Verified in an earlier run, at this commit only. */
   verified_commit?: string;
+  /** The merge commit that brought it in. */
+  merge?: string;
   closes: string[];
   repairs?: number;
   evidence: string[];

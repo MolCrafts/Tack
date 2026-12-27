@@ -54,8 +54,8 @@ describe("autodev workflow", () => {
   it("takes a gap through every stage, ports to a remote GPU backend through molq, merges and stops when no gaps remain", async () => {
     const run = await runAutodev({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
-      "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "verify-df-mp2", "review-df-mp2", "optimize-df-mp2-1", "simplify-df-mp2",
-      "confirm-df-mp2", "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
+      "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "review-df-mp2", "simplify-df-mp2", "optimize-df-mp2-1", "verify-df-mp2",
+      "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas" } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
@@ -96,7 +96,6 @@ describe("autodev workflow", () => {
       }),
     );
     expect(wrong.labels).not.toContain("deliver-w1");
-    expect(wrong.labels).not.toContain("optimize-df-mp2-1");
     expect((wrong.value as { blocked: { why: string }[] }).blocked[0]!.why).toBe("accuracy: cuda off by 3e-5");
   });
 
@@ -122,7 +121,7 @@ describe("autodev workflow", () => {
       n += 1;
       return r;
     };
-    const won = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5 }, happy({ verify, optimize, simplify: final }));
+    const won = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5 }, happy({ verify: () => ({ ...verify(), ...final(), backends: verify().backends.map((b, i) => ({ ...b, t_s: final().backends[i]!.t_s })) }), optimize, simplify: verify }));
     expect(won.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
     expect(won.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("SPEED TARGET: the CPU path must run at least 1.5x faster than");
     expect((won.value as { blocked: unknown[] }).blocked).toEqual([]);
@@ -135,7 +134,7 @@ describe("autodev workflow", () => {
     expect(checking).not.toContain("Wipe build directories");
     expect(won.calls.find((c) => c.label.startsWith("deliver-"))!.prompt).toContain("run the complete test suite once");
 
-    const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5, max_item_attempts: 1 }, happy({ verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
+    const stuck = await runAutodev({ optimize_rounds: 0, max_waves: 1, min_oracle_speedup: 1.5, max_item_attempts: 1 }, happy({ verify, simplify: verify, optimize: () => ({ status: "green", summary: "", committed: false }) }));
     expect(stuck.labels.filter((l) => l.startsWith("optimize-"))).toHaveLength(3);
     expect((stuck.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/cpu 2\.00x slower than oracle/);
   });
@@ -155,7 +154,7 @@ describe("autodev workflow", () => {
       n += 1;
       return r;
     };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, optimize }));
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ verify, simplify: verify, optimize }));
     expect(run.labels.filter((l) => l.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1", "optimize-df-mp2-2"]);
     const first = run.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt;
     expect(first).toContain("SPEED TARGET: the cuda path must run at least 2x faster than the CPU path and 1.2x faster than the reference implementation named in the project's docs; it is now 2.00x slower than cpu and 2.00x faster than");
@@ -186,7 +185,7 @@ describe("autodev workflow", () => {
     expect(fast.logs.join("\n")).toContain("cpu 2.00x faster than oracle, cuda 2.00x faster than cpu");
     // A new backend of an existing capability is held to it too: its CPU path is what everybody without that device runs.
     const backend = { census: () => ({ gaps_remaining: 1, summary: "", items: [{ ...ITEM, kind: "backend" }] }), optimize: () => ({ status: "green", summary: "", committed: false }) };
-    const port = await runAutodev({ min_oracle_speedup: 1, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: verify(20, 0.5) }));
+    const port = await runAutodev({ min_oracle_speedup: 1, max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: verify(20, 0.5), simplify: verify(20, 0.5) }));
     expect((port.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 20\.00x slower than oracle/);
     expect(port.calls.find((c) => c.label === "optimize-df-mp2-1")!.prompt).toContain("Work on the CPU path until it is.");
     const untimed = await runAutodev({ max_item_attempts: 1, optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 1 }, happy({ ...backend, verify: () => ({ ...verify(1, 0.4)(), t_oracle_s: undefined }) }));
@@ -337,27 +336,31 @@ describe("autodev workflow", () => {
 
   const RED = { status: "red", summary: "cuda NaN", test_commands: "ctest -R dfmp2", backends: [] };
 
-  it("repairs a red verify and has it verified afresh, up to max_repair_rounds", async () => {
+  it("repairs a red verify and has it verified afresh, up to max_repair_rounds in one attempt; then a fresh agent goes on", async () => {
     let n = 0;
     const base = happy();
     const reply: Reply = (prompt, label) => (label.startsWith("verify-") && n++ === 0 ? RED : base(prompt, label));
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, reply);
     expect(run.labels.filter((l) => /^(verify|repair)-/.test(l))).toEqual(["verify-df-mp2", "repair-df-mp2-1", "verify-df-mp2-r1"]);
-    expect(run.calls.find((c) => c.label === "repair-df-mp2-1")!.prompt).toContain("An independent verification found: verify: cuda NaN");
-    expect(run.logs.join("\n")).toContain("df-mp2: verification red, repair round 1/2: verify: cuda NaN");
+    expect(run.calls.find((c) => c.label === "repair-df-mp2-1")!.prompt).toContain("A check failed: verify: cuda NaN");
     expect(run.calls.find((c) => c.label === "verify-df-mp2")!.prompt).toContain("status describes the head of this branch");
     expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ slug: "df-mp2", repairs: 1 }] });
 
-    const red = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1 }, happy({ "verify-": () => RED, repair: () => ({ status: "green", summary: "" }) }));
+    const red = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1 }, happy({ "verify-": () => RED }));
     expect(red.labels.filter((l) => l.startsWith("repair-"))).toHaveLength(2);
     expect(red.labels.filter((l) => l.startsWith("verify-"))).toHaveLength(3);
     expect(red.value.blocked[0]!.why).toBe("verify: cuda NaN (after 2 repair rounds)");
+    // Its rounds are used, not its attempts.
+    const more = await runAutodev({ optimize_rounds: 0, max_item_attempts: 2 }, happy({ "verify-": () => RED }));
+    expect(more.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(2);
+    expect(more.value.blocked).toHaveLength(1);
 
-    const none = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_repair_rounds: 0 }, happy({ "verify-": () => RED }));
+    const once = { optimize_rounds: 0, max_waves: 1, max_repair_rounds: 0, max_item_attempts: 1 };
+    const none = await runAutodev(once, happy({ "verify-": () => RED }));
     expect(none.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
     const dead = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": () => null }));
     expect(dead.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
-    const loosened = await runAutodev({ optimize_rounds: 0, max_waves: 1, max_repair_rounds: 0 }, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), gates_weakened: "tolerance 1e-8 to 1e-5" }) }));
+    const loosened = await runAutodev(once, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), gates_weakened: "tolerance 1e-8 to 1e-5" }) }));
     expect(loosened.value).toMatchObject({ landed: [], unfinished: [], blocked: [{ why: "weakened a gate: tolerance 1e-8 to 1e-5" }] });
   });
 
@@ -367,15 +370,15 @@ describe("autodev workflow", () => {
     let n = 0;
     const base = happy();
     const second: Reply = (prompt, label) => (label.startsWith("verify-") && ++n === 2 ? RED : base(prompt, label));
-    const split = await runAutodev({ optimize_rounds: 0, max_waves: 1, verifiers: 2, max_repair_rounds: 0 }, second);
+    const split = await runAutodev({ optimize_rounds: 0, max_waves: 1, verifiers: 2, max_repair_rounds: 0, max_item_attempts: 1 }, second);
     expect(split.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2", why: "verify: cuda NaN" }] });
   });
 
   it("never merges an item without public evidence, a negative control or a way back; it hands it over", async () => {
     const held = async (verify: object, args: Record<string, unknown> = {}, confirm = EVIDENCE.evidence) => {
-      const report = { ...(happy()("", "verify-df-mp2") as object), ...verify };
+      const report = { ...(happy()("", "verify-df-mp2") as object), evidence: confirm, ...verify };
       // The deliver stub claims the merge: a held item still does not count as landed.
-      return runAutodev({ optimize_rounds: 0, max_waves: 1, ...args }, happy({ "verify-": () => report, confirm: () => ({ status: "green", summary: "", evidence: confirm }) }));
+      return runAutodev({ optimize_rounds: 0, max_waves: 1, ...args }, happy({ "verify-": () => report }));
     };
     const internal = await held({}, {}, [drive("cpu"), drive("cuda", false)]);
     expect(internal.labels).not.toContain("deliver-w1");
@@ -388,21 +391,11 @@ describe("autodev workflow", () => {
     expect(JSON.parse(JSON.stringify(pr.value))).toEqual(pr.value);
   });
 
-  it("replays the evidence only when the branch moved after it was verified", async () => {
-    const at = (sha: string) => () => ({ status: "green", summary: "", head_sha: sha });
-    const verify = () => ({ ...(happy()("", "verify-df-mp2") as object), head_sha: "a1" });
-    const same = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": verify, simplify: at("a1") }));
-    expect(same.labels).not.toContain("confirm-df-mp2");
-    expect(same.value).toMatchObject({ landed: ["df-mp2"] });
-    const prompts: string[] = [];
-    const replayed = happy({ "verify-": verify, simplify: at("b2") });
-    await runAutodev({ optimize_rounds: 0, max_waves: 1 }, (prompt, label) => { if (label.startsWith("confirm")) prompts.push(prompt); return replayed(prompt, label); });
-    expect(prompts.join("")).toContain("it passes when it fails as intended");
-    const moved = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ "verify-": verify, simplify: at("b2"), confirm: () => ({ status: "red", summary: "E off by 1e-3", evidence: [] }) }));
-    expect(moved.value).toMatchObject({ landed: [], blocked: [{ why: "confirm: E off by 1e-3 (after 2 repair rounds)" }] });
-    expect(moved.labels.filter((l) => /^(confirm|repair)-/.test(l))).toEqual(["confirm-df-mp2", "repair-df-mp2-1", "confirm-df-mp2-r1", "repair-df-mp2-2", "confirm-df-mp2-r2"]);
-    // Its rounds are used: it is not written once more.
-    expect(moved.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(1);
+  it("verifies the code as it is merged, once: nothing changes it afterwards", async () => {
+    const run = await runAutodev({ optimize_rounds: 1, max_waves: 1 }, happy());
+    const steps = run.labels.filter((l) => l.includes("df-mp2"));
+    expect(steps.at(-1)).toBe("verify-df-mp2");
+    expect(steps.filter((l) => l.startsWith("verify-"))).toHaveLength(1);
   });
 
   it("groups gaps with one cause into one item, and reads feedback as data", async () => {
@@ -433,7 +426,7 @@ describe("autodev workflow", () => {
     expect(run.value.proposed).toEqual(["fix-stale-build-dir"]);
     const labels = run.labels.filter((l) => l.endsWith("fix-stale-build-dir") || l.startsWith("census") || l.startsWith("port-fix"));
     // Through the same gates, with no timing rounds; never proposed twice.
-    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "verify-fix-stale-build-dir", "review-fix-stale-build-dir", "simplify-fix-stale-build-dir", "confirm-fix-stale-build-dir"]);
+    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "review-fix-stale-build-dir", "simplify-fix-stale-build-dir", "verify-fix-stale-build-dir"]);
     expect(run.calls.find((c) => c.label === "impl-fix-stale-build-dir")!.prompt).toContain("loosen no test, tolerance, pin, benchmark or gate");
     expect(run.value.landed).toEqual(["fix-stale-build-dir"]);
 
@@ -445,13 +438,13 @@ describe("autodev workflow", () => {
     expect(beside.labels).toEqual(expect.arrayContaining(["impl-fix-stale-build-dir", "impl-rpa"]));
   });
 
-  it("has another agent review the verified branch, gives each step its suggestions, and leaves the larger ones to the ledger", async () => {
+  it("has another agent review the branch before it is verified, gives each step its suggestions, and leaves the larger ones to the ledger", async () => {
     const idea = (title: string, area: string, when: string) => ({ title, area, when, where: "src/mp2.cpp:10", problem: "p", change: "c", benefit: "b" });
     const suggestions = [idea("share the kernel", "architecture", "now"), idea("one table", "architecture", "now"), idea("tile the loop", "performance", "now"), idea("move to core", "architecture", "later")];
     const simplify = () => ({ status: "green", summary: "", test_commands: "ctest -R dfmp2", review: [{ title: "share the kernel", taken: true, why: "" }, { title: "one table", taken: false, why: "changes the public API" }] });
     const run = await runAutodev({ optimize_rounds: 0, max_optimize_rounds: 4, max_waves: 1, require_perf: false }, happy({ review: () => ({ summary: "", suggestions }), simplify }));
     expect(run.value.landed).toEqual(["df-mp2"]);
-    expect(run.labels.indexOf("review-df-mp2")).toBeGreaterThan(run.labels.indexOf("verify-df-mp2"));
+    expect(run.labels.indexOf("review-df-mp2")).toBeLessThan(run.labels.indexOf("verify-df-mp2"));
     const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
     // It judges the code, not the author's account of it.
     expect(prompt("review-df-mp2")).toContain("without its author's plan");
@@ -472,30 +465,33 @@ describe("autodev workflow", () => {
 
   const problem = (title: string, more: object = {}) => ({ title, kind: "bug", where: "src/mp2.cpp:10", evidence: "$ atomiverse run odd.toml\nnan", expected: "E", pre_existing: false, ...more });
   const reviewOf = (...problems: object[]) => () => ({ summary: "", problems, suggestions: [] });
-  const checks = (labels: string[]) => labels.filter((l) => /^(verify|review|repair|recheck|confirm)-/.test(l));
+  const checks = (labels: string[]) => labels.filter((l) => /^(verify|review|repair|recheck|simplify)-/.test(l));
   const QUICK = { optimize_rounds: 0, max_waves: 1 };
 
-  it("holds the merge until what a review showed to be wrong is repaired and checked by another agent", async () => {
+  it("repairs what a review showed to be wrong together with the simplification, and has another agent look at it", async () => {
     const run = await runAutodev(QUICK, happy({ review: reviewOf(problem("odd electrons")), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false, head_sha: "c3" }) }));
-    expect(checks(run.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "confirm-df-mp2"]);
+    expect(checks(run.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "recheck-df-mp2", "verify-df-mp2"]);
     expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 1 }] });
     const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
-    expect(prompt("repair-df-mp2-1")).toContain("atomiverse run odd.toml");
-    expect(prompt("recheck-df-mp2-r1")).toContain("odd electrons");
-    // The last check reads what nobody but its author has seen since.
-    expect(prompt("confirm-df-mp2")).toContain("read what changed since c3");
-    expect(run.logs).toContain("df-mp2: review, repair round 1/2: odd electrons");
+    expect(prompt("simplify-df-mp2")).toContain("atomiverse run odd.toml");
+    expect(prompt("recheck-df-mp2")).toContain("odd electrons");
+    // The verification reads what nobody but its author has seen since.
+    expect(prompt("verify-df-mp2")).toContain("Read what changed since c3");
   });
 
   it("counts the documentation as part of the change: written with the code, run and reviewed with it", async () => {
-    const run = await runAutodev(QUICK, happy({ review: reviewOf(problem("the page names a flag that is gone", { kind: "docs" })), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false }) }));
+    const run = await runAutodev(QUICK, happy({ review: reviewOf(problem("the page names a flag that is gone", { kind: "docs" })) }));
     const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
     expect(prompt("impl-df-mp2")).toContain("DOCUMENTATION is part of the change");
     expect(prompt("impl-df-mp2")).toContain("Say in docs what you wrote for users");
     expect(prompt("port-df-mp2-cuda")).toContain("documentation of this feature that it runs on cuda");
     expect(prompt("verify-df-mp2")).toContain("Run the examples of the documentation");
     expect(prompt("review-df-mp2")).toContain("Read the documentation as part of the diff");
-    expect(run.labels).toContain("repair-df-mp2-1");
+    // Words cost no round and no check of their own: the verification looks at them.
+    expect(checks(run.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "verify-df-mp2"]);
+    expect(prompt("simplify-df-mp2")).toContain("the page names a flag that is gone");
+    expect(prompt("verify-df-mp2")).toContain("said to be repaired");
+    expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 0 }] });
   });
 
   it("drops a problem nobody showed, and leaves what the target branch has too to the ledger", async () => {
@@ -508,64 +504,70 @@ describe("autodev workflow", () => {
     expect(ledger).not.toContain("might overflow");
   });
 
-  it("checks the whole branch again when a repair changed more than the problem, or broke a test", async () => {
+  it("looks at the whole branch again when a repair changed more than the problem, and stops at a test it broke", async () => {
     let n = 0;
     const once = () => (n++ === 0 ? reviewOf(problem("odd electrons"))() : reviewOf()());
     const big = await runAutodev(QUICK, happy({ review: once, recheck: () => ({ status: "green", summary: "", problems: [], full_check: true }) }));
-    expect(checks(big.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "verify-df-mp2-r1", "review-df-mp2-r1", "confirm-df-mp2"]);
+    expect(checks(big.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "recheck-df-mp2", "review-df-mp2-r1", "verify-df-mp2"]);
     expect(big.calls.find((c) => c.label === "review-df-mp2-r1")!.prompt).toContain("said to be fixed");
     expect(big.value.landed).toEqual(["df-mp2"]);
     n = 0;
-    const red = await runAutodev(QUICK, happy({ review: once, recheck: () => ({ status: "red", summary: "H2 fails", problems: [], full_check: false }) }));
-    expect(checks(red.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "repair-df-mp2-2", "verify-df-mp2-r2", "review-df-mp2-r2", "confirm-df-mp2"]);
-    expect(red.calls.find((c) => c.label === "repair-df-mp2-2")!.prompt).toContain("H2 fails");
+    const red = await runAutodev({ ...QUICK, max_item_attempts: 1 }, happy({ review: once, recheck: () => ({ status: "red", summary: "H2 fails", problems: [], full_check: false }) }));
+    expect(checks(red.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "recheck-df-mp2"]);
+    expect(red.value.blocked[0]!.why).toContain("H2 fails");
   });
 
-  it("gives each item the rounds the census gave it, then leaves the branch to a person; a third repair attacks the premise first", async () => {
+  it("gives each problem the rounds the census gave the item, each attempt anew, and only then leaves the branch to a person", async () => {
     const still = { review: reviewOf(problem("odd electrons")), recheck: () => ({ status: "green", summary: "", problems: [problem("odd electrons")], full_check: false }) };
-    const rounds = async (n: number | undefined, args: object = {}) => runAutodev({ ...QUICK, max_waves: 3, ...args }, happy(still, [{ ...ITEM, ...(n !== undefined && { rounds: n }) } as typeof ITEM]));
+    const verified = { "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("odd electrons")] }), recheck: still.recheck };
+    const rounds = async (n: number | undefined, args: object = {}, reply: Parameters<typeof happy>[0] = still) => runAutodev({ ...QUICK, max_item_attempts: 1, ...args }, happy(reply, [{ ...ITEM, ...(n !== undefined && { rounds: n }) } as typeof ITEM]));
+    // The one that goes with the simplification counts too.
     const repairs = (run: { labels: string[] }) => run.labels.filter((l) => l.startsWith("repair-")).length;
-    const hard = await rounds(3);
-    expect([repairs(await rounds(1)), repairs(await rounds(undefined)), repairs(hard)]).toEqual([1, 2, 3]);
-    expect([repairs(await rounds(3, { max_repair_rounds: 2 })), repairs(await rounds(3, { max_repair_rounds: 0 }))]).toEqual([2, 0]);
+    expect([repairs(await rounds(1)), repairs(await rounds(undefined)), repairs(await rounds(3))]).toEqual([0, 1, 2]);
+    const hard = await rounds(3, {}, verified);
+    expect(repairs(hard)).toBe(3);
     expect(hard.calls.filter((c) => c.prompt.includes("ATTACK THE PREMISE")).map((c) => c.label)).toEqual(["repair-df-mp2-3"]);
     expect(hard.value).toMatchObject({ landed: [], blocked: [], unfinished: [], handed_over: [{ slug: "df-mp2", branch: "autodev/df-mp2", why: "review: [bug] odd electrons (src/mp2.cpp:10) (after 3 repair rounds)" }] });
-    expect(hard.labels.filter((l) => /^(impl|optimize|simplify|deliver)-/.test(l))).toEqual(["impl-df-mp2"]);
+    expect(hard.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Set rounds on each item");
+    // A fresh agent first, a person after the last attempt.
+    const two = await rounds(1, { max_item_attempts: 2, max_waves: 3 }, verified);
+    expect(two.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(2);
+    expect(two.value.handed_over).toHaveLength(1);
     // As a PR it is a draft for that person.
-    const pr = await rounds(1, { deliver: "pr" });
+    const pr = await rounds(1, { deliver: "pr" }, verified);
     expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR with no label");
     expect(pr.value).toMatchObject({ landed: [], handed_over: [{ slug: "df-mp2" }] });
-    expect(hard.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Set rounds on each item");
   });
 
-  it("repairs what the last check finds in the changes made after the review, within the same rounds", async () => {
+  it("gives a problem found late its own rounds, whatever an earlier one used up", async () => {
     let n = 0;
-    const confirm = () => ({ status: "green", summary: "", evidence: EVIDENCE.evidence, problems: n++ === 0 ? [problem("the guide still says 2 threads", { kind: "docs" })] : [] });
-    const run = await runAutodev(QUICK, happy({ confirm }));
-    expect(checks(run.labels)).toEqual(["verify-df-mp2", "review-df-mp2", "confirm-df-mp2", "repair-df-mp2-1", "confirm-df-mp2-r1"]);
+    const found = [[problem("odd electrons")], [problem("zero field")], []];
+    const run = await runAutodev(QUICK, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: found[n++] }), recheck: () => ({ status: "green", summary: "", problems: found[n++], full_check: false }) }, [{ ...ITEM, rounds: 1 } as typeof ITEM]));
+    expect(checks(run.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "repair-df-mp2-2", "recheck-df-mp2-r2"]);
     expect(run.value.landed).toEqual(["df-mp2"]);
   });
 
-  it("times a repair of the last check again: one that made it slow does not pass", async () => {
-    let n = 0;
+  it("corrects words the verification found wrong with a small check: no evidence, no timing", async () => {
+    const run = await runAutodev(QUICK, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("the guide still says 2 threads", { kind: "docs" })] }) }));
+    expect(checks(run.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1"]);
+    expect(run.calls.find((c) => c.label === "recheck-df-mp2-r1")!.prompt).not.toContain("time the benchmark");
+    expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 0 }] });
+  });
+
+  it("times a repair of the verified code again: one that made it slow does not pass", async () => {
     const slow = [{ backend: "cpu", built: true, ran: true, t_s: 80 }, { backend: "cuda", built: true, ran: true, t_s: 1 }];
-    const confirm = () => (n++ === 0 ? { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [problem("wrong at zero")] } : { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [], t_oracle_s: 8, backends: slow });
-    const run = await runAutodev({ ...QUICK, max_item_attempts: 1 }, happy({ confirm }));
-    expect(run.calls.filter((c) => c.label.startsWith("confirm-")).map((c) => c.prompt.includes("again on every backend"))).toEqual([false, true]);
+    const run = await runAutodev({ ...QUICK, max_item_attempts: 1 }, happy({
+      "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("wrong at zero")] }),
+      recheck: () => ({ status: "green", summary: "", problems: [], full_check: false, t_oracle_s: 8, backends: slow }),
+    }));
+    expect(run.calls.find((c) => c.label === "recheck-df-mp2-r1")!.prompt).toContain("again on every backend");
     expect((run.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 10\.00x slower than oracle/);
-  });
-
-  it("repairs once what the first review finds after red tests used up the rounds", async () => {
-    let red = 0;
-    const base = happy({ review: reviewOf(problem("odd electrons")) }, [{ ...ITEM, rounds: 1 } as typeof ITEM]);
-    const run = await runAutodev(QUICK, (prompt, label) => (label.startsWith("verify-") && red++ === 0 ? { ...(base(prompt, label) as object), status: "red", summary: "nan" } : base(prompt, label)));
-    expect(checks(run.labels).filter((label) => label.startsWith("repair-"))).toEqual(["repair-df-mp2-1", "repair-df-mp2-2"]);
-    expect(run.value.landed).toEqual(["df-mp2"]);
   });
 
   it("stops optimizing when that waits for somebody, and sets the item aside", async () => {
     const run = await runAutodev({ ...QUICK, max_optimize_rounds: 3 }, happy({
       verify: () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 20 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.1 }] }),
+      simplify: () => ({ status: "green", summary: "", t_oracle_s: 1, backends: [{ backend: "cpu", built: true, ran: true, t_s: 20 }] }),
       optimize: () => ({ status: "blocked", summary: "the hotspot is shared", committed: false, waits_for: ["owner"] }),
     }));
     expect(run.labels.filter((label) => label.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1"]);
@@ -677,7 +679,7 @@ describe("autodev workflow", () => {
       if (label.startsWith("impl-")) most = Math.max(most, (writing += 1));
       if (label === "deliver-w2") slow.resolve(undefined);
       const answer = await base(prompt, label);
-      if (label.startsWith("confirm-")) writing -= 1;
+      if (label.startsWith("verify-")) writing -= 1;
       return answer;
     };
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 2, research_ahead: 2 }, reply);
@@ -723,7 +725,7 @@ describe("autodev workflow", () => {
     };
     // b and c turn green while a is being merged.
     const merging = Promise.withResolvers<unknown>();
-    const base = crew(files, { "deliver-w1": first.promise, "confirm-b": merging.promise, "confirm-c": merging.promise }, { deliver });
+    const base = crew(files, { "deliver-w1": first.promise, "verify-b": merging.promise, "verify-c": merging.promise }, { deliver });
     const reply: Reply = (prompt, label) => {
       if (label === "deliver-w1") {
         merging.resolve(undefined);

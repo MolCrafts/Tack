@@ -21,6 +21,18 @@ export interface Args {
   agents?: number;
   research_ahead?: number;
   merge_batch?: number;
+  /**
+   * How finished branches get into the target branch (./trunk.ts). `check` is the quick check, run in a worktree with
+   * TACK_BASE set to the commit it left the target at; `suites` are the complete tests, run on the target branch after the
+   * merges, all at once. Exit code 0 is a pass. Without them, one agent per round merges and tests.
+   */
+  merge?: { check: string; suites: string[] };
+  /** A new capability is merged as soon as its CPU path is done; its other backends are an item of their own after that. */
+  cpu_first?: boolean;
+  /** false: the target branch takes no tooling for the loop itself, so none is written. */
+  tooling?: boolean;
+  /** How often branches may conflict in one file before splitting it becomes an item (6). */
+  split_after?: number;
   /** Census rounds; null for no limit: until no gap is left or no new item is found. */
   max_waves?: number | null;
   /** Branches an earlier run verified and did not merge. */
@@ -111,6 +123,10 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const ahead = count("research_ahead") ?? Math.ceil(agents / 3);
   // Branches one merge round takes together: one build and one test run for all of them.
   const mergeBatch = count("merge_batch") ?? Math.max(8, Math.ceil(agents / 6));
+  const merge = a.merge;
+  if (merge !== undefined && (typeof merge.check !== "string" || merge.check === "" || !Array.isArray(merge.suites) || merge.suites.length === 0 || merge.suites.some((one) => typeof one !== "string" || one === ""))) throw new Error("autodev: merge needs a check command and at least one command in suites");
+  // Conflicts in one file, after which splitting it becomes an item.
+  const splitAfter = Math.max(a.split_after ?? 6, 2);
   // Census rounds. A round only refills the pool; after the last one the picked items finish and nothing is retried.
   const maxWaves = a.max_waves === null ? Infinity : clamp(a.max_waves ?? 3, 1, 200);
   // Files many items must add a line to (build lists, registries): exempt from the one-writer rule, additions only.
@@ -224,9 +240,9 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law +=
     "Never commit run logs, Tack job ids, host paths, timing tables, speed verdicts or the autodev ledger to the repository: evidence kept in the repo follows the project's own rules for where results, runners and benchmarks live (put timings and job ids in your summary instead). ";
   law +=
-    "TESTS OF A STEP: run only the tests the change can reach: its own, and those of code that includes or calls what changed. The complete suite runs once per merge round and in no other step. ";
+    "TESTS OF A STEP: run only the tests the change can reach: its own, and those of code that includes or calls what changed. The complete suite runs " + (merge ? "on the target branch after the merges, by Tack," : "once per merge round") + " and in no other step. ";
   law +=
-    "GIT: an item is one branch in one worktree for its whole life. Never add a second worktree or a clone for a step; a scratch copy for a negative control or a baseline is the one exception, removed when the step ends. Bring the target branch in with git merge, at the start of an attempt and at no other time. Never rebase, reset, stash, or switch the worktree to another branch or commit: that rewrites files, and everything compiles again. Commit before you build what a later step or job will use. ";
+    "GIT: an item is one branch in one worktree for its whole life. Never add a second worktree or a clone for a step; a scratch copy for a negative control or a baseline is the one exception, removed when the step ends. Bring the target branch in with git merge " + (merge ? "only when the step asks for it: Tack merges finished branches and says when one conflicts" : "at the start of an attempt and at no other time") + ". Never rebase, reset, stash, or switch the worktree to another branch or commit: that rewrites files, and everything compiles again. Commit before you build what a later step or job will use. ";
   law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. ";
   law +=
     "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. ";
@@ -293,6 +309,10 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     agents,
     ahead,
     mergeBatch,
+    merge: deliver === "merge" ? merge : undefined,
+    cpuFirst: a.cpu_first === true,
+    tooling: a.tooling !== false,
+    splitAfter,
     maxWaves,
     verified,
     sharedFiles,

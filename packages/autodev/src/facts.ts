@@ -29,6 +29,8 @@ export interface ItemFact {
   attempt: number;
   /** Why it is in this state. */
   note?: string;
+  /** It waits for a person's decision, and `note` says which. */
+  asks?: boolean;
   speeds: Speed[];
   /** The speedup over the oracle each backend needed. */
   needs: Record<string, number>;
@@ -54,6 +56,8 @@ export interface RunFacts {
   round: number;
   items: Record<string, ItemFact>;
   waits: Wait[];
+  /** The last complete test of the target branch. */
+  suite?: { commit: string; ok: boolean; at: string };
   /** When a further attempt at an item began. */
   retries: string[];
 }
@@ -65,6 +69,8 @@ export type Fact =
   | ({ fact: "item"; slug: string; earlier?: boolean } & Partial<Omit<ItemFact, "slug" | "since" | "mergedAt">>)
   /** It could be written, but another item is changing `path`. */
   | { fact: "waiting"; slug: string; path: string }
+  /** The complete suites ran on this commit of the target branch. */
+  | { fact: "suite"; commit: string; ok: boolean }
   /** Its next step waits for a free place. */
   | { fact: "next"; slug: string; phase: string };
 
@@ -83,6 +89,9 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
     case "census":
       facts.round = said.round;
       return;
+    case "suite":
+      facts.suite = { commit: said.commit, ok: said.ok, at };
+      return;
     case "waiting":
       facts.waits.push({ kind: "file", slug: said.slug, path: said.path, from: at });
       return;
@@ -90,6 +99,8 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
       const { fact: _, slug, earlier = false, ...change } = said;
       const old = facts.items[slug] ?? { slug, backends: [], round: 0, state: "queued", since: at, attempt: 1, speeds: [], needs: {} };
       const item: ItemFact = { ...old, ...change, ...(change.state !== undefined && { since: at }) };
+      // Taken out of the target branch again: it is not merged any more.
+      if (change.state !== undefined && change.state !== "merged") delete item.mergedAt;
       facts.items[slug] = item;
       if (change.state === "writing") {
         const wait = facts.waits.findLast((one) => one.kind === "file" && one.slug === slug && one.to === undefined);

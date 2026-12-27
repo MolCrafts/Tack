@@ -142,7 +142,7 @@ describe("the last stage in the loop", () => {
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.some((label) => label.startsWith("cleanup"))).toBe(false);
     expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "autodev/df-mp2", worktree: "/w/df", merged: true }] });
-    expect(asked[0]!.keep).toEqual(["dev", "autodev/merge-queue", "autodev/verification"]);
+    expect(asked[0]!.keep).toEqual(["dev", "autodev/merge-queue", "autodev/verification", "autodev/suite", "autodev/green"]);
     expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue", "verification"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
     expect(prompt).toContain("goes in /tmp/tack-work/engine/<slug>/ and nowhere else");
