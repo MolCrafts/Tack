@@ -123,6 +123,10 @@ describe("merging first and testing afterwards", () => {
       {
         "culprits-": (_dir, prompt) => {
           expect(prompt).toContain("test_total FAILED");
+          // It leaves the suites' worktree off its branch, in the middle of a revert.
+          const suite = join(w.dir, ".tack", "tmp", "suite");
+          w.at(suite, "checkout", "-q", "--detach");
+          w.at(suite, "revert", "--no-commit", "-m", "1", w.git("log", "--merges", "--format=%H", "--grep=autodev/b", "dev").split("\n")[0]!);
           return { cause: "branches", summary: "b breaks test_total", culprits: [{ slug: "b", why: "test_total: remove bad" }] };
         },
         "impl-b": (tree, prompt) => {

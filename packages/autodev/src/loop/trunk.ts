@@ -10,6 +10,7 @@
  */
 import { spawn, execFile } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export interface Ran {
@@ -79,11 +80,13 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
   const contains = async (commit: string, other: string) => (await git(cwd, "merge-base", "--is-ancestor", other, commit)).code === 0;
 
   const scratch = join(cwd, ".tack", "tmp");
-  const treeOf = async (branch: string): Promise<string | undefined> => {
-    const entry = (await must(cwd, "worktree", "list", "--porcelain")).split("\n\n").find((one) => one.split("\n").includes(`branch refs/heads/${branch}`));
+  /** The worktree with this line in git's list of them: `branch refs/heads/<name>` or `worktree <path>`. */
+  const listed = async (line: string): Promise<string | undefined> => {
+    const entry = (await must(cwd, "worktree", "list", "--porcelain")).split("\n\n").find((one) => one.split("\n").includes(line));
     const path = entry?.split("\n")[0]?.slice("worktree ".length);
     return path !== undefined && existsSync(path) ? path : undefined;
   };
+  const treeOf = (branch: string) => listed(`branch refs/heads/${branch}`);
   /** The worktree of one of the run's own branches; it stays, so its builds go on. */
   const own = async (name: string): Promise<string> => {
     const branch = `${prefix}${name}`;
@@ -92,7 +95,9 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     await git(cwd, "worktree", "prune");
     const path = join(scratch, name);
     mkdirSync(dirname(path), { recursive: true });
-    await must(cwd, "worktree", "add", "-B", branch, path, target);
+    // The agent that looks for a culprit checks out other commits there: it is put back on its branch.
+    if ((await listed(`worktree ${await realpath(path).catch(() => path)}`)) !== undefined) await must(path, "checkout", "--force", "-B", branch, target);
+    else await must(cwd, "worktree", "add", "-B", branch, path, target);
     return path;
   };
 
