@@ -71,8 +71,8 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   /** A path as the claims compare it: repository-relative, no glob tail, no trailing slash. */
   const pathOf = (raw: string): string => String(raw).trim().replace(/^\.\//, "").replace(/\*.*$/, "").replace(/\/+$/, "");
 
-  /** The files of a plan, without the shared ones everybody may add to. */
-  const claimOf = (touches: readonly string[] | undefined): string[] => [...new Set((touches ?? []).map(pathOf))].filter((path) => path !== "" && !sharedFiles.some((shared) => pathOf(shared) === path));
+  /** The files of a plan, or the functions in them (path#name), without those of the shared files everybody may add to. */
+  const claimOf = (touches: readonly string[] | undefined): string[] => [...new Set((touches ?? []).map(pathOf))].filter((path) => path !== "" && !sharedFiles.some((shared) => pathOf(shared) === path.split("#")[0]));
 
   /** The first path two claims both write (the same file, or a file under a claimed directory), or undefined. */
   const overlap = (mine: readonly string[], theirs: readonly string[]): string | undefined => mine.find((x) => theirs.some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));

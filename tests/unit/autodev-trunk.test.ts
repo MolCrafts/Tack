@@ -219,8 +219,9 @@ describe("what keeps branches from meeting", () => {
   it("does items that change the same function one after the other, and the rest at once", async () => {
     const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug }));
     const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
-    const changes: Record<string, string[]> = { a: ["src/hf.py#run_scf"], b: ["src/hf.py#run_scf"], c: ["src/hf.py#mix"] };
-    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 4 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/hf.py"], changes: changes[label.at(-1)!] } : base(prompt, label)));
+    const changes: Record<string, string[]> = { a: ["src/hf.py#run_scf", "bind.cpp#bind"], b: ["src/hf.py#run_scf"], c: ["src/hf.py#mix", "bind.cpp#bind"] };
+    // Everybody registers in bind.cpp: that holds nobody up.
+    const run = await runAutodev({ shared_files: ["bind.cpp"], optimize_rounds: 0, max_waves: 1, agents: 4 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/hf.py"], changes: changes[label.at(-1)!] } : base(prompt, label)));
     expect(run.logs.filter((line) => line.startsWith("waiting"))).toEqual(["waiting b: a is changing src/hf.py#run_scf"]);
     expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
   });
