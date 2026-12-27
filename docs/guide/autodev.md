@@ -290,7 +290,9 @@ go into the target branch at once, with the complete tests after that:
 - *Red.* An agent finds which merge broke the suites, running only the failing
   tests; Tack reverts that merge, and the item goes on with its author, who is
   told how to bring the changes back. A merge that later ones build on cannot be
-  taken out: its author repairs it on the target branch, before all other work.
+  taken out: one agent repairs just the failing tests on top, at once and before all
+  other work, and that is merged first. Where computing code was changed, the item
+  is reviewed and verified again after that merge.
   Until then the failures it causes are known, also after the run is carried on:
   when the suites fail in nothing else, nobody looks for the cause again, and the
   branch still counts as red. For that a suite prints one line `failing: <name>`

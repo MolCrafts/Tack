@@ -74,6 +74,8 @@ interface Queued {
   unchecked?: boolean;
   /** The target branch itself failed the quick check at this commit: it waits for another one. */
   notOn?: string;
+  /** It repairs what its merge broke, and why it is reviewed and verified again after it went in, if it is. */
+  mends?: { again?: string };
 }
 
 /** What an attempt that ended says about its item. */
@@ -111,7 +113,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   /** Merged ones that broke the target branch, to be taken out of it. */
   const breakers: { entry: Queued; why: string; tests: string[] }[] = [];
   /** The tests that fail on the target branch because of a merge that could not be taken out, by item. */
-  const knownRed = new Map<string, string[]>(Object.entries(past.broken));
+  const knownRed = new Map<string, string[]>(Object.entries(past.broken).map(([slug, { tests }]) => [slug, tests]));
   /** Unfinished items that cannot go on before the slugs in `on` are merged, or before a person decides (OWNER). */
   const parked = new Map<string, { task: Task; on: string[] }>();
   /** The files of every item from its first edit until its branch is merged or given up. */
@@ -175,6 +177,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   /** How many items being written share a file with this one: the fewest go first. */
   const crowd = (task: Task) => [...claims].filter(([slug, other]) => slug !== task.item.slug && gates.overlap(task.touches, other.touches) !== undefined).length;
 
+  /** Whether something is still to be done with it: then its branch and worktree stay. */
+  const inHand = (slug: string) => held().some((task) => task.item.slug === slug);
   const inFlight = () => researching.size + writing.size;
   const budgetLeft = () => maxCalls - calls.used;
   // What one item may still cost; a new one starts only when it and everything in flight can be paid for.
@@ -434,7 +438,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   }
 
   /** An item that did not make it: once more on its kept branch, or blocked. */
-  function giveBack(task: Task, work: Work, why: string, last = false, reverted = false): void {
+  function giveBack(task: Task, work: Work, why: string, last = false, reverted = false, carried = reverted): void {
     const { slug } = task.item;
     // Nothing of its research is here: it is read again and goes on from its branch.
     if (work.earlier) {
@@ -452,7 +456,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       log(`${slug}: ${reason}`);
       return finish(task, work, "blocked", { why: reason, branch: kept });
     }
-    const next = onward(task, work, { branch: kept, why, attempt, ...(reverted && { reverted }) });
+    const next = { ...onward(task, work, { branch: kept, why, attempt, ...(reverted && { reverted }) }), carried };
     log(`${slug}: continues next (attempt ${attempt}/${maxItemAttempts}): ${why}`);
     ready.unshift(next);
     finish(task, work, "in_progress", { why, branch: kept, attempt }, next.retry);
@@ -544,12 +548,13 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   // ── Merge queue: one round at a time, all branches that are green by then ──
   /** Whether the target branch has this branch; undefined where git cannot say, and for PRs, which merge later. */
   const holds = async ({ branch: own }: Done) => (deliver === "merge" && own ? repository.contains(branch, own) : undefined);
-  function land({ task, work, done }: Queued, round: number): void {
+  function land({ task, work, done, mends }: Queued, round: number): void {
     log(`merged ${done.slug} (round ${round})`);
     finish(task, work, "merged", done);
     for (const one of [done.slug, ...(done.closes ?? [])]) knownRed.delete(one);
     landedSinceCensus = true;
     emptyCensus = 0;
+    if (mends?.again !== undefined) giveBack(task, work, `its repair of ${branch} is merged and has not been reviewed: ${mends.again} Merge ${branch} into the branch, look at the repair as part of the item, and change only what is wrong.`, false, false, true);
   }
 
   // ── Merging by program, testing afterwards ─────────────────────────────────
@@ -647,7 +652,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     }
     if (answer.status !== "green") return giveBack(task, work, `merge failed: ${answer.summary}`);
     log(`${slug}: merge settled, to check again: ${answer.rerun} (${answer.why})`);
-    if (answer.rerun !== "all") return void mergeQueue.push({ ...entry, settledTimes: times, unchecked: answer.rerun === "nothing", notOn: undefined });
+    if (answer.rerun !== "all" || entry.mends) return void mergeQueue.push({ ...entry, settledTimes: times, unchecked: answer.rerun === "nothing", notOn: undefined });
     const again: Task = { ...task, merges: times };
     writing.set(slug, again);
     tell(slug, { state: "writing", note: `verified again after a merge: ${answer.why}` });
@@ -657,6 +662,19 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     });
     writing.delete(slug);
     settle(again, checked);
+  }
+
+  /** Its merge broke the target branch and stays in: an agent repairs that at once, beside everything else, and the rest of the item waits. */
+  async function mend(entry: Queued, reason: string, tests: readonly string[]): Promise<void> {
+    const { task, work, done } = entry;
+    writing.set(done.slug, task);
+    tell(done.slug, { state: "writing", note: `repairs ${branch}: ${reason}` });
+    const answer = await item.mend(work, reason, tests, done.merge!);
+    writing.delete(done.slug);
+    if (answer?.status !== "green") return giveBack(task, work, `it was merged and the complete suites failed on ${branch}: ${reason}. It is still in ${branch}: merge ${branch} into the branch and repair the fault there.${answer ? ` An agent tried: ${answer.summary}` : ""}`, false, true);
+    log(`${done.slug}: ${branch} is repaired, to be merged first: ${answer.why}`);
+    tell(done.slug, { state: "green", note: `repairs ${branch}` });
+    mergeQueue.push({ task, work, done, mends: answer.rerun === "all" ? { again: `${answer.summary} (${answer.why})` } : {} });
   }
 
   /** The complete suites on the target branch's newest commit; merges go on meanwhile. */
@@ -680,7 +698,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       for (const [slug, { done, task, work }] of among) {
         untested.delete(slug);
         // Now nobody needs its branch or its build any more.
-        if (!writing.has(slug)) owed.set(slug, { slug, branch: done.branch, worktree: work.impl?.worktree_path ?? task.retry?.worktree, merged: true });
+        if (!inHand(slug)) owed.set(slug, { slug, branch: done.branch, worktree: work.impl?.worktree_path ?? task.retry?.worktree, merged: true });
       }
       return;
     }
@@ -712,17 +730,11 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     // It stays red until this item is repaired: nobody has to find that out again.
     if (!out && tests.length > 0) {
       knownRed.set(done.slug, tests);
-      journal.write({ e: "broken", slug: done.slug, tests });
+      journal.write({ e: "broken", slug: done.slug, tests, why: reason });
     }
     log(out ? `${done.slug}: taken out of ${branch} again: ${reason}` : `${done.slug}: broke ${branch} and cannot be taken out${stuck ? ` (${stuck})` : ""}: repaired on top of it`);
-    giveBack(
-      task,
-      work,
-      `it was merged and the complete suites failed on ${branch}: ${reason}. ` +
-        (out ? `Its merge was reverted by ${head.slice(0, 12)}. Merge ${branch} into the branch, then git revert ${head.slice(0, 12)} there to have its changes back (a later merge would leave them out), and repair the fault.` : `It is still in ${branch}: merge ${branch} into the branch and repair the fault there.`),
-      false,
-      true,
-    );
+    if (!out) return spawn(mend(entry, reason, tests));
+    giveBack(task, work, `it was merged and the complete suites failed on ${branch}: ${reason}. Its merge was reverted by ${head.slice(0, 12)}. Merge ${branch} into the branch, then git revert ${head.slice(0, 12)} there to have its changes back (a later merge would leave them out), and repair the fault.`, false, true);
   }
 
   async function mergeRound(): Promise<void> {
@@ -837,7 +849,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     regressions.push(...(retro?.regressions ?? []));
 
     // An item that goes on keeps its worktree and its build; everything else goes, now that Retro has looked at it.
-    for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !writing.has(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && deliver === "merge" });
+    for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !inHand(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && deliver === "merge" });
     const record = () =>
       withLedger(() => {
         phase("Ledger");
@@ -1029,6 +1041,11 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       const kept = { ...its, continue_branch: note.branch ?? `${branchPrefix}${slug}` };
       untested.set(slug, { task: { item: kept, round: wave, touches: [], rewrites: [] }, work: { item: kept, required: its.backends ?? usableNames, research: null, impl: { status: "green", summary: "merged before", branch: kept.continue_branch, worktree_path: worktree }, earlier: true }, done: { ...(note as Done), slug } });
     }
+  // Its repair was cut off, or had not begun.
+  for (const [slug, { tests, why: reason }] of Object.entries(past.broken)) {
+    const entry = untested.get(slug);
+    if (entry !== undefined && !inHand(slug)) spawn(mend(entry, reason, tests));
+  }
   unpark();
   if (past.calls > 0) log(`carrying on: ${landed().length} merged before, ${past.open.length} items go on where they were${past.open.length ? `: ${past.open.map((one) => one.item.slug).join(", ")}` : ""}`);
 

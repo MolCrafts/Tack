@@ -196,15 +196,18 @@ describe("merging first and testing afterwards", () => {
           found.resolve(undefined);
           return { cause: "branches", summary: "b", culprits: [{ slug: "b", tests: ["bad-b"], why: "bad-b" }] };
         },
-        "impl-b": async (tree, prompt) => {
+        "impl-b": (tree, prompt) => {
           if (!prompt.includes("CONTINUE")) begin("b", tree, { list: "b", "bad-b": "1" });
-          else {
-            expect(journal.past().broken).toEqual({ b: ["bad-b"] });
-            await until(() => suites.some((failing, i) => i > suites.findIndex((one) => one?.includes("bad-d")) && failing?.join() === "bad-b" && asked.length === 2));
-            green = await w.trunk.green();
-            repair("b", tree, prompt);
-          }
+          else expect(prompt).toContain("has not been reviewed: bad-b is gone");
           return { status: "green", summary: "", worktree_path: tree, branch: "autodev/b" };
+        },
+        "mend-b": async (tree, prompt) => {
+          expect(prompt).toContain('Failing: ["bad-b"]');
+          expect(journal.past().broken).toEqual({ b: { tests: ["bad-b"], why: "bad-b" } });
+          await until(() => suites.some((failing, i) => i > suites.findIndex((one) => one?.includes("bad-d")) && failing?.join() === "bad-b" && asked.length === 2));
+          green = await w.trunk.green();
+          repair("b", tree, prompt);
+          return { status: "green", summary: "bad-b is gone", rerun: "all", why: "it computes" };
         },
         "impl-d": async (tree, prompt) => {
           if (!prompt.includes("CONTINUE")) {
@@ -230,6 +233,11 @@ describe("merging first and testing afterwards", () => {
     // The known failure alone did not make dev green.
     expect(w.git("ls-tree", "--name-only", green ?? "dev~99")).not.toContain("bad-b");
     expect([...run.value.landed].sort()).toEqual(["b", "d"]);
+    // Merged as soon as it was repaired; reviewed and verified after that.
+    const at = (label: string) => run.labels.lastIndexOf(label);
+    expect(run.labels.filter((label) => label.startsWith("mend-"))).toEqual(["mend-b"]);
+    expect(at("verify-b")).toBeGreaterThan(at("mend-b"));
+    expect(run.logs.filter((line) => line.startsWith("merged b "))).toHaveLength(3);
     expect(w.git("rev-parse", "autodev/green")).toBe(w.git("rev-parse", "dev"));
     expect(journal.past().broken).toEqual({});
   });
@@ -241,12 +249,36 @@ describe("merging first and testing afterwards", () => {
       w.git("add", "bad-b");
       w.git("commit", "-qm", "b");
       const journal = Journal.open("carried");
-      journal.write({ e: "broken", slug: "b", tests: ["bad-b"] });
+      journal.write({ e: "broken", slug: "b", tests: ["bad-b"], why: "" });
       const run = await w.run({}, { journal });
       expect(run.value.landed).toEqual(["a"]);
       expect(run.labels.some((l) => l.startsWith("culprits-"))).toBe(looked);
       expect(await w.trunk.green()).not.toBe(w.git("rev-parse", "dev"));
     }
+  });
+
+  it("goes on with the repair when it was cut off", async () => {
+    const w: ReturnType<typeof world> = world({ b: {} }, {
+      census: () => ({ gaps: 0, items: [] }),
+      "mend-b": (tree) => {
+        w.at(tree, "rm", "-q", "bad-b");
+        w.commit("b", {}, "repair");
+        return { status: "green", summary: "", rerun: "affected", why: "" };
+      },
+    }, NAMED);
+    w.git("worktree", "add", "-q", "-b", "autodev/b", w.treeOf("b"), "dev");
+    w.commit("b", { "bad-b": "1" });
+    await w.trunk.test(w.git("rev-parse", "dev"));
+    w.git("merge", "-q", "--no-ff", "--no-edit", "autodev/b");
+    const journal = Journal.open("cut");
+    journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug: "b" }, round: 1 });
+    journal.write({ e: "settled", settled: { slug: "b", outcome: "merged", wave: 1, worktree: w.treeOf("b"), note: { slug: "b", kind: "capability", branch: "autodev/b", merge: w.git("rev-parse", "dev"), closes: [] } } });
+    journal.write({ e: "broken", slug: "b", tests: ["bad-b"], why: "bad-b" });
+    const run = await w.run({}, { journal });
+    expect(run.labels.filter((label) => /^(mend|culprits)-/.test(label))).toEqual(["mend-b"]);
+    expect(w.git("rev-parse", "autodev/green")).toBe(w.git("rev-parse", "dev"));
+    expect(w.inDev()).not.toContain("bad-b");
+    expect(run.value.landed).toEqual(["b"]);
   });
 
   it("asks no author when the machine failed, and gives up testing the same commit after a while", async () => {

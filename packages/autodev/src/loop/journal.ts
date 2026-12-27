@@ -33,7 +33,7 @@ export type Entry =
   /** A merge met conflicts in these files. */
   | { e: "clash"; files: string[] }
   /** A merge broke these tests on the target branch and could not be taken out of it. */
-  | { e: "broken"; slug: string; tests: string[] }
+  | { e: "broken"; slug: string; tests: string[]; why: string }
   /** The complete suites passed again. */
   | { e: "mended" }
   | { e: "settled"; settled: Settled; retry?: Retry; on?: string[] }
@@ -59,7 +59,7 @@ export interface Past {
   /** Conflicts per file. */
   clashes: Record<string, number>;
   /** The tests that fail on the target branch until these items are repaired. */
-  broken: Record<string, string[]>;
+  broken: Record<string, { tests: string[]; why: string }>;
   /** Agent calls made. */
   calls: number;
 }
@@ -174,7 +174,7 @@ export class Journal {
           open.on = open.on?.filter((one) => one !== OWNER);
         }
       } else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
-      else if (entry.e === "broken") past.broken[entry.slug] = entry.tests;
+      else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
       else if (entry.e === "mended") past.broken = {};
       else if (entry.e === "closed") {
         past.closed = entry.upto;

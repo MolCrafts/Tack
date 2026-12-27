@@ -458,5 +458,20 @@ export function itemSteps(deps: StepsDeps) {
     );
   };
 
-  return { research, write, reconcile, checkAgain: (s: Work, turn: number) => checked({ ...s, carried: [] }, `-m${turn}`) };
+  /** A merge broke the target branch and later ones build on it: one agent repairs just that on top, and it goes in at once. */
+  const mend = async (s: Work, found: string, tests: readonly string[], merge: string): Promise<Merged | null> => {
+    const label = `mend-${s.item.slug}`;
+    return ask<Merged>(
+      law +
+        `REPAIR ${branch}, which ${s.item.slug} broke (${s.item.kind}: ${s.item.title}). Its merge ${merge.slice(0, 12)} cannot be reverted: later work builds on it. What is wrong: ${found} ${tests.length > 0 ? `Failing: ${JSON.stringify(tests)}. ` : ""}` +
+        `${branch} stays red until you are done, so do this and nothing else. Work in ${s.impl!.worktree_path ? `the item's worktree ${s.impl!.worktree_path}` : "the item's worktree"} on its branch ${s.impl!.branch} (add it again if it is gone); cd there for every command. git merge ${branch} into the branch, repair the cause, and commit. ` +
+        "Run the failing tests, and those of what you changed, on the backend where they fail; never a complete suite. Never loosen a test, tolerance, pin or benchmark, and never remove a feature. What else you notice goes into summary: it is looked at after the merge. " +
+        "rerun=all when code that computes was changed: the item is reviewed and verified again once the repair is in; else rerun=affected. Tack runs the project's quick check, merges this before anything else and runs the complete suites. " +
+        `status=red when the failing tests do not pass; say why. Push nothing.${remoteNote} Report the branch head in head_sha.`,
+      { label, phase: "Deliver", schema: schemas.merged, item: s.item.slug },
+      stepKey(s.item.slug, s.retry, `${label}-${merge.slice(0, 9)}`),
+    );
+  };
+
+  return { research, write, reconcile, mend, checkAgain: (s: Work, turn: number) => checked({ ...s, carried: [] }, `-m${turn}`) };
 }
