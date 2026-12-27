@@ -35,7 +35,8 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
       branchPrefix +
       " from earlier runs (do not remove them). Return status, summary, branch, backends.",
     { label: "bootstrap", phase: "Bootstrap", schema: schemas.boot },
-    "bootstrap",
+    // Carried on with other backends, a run looks again whether they work here.
+    `bootstrap:${requestedBackends.join("+")}`,
   );
   if (boot === null || boot.status === "blocked") return { stopped: { status: "blocked", summary: boot?.summary ?? "bootstrap failed" } };
   // The answer may be that of an earlier part of the run, given before the arguments named another branch.

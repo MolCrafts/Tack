@@ -175,9 +175,11 @@ describe("carrying a run on", () => {
     await expect(runAutodev({ ...ARGS, optimize_rounds: 0 }, cut, { journal: first, repository: w.git, signal: abort.signal })).rejects.toBe("restart");
     first.close();
     const second = Journal.open("two", { dir, from: "one" });
-    const rest = await runAutodev({ ...ARGS, target_branch: "next" }, w.reply, { journal: second, repository: w.git });
+    const rest = await runAutodev({ ...ARGS, target_branch: "next", backends: ["cpu", "cuda"] }, w.reply, { journal: second, repository: w.git });
     second.close();
     expect(rest.logs[0]).toContain("merge into next");
+    // Other backends were asked for: whether they work here is looked at again.
+    expect(rest.labels[0]).toBe("bootstrap");
     expect(rest.labels.filter((label) => label.endsWith("-a") || label.includes("-a-"))).toEqual(["optimize-a-1", "verify-a"]);
     expect(rest.value.landed).toEqual(["a"]);
   });
