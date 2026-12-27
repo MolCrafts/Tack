@@ -160,8 +160,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const conflict = (task: Task) => {
     // A branch that goes on has its edits already: waiting would spare no conflict.
     if (task.retry !== undefined || task.item.continue_branch) return undefined;
+    // Waiting for a function spares a conflict while others use the place. With nobody left to use it, settling the conflict is quicker.
+    const last = dry !== undefined && pool.length === 0;
     for (const [slug, other] of claims) {
-      const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches) ?? task.changes?.find((one) => other.changes.includes(one)));
+      const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches) ?? (last ? undefined : task.changes?.find((one) => other.changes.includes(one))));
       if (path !== undefined) return { slug, path };
     }
     // A file that is to be split comes free for that only when nobody new starts on it.

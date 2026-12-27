@@ -311,7 +311,8 @@ What usually limits a run is something else, and each has its own valve:
 - *Files.* Research names the files a plan edits (`touches`), those whose
   existing code it moves or restructures (`rewrites`), and the existing functions
   it changes (`changes`). Items may edit the same file at the same time, but two
-  that change the same function go one after the other. Once an item has a branch, the
+  that change the same function go one after the other (at once when nothing else is
+  left for the places: settling the conflict is then quicker than waiting). Once an item has a branch, the
   files that branch really changed count too. Only a file being rewritten
   is kept from everybody else until that item is merged; a kept branch goes on all
   the same, since its edits are made. Files every item adds a

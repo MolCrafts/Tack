@@ -280,6 +280,26 @@ describe("what keeps branches from meeting", () => {
     expect(untimed.calls.find((call) => call.label === "simplify-df-mp2")!.prompt).not.toContain("Timed already");
   });
 
+  it("lets items change the same function at once when nothing else is left for the places", async () => {
+    const journal = Journal.open("last");
+    const slugs = ["a", "b"];
+    for (const slug of slugs) {
+      journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
+      journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p", touches: ["src/hf.py"], changes: ["src/hf.py#run_scf"] } });
+    }
+    const both = Promise.withResolvers<undefined>();
+    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) });
+    let begun = 0;
+    const run = await runAutodev({ optimize_rounds: 0, agents: 4, new_items: false }, async (prompt, label) => {
+      if (label.startsWith("impl-")) {
+        if ((begun += 1) === 2) both.resolve(undefined);
+        await both.promise;
+      }
+      return base(prompt, label);
+    }, { journal });
+    expect([...run.value.landed].sort()).toEqual(slugs);
+  });
+
   it("with new_items off finishes what was begun, starts nothing else and ends", async () => {
     const journal = Journal.open("closing");
     for (const slug of ["old", "new"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
