@@ -113,6 +113,8 @@ class CodexProvider implements SubagentProvider {
       disposeGraceMs: this.config.disposeGraceMs,
       retries: this.config.retries,
       onRetry: (attempt, delayMs, reason) => this.ctx.logger.warn(`codex "${this.name}": retry ${attempt}/${this.config.retries} in ${Math.round(delayMs / 1000)}s: ${reason}`),
+      // Whoever runs many workers at once (autodev) sees from this how many the service can take.
+      onRequest: (served) => void (this.ctx as unknown as { emit(event: string, served: boolean): void }).emit("tack/model-request", served),
       spawn: (spec) => this.ctx.subprocess.spawn(spec),
       report: (summary) => {
         const { stopReason, model, usage, diagnostic, untrustedHooks } = summary;

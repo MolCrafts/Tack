@@ -80,8 +80,14 @@ export class CodexAppServer {
     stdout: Readable,
     stdin: Writable,
     private readonly agent?: string,
+    /** Told of every model request: whether it was served, or failed and is perhaps tried again. */
+    requested?: (served: boolean) => void,
   ) {
     this.connection = new CodexConnection(stdout, stdin, {
+      activity: (method) => {
+        if (method === "thread/tokenUsage/updated") requested?.(true);
+        else if (method === "error") requested?.(false);
+      },
       declined: (what) => void this.declined.push(what),
       item: (event, item) => {
         this.reportItem(item, event === "completed");

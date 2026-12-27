@@ -41,6 +41,8 @@ export interface RunSpec extends ThreadOptions {
   retries: number;
   /** Told before each such wait. */
   onRetry?(attempt: number, delayMs: number, reason: string): void;
+  /** Told of every model request: whether it was served. */
+  onRequest?(served: boolean): void;
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
   /** Told once per settled run: how it ended and what it used. */
   report(summary: {
@@ -147,7 +149,7 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   });
   child.stderr?.on("error", () => {});
   const runId = brandString<SessionId>(randomUUID());
-  const server = new CodexAppServer(stdout, stdin, runId);
+  const server = new CodexAppServer(stdout, stdin, runId, spec.onRequest);
   const exited = child.done.then((outcome) => {
     throw new Error(`codex: app-server exited (code ${outcome.exitCode ?? "none"}, signal ${outcome.signal ?? "none"})`);
   });
