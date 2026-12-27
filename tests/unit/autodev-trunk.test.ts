@@ -245,6 +245,14 @@ describe("what keeps branches from meeting", () => {
     }, { receive: (listener) => (tell = listener) });
     expect([...run.value.landed].sort()).toEqual(["df-mp2", "extra"]);
   });
+
+  it("leaves the tooling of an earlier part of the run out when it takes none", async () => {
+    const journal = Journal.open("tools");
+    journal.write({ e: "queued", item: { ...ITEM, slug: "tool", kind: "tooling" }, round: 1 });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 2, tooling: false }, happy({ census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
+    expect(run.logs).toContain("tool: left out: this run takes no tooling");
+    expect(run.labels.filter((label) => label.endsWith("-tool"))).toEqual([]);
+  });
 });
 
 describe("how many agents work at once", () => {

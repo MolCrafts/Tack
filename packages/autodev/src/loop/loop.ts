@@ -983,6 +983,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   }
   if (early.length > 0) log(`verified in an earlier run, to be merged first: ${early.map((one) => one.slug).join(", ")}`);
   for (const { item: one, round, retry, on = [], steps: done } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
+    if (one.kind === "tooling" && !tooling) {
+      log(`${one.slug}: left out: this run takes no tooling`);
+      continue;
+    }
     const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
     const waitsOn = [...new Set([...on, ...(retry === undefined ? (one.after ?? []) : [])])];
     if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn });
