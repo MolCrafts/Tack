@@ -259,7 +259,7 @@ export function itemSteps(deps: StepsDeps) {
           scopeOf(s.item) +
           `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research!.algorithm}. Oracle sources: ${s.research!.oracle_files}. Plan: ${s.research!.plan}. Make it fast from the start: ${s.research!.optimizations ?? "follow the oracle's layout"}. ` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${["perf", "refactor"].includes(s.item.kind) ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research!.pin_command ?? "offline"}) and its regression case, `}` +
-          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. Return worktree_path, branch and head_sha.",
+          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. Return worktree_path, branch and head_sha.",
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: schemas.stage, worktree: !cont?.worktree },
       );
       return { ...s, impl };
@@ -285,7 +285,7 @@ export function itemSteps(deps: StepsDeps) {
             `Say in the documentation of this feature that it runs on ${name}, with its limits there. ` +
             "Commit on the branch. status=green only if it built" +
             (spec && where(spec) !== "build-only" ? " and its test passed" : "") +
-            "; being slower than the CPU path is not a failure here (Optimize closes that gap), report the timing in the summary.",
+            "; being slower than the CPU path is not a failure here (Optimize closes that gap). Report the timings at the final head in backends, and the head in head_sha: they are not taken again before Verify.",
           { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: schemas.stage },
         );
         ports.push({ backend: name, result: p });
@@ -319,6 +319,10 @@ export function itemSteps(deps: StepsDeps) {
       if (over(s)) return s;
       const design = s.suggestions!.filter((x) => x.area === "architecture" && x.when === "now");
       const found = s.carried ?? [];
+      // Timed already on the way here: only what this step changes is timed again. Verify times the finished branch by itself.
+      const timed = [s.impl!, ...(s.ports ?? []).flatMap(({ result }) => (result ? [result] : []))]
+        .map(({ head_sha, backends = [], t_oracle_s }) => ({ head_sha, backends: backends.filter((one) => one.ran && one.t_s), t_oracle_s }))
+        .filter((one) => one.head_sha && (one.backends.length > 0 || one.t_oracle_s));
       const simp = await run<Simplify>(
         s,
         law +
@@ -328,8 +332,11 @@ export function itemSteps(deps: StepsDeps) {
           (design.length
             ? `An independent review made these suggestions for this branch: ${JSON.stringify(design)}. Apply each one that is right and stays inside this diff; report every one in review with taken and why (what is wrong with it, or why it is larger than this branch). Where one changes what a user sees, its documentation goes with it. `
             : "") +
-          `Then build and run ${testsOf(s)}.${remoteNote} Commit; report the commands you ran in test_commands. status=green only if they pass; slow timings never make it red. ` +
-          `Last, time the benchmark on every backend that runs and ${oracle}, same threads and input, best of 3 warm: report backends (t_s each) and t_oracle_s, or in no_oracle_time why ${oracle} cannot run it at all. Optimize starts from these numbers. Report the branch head in head_sha.`,
+          `If you changed code, build and run ${testsOf(s)}, and commit; report those commands in test_commands. If you changed none, run nothing and report them all the same.${remoteNote} status=green only if what you ran passes; slow timings never make it red. ` +
+          (timed.length > 0
+            ? `Timed already, each at the commit in head_sha: ${JSON.stringify(timed)}. Look at git diff of that commit against the head: a time still holds when no code that the benchmark runs on that backend changed since; report it as it is and do not take it again. Then time only what is missing or no longer holds. `
+            : "") +
+          `${timed.length > 0 ? "To time" : "Last, time"} the benchmark on every backend that runs and ${oracle}: same threads and input, best of 3 warm. Report backends (t_s each) and t_oracle_s, or in no_oracle_time why ${oracle} cannot run it at all. Optimize starts from these numbers. Report the branch head in head_sha.`,
         { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: schemas.simplify },
       );
       // What the branch did not take goes to the ledger with the reason; the ledger step drops what the reason refutes.

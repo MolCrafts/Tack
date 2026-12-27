@@ -139,21 +139,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision only a person may take; [] when another attempt can finish it now',
   };
   const noOracleTime = { type: "string", description: "only when the oracle cannot run this calculation at all: what it lacks, and how you made sure; never because timing it is laborious. '' when t_oracle_s is given" };
-  const stageSchema = {
-    type: "object",
-    required: ["status", "summary"],
-    properties: {
-      status: { type: "string", enum: ["green", "red", "blocked"] },
-      summary: { type: "string" },
-      worktree_path: { type: "string" },
-      branch: { type: "string" },
-      head_sha: { type: "string" },
-      build_command: { type: "string" },
-      test_commands: { type: "string" },
-      docs: { type: "string", description: "the user documentation this step changed, or why none was needed" },
-      waits_for: waitsForSchema,
-    },
-  };
   const backendResultSchema = {
     type: "object",
     required: ["backend", "built", "ran"],
@@ -167,6 +152,23 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       t_s: { type: "number", description: "wall time on the benchmark" },
       t_before_s: { type: "number", description: "same backend on the target branch, built the same way (perf items)" },
       notes: { type: "string" },
+    },
+  };
+  const stageSchema = {
+    type: "object",
+    required: ["status", "summary"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      worktree_path: { type: "string" },
+      branch: { type: "string" },
+      head_sha: { type: "string" },
+      build_command: { type: "string" },
+      test_commands: { type: "string" },
+      docs: { type: "string", description: "the user documentation this step changed, or why none was needed" },
+      backends: { type: "array", items: backendResultSchema, description: "the benchmark as timed at head_sha, for each backend you timed" },
+      t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, if you timed it" },
+      waits_for: waitsForSchema,
     },
   };
   const verifySchema = {

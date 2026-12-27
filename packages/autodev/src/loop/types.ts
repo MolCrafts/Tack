@@ -86,6 +86,9 @@ export interface Stage {
   test_commands?: string;
   /** The user documentation it changed, or why none. */
   docs?: string;
+  /** The benchmark as timed at head_sha. */
+  backends?: BackendResult[];
+  t_oracle_s?: number;
   /** Not green because of something elsewhere: slugs of other items, or OWNER. */
   waits_for?: string[];
 }

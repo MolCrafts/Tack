@@ -253,6 +253,28 @@ describe("what keeps branches from meeting", () => {
     expect(run.logs).toContain("tool: left out: this run takes no tooling");
     expect(run.labels.filter((label) => label.endsWith("-tool"))).toEqual([]);
   });
+
+  it("finishes what was begun before it starts anything new", async () => {
+    const journal = Journal.open("unfinished");
+    for (const slug of ["new-1", "new-2", "old-1", "old-2"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
+    for (const slug of ["old-1", "old-2"]) journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p" } });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 2 }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["new-1", "new-2", "old-1", "old-2"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
+    expect(run.labels.filter((label) => /^(research|impl)-/.test(label)).slice(0, 2).sort()).toEqual(["impl-old-1", "impl-old-2"]);
+    const firstNew = run.labels.findIndex((label) => label.startsWith("research-new"));
+    expect(firstNew).toBeGreaterThan(run.labels.findIndex((label) => label.startsWith("verify-old")));
+    expect([...run.value.landed].sort()).toEqual(["new-1", "new-2", "old-1", "old-2"]);
+  });
+
+  it("hands the times taken on the way to Simplify, and still times the finished branch in Verify", async () => {
+    const cpu = { backend: "cpu", built: true, ran: true, t_s: 4.25 };
+    const impl = () => ({ status: "green", summary: "", worktree_path: "/w/df", branch: "autodev/df-mp2", head_sha: "aaa111", backends: [cpu], t_oracle_s: 8.5 });
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ impl }));
+    const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
+    expect(prompt("simplify-df-mp2")).toContain('"head_sha":"aaa111","backends":[{"backend":"cpu","built":true,"ran":true,"t_s":4.25}],"t_oracle_s":8.5');
+    expect(prompt("verify-df-mp2")).not.toContain("4.25");
+    const untimed = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy());
+    expect(untimed.calls.find((call) => call.label === "simplify-df-mp2")!.prompt).not.toContain("Timed already");
+  });
 });
 
 describe("how many agents work at once", () => {

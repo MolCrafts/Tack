@@ -129,7 +129,8 @@ and a free place takes the next one at once (see
 8. **Simplify**: repair what the review showed to be wrong, apply its design
    suggestions that are right and fit this diff, say why for the others, and
    shrink the diff. Repaired code is looked at by another agent at once. It ends
-   with timings of every backend and the oracle.
+   with timings of every backend and the oracle; what Implement or Port timed and
+   no change since then touches is taken over, and where it changes no code it runs no test.
 9. **Optimize**: starts from those timings and the review's speed suggestions,
    one round each within `max_optimize_rounds`: profile, make one change per
    round, and keep it only if accuracy holds and it gains `min_round_gain`
@@ -300,7 +301,7 @@ branch forward; a branch that breaks the set goes back to its author.
 **Many agents at once.** `agents` is how many work at the same time, and the one
 number to set: say how many (`tack autodev run --agents 100`, `"agents": 100`, or
 just tell the model), or nothing for the default of 16. There is no ceiling in the
-loop. No place is kept for a kind of work. Planned items are written first, research
+loop. No place is kept for a kind of work. What was begun goes before what is new. Planned items are written first, research
 takes every place that is left, and a free place goes to the call that matters most:
 a merge, then a census, then the later steps of items before the earlier ones. The
 next census starts while about a third as many items as agents still wait
