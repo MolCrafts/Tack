@@ -275,6 +275,18 @@ describe("what keeps branches from meeting", () => {
     const untimed = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy());
     expect(untimed.calls.find((call) => call.label === "simplify-df-mp2")!.prompt).not.toContain("Timed already");
   });
+
+  it("with new_items off finishes what was begun, starts nothing else and ends", async () => {
+    const journal = Journal.open("closing");
+    for (const slug of ["old", "new"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
+    journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug: "branch", continue_branch: "autodev/branch" }, round: 1 });
+    journal.write({ e: "answer", key: "old/0/research-old", value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p" } });
+    const run = await runAutodev({ optimize_rounds: 0, agents: 4, new_items: false, cpu_first: true }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["old", "branch"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }), { journal });
+    expect([...run.value.landed].sort()).toEqual(["branch", "old"]);
+    expect(run.logs).toContain("new: left for later: nobody has begun it");
+    expect(run.labels.filter((label) => /^census|-new$/.test(label))).toEqual([]);
+    expect(run.value.status).toBe("finished_begun");
+  });
 });
 
 describe("how many agents work at once", () => {

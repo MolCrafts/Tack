@@ -83,7 +83,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const { signal, log, phase, fact } = steps;
   const { journal, repository } = deps;
   const settings = readSettings(deps.args, deps.molq, deps.checkout);
-  const { agents, ahead, mergeBatch, maxWaves, cpuFirst, tooling, splitAfter, verified, areas, maxItemAttempts, stallWaves, maxFailWaves, deliver, branchPrefix, verifiers, reviewOn, optimizeRounds, auditSample } = settings;
+  const { agents, ahead, mergeBatch, maxWaves, cpuFirst, tooling, newItems, splitAfter, verified, areas, maxItemAttempts, stallWaves, maxFailWaves, deliver, branchPrefix, verifiers, reviewOn, optimizeRounds, auditSample } = settings;
   const maxCalls = Math.min(settings.maxAgents, deps.maxCalls ?? Infinity);
   const gates = gatesOf(settings);
   const schemas = schemasOf(areas);
@@ -141,7 +141,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   let failStreak = 0;
   let mergesLost = 0;
   /** Set once: no further census (`dry`), or no further item at all (`halt`). */
-  let dry: string | undefined;
+  let dry: string | undefined = newItems ? undefined : "finished_begun";
   let halt: string | undefined;
 
   /** A merge that was taken out again does not count: the item has a later entry. */
@@ -219,7 +219,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     const others = (task.item.backends ?? usableNames).filter((name) => name !== "cpu");
     // The CPU path is merged by itself, as soon as it is right; the other backends go on from there.
     const next: Item | undefined =
-      cpuFirst && rest.kind === "capability" && !rest.continue_branch && others.length > 0 && (rest.backends ?? usableNames).includes("cpu") && !taken.has(`${slug}-${others.join("-")}`)
+      cpuFirst && newItems && rest.kind === "capability" && !rest.continue_branch && others.length > 0 && (rest.backends ?? usableNames).includes("cpu") && !taken.has(`${slug}-${others.join("-")}`)
         ? { ...rest, slug: `${slug}-${others.join("-")}`, ...(area && { area }), kind: "backend", title: `${rest.title}: on ${others.join(" and ")}`, backends: others, closes: [], after: [slug] }
         : undefined;
     const one: Task = next === undefined ? task : { ...task, item: { ...task.item, backends: ["cpu"] } };
@@ -618,7 +618,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     for (const file of files) {
       clashes[file] = (clashes[file] ?? 0) + 1;
       const slug = `split-${file.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-      if (clashes[file] < splitAfter || taken.has(slug) || gates.claimOf([file]).length === 0) continue;
+      if (!newItems || clashes[file] < splitAfter || taken.has(slug) || gates.claimOf([file]).length === 0) continue;
       log(`${file} was in conflict ${clashes[file]} times: it is split`);
       take({ item: { slug, kind: "refactor", title: `Split ${file} by what each part does`, rationale: `branches conflicted in it ${clashes[file]} times`, files: file, backends: ["cpu"], rounds: 1, acceptance: `${file} is several files, one per capability or responsibility, so that new work adds a file instead of editing this one; names, interfaces, results and speed unchanged; code is moved, not rewritten` }, round: rounds.census, touches: [], rewrites: [] }, true);
     }
@@ -985,6 +985,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   for (const { item: one, round, retry, on = [], steps: done } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
     if (one.kind === "tooling" && !tooling) {
       log(`${one.slug}: left out: this run takes no tooling`);
+      continue;
+    }
+    if (!newItems && retry === undefined && done === 0 && one.continue_branch === undefined) {
+      log(`${one.slug}: left for later: nobody has begun it`);
       continue;
     }
     const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };

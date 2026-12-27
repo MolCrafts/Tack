@@ -31,6 +31,8 @@ export interface Args {
   cpu_first?: boolean;
   /** false: the target branch takes no tooling for the loop itself, so none is written. */
   tooling?: boolean;
+  /** false: finish only what was begun. No census, nothing nobody has worked on yet, no follow-up of what is merged. */
+  new_items?: boolean;
   /** How often branches may conflict in one file before splitting it becomes an item (6). */
   split_after?: number;
   /** Census rounds; null for no limit: until no gap is left or no new item is found. */
@@ -312,6 +314,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     merge: deliver === "merge" ? merge : undefined,
     cpuFirst: a.cpu_first === true,
     tooling: a.tooling !== false,
+    newItems: a.new_items !== false,
     splitAfter,
     maxWaves,
     verified,

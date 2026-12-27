@@ -423,6 +423,9 @@ Other arguments:
   other backends are an item of their own that starts after that.
 - `tooling`: `false` when the target branch takes no tooling for the loop itself:
   recurring findings then stay in the ledger.
+- `new_items`: `false` finishes what was begun and starts nothing else: no
+  census, no follow-up items; what nobody has worked on stays in the journal for
+  a later `resume` without it. The run ends when the last begun item has.
 - `compute.gpu_budget`: how many GPUs may be in use at once. Every new run needs
   it, and only a person can say it: `autodev_run` asks in the conversation, `tack
   autodev run` takes `--gpus` or asks in the terminal, the panel has a field. It
