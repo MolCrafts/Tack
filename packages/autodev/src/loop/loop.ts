@@ -275,8 +275,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     });
     researching.delete(task.item.slug);
     if (work.research?.status !== "ok") return settle(task, work);
-    const rewrites = gates.claimOf(work.research.rewrites);
-    ready.push({ ...task, work, touches: [...new Set([...gates.claimOf(work.research.touches), ...rewrites])], rewrites, changes: gates.claimOf(work.research.changes) });
+    const [restructured, changes] = [gates.claimOf(work.research.rewrites), gates.claimOf(work.research.changes)];
+    // A plan that names what it changes in a file keeps others from that, not from the whole file; a split moves everything in it.
+    const rewrites = restructured.filter((path) => isSplit(task) || !changes.some((one) => one.startsWith(`${path}#`)));
+    ready.push({ ...task, work, touches: [...new Set([...gates.claimOf(work.research.touches), ...restructured])], rewrites, changes });
   }
 
   async function writeTask(task: Task): Promise<void> {

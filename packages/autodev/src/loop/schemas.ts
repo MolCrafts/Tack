@@ -123,7 +123,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       rewrites: {
         type: "array",
         items: { type: "string" },
-        description: "those of touches whose existing code the plan moves, renames or restructures, so that another branch's edits there could not be merged by git; [] when it only adds code or changes a few places",
+        description: "those of touches that the plan splits, moves, renames or restructures as a whole, so that another branch's edits anywhere in them could not be merged by git: nobody else can work on such a file meanwhile. [] when it only adds code or changes some functions, which belong in changes",
       },
       changes: {
         type: "array",

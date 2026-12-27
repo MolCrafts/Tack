@@ -341,6 +341,16 @@ describe("what keeps branches from meeting", () => {
     expect(refused).toMatchObject([{ files: ["list"], standing: [] }]);
   });
 
+  it("keeps others from the functions a plan names in a file it restructures, not from the whole file", async () => {
+    const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug }));
+    const waits = async (changes: Record<string, string[]>) => {
+      const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+      return (await runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 4 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/scf.py"], rewrites: label === "research-a" ? ["src/scf.py"] : [], changes: changes[label.at(-1)!] ?? [] } : base(prompt, label)))).logs.filter((line) => line.startsWith("waiting"));
+    };
+    expect(await waits({ a: ["src/scf.py#MP2"], b: ["src/scf.py#MP2"] })).toEqual(["waiting b: a is changing src/scf.py#MP2"]);
+    expect(await waits({})).toEqual(["waiting b: a is changing src/scf.py", "waiting c: a is changing src/scf.py"]);
+  });
+
   it("does items that change the same function one after the other, and the rest at once", async () => {
     const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug }));
     const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);

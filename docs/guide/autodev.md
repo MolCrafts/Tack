@@ -316,12 +316,12 @@ next census starts while about a third as many items as agents still wait
 What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits (`touches`), those whose
-  existing code it moves or restructures (`rewrites`), and the existing functions
+  existing code it moves or restructures as a whole (`rewrites`), and the existing functions
   it changes (`changes`). Items may edit the same file at the same time, but two
   that change the same function go one after the other (at once when nothing else is
   left for the places: settling the conflict is then quicker than waiting). Once an item has a branch, the
-  files that branch really changed count too. Only a file being rewritten
-  is kept from everybody else until that item is merged; a kept branch goes on all
+  files that branch really changed count too. Only a file being rewritten, by a plan
+  that does not name the functions it changes there, is kept from everybody else until that item is merged; a kept branch goes on all
   the same, since its edits are made. Files every item adds a
   line to (`CMakeLists.txt`, a registry) belong in `shared_files`: nobody
   rewrites those.
