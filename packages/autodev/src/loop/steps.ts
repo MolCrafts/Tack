@@ -254,12 +254,16 @@ export function itemSteps(deps: StepsDeps) {
         s,
         law +
           (cont
-            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : "this worktree (or in the worktree git worktree list shows for it: then work there and add none)"} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. Fix exactly that first — a speed shortfall is not a failure here, Optimize works on it after Verify. `
+            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : "this worktree (or in the worktree git worktree list shows for it: then work there and add none)"} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
             : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. `) +
           scopeOf(s.item) +
           `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research!.algorithm}. Oracle sources: ${s.research!.oracle_files}. Plan: ${s.research!.plan}. Make it fast from the start: ${s.research!.optimizations ?? "follow the oracle's layout"}. ` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${["perf", "refactor"].includes(s.item.kind) ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research!.pin_command ?? "offline"}) and its regression case, `}` +
-          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. Return worktree_path, branch and head_sha.",
+          "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. " +
+          (s.item.kind === "refactor"
+            ? ""
+            : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (or a smaller case of the same kind; a few minutes at most, no repeats). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; small shortfalls are left to Optimize. `) +
+          "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. Return worktree_path, branch and head_sha.",
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: schemas.stage, worktree: !cont?.worktree },
       );
       return { ...s, impl };
@@ -274,7 +278,7 @@ export function itemSteps(deps: StepsDeps) {
           law +
             `PORT ${s.item.slug} to ${name} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. ` +
             `Design: ${s.research!.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
-            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. Do not just transliterate the CPU loops: design for the device (an algorithm of its own is allowed)${gpuMinSpeedup > 0 ? `, aiming at ${gpuMinSpeedup}x faster than the CPU path` : ""}; the CPU path's results are the reference. ` +
+            `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. Do not just transliterate the CPU loops: design for the device (an algorithm of its own is allowed)${gpuMinSpeedup > 0 ? `, aiming at ${gpuMinSpeedup}x faster than the CPU path` : ""}; the CPU path's results are the reference. Time it once as soon as its first version gives right numbers, in the same job as its test, and where it loses clearly change the design now, not later. ` +
             (spec && where(spec) === "local"
               ? `Build it and run that test on the ${name} device. `
               : spec && where(spec) === "remote"

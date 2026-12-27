@@ -78,6 +78,9 @@ interface Queued {
   mends?: { again?: string };
 }
 
+/** How long the steps under way may take when a run ends after them. */
+const END_PATIENCE = 15 * 60_000;
+
 /** What an attempt that ended says about its item. */
 const stateOf = ({ outcome, note }: Settled): ItemState => (outcome !== "in_progress" ? outcome : note.waits_for !== undefined ? "parked" : "again");
 
@@ -1060,7 +1063,11 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   signal.addEventListener("abort", () => places.open(), { once: true });
   const end = async () => {
     log(`ending: ${agents - places.free} steps are under way and finish first, none starts`);
-    await places.drain();
+    // One long step may not keep all other places empty: what it did stays in its worktree, and it is taken over there.
+    const patience = new AbortController();
+    const late = deps.wait(END_PATIENCE, AbortSignal.any([signal, patience.signal])).then(() => log(`ending: ${agents - places.free} steps take too long and are taken over when the run is carried on`), () => undefined);
+    await Promise.race([places.drain(), late]);
+    patience.abort();
     // What the last answers lead to (a journal line, a look at the repository) takes a moment.
     await deps.wait(5_000, signal);
     steps.cancel("ended after its steps");

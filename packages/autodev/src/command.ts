@@ -38,7 +38,8 @@ Commands:
   cancel <run-id> [--after-steps]
                                cancel a run; the steps under way are lost and
                                done again when it is carried on. With
-                               --after-steps they finish first and none starts
+                               --after-steps none starts and these have 15
+                               minutes to finish first
   resume <run-id> [--agents <n>] [--args-file <file>]
                                carry on a run that was cancelled, cut off or
                                ended early: finished steps are not done again.

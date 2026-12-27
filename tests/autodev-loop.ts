@@ -23,7 +23,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void } = {}) {
+export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, impatient = false }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -55,7 +55,9 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
       checkout: "engine",
       ...(finisher && { finisher }),
       ...(trunk && { trunk: () => trunk }),
-      wait: async (ms) => {
+      wait: async (ms, until) => {
+        // How long an ending run waits for its steps, which ends when they are done; no test waits for the clock.
+        if (until !== signal && !impatient) return new Promise((_, stop) => until.addEventListener("abort", () => stop(new Error("not needed any more")), { once: true }));
         pauses.push(ms);
         await new Promise((next) => setTimeout(next, 0));
         signal.throwIfAborted();

@@ -132,6 +132,26 @@ describe("carrying a run on", () => {
     }
   });
 
+  it("does not wait for ever for a long step when it ends: the next run takes that one over", async () => {
+    const dir = scratch();
+    const w = world(["a", "b"]);
+    const [abort, ending] = [new AbortController(), new AbortController()];
+    const first = Journal.open("one", { dir });
+    const long: Reply = (prompt, label) => {
+      if (label !== "impl-a") return w.reply(prompt, label);
+      ending.abort();
+      return new Promise((_, stop) => abort.signal.addEventListener("abort", () => stop(new Error("cut off"))));
+    };
+    await expect(runAutodev(ARGS, long, { journal: first, repository: w.git, signal: abort.signal, ending: ending.signal, cancel: (reason) => abort.abort(reason), impatient: true })).rejects.toBe("ended after its steps");
+    first.close();
+
+    const second = Journal.open("two", { dir, from: "one" });
+    const rest = await runAutodev(ARGS, w.reply, { journal: second, repository: w.git });
+    second.close();
+    expect([...rest.value.landed].sort()).toEqual(["a", "b"]);
+    expect(rest.calls.find((call) => call.label === "impl-a")!.prompt.startsWith(CUT_OFF)).toBe(true);
+  });
+
   it("tells the next agent that one was cut off on this step, and takes the last word of a torn journal", async () => {
     const dir = scratch();
     const w = world(["a"]);
