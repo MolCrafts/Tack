@@ -22,6 +22,8 @@ export interface Ran {
 export interface Refused {
   branch: string;
   files: string[];
+  /** Those of them the target branch still has: a file it split or removed conflicts once more with every older branch. */
+  standing: string[];
   output: string;
 }
 
@@ -123,7 +125,8 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
 
   const refusal = async (dir: string, branch: string, output: string): Promise<Refused> => {
     const files = (await git(dir, "diff", "--name-only", "--diff-filter=U")).out.split("\n").filter(Boolean);
-    return { branch, files, output: output.slice(-TAIL) };
+    const standing = files.length === 0 ? [] : (await git(dir, "ls-tree", "-r", "--name-only", "HEAD", "--", ...files)).out.split("\n").filter(Boolean);
+    return { branch, files, standing, output: output.slice(-TAIL) };
   };
 
   return {

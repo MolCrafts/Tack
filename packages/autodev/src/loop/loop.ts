@@ -582,7 +582,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       else land(entry, round);
     }
     for (const one of refused) {
-      count(one.files);
+      count(one.standing);
       spawn(reconcile(byBranch(one.branch), one.files.length > 0 ? `git merge conflicts in ${one.files.join(", ")}.` : `git merge failed: ${one.output}.`));
     }
     const going = merged.map(({ branch: name, commit }) => ({ entry: byBranch(name), commit }));

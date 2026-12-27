@@ -206,6 +206,16 @@ describe("what keeps branches from meeting", () => {
     expect(run.facts.items["split-list"]).toMatchObject({ backends: ["cpu"] });
   });
 
+  it("does not count a file the target branch no longer has", async () => {
+    const w = world({ a: { list: "one\n2\n" } });
+    w.git("worktree", "add", "-q", "-b", "autodev/a", w.treeOf("a"), "dev");
+    w.commit("a", { list: "one\n2\n" });
+    w.git("rm", "-q", "list");
+    w.git("commit", "-qm", "split the list");
+    const { refused } = await w.trunk.gather(["autodev/a"]);
+    expect(refused).toMatchObject([{ files: ["list"], standing: [] }]);
+  });
+
   it("does items that change the same function one after the other, and the rest at once", async () => {
     const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug }));
     const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
