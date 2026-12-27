@@ -187,7 +187,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
   const base = (one: Item) => (greenAt === undefined || one.after?.length ? branch : `${branchPrefix}green`);
 
-  const item = itemSteps({ ...ground, settings, schemas, gates, ask: calls.step, ...(trunk && { check: (worktree: string) => trunk.check(worktree) }), base, log, low: () => budgetLeft() <= writing.size * 3 });
+  const item = itemSteps({ ...ground, settings, schemas, gates, ask: calls.step, ...(trunk && { check: (worktree: string) => trunk.check(worktree) }), begun: (key: string) => journal.begun(key), base, log, low: () => budgetLeft() <= writing.size * 3 });
 
   const running = new Set<Promise<void>>();
   let broken: { error: unknown } | undefined;

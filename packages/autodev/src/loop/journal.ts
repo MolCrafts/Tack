@@ -85,7 +85,7 @@ export interface Kept {
 export class Journal {
   /** The last answer and the last begin of each step, with their place in the journal. */
   private readonly answers = new Map<string, Kept>();
-  private readonly begun = new Map<string, number>();
+  private readonly started = new Map<string, number>();
 
   private constructor(
     private readonly entries: Entry[],
@@ -123,7 +123,12 @@ export class Journal {
 
   /** An agent started on this step and gave no answer: what it did may still be lying around. */
   cutOff(key: string): boolean {
-    return (this.begun.get(key) ?? -1) > (this.answers.get(key)?.at ?? -1);
+    return (this.started.get(key) ?? -1) > (this.answers.get(key)?.at ?? -1);
+  }
+
+  /** An agent was asked for this step, whether it answered or not. */
+  begun(key: string): boolean {
+    return this.started.has(key) || this.answers.has(key);
   }
 
   close(): void {
@@ -179,7 +184,7 @@ export class Journal {
 
   private index(entry: Entry, at: number): void {
     if (entry.e === "answer") this.answers.set(entry.key, { value: entry.value, at });
-    else if (entry.e === "begin") this.begun.set(entry.key, at);
+    else if (entry.e === "begin") this.started.set(entry.key, at);
   }
 }
 

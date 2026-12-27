@@ -171,6 +171,22 @@ describe("merging first and testing afterwards", () => {
     expect(run.labels.filter((l) => l.includes("-a"))).toEqual(["research-a", "impl-a", "repair-a-review-1", "review-a", "simplify-a", "verify-a"]);
     expect(run.value.landed).toEqual(["a"]);
   });
+
+  it("does not run it again when carried on behind it: the worktree holds what the later step was doing", async () => {
+    // The check would fail now: the step that was cut off had written half of something.
+    const w = world({ a: { a: "1" } }, { "optimize-a": (tree) => (writeFileSync(join(tree, "left"), ""), writeFileSync(join(tree, "right"), ""), stop.abort("restart"), Promise.reject(new Error("cut off"))) });
+    const stop = new AbortController();
+    const dir = mkdtempSync(join(tmpdir(), "autodev-trunk-journal-"));
+    dirs.push(dir);
+    const first = Journal.open("one", { dir });
+    await expect(w.run({ optimize_rounds: 1 }, { journal: first, signal: stop.signal })).rejects.toBe("restart");
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    const rest = await w.run({ optimize_rounds: 0 }, { journal: second });
+    second.close();
+    expect(rest.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
+    expect(rest.logs.filter((line) => line.includes("quick check"))).toEqual([]);
+  });
 });
 
 describe("what keeps branches from meeting", () => {

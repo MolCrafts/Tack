@@ -29,6 +29,8 @@ export interface StepsDeps {
   ask: Ask;
   /** The project's quick check of a worktree, where the run was given one. */
   check?(worktree: string): Promise<Ran>;
+  /** An agent was asked for this step before, in this run or the one it carries on. */
+  begun(key: string): boolean;
   /** Where a new branch starts: the last commit that passed every suite, or the target branch for work on something just merged. */
   base(item: Item): string;
   log(message: string): void;
@@ -42,7 +44,7 @@ const DOUBTFUL = 2;
 const TURNS = 8;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, check, base, log, low } = deps;
+  const { settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, check, begun, base, log, low } = deps;
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, speedVerdict, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
@@ -294,7 +296,9 @@ export function itemSteps(deps: StepsDeps) {
     // The project's own quick check, by program: what a machine finds in minutes takes no agent's reading.
     async (s) => {
       let work: Work = { ...s, repairs: 0, suggestions: [] };
-      if (over(s) || check === undefined) return work;
+      // Carried on behind this check, the worktree holds what a later step was doing.
+      const behind = ["review", "simplify"].some((step) => begun(stepKey(s.item.slug, s.retry, `${step}-${s.item.slug}`)));
+      if (over(s) || check === undefined || behind) return work;
       for (let turn = 0; ; turn += 1) {
         const ran = await check(s.impl!.worktree_path!);
         work = { ...work, fault: ran.ok ? undefined : `quick check: ${ran.output}` };

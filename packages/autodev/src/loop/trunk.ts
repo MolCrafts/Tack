@@ -56,6 +56,13 @@ const tail = (path: string) => {
   return `${text.length > TAIL ? "… " : ""}${text.slice(-TAIL)}\n(all of it: ${path})`;
 };
 
+/** What a failed command said: its last words first, they are what a log line shows. */
+const failed = (command: string, path: string): string => {
+  const said = tail(path);
+  const last = said.split("\n").slice(0, -1).findLast((line) => line.trim() !== "") ?? "it said nothing";
+  return `${last}\n$ ${command}\n${said}`;
+};
+
 export function trunk(cwd: string, commands: MergeCommands, names: { target: string; prefix: string }, signal: AbortSignal): Trunk {
   const { target, prefix } = names;
   const git = (dir: string, ...args: string[]) =>
@@ -108,7 +115,7 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
       const end = (ok: boolean, note = "") => {
         clearTimeout(timer);
         signal.removeEventListener("abort", stop);
-        file.end(note, () => resolve({ ok, output: ok ? "" : `$ ${command}\n${tail(path)}` }));
+        file.end(note, () => resolve({ ok, output: ok ? "" : failed(command, path) }));
       };
       child.once("error", (error) => end(false, String(error)));
       child.once("close", (code, by) => end(code === 0, by === null ? "" : `\nstopped by ${by}`));
