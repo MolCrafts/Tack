@@ -110,6 +110,24 @@ export class CodexAppServer {
     });
   }
 
+  /** How hard `model` can think, as Codex lists it; undefined when it does not say. */
+  async effortsOf(model: string, signal: AbortSignal): Promise<readonly string[] | undefined> {
+    const response = await this.connection.request<{ data?: { id?: string; model?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] }[] }>("model/list", { includeHidden: true }, { signal });
+    return response.data?.find((entry) => entry.id === model || entry.model === model)?.supportedReasoningEfforts?.map(({ reasoningEffort }) => reasoningEffort);
+  }
+
+  /** Go on in a thread that Codex kept from an earlier run. */
+  async resumeThread(threadId: string, options: ThreadOptions): Promise<void> {
+    const { thread, model } = await this.connection.resumeThread({ threadId, cwd: options.cwd, ...(options.model !== undefined && { model: options.model }), ...PERMISSION_MODES[options.permissionMode] });
+    this.threadId = thread.id;
+    this.model = model;
+  }
+
+  /** The thread the run is in, once it has one. */
+  get thread(): string | undefined {
+    return this.threadId;
+  }
+
   /** Create the run's thread. */
   async startThread(options: ThreadOptions, signal: AbortSignal): Promise<void> {
     const params: ThreadStartParams = {

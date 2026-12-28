@@ -88,7 +88,7 @@ it("renders task, run and lane progress from the source counts", () => {
   }));
   expect(autodevState("running", steps)).toMatchObject({ fraction: 1 / 6, label: "Step 1 1/6", repeats: 0 });
   expect(autodevState("blocked", steps).label).toBe("blocked at Step 1");
-  expect(autodevState("landed", steps, 2).label).toBe("landed 2.00×");
+  expect(autodevState("merged", steps, 2).label).toBe("merged 2.00×");
   expect(autodevState("needs-user", steps).tone).toBe("you");
   for (const [stage, waitingOn, tone, label] of [
     ["waiting", "human", "you", "waiting for you 1/2"],

@@ -215,7 +215,7 @@ export function Legend() {
 export function tone(status = "") {
   const key = String(status).toLowerCase().replace(/[-_]/g, " ");
   if (["running", "in progress", "finalizing", "reviewing", "working"].includes(key)) return "accent";
-  if (["done", "completed", "succeeded", "landed", "met", "ready", "watching"].includes(key)) return "success";
+  if (["done", "completed", "succeeded", "merged", "met", "ready", "watching"].includes(key)) return "success";
   if (
     [
       "failed",

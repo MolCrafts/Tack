@@ -43,7 +43,7 @@ export function taskState(status: string) {
     case "completed":
     case "succeeded":
     case "done":
-    case "landed":
+    case "merged":
       return settled("done", status);
     case "error":
     case "lost":
@@ -76,7 +76,7 @@ export function autodevState(status: string, steps: Step[], speed?: number) {
   const done = steps.filter((s) => s.status === "done").length;
   const step =
     steps.find((s) => s.status === "failed" || s.status === "running") ?? steps.find((s) => s.status === "pending");
-  if (status === "landed") return settled("done", "landed" + (speed && speed > 0 ? " " + speed.toFixed(2) + "×" : ""));
+  if (status === "merged") return settled("done", "merged" + (speed && speed > 0 ? " " + speed.toFixed(2) + "×" : ""));
   if (status === "blocked") return settled("failed", step ? "blocked at " + step.title : "blocked");
   if (status === "needs-user") return state("you", "waiting for you", done / steps.length);
   return status === "running"

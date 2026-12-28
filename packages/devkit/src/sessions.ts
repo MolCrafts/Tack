@@ -26,6 +26,9 @@ interface AgentPresets {
 /** Looks a host service up by name (a cordis context's `get`). */
 export type SessionHost = (service: string) => unknown;
 
+/** What the jobs service says when it cancels a job because Tack stops or the session's agent is closed, not because someone killed it (DSH `dsh-jobs-local`, `cancelForTeardown`). */
+export const TEARDOWN = ["jobs service disposed", "owner disposed"];
+
 const failure = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 function controllerOf<A>(get: SessionHost): SessionController<A> {

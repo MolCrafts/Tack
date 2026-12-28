@@ -23,6 +23,7 @@ import { carryOn } from "./carry-on.js";
 import { census } from "./census.js";
 import { closing } from "./closing.js";
 import { delivering } from "./delivering.js";
+import { RENEW_MIN } from "./demand.js";
 import { dispatcher } from "./dispatch.js";
 import { lastly } from "./lastly.js";
 import { lifecycle } from "./lifecycle.js";
@@ -53,6 +54,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   });
   cancelled.catch(() => undefined);
   const steady = pace(run);
+  const renewing = every(run.demand.shared ? RENEW_MIN : 0, () => run.demand.renew());
   try {
     for (;;) {
       signal.throwIfAborted();
@@ -67,6 +69,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     throw error;
   } finally {
     steady();
+    renewing();
   }
 
   await last.finishRun(before);

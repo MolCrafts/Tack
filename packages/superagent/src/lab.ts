@@ -8,12 +8,13 @@
  *         executions/eNN/                                 one attempt: status, journal, run.log
  *         knowledges/summary.md                           the latest attempt's summary
  *
- * The workspace is the DSH workspace whose directory is a clone of the
+ * The workspace is the one that holds the repository's checkouts already, else
+ * the DSH workspace whose directory is a clone of the
  * repository (its git remote names it), else DSH's first workspace. Plugins
  * keep no root of their own.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { hideRecords, findWorkspaceRoot, openWorkspace, readDoc, type Execution, type Project, type Run, type TaskStatus, type TerminalStatus } from "@tack/lab";
 import type { AttemptRecord, Task } from "./core/model.js";
 
@@ -50,8 +51,16 @@ export function usableRoot(dir: string): string | undefined {
   return dir;
 }
 
-/** The DSH workspace a repository's work goes to: the one cloned from it, else the first usable one. */
-export function repoWorkspace(repo: string, workspaces: readonly string[]): string | undefined {
+/**
+ * The DSH workspace a repository's work goes to: the one that holds a task's
+ * checkout (`held`), else the one cloned from it, else the first usable one.
+ * DSH lists the workspace opened last first, and work under way stays where it is.
+ */
+export function repoWorkspace(repo: string, workspaces: readonly string[], held?: string): string | undefined {
+  if (held !== undefined) {
+    const holder = workspaces.map(usableRoot).find((root) => root !== undefined && held.startsWith(root + sep));
+    if (holder !== undefined) return holder;
+  }
   const wanted = repo.toLowerCase();
   const matched = workspaces.find((dir) => gitRemotes(dir).includes(wanted));
   if (matched !== undefined) {

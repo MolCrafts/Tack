@@ -3,6 +3,7 @@
  * pass, how places are given, and what the run returns. Carrying a run on is
  * in autodev-resume.test.ts.
  */
+import type { Message } from "../../packages/autodev/src/loop/types.ts";
 import { describe, expect, it } from "@rstest/core";
 import { drive, EVIDENCE, happy, ITEM, NO_GIT, PROVEN, type Reply, runAutodev } from "../autodev-loop.ts";
 import { readSettings } from "../../packages/autodev/src/loop/settings.ts";
@@ -87,9 +88,9 @@ describe("autodev workflow", () => {
       { optimize_rounds: 1, max_waves: 1, max_item_attempts: 1, max_repair_rounds: 0 },
       happy({
         verify: () => ({
-          status: "green", summary: "", test_commands: "t", t_oracle_s: 2,
+          status: "green", summary: "", test_commands: "t", t_oracle_s: 2, oracle_threads: 8,
           backends: [
-            { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
+            { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4, threads: 8 },
             { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: false, max_error: "3e-5", t_s: 1 },
           ],
         }),
@@ -101,16 +102,16 @@ describe("autodev workflow", () => {
 
   it("keeps optimizing a capability item until its CPU beats the oracle, and gates on the final timings", async () => {
     const verify = () => ({
-      status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 1, oracle_threads: 8,
       backends: [
-        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2 },
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2, threads: 8 },
         { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.2 },
       ],
     });
     const final = () => ({
-      status: "green", summary: "", t_oracle_s: 1,
+      status: "green", summary: "", t_oracle_s: 1, oracle_threads: 8,
       backends: [
-        { backend: "cpu", built: true, ran: true, t_s: 0.5 },
+        { backend: "cpu", built: true, ran: true, t_s: 0.5, threads: 8 },
         { backend: "cuda", built: true, ran: true, t_s: 0.25 },
       ],
     });
@@ -141,9 +142,9 @@ describe("autodev workflow", () => {
 
   it("sends a GPU path that loses to CPU into Optimize, and tells Implement and Port that speed does not decide status", async () => {
     const verify = () => ({
-      status: "green", summary: "", test_commands: "t", t_oracle_s: 8,
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 8, oracle_threads: 8,
       backends: [
-        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2 },
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2, threads: 8 },
         { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
       ],
     });
@@ -168,11 +169,88 @@ describe("autodev workflow", () => {
     expect(run.calls.find((c) => c.label === "simplify-df-mp2")!.prompt).toContain("slow timings never make it red");
   });
 
+  it("takes the times again, alone, when the CPU path and the oracle did not run on the same threads", async () => {
+    const timed = (threads: number | undefined, oracle_threads: number | undefined) => ({
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 8, oracle_threads,
+      backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 2, threads }, { backend: "cuda", built: true, ran: false }],
+    });
+    const args = { max_item_attempts: 1, optimize_rounds: 0, max_waves: 1 };
+    const fair = await runAutodev(args, happy({ verify: () => timed(16, 1), retime: () => ({ ...timed(16, 16), t_oracle_s: 4 }) }));
+    expect(fair.value.landed).toEqual(["df-mp2"]);
+    expect(fair.calls.find((c) => c.label === "retime-df-mp2")!.prompt).toContain("cpu ran on 16 threads, the oracle on 1");
+    expect(fair.logs.join("\n")).toContain("cpu 2.00x faster than oracle");
+    const never = await runAutodev(args, happy({ verify: () => timed(undefined, undefined), retime: () => timed(16, 1) }));
+    expect(never.value.landed).toEqual([]);
+    expect(never.labels.filter((label) => label.startsWith("retime-"))).toHaveLength(1);
+    expect((never.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^timing: cpu ran on 16 threads, the oracle on 1/);
+  });
+
+  /** A verified branch whose CPU path takes `t` while the oracle takes `o`. */
+  const pair = (t: number, o = 1) => ({ status: "green", summary: "", test_commands: "ctest -R dfmp2", problems: [], full_check: false, t_oracle_s: o, oracle_threads: 8, backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: t, threads: 8 }] });
+  const cpuOnly = [{ ...ITEM, backends: ["cpu"] }];
+  const round = (before: number, after: number, committed = true) => ({ status: "green", summary: "", committed, commit: "c", accuracy_ok: true, t_before_s: before, t_after_s: after, backend: "cpu", threads: 8, t_oracle_s: 1, oracle_threads: 8 });
+  const from = (labels: string[], label: string) => labels.slice(labels.lastIndexOf(label)).filter((one) => one.includes("df-mp2"));
+
+  it("sends a branch that is right and only too slow back to Optimize, and then checks only what changed and the speed", async () => {
+    let n = 0;
+    // Verify finds it slower than Optimize did; the second attempt gets it there.
+    const run = await runAutodev({ optimize_rounds: 0, max_waves: 3 }, happy({ simplify: () => pair(2), optimize: () => (n++ === 0 ? round(2, 0.5) : round(2, 0.4)), verify: () => pair(2), recheck: () => pair(0.4) }, cpuOnly));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(from(run.labels, "verify-df-mp2")).toEqual(["verify-df-mp2", "optimize-df-mp2-1", "recheck-df-mp2"]);
+    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
+    const again = run.calls.filter(({ label }) => label === "optimize-df-mp2-1")[1]!.prompt;
+    expect(again).toContain("The last attempt stopped at: speed gate: cpu 2.00x slower than oracle");
+    expect(again).toContain("SPEED TARGET: the CPU path must run at least 1.2x faster");
+    expect(run.calls.find(({ label }) => label === "recheck-df-mp2")!.prompt).toContain("since then nothing but its speed was worked on");
+  });
+
+  it("times a near miss once more before anybody works on it again, and a clear one not", async () => {
+    const near = await runAutodev({ max_waves: 1 }, happy({ simplify: () => pair(0.5), verify: () => pair(0.9), retime: () => pair(0.7) }, cpuOnly));
+    expect(near.value.landed).toEqual(["df-mp2"]);
+    expect(from(near.labels, "verify-df-mp2")).toEqual(["verify-df-mp2", "retime-df-mp2"]);
+    expect(near.calls.find(({ label }) => label === "retime-df-mp2")!.prompt).toContain("noise of the machine");
+    // Known to be fast enough, and the review asked for nothing: no round is spent on it.
+    expect(near.labels.filter((label) => label.startsWith("optimize-"))).toEqual([]);
+    const far = await runAutodev({ max_waves: 1, max_item_attempts: 1 }, happy({ simplify: () => pair(0.5), verify: () => pair(3) }, cpuOnly));
+    expect(far.labels.filter((label) => label.startsWith("retime-"))).toEqual([]);
+  });
+
+  it("asks a person when another attempt at the speed gained nothing, and takes the speed where they accept it", async () => {
+    const slow = (items: typeof cpuOnly) => happy({ simplify: () => pair(2), "optimize-df-mp2": () => round(2, 2, false), "verify-df-mp2": () => pair(2), recheck: (prompt) => ({ ...pair(2), perf_exempt: prompt.includes("Set perf_exempt when the person DECIDED") }), deliver: () => ({ status: "ok", summary: "", merged: ["df-mp2", "rpa"], failed: [] }) }, items);
+    const quiet = await runAutodev({ max_waves: 3 }, slow(cpuOnly));
+    expect(quiet.facts.items["df-mp2"]).toMatchObject({ state: "parked", asks: true, redo: "slow", note: expect.stringContaining("twice in a row") });
+    // Nothing had changed, so nothing was checked.
+    expect(quiet.labels.filter((label) => /^(impl|verify|recheck)-/.test(label))).toEqual(["impl-df-mp2", "verify-df-mp2"]);
+
+    let tell!: (message: Message) => string;
+    const agents = slow([...cpuOnly, { ...ITEM, slug: "rpa", backends: ["cpu"] }]);
+    // While the other item is written, somebody answers.
+    const answered = async (): Promise<void> => {
+      for (;;) {
+        try {
+          return void tell({ kind: "answer", slug: "df-mp2", text: "that is fast enough" });
+        } catch {
+          await new Promise((next) => setTimeout(next, 1));
+        }
+      }
+    };
+    const asked = await runAutodev({ max_waves: 3, agents: 2 }, (prompt, label) => (label === "impl-rpa" ? answered().then(() => ({ status: "green", summary: "", worktree_path: "/w/rpa", branch: "autodev/rpa" })) : label === "simplify-rpa" ? pair(0.5) : agents(prompt, label)), { receive: (listener) => (tell = listener) });
+    expect(asked.value.landed).toContain("df-mp2");
+    expect(asked.calls.filter(({ label }) => label.startsWith("optimize-df-mp2-1")).at(-1)!.prompt).toContain("DECIDED by the person this run works for: that is fast enough");
+    expect(asked.labels.filter((label) => label === "recheck-df-mp2")).toHaveLength(1);
+  });
+
+  it("asks a person when the same thing stops the writing twice", async () => {
+    const run = await runAutodev({ max_waves: 3 }, happy({ impl: (prompt) => ({ status: "red", summary: prompt.includes("CONTINUE") ? "the solver is missing here as well" : "no solver", same_obstacle: prompt.includes("CONTINUE"), worktree_path: "/w/df", branch: "autodev/df-mp2" }) }, cpuOnly));
+    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(2);
+    expect(run.facts.items["df-mp2"]).toMatchObject({ state: "parked", asks: true });
+  });
+
   it("applies the speed gates: capability CPU significantly faster than the oracle, GPU not slower than CPU", async () => {
     const verify = (cpu: number, cuda: number) => () => ({
-      status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 1, oracle_threads: 8,
       backends: [
-        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu },
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu, threads: 8 },
         { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cuda },
       ],
     });
@@ -203,9 +281,9 @@ describe("autodev workflow", () => {
 
   it("takes the oracle speedup as numbers, per backend, 1.2x by default", async () => {
     const verify = (cpu: number, cuda: number) => () => ({
-      status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+      status: "green", summary: "", test_commands: "t", t_oracle_s: 1, oracle_threads: 8,
       backends: [
-        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu },
+        { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cpu, threads: 8 },
         { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: cuda },
       ],
     });
@@ -237,9 +315,9 @@ describe("autodev workflow", () => {
     const verify = (prompt: string) => {
       const slow = prompt.includes("df-mp2") && slowWaves++ < 1;
       return {
-        status: "green", summary: "", test_commands: "t", t_oracle_s: 1,
+        status: "green", summary: "", test_commands: "t", t_oracle_s: 1, oracle_threads: 8,
         backends: [
-          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: slow ? 2 : 0.5 },
+          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: slow ? 2 : 0.5, threads: 8 },
           { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: slow ? 1 : 0.25 },
         ],
       };
@@ -265,7 +343,7 @@ describe("autodev workflow", () => {
 
     const never = await runAutodev(
       { optimize_rounds: 0, max_optimize_rounds: 0, max_waves: 5, max_item_attempts: 2, agents: 1 },
-      happy({ census: () => ({ gaps_remaining: 1, items: [ITEM], summary: "" }), verify: () => ({ ...verify("x"), t_oracle_s: 0.1 }) }),
+      happy({ census: () => ({ gaps_remaining: 1, items: [ITEM], summary: "" }), verify: () => ({ ...verify("x"), t_oracle_s: 0.1, oracle_threads: 8 }) }),
     );
     expect(never.labels.filter((l) => l.startsWith("impl-df-mp2"))).toHaveLength(2);
     expect((never.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: .*\(gave up after 2 attempts\)$/);
@@ -312,8 +390,8 @@ describe("autodev workflow", () => {
       happy({
         bootstrap: () => ({ status: "ok", summary: "", branch: "dev", backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }] }),
         verify: () => ({
-          status: "green", summary: "", test_commands: "t", t_oracle_s: 8,
-          backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 }, { backend: "cuda", built: true, ran: false }],
+          status: "green", summary: "", test_commands: "t", t_oracle_s: 8, oracle_threads: 8,
+          backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4, threads: 8 }, { backend: "cuda", built: true, ran: false }],
         }),
       }),
     );
@@ -555,10 +633,10 @@ describe("autodev workflow", () => {
   });
 
   it("times a repair of the verified code again: one that made it slow does not pass", async () => {
-    const slow = [{ backend: "cpu", built: true, ran: true, t_s: 80 }, { backend: "cuda", built: true, ran: true, t_s: 1 }];
+    const slow = [{ backend: "cpu", built: true, ran: true, t_s: 80, threads: 8 }, { backend: "cuda", built: true, ran: true, t_s: 1 }];
     const run = await runAutodev({ ...QUICK, max_item_attempts: 1 }, happy({
       "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("wrong at zero")] }),
-      recheck: () => ({ status: "green", summary: "", problems: [], full_check: false, t_oracle_s: 8, backends: slow }),
+      recheck: () => ({ status: "green", summary: "", problems: [], full_check: false, t_oracle_s: 8, oracle_threads: 8, backends: slow }),
     }));
     expect(run.calls.find((c) => c.label === "recheck-df-mp2-r1")!.prompt).toContain("again on every backend");
     expect((run.value as { blocked: { why: string }[] }).blocked[0]!.why).toMatch(/^speed gate: cpu 10\.00x slower than oracle/);
@@ -566,8 +644,8 @@ describe("autodev workflow", () => {
 
   it("stops optimizing when that waits for somebody, and sets the item aside", async () => {
     const run = await runAutodev({ ...QUICK, max_optimize_rounds: 3 }, happy({
-      verify: () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 20 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.1 }] }),
-      simplify: () => ({ status: "green", summary: "", t_oracle_s: 1, backends: [{ backend: "cpu", built: true, ran: true, t_s: 20 }] }),
+      verify: () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, oracle_threads: 8, backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 20, threads: 8 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.1 }] }),
+      simplify: () => ({ status: "green", summary: "", t_oracle_s: 1, oracle_threads: 8, backends: [{ backend: "cpu", built: true, ran: true, t_s: 20, threads: 8 }] }),
       optimize: () => ({ status: "blocked", summary: "the hotspot is shared", committed: false, waits_for: ["owner"] }),
     }));
     expect(run.labels.filter((label) => label.startsWith("optimize-"))).toEqual(["optimize-df-mp2-1"]);
@@ -969,12 +1047,12 @@ describe("autodev workflow", () => {
   });
 
   it("does not pass a backend at the speed gate that ran and was not timed, and keeps verify's time when the last step leaves it out", async () => {
-    const backends = (cuda: object) => [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.5 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, ...cuda }];
-    const verify = (cuda: object) => () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, backends: backends(cuda) });
+    const backends = (cuda: object) => [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 0.5, threads: 8 }, { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, ...cuda }];
+    const verify = (cuda: object) => () => ({ status: "green", summary: "", test_commands: "t", t_oracle_s: 1, oracle_threads: 8, backends: backends(cuda) });
     const args = { optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, min_oracle_speedup: { cpu: 1.2, cuda: 5 } };
     const untimed = await runAutodev(args, happy({ verify: verify({}) }));
     expect(untimed.value).toMatchObject({ landed: [], blocked: [{ why: expect.stringContaining("no cuda timing") }] });
-    const only = { status: "green", summary: "", t_oracle_s: 1, backends: backends({}).slice(0, 1) };
+    const only = { status: "green", summary: "", t_oracle_s: 1, oracle_threads: 8, backends: backends({}).slice(0, 1) };
     const slow = await runAutodev(args, happy({ verify: verify({ t_s: 9 }), simplify: () => only }));
     expect(slow.value).toMatchObject({ landed: [], blocked: [{ why: expect.stringContaining("speed gate") }] });
     const fast = await runAutodev(args, happy({ verify: verify({ t_s: 0.1 }), simplify: () => only }));

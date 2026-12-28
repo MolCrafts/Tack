@@ -31,12 +31,14 @@ Every run belongs to a session, wherever it starts:
 - **From the browser:** choose **Autodev** under the composer or in the pane's
   **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
-The top of the classic Autodev panel says how fast the run goes: agents at work and
-items merged, now and over time, and what the open items wait for (a file another
-item is changing, a free agent, the merge, your answer). A run that was carried on
-counts from its first start. Click a reason for the items and how long they wait.
-Below it are the items: at work first, landed ones last. Pick a run, select a phase to see
-its calls, or open an item for its speed gates, steps and outstanding needs.
+The classic Autodev panel shows every item at the step it has reached, and below that
+agents at work and items merged over time. A run that was carried on
+counts from its first start. **Pace & Queue Details** says what the open items wait for
+(a file another item is changing, a free agent, the merge, your answer) and how long.
+At the bottom is what a merged item costs on average, step by step, in agent time and in
+tokens (counted for `codex`), and how much agent time was cut off or done again. Click a
+dot or a step for an item's speed gates, steps and outstanding needs; what waits for your
+answer is listed beside the flow.
 **Run logs** shows agent outcomes, timing, narration and the return value.
 **Cancel run** is available for a live run Tack can cancel.
 The run's session shows the same run as DSH's workflow node,
@@ -82,8 +84,10 @@ Either way:
   with `{"items": [{"slug", "kind", "title", "acceptance"}]}`. A project takes
   one run at a time, in whichever of its directories the session is. A second one in another
   worktree of the same repository needs its own `target_branch` and `branch_prefix`.
-- *A step that was cut off* is given to a new agent, which is told to look first at
-  what the last one left. Work inside that one step may be repeated.
+- *A step that was cut off* goes on in the conversation of the agent that was at it, with
+  what that agent had read and tried (on `codex`, which keeps the conversation). Where that
+  does not open, once it gave no answer, and on other providers a new agent takes the step and is told to look
+  first at what the last one left.
 - *Nothing is merged twice.* The loop asks git whether the target branch already
   holds a branch, and whether that merge was reverted. A merge or a revert that was cut off
   before it was written down is found this way, and still tested.
@@ -196,7 +200,9 @@ compared with a remote GPU come from the same job.
 
 **Gates.** Correct is not enough: an item that adds a capability, or a backend to one, is delivered only if
 every backend that ran is fast enough against the oracle on the same
-benchmark, threads and input, timed on the final branch.
+benchmark, threads and input, timed on the final branch. Both sides say how many CPU
+threads really computed; where one does not, or they differ, the comparison does not count
+and the times are taken once more, and if they are still unlike nothing is merged.
 `min_oracle_speedup` sets how much faster (t_oracle / t_backend): one number
 for every backend, or one per backend, since CPU and GPU paths differ, e.g.
 `{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails a step (Implement, Port, Verify, Simplify): an item that builds,
@@ -241,7 +247,7 @@ item also has to work the way a user reaches it.
   A green item without public evidence or a negative control, or with effects a
   revert would not undo, is returned in `handed_over` with the reason: a kept
   branch, or a draft PR without the handoff label under `"deliver": "pr"`.
-- *Afterwards.* The return value's `audit` lists a few landed items with their
+- *Afterwards.* The return value's `audit` lists a few merged items with their
   evidence, those that needed most repair first, for a person to read.
   `regressions` lists mapped behaviour the product no longer shows.
 
@@ -252,6 +258,12 @@ Each extra verifier repeats the whole Verify step (build, tests, timings,
 drive), and so does each repair round, plus the repair. `"verifiers": 3` with
 two repair rounds can cost nine verifications for one item, so raise it only for
 work where a wrong green is expensive. `max_agents` still bounds the run.
+
+**How hard an agent thinks.** `"effort": {"lead": "medium", "code": "high"}` is the
+default. `lead` is Bootstrap, Census and Ledger; `code` is every other step. Each
+is one of `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; name only the one to change.
+It holds for `codex` and takes the place of `effort` in its row. A model that does not
+offer the level thinks as that row says, and Tack's log says so. Other providers use their own setting.
 
 <a id="repair-rounds"></a>
 **Repair rounds.** No agent judges its own code. A review holds a branch up only
@@ -411,6 +423,52 @@ branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.
 
+An item that passed every check and was only too slow goes back to Optimize alone, then
+the change and its speed are checked. One that missed by little (at
+least 80 % of the speed it needs) is timed once more before anybody works on it. When the same
+reason stops an item twice in a row, it stops there and asks a person.
+
+<a id="backlog"></a>
+**A shared backlog.** By default the items are the run's own, in its ledger: right for
+one person. With `backlog` the runs of several people take items from one board, and
+no item goes to two of them.
+
+```json
+{ "backlog": { "kind": "github", "repo": "owner/name", "project": 7 } }
+```
+
+Each item is an issue with the label `autodev`. `repo` needs push access, and where it is
+public so are the items. `project` (with `project_owner`) also shows them on a GitHub Project,
+for which `gh auth refresh -s project` is needed once.
+
+```json
+{ "backlog": { "kind": "plane", "url": "https://plane.example.org", "workspace": "team", "project": "ENG", "create": "Engine", "repo": "https://github.com/owner/name.git", "key_file": "/path/to/key" } }
+```
+
+Each item is a work item of [Plane](https://plane.so). `project` is the letters before its numbers; `create`
+makes the project under that name where there is none. `repo` is a git repository
+everybody can push to, usually the project's own. The API key is in `key_file`, or in the environment
+variable that `key_env` names (default `PLANE_API_KEY`), which agents inherit: prefer the file.
+The key itself never goes in the args. Cards in the column `Backlog` are ideas and are not taken.
+
+On both:
+
+- A run claims an item before it works on it. Claims are git refs under `refs/autodev/` in
+  `repo` (no branches), many in one push, so the tracker's rate limit holds up nobody. A run not
+  heard of for two hours loses its items to others.
+- What waits on the board is taken first. A census runs only when it is empty: one agent for
+  each of `areas` at the same time, and everything they find is put up. One run at a time takes a
+  census; the others work on what it puts up.
+- `max_waves` counts censuses only: after the last one the run goes on until the board is empty.
+- Cards follow a little behind (Plane allows 60 requests a minute); the claims are what counts.
+- A merged item shows as merged, and as done once `target_branch` in `repo` has the commit.
+- People take part on the board: an item assigned to a person is left alone; one that was
+  blocked or handed over is open again when it is put back to `Todo` (on GitHub: when that label is
+  removed); an item a person wrote is taken too (on GitHub with the label `autodev`, and only from
+  people who may push).
+- While the board cannot be reached, items at hand go on, none is taken, and the results are written
+  once it is back.
+
 **An agent that gives no answer** says something about the service, not about the
 item. The step is asked again after a pause. If it stays silent the item is put
 back and goes on at that step, and no attempt is counted. After four times it is
@@ -479,7 +537,10 @@ Other arguments:
 - `min_oracle_speedup`: a number, or numbers per backend. Default 1.2.
 - `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0, or no floor
   with `require_perf: false`, which records speed without judging it.
-- `max_item_attempts`: default 4 (attempts one unfinished item may take).
+- `max_item_attempts`: default 4 (attempts one unfinished item may take; the same reason
+  twice in a row ends them earlier).
+- `backlog`: where the items wait, default `"local"`; see [A shared backlog](#backlog).
+- `effort`: how hard agents think; see [Verification](#verification).
 - `allow_build_only`: default true.
 - `verification`: `{"skill": "<path>"}` names the verification skill;
   `{"create": false}` keeps the run from writing one.
@@ -518,7 +579,7 @@ belongs to. It also carries [Judicious](https://github.com/Roy-Kid/judicious):
 every `agent()` prompt a loop sends ends with its rules and the path of each
 of its skills (`reuse`, `critique`, `polish` and the rest), read-only steps
 included.
-`"deliver": "pr", "handoff_label": "tack"` opens a PR per landed item with the
+`"deliver": "pr", "handoff_label": "tack"` opens a PR per merged item with the
 superagent's label. The superagent then treats the labeled PR as a handoff: it
 checks out the PR's own branch, makes CI pass, answers review and resolves
 conflicts, without widening the scope.

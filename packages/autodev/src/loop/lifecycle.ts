@@ -11,8 +11,8 @@ import { decided, type Done, type Item, type Message, type Outcome, OWNER, type 
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, gates, calls, journal, repository, signal, log, item, pool, ready, researching, writing, mergeQueue, parked, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake } = run;
-  const { agents, cpuFirst, newItems, maxItemAttempts, deliver } = settings;
+  const { state, settings, usableNames, branch, gates, calls, journal, repository, signal, log, item, pool, ready, researching, writing, mergeQueue, parked, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, demand } = run;
+  const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
 
   function take(task: Task, first = false): void {
     const { slug, area, after = [], ...rest } = task.item;
@@ -26,6 +26,7 @@ export function lifecycle(run: Run) {
     taken.add(slug);
     if (area) areaOf.set(slug, area);
     journal.write({ e: "queued", item: one.item, round: task.round });
+    demand.offer(one.item);
     tell(slug, { ...told(one.item, task.round), state: "queued" });
     const merged = there();
     const on = after.filter((other) => !merged.has(other));
@@ -57,7 +58,27 @@ export function lifecycle(run: Run) {
     return `${slug} goes on`;
   }
 
+  /** Another run has it: this one leaves it alone, and with it what only this one would have done after it. */
+  function leave(task: Task): void {
+    const { slug } = task.item;
+    const kept = task.retry?.branch ?? task.item.continue_branch;
+    log(`${slug}: left: another run has it${kept === undefined ? "" : ` (what was done here is on ${kept})`}`);
+    journal.write({ e: "left", slug });
+    tell(slug, { state: "later", note: "another run has it" });
+    // There may be room for something else now.
+    state.settledSinceCensus += 1;
+    for (const [other, { task: next, on }] of [...parked]) {
+      if (!on.includes(slug) || next.work !== undefined || next.begun) continue;
+      parked.delete(other);
+      leave(next);
+    }
+  }
+
   async function researchTask(task: Task): Promise<void> {
+    if (demand.shared && !(await demand.claim(task.item))) {
+      researching.delete(task.item.slug);
+      return leave(task);
+    }
     const work = await item.research(task).catch((error: unknown): Work => {
       signal.throwIfAborted();
       return { item: task.item, required: [], research: null, crashed: firstLine(error) };
@@ -112,6 +133,7 @@ export function lifecycle(run: Run) {
     if (held !== undefined) return held;
     if (!earlier && (!simplify || simplify.status !== "green" || gates.usedForbidden(simplify.test_commands))) return `simplify: ${simplify?.summary ?? "failed"}`;
     if (!verify) return "verify: failed";
+    if (speed?.unfair) return `timing: ${speed.note}`;
     if (!speed?.ok) return `speed gate: ${speed?.note ?? "untimed"}`;
     return undefined;
   }
@@ -130,6 +152,16 @@ export function lifecycle(run: Run) {
     return simplify === null ? "simplify" : undefined;
   }
 
+  /** Its code passed every check, and only its speed did not. */
+  const tooSlow = (work: Work): boolean => failure(work) !== undefined && !work.earlier && work.crashed === undefined && work.fault === undefined && work.unresolved === undefined && green(work.impl) && green(work.simplify) && Boolean(work.verify) && work.speed?.ok === false;
+
+  /** Another attempt would end like this one and the last: a person is asked instead. The last attempt an item may have ends it anyway. */
+  function stuck({ retry }: Task, work: Work, why: string): boolean {
+    if (retry === undefined || retry.attempt + 1 >= maxItemAttempts || !work.impl?.branch) return false;
+    if (tooSlow(work)) return retry.tune !== undefined && !(work.rounds ?? []).some((round) => round.kept);
+    return (work.impl.status !== "green" && work.impl.same_obstacle === true) || gates.sameReason(retry.why, why);
+  }
+
   /** Judge what an item's steps returned: merge queue, a person, another attempt on its kept branch, or blocked. */
   function settle(task: Task, work: Work): void {
     const { slug } = task.item;
@@ -139,6 +171,7 @@ export function lifecycle(run: Run) {
       if (on.length > 0) return park(task, work, why, on);
       const step = silentStep(work);
       if (step !== undefined) return again(task, work, step);
+      if (stuck(task, work, why)) return park(task, work, `${why}. That stopped it twice in a row: say how to go on`, [OWNER], { attempt: (task.retry?.attempt ?? 0) + 1 });
       return giveBack(task, work, why);
     }
     const hold = gates.holdReason(task.item, work.verify!, gates.evidenceVerdict(work.required, work.verify!, work.evidence ?? []));
@@ -191,15 +224,17 @@ export function lifecycle(run: Run) {
   /** The item with what it needs to go on: its kept branch, and why it stopped. */
   function onward(task: Task, work: Work, retry: Omit<Retry, "worktree">): Task & { retry: Retry } {
     const worktree = work.impl?.worktree_path ?? task.retry?.worktree;
-    const next: Retry = { ...retry, ...(worktree !== undefined && { worktree }) };
+    // Right and only too slow: the next attempt starts at Optimize, with the verification it has.
+    const tune = tooSlow(work) && maxOptimizeRounds > 0 ? { impl: work.impl!, verify: work.timed ?? work.verify!, speed: work.speed!, evidence: work.evidence, checked: work.checked, faults: work.faults } : undefined;
+    const next: Retry = { ...retry, ...(worktree !== undefined && { worktree }), ...(tune !== undefined && { tune }) };
     return { ...task, retry: next, silent: 0, carried: next.reverted === true, merges: undefined, work: { item: task.item, retry: next, required: work.required, research: work.research } };
   }
 
-  /** Set an item aside until what it waits for is merged. It was no attempt, and it keeps no file from the item it waits for. */
-  function park(task: Task, work: Work, why: string, on: string[]): void {
+  /** Set an item aside until what it waits for is merged or decided. It was no attempt unless `again` says so, and it keeps no file from the item it waits for. */
+  function park(task: Task, work: Work, why: string, on: string[], again: Pick<Retry, "attempt" | "waited"> = { attempt: task.retry?.attempt ?? 0, waited: (task.retry?.waited ?? 0) + 1 }): void {
     const { slug } = task.item;
     const kept = work.impl!.branch!;
-    const next = onward(task, work, { branch: kept, why, attempt: task.retry?.attempt ?? 0, waited: (task.retry?.waited ?? 0) + 1 });
+    const next = onward(task, work, { branch: kept, why, ...again });
     parked.set(slug, { task: next, on });
     log(`${slug}: set aside until ${on.join(", ")}: ${why}`);
     finish(task, work, "in_progress", { why, branch: kept, waits_for: on }, next.retry, on);
@@ -279,7 +314,9 @@ export function lifecycle(run: Run) {
       worktree: work.impl?.worktree_path,
     };
     settled.push(entry);
-    tell(slug, { state: stateOf(entry), note: note.why ?? note.speed, asks: on?.includes(OWNER) ?? false, ...judged(work) });
+    tell(slug, { state: stateOf(entry), note: note.why ?? note.speed, asks: on?.includes(OWNER) ?? false, redo: retry && (retry.tune === undefined ? "failed" : "slow"), ...judged(work) });
+    if (outcome === "in_progress") demand.settle(task.item, { state: "claimed", note: `taken up again: ${note.why ?? ""}` });
+    else demand.settle(task.item, { state: outcome, note: [note.why ?? note.speed, note.branch && `branch ${note.branch}`].filter(Boolean).join("; "), ...(note.merge && { commit: note.merge }) });
     journal.write({ e: "settled", settled: entry, ...(retry !== undefined && { retry }), ...(on !== undefined && { on }) });
     if (outcome === "merged") unpark();
   }

@@ -93,7 +93,7 @@
 .tv .mc-dot[data-tone="warning"] { background: var(--tack-you-border); }
 .tv .mc-dot[data-tone="blocked"],
 .tv .mc-dot[data-tone="danger"] { background: var(--tack-failed-border); }
-.tv .mc-dot[data-tone="landed"],
+.tv .mc-dot[data-tone="merged"],
 .tv .mc-dot[data-tone="done"],
 .tv .mc-dot[data-tone="success"] { background: var(--tack-done-border); }
 
@@ -214,7 +214,7 @@
 .tv .mc-dots[data-tone="waiting"],
 .tv .mc-dots[data-tone="needs-user"] { stroke: var(--tack-you-border); }
 .tv .mc-dots[data-tone="blocked"] { stroke: var(--tack-failed-border); }
-.tv .mc-dots[data-tone="landed"] { stroke: var(--tack-done-border); }
+.tv .mc-dots[data-tone="merged"] { stroke: var(--tack-done-border); }
 .tv .mc-dots[data-dim="true"] { opacity: 0.2; }
 .tv .mc-empty-ring {
   fill: none;
@@ -447,7 +447,7 @@
 .tv .mc-mcell[data-tone="waiting"],
 .tv .mc-mcell[data-tone="needs-user"] { fill: var(--tack-you-border); }
 .tv .mc-mcell[data-tone="blocked"] { fill: var(--tack-failed-border); }
-.tv .mc-mcell[data-tone="landed"] { fill: var(--tack-done-border); }
+.tv .mc-mcell[data-tone="merged"] { fill: var(--tack-done-border); }
 .tv .mc-mcell[data-dim="true"] { opacity: 0.24; }
 .tv .mc-matrix-tip {
   padding-top: var(--s2);

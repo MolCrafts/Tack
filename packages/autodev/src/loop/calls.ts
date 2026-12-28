@@ -64,7 +64,8 @@ export class Calls {
     if (kept !== undefined && kept.at > (pass?.at ?? -1) && reuse(kept.value as T)) return use(kept);
     for (let tried = 1; ; tried += 1) {
       const text = journal.cutOff(key) ? CUT_OFF + prompt : prompt;
-      const answer = await this.once<T>(text, call, key).catch((error: unknown) => {
+      const resume = journal.cutOffWorker(key);
+      const answer = await this.once<T>(text, resume === undefined ? call : { ...call, resume }, key).catch((error: unknown) => {
         this.deps.signal.throwIfAborted();
         log(`${call.label} broke off: ${firstLine(error)}`);
         return null;
@@ -109,7 +110,7 @@ export class Calls {
         signal.throwIfAborted();
         this.used += 1;
         journal.write({ e: "begin", key });
-        const answer = ((await this.deps.call({ ...call, prompt })) ?? null) as T | null;
+        const answer = ((await this.deps.call({ ...call, prompt, started: (worker) => journal.write({ e: "agent", key, worker }) })) ?? null) as T | null;
         // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
         if (answer === null) signal.throwIfAborted();
         this.silent = answer === null ? this.silent + 1 : 0;

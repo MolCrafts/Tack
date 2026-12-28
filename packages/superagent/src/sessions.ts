@@ -6,7 +6,7 @@
  * lists it, its output is the worker's event stream, and the `tackTasks`
  * projection makes opening the session open the Superagent tab.
  */
-import { report } from "@tack/devkit";
+import { report, TEARDOWN } from "@tack/devkit";
 import { readState, writeAtomic } from "@tack/lab";
 import { attemptId, type AttemptRecord, type Task } from "./core/model.js";
 import type { AttemptLog, Recorder } from "./lab.js";
@@ -17,7 +17,7 @@ export interface JobHandle {
 }
 
 export interface Jobs {
-  start(spec: { kind: string; label: string; owner: string; run(handle: JobHandle): { cancel(): void; done: Promise<{ status: "completed" | "killed" | "failed"; detail?: string; result?: string }> } }): string;
+  start(spec: { kind: string; label: string; owner: string; run(handle: JobHandle): { cancel(reason?: string): void; done: Promise<{ status: "completed" | "killed" | "failed"; detail?: string; result?: string }> } }): string;
 }
 
 export interface SessionBinderDeps {
@@ -86,7 +86,10 @@ export class SessionBinder implements Recorder {
           handle = h;
           for (const text of buffered.splice(0)) h.append(text);
           return {
-            cancel: () => this.deps.cancel(task.key),
+            // Tack stopping is nobody who cancels: the task goes on at the next start.
+            cancel: (reason) => {
+              if (reason === undefined || !TEARDOWN.includes(reason)) this.deps.cancel(task.key);
+            },
             done: new Promise((resolve) => {
               if (final !== undefined) resolve(final);
               else finish = resolve;

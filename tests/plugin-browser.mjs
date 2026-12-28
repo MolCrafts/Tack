@@ -2,6 +2,7 @@ import { workflowFixture } from "./workflow-fixture.ts";
 // Exercise public DSH slots with intercepted plugin APIs. Run npm run test:browser.
 import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
+import { cost } from "../packages/autodev/lib/cost.js";
 import { pace } from "../packages/autodev/lib/pace.js";
 import { autodevBoard } from "./autodev-board.ts";
 import { superagentSnapshot } from "./superagent-fakes.ts";
@@ -13,7 +14,10 @@ const footage = swarmOf(400, 64, filmed, new Footage(new DatabaseSync(":memory:"
 await browserTests("web", async ({ page, pane, button, node, capture, geometry, width, height }) => {
   const board = autodevBoard(),
     snapshot = superagentSnapshot();
+  for (const [i, agent] of board.runs[0].agents.entries()) if (agent.endedAt) agent.tokens = { input: 1_200_000 + 90_000 * i, cached: 1_050_000, output: 14_000 };
+  board.runs[0].agents.at(-1).redo = "slow";
   board.runs[0].pace = pace([board.runs[0]]);
+  board.runs[0].cost = cost([board.runs[0]]);
   const jobs = [
     {
       id: "job-012",
@@ -186,23 +190,19 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   console.log("PASS", width, "sidebar, chat and context headers, session rows and search");
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
-  // High-density Swarm Flow, Concurrency River, Bottleneck Valves, Matrix & Stream views.
+  // The flow, the agents over time, and what a merged item costs.
   await pane.getByText(/2 of 8 busy/).waitFor();
   await pane.locator(".mc-river-svg").hover();
-  await pane.getByRole("button", { name: /File Lock/ }).click();
-  await pane.locator(".mc-filter-pill").waitFor();
+  const cards = pane.locator(".ad-cost");
+  await cards.first().getByText(/of agent work per merged item/).waitFor();
+  await cards.first().getByText(/tokens$/).waitFor();
+  await pane.getByRole("button", { name: /^Blocked/ }).click();
   await check("08-autodev-flow");
-  await pane.getByRole("tab", { name: "Matrix", exact: true }).click();
-  await pane.locator(".mc-matrix-table").waitFor();
-  await check("08-autodev-matrix");
-  await pane.getByRole("tab", { name: "Stream", exact: true }).click();
-  await pane.locator(".mc-stream-table").waitFor();
-  await pane.locator(".mc-filter-pill").click();
-  await pane.locator(".mc-stream-row", { hasText: "grid-integrals" }).click();
+  await pane.getByRole("button", { name: /^All items/ }).click();
+  await pane.getByRole("button", { name: /^Optimize:/ }).click();
   await pane.getByText("Below target").waitFor();
   await check("08-item");
-  await pane.getByRole("button", { name: /Back to Bottlenecks/ }).click();
-  await pane.getByRole("tab", { name: "Flow", exact: true }).click();
+  await pane.getByRole("button", { name: "Close", exact: true }).last().click();
   await pane.getByRole("button", { name: /Pace & Queue Details/ }).click();
   await pane.locator("aside").getByText("src/scf/rhf.cpp").waitFor();
   await check("08-pace");

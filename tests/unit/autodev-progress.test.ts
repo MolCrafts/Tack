@@ -8,6 +8,7 @@ import { apply, type Fact, type ItemState, noFacts } from "../../packages/autode
 import { runProgress } from "../../packages/autodev/src/progress.ts";
 import { runReport } from "../../packages/autodev/src/report.ts";
 import { type RunAgent, RunBoard, type RunView } from "../../packages/autodev/src/runs.ts";
+import { board, buildAutodevModel } from "../../packages/autodev/client/model.ts";
 import { happy, ITEM, runAutodev } from "../autodev-loop.ts";
 
 const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify", "Deliver", "Retro", "Ledger"].map((title) => ({ title }));
@@ -142,5 +143,16 @@ describe("what the loop reports about itself", () => {
     const run = board.get("r")!;
     expect(run.lines.length).toBeLessThan(5000);
     expect(runReport(run, [], 60)).toMatchObject({ whole: { items: { merged: 500 } }, areas: [{ id: "H", merged: 500, waiting: 0 }] });
+  });
+});
+
+describe("the panel", () => {
+  it("calls what is verified To merge, and what is in the target branch Merged", () => {
+    const item = (slug: string, state: ItemState) => ({ slug, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} });
+    const facts = { ...noFacts(), items: { a: item("a", "green"), b: item("b", "merged") } };
+    const progress = { wave: 1, backends: [], phases: [], items: Object.values(facts.items).map((one) => ({ ...one, through: [] })) } as never;
+    const model = buildAutodevModel({ status: "running", agents: [], progress, facts }, board(progress, []).items);
+    expect(model.stages.filter(({ items }) => items.length > 0).map(({ name, items }) => [name, items.map(({ slug }) => slug)])).toEqual([["To merge", ["a"]], ["Merged", ["b"]]]);
+    expect(model.counts.merged).toBe(1);
   });
 });

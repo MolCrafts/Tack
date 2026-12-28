@@ -1,5 +1,7 @@
 /** The autodev loop as the plugin runs it, with stubbed agents that answer by label. */
+import { FLUSH_MS } from "../packages/autodev/src/loop/demand.ts";
 import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
+import type { Backlog } from "../packages/autodev/src/backlog/backlog.ts";
 import type { AgentCall } from "../packages/autodev/src/core/engine.ts";
 import { apply, noFacts } from "../packages/autodev/src/facts.ts";
 import type { Repository } from "../packages/autodev/src/loop/git.ts";
@@ -23,7 +25,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
+export async function runAutodev(args: Args, reply: Reply, { backlog, journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { backlog?: Backlog; journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -51,6 +53,7 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
       settings: readSettings(args, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
       repository,
+      ...(backlog && { backlog }),
       ...(finisher && { finisher }),
       ...(trunk && { trunk: () => trunk }),
       ...(traffic && { traffic }),
@@ -58,7 +61,8 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
         // How long an ending run waits for its steps, which ends when they are done; no test waits for the clock.
         if (until !== signal && !impatient) return new Promise((_, stop) => until.addEventListener("abort", () => stop(new Error("not needed any more")), { once: true }));
         pauses.push(ms);
-        await new Promise((next) => setTimeout(next, 0));
+        // A shared backlog takes real time; the end of a run gives up on it only after a while without progress, also on a busy machine.
+        await new Promise((next) => setTimeout(next, !backlog ? 0 : ms === FLUSH_MS ? 10_000 : 150));
         signal.throwIfAborted();
       },
     },
@@ -69,7 +73,7 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
 /** Git cannot say: the loop goes by what the agents report. */
 export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined, head: async () => undefined };
 
-export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark", string> & { area?: string } = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
+export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark", string> & { area?: string; backends?: string[] } = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
 
 export const drive = (backend: string, entry = true) => ({ backend, entry_point: "atomiverse run mp2.toml", public: entry, command: "atomiverse run mp2.toml", action: "DF-MP2 on water", state: "E within 1e-8", path: `/ev/df-mp2/${backend}.log` });
 /** What a verifier that drove the public entry point reports, unless a test says otherwise. */
@@ -101,9 +105,9 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
     if (label.startsWith("port") || label.startsWith("simplify") || label.startsWith("revert") || label.startsWith("repair")) return { status: "green", summary: "" };
     if (label.startsWith("verify"))
       return {
-        status: "green", summary: "", test_commands: "ctest -R dfmp2", t_oracle_s: 8,
+        status: "green", summary: "", test_commands: "ctest -R dfmp2", t_oracle_s: 8, oracle_threads: 8,
         backends: [
-          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4 },
+          { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4, threads: 8 },
           { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 1 },
         ],
       };

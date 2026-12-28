@@ -438,8 +438,8 @@ export class Attempts {
     const message = error instanceof Error ? error.message : String(error);
     record.endedAt = this.board.now();
     record.error = message;
-    record.outcome = message.startsWith("stalled") ? "stalled" : error instanceof Cancelled ? "interrupted" : "failed";
-    this.endRecord(key, this.board.stopped ? "interrupted" : record.outcome, undefined, message);
+    record.outcome = message.startsWith("stalled") ? "stalled" : this.board.stopped || error instanceof Cancelled ? "interrupted" : "failed";
+    this.endRecord(key, record.outcome, undefined, message);
     await this.board.serial(async () => {
       const task = this.board.store.tasks.get(key);
       if (task === undefined) return;

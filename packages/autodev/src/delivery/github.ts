@@ -25,7 +25,7 @@ export interface Delivery {
   publish(data: Publication, prior?: Pull): Promise<Pull>;
 }
 const pct = (n: number) => (n * 100).toFixed(2) + "%";
-const prose = (s: string) =>
+export const prose = (s: string) =>
   s
     .replace(/[@#\p{Cc}]/gu, " ")
     .replaceAll("&", "&amp;")

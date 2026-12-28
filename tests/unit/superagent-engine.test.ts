@@ -473,6 +473,9 @@ describe("engine: records in the repository's workspace", () => {
     expect(repoWorkspace(REPO, [owned, other, clone])).toBe(clone);
     expect(repoWorkspace("acme/else", [owned, other, clone])).toBe(other);
     expect(repoWorkspace("acme/else", [owned])).toBeUndefined();
+    // A checkout stays in its workspace when another one is opened, and moves when its own is gone.
+    expect(repoWorkspace("acme/else", [other, clone], join(clone, "projects", "superagent", "work", "acme__else", "1"))).toBe(clone);
+    expect(repoWorkspace("acme/else", [other], join(clone, "projects"))).toBe(other);
     // Records in a checkout stay out of its git status.
     repoHome(clone, REPO);
     expect(readFileSync(join(clone, ".git", "info", "exclude"), "utf8")).toContain("/projects/");

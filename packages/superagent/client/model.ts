@@ -95,7 +95,7 @@ function steps(task: Work, now: number) {
 
 export const MONITOR_COLUMNS = ["Queued", "Working", "Waiting CI", "Review", "Blocked", "Done Today"] as const;
 export type MonitorColumn = (typeof MONITOR_COLUMNS)[number];
-export type MonitorTone = "working" | "waiting" | "needs-user" | "blocked" | "landed";
+export type MonitorTone = "working" | "waiting" | "needs-user" | "blocked" | "merged";
 
 export interface MonitorTask {
   id: string;
@@ -140,7 +140,7 @@ export function buildSuperagentModel(
     let tone: MonitorTone;
     if (task.stage === "done") {
       column = "Done Today";
-      tone = "landed";
+      tone = "merged";
     } else if (task.stage === "blocked" || task.stage === "failed") {
       column = "Blocked";
       tone = "blocked";

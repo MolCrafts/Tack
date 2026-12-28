@@ -374,9 +374,9 @@ export function Research({
   const facetDefs = [
     ["all", "All", model.counts.all, null],
     ...(model.counts.needsYou > 0 ? [["needs-you", "Open Decisions", model.counts.needsYou, "needs-user"]] : []),
-    ...(model.counts.hypotheses > 0 ? [["Hypothesis", "Hypotheses", model.counts.hypotheses, "landed"]] : []),
+    ...(model.counts.hypotheses > 0 ? [["Hypothesis", "Hypotheses", model.counts.hypotheses, "merged"]] : []),
     ...(model.counts.milestones > 0 ? [["Milestone", "Milestones", model.counts.milestones, "working"]] : []),
-    ...(model.counts.findings > 0 ? [["Finding", "Findings", model.counts.findings, "landed"]] : []),
+    ...(model.counts.findings > 0 ? [["Finding", "Findings", model.counts.findings, "merged"]] : []),
     ...(model.counts.runs > 0 || (runs.data?.executions.length ?? 0) > 0
       ? [["run", "Molab Runs", Math.max(model.counts.runs, runs.data?.executions.length ? 1 : 0), "working"]]
       : []),

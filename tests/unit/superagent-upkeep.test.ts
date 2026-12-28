@@ -13,6 +13,7 @@ import { parseConfig } from "../../packages/superagent/src/config.ts";
 import { Engine } from "../../packages/superagent/src/core/engine.ts";
 import type { Task } from "../../packages/superagent/src/core/model.ts";
 import { FileStore } from "../../packages/superagent/src/core/store.ts";
+import { TEARDOWN } from "../../packages/devkit/src/index.ts";
 import { SessionBinder } from "../../packages/superagent/src/sessions.ts";
 import { Workspaces } from "../../packages/superagent/src/workspace/workspaces.ts";
 import { FakeDriver, FakeTracker, git, mention, result, upstream, type Script } from "../superagent-fakes.ts";
@@ -209,5 +210,19 @@ describe("the panel's questions", () => {
     expect(readFileSync(`${path}.bad`, "utf8")).toBe('{"o/r#1": "sess');
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "o/r#2": "session-of-2" });
     expect(warned).toHaveLength(1);
+  });
+
+  it("takes a kill of its job for a cancel, and the host's own stop for none", async () => {
+    const cancelled: string[] = [];
+    let cancel: ((reason?: string) => void) | undefined;
+    const path = join(mkdtempSync(join(tmpdir(), "superagent-sessions-")), "sessions.json");
+    const jobs = { start: (spec: { run(handle: unknown): { cancel(reason?: string): void } }) => ((cancel = spec.run({ append: () => {}, updateProgress: () => {} }).cancel), "job") };
+    const binder = new SessionBinder({ path, jobs: () => jobs as never, exists: async () => true, open: async () => "s", cancel: (key) => void cancelled.push(key), warn: () => {} });
+    binder.begin({ key: "o/r#1", repo: "o/r", number: 1 } as Task, { n: 1, driver: "codex" } as never);
+    await expect.poll(() => cancel).toBeDefined();
+    for (const reason of TEARDOWN) cancel!(reason);
+    expect(cancelled).toEqual([]);
+    cancel!("killed");
+    expect(cancelled).toEqual(["o/r#1"]);
   });
 });

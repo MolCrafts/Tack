@@ -6,7 +6,7 @@ import { type Queued, type Run, stateOf } from "./run.js";
 import { type Done, type Item, OWNER, type Task } from "./types.js";
 
 export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { takenOut }: Landings, { mend }: Merging): Promise<void> {
-  const { state, settings, past, journal, repository, trunk, usableNames, log, fact, tell, told, spawn, pool, mergeQueue, parked, untested, settled, areaOf, taken, rounds, of, landed, inHand } = run;
+  const { state, settings, past, journal, repository, trunk, usableNames, log, fact, tell, told, spawn, pool, mergeQueue, parked, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
   settled.push(...past.settled);
   state.booked = past.closed;
@@ -71,7 +71,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     const waitsOn = [...new Set([...on, ...(retry === undefined ? (one.after ?? []) : [])])];
     if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn });
     else pool.push(task);
-    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER) });
+    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(retry !== undefined && { redo: retry.tune === undefined ? "failed" : "slow" }) });
     taken.add(one.slug);
   }
   for (const { slug } of settled) taken.add(slug);
@@ -94,6 +94,16 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     const entry = untested.get(slug);
     if (entry !== undefined && !inHand(slug)) spawn(mend(entry, reason, tests));
   }
+  // What an earlier part of the run reached and could not write to the backlog any more.
+  const ended = settled.filter((entry, i) => entry.outcome !== "in_progress" && settled.findLastIndex(({ slug }) => slug === entry.slug) === i);
+  const catchUp = async () => {
+    const there = new Map((await demand.list()).map((entry) => [entry.item.slug, entry.state]));
+    for (const { slug, outcome, note } of ended) {
+      const its = past.taken[slug]?.item;
+      if (its !== undefined && outcome !== "in_progress" && ["open", "claimed"].includes(there.get(slug) ?? "")) demand.settle(its, { state: outcome, note: note.why ?? note.speed, ...(note.merge && { commit: note.merge }) });
+    }
+  };
+  if (demand.shared && ended.length > 0) spawn(catchUp());
   unpark();
   if (past.calls > 0) log(`carrying on: ${landed().length} merged before, ${past.open.length} items go on where they were${past.open.length ? `: ${past.open.map((one) => one.item.slug).join(", ")}` : ""}`);
 }

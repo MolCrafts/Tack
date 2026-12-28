@@ -17,7 +17,6 @@ import {
   Select,
   Step,
   Table,
-  Tabs,
   TextArea,
   Trail,
 } from "../../../scripts/plugin-viewers/parts.jsx";
@@ -29,17 +28,15 @@ import { PaceDetail } from "./pace.jsx";
 import { Series } from "./series.jsx";
 import {
   AutodevFlow,
-  AutodevMatrix,
   AutodevRiver,
-  AutodevStream,
   AutodevTriageRail,
 } from "./swarm.jsx";
+import { AutodevCost } from "./cost.jsx";
 import { MissionHeader, MissionShell, missionCss } from "../../../scripts/plugin-viewers/mission.jsx";
 import { isAutodevHandoff } from "../../../scripts/plugin-viewers/superagent-task.ts";
 import swarmCss from "./swarm.css";
 
 const endpoint = "api/tack/autodev";
-const VIEWS = ["Flow", "Matrix", "Stream"];
 
 function Start({ data, sessionId, close, select, refresh }) {
   const workflow = data.autodev;
@@ -195,10 +192,8 @@ function Run({ run, phase, close, pick }) {
 export default function Autodev({ sessionId, revision, full, chat, back, inputActions }) {
   const [chosen, select] = React.useState("");
   const [focus, show] = React.useState("");
-  const [view, setView] = React.useState("Flow");
   const [facet, setFacet] = React.useState("all");
   const [areaFilter, setAreaFilter] = React.useState("all");
-  const [activeValveId, setActiveValveId] = React.useState("");
   const [selectedSlug, setSelectedSlug] = React.useState("");
   const [stopAnchor, setStopAnchor] = React.useState(null);
 
@@ -240,20 +235,17 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
     [run, progress, series, rows],
   );
 
-  // Compute active filter set (combining Area, State facet, and Bottleneck Valve cross-filter)
-  const activeValve = model?.valves.find((v) => v.id === activeValveId) ?? null;
   const filterSlugs = React.useMemo(() => {
     if (!model) return null;
-    if (facet === "all" && areaFilter === "all" && !activeValve) return null;
+    if (facet === "all" && areaFilter === "all") return null;
     const set = new Set();
     for (const item of model.items) {
       if (areaFilter !== "all" && item.areaId !== areaFilter) continue;
       if (facet !== "all" && item.tone !== facet) continue;
-      if (activeValve && !activeValve.slugs.has(item.slug)) continue;
       set.add(item.slug);
     }
     return set;
-  }, [model, facet, areaFilter, activeValve]);
+  }, [model, facet, areaFilter]);
 
   const selectedItem = model?.items.find((i) => i.slug === selectedSlug) ?? null;
   const phase = phases.find((p) => p.phase === focus);
@@ -299,7 +291,6 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
                 select(id);
                 show("");
                 setSelectedSlug("");
-                setActiveValveId("");
                 setFacet("all");
                 setAreaFilter("all");
               }}
@@ -309,7 +300,6 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
         status={run && <Pill status={run.status} />}
         meta={pulseMeta && <span className="mc-head-pulse">{pulseMeta}</span>}
       >
-        {model && model.items.length > 0 && <Tabs label="Autodev view" tabs={VIEWS} value={view} onChange={setView} />}
         {run && <IconButton icon="terminal" label="Run Logs" onClick={() => show("logs")} />}
         {run?.cancellable && live && (
           <button
@@ -403,8 +393,6 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
                 <>
                   <MissionHeader
                     headline={model.headline}
-                    activeFilter={activeValve && `Filter: ${activeValve.title} (${activeValve.value})`}
-                    onClearFilter={() => setActiveValveId("")}
                     extraRight={
                       model.areas.length > 1 && (
                         <label className="mc-select-pill">
@@ -432,55 +420,32 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
                       ["waiting", "Waiting", model.counts.waiting, "waiting"],
                       ...(model.counts.needsUser > 0 ? [["needs-user", "Needs you", model.counts.needsUser, "needs-user"]] : []),
                       ...(model.counts.blocked > 0 ? [["blocked", "Blocked", model.counts.blocked, "blocked"]] : []),
-                      ["landed", "Landed", model.counts.landed, "landed"],
+                      ["merged", "Merged", model.counts.merged, "merged"],
                     ]}
                     activeFacet={facet}
                     onFacet={setFacet}
                   />
 
-                  {view === "Flow" && (
-                    <>
-                      <AutodevFlow
-                        model={model}
-                        filterIds={filterSlugs}
-                        selectedSlug={selectedSlug}
-                        onSelect={setSelectedSlug}
-                        superagentHandoffCount={superagentHandoffs}
-                      />
-                      {run?.pace && (
-                        <AutodevRiver pace={run.pace} live={live} openDetail={() => show("pace")} />
-                      )}
-                    </>
-                  )}
-
-                  {view === "Matrix" && (
-                    <AutodevMatrix
-                      areas={areaFilter === "all" ? model.areas : model.areas.filter((a) => a.id === areaFilter)}
-                      stages={model.stages}
-                      backends={model.backends}
-                      filterIds={filterSlugs}
-                      onSelect={setSelectedSlug}
-                    />
-                  )}
-
-                  {view === "Stream" && (
-                    <AutodevStream items={model.items} filterIds={filterSlugs} onSelect={setSelectedSlug} />
-                  )}
+                  <AutodevFlow
+                    model={model}
+                    filterIds={filterSlugs}
+                    selectedSlug={selectedSlug}
+                    onSelect={setSelectedSlug}
+                    superagentHandoffCount={superagentHandoffs}
+                  />
+                  {run?.pace && <AutodevRiver pace={run.pace} live={live} openDetail={() => show("pace")} />}
+                  {run?.cost && <AutodevCost cost={run.cost} />}
                 </>
               }
               rail={
                 <AutodevTriageRail
                   model={model}
-                  live={live}
-                  activeValveId={activeValveId}
-                  onToggleValve={(id) => setActiveValveId((cur) => (cur === id ? "" : id))}
                   selectedItem={selectedItem}
                   onSelect={setSelectedSlug}
                   onClearSelect={() => setSelectedSlug("")}
                   onAnswer={handleAnswer}
                   busy={busy}
                   inputActions={inputActions}
-                  onOpenPace={() => show("pace")}
                   superagentTasks={superagentTasks}
                   onRefreshSuperagent={superagent.refresh}
                 />

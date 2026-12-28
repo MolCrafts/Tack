@@ -11,6 +11,7 @@
  */
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import { decided, type Item, OWNER, type Retry, type Settled } from "./types.js";
 
@@ -22,12 +23,16 @@ export type Office = "census" | "merge" | "close";
 export type Entry =
   | { e: "run"; v: number; run: string; from?: string; args?: unknown }
   | { e: "begin"; key: string }
+  /** The agent that took the step begun last under this key. */
+  | { e: "agent"; key: string; worker: Worker }
   /** The host took no further agent just then: the step did not start after all. */
   | { e: "refused"; key: string }
   | { e: "answer"; key: string; value: unknown }
   | { e: "queued"; item: Item; round: number }
   | { e: "census"; round: number; gaps: number }
   | { e: "round"; office: Office; round: number }
+  /** Another run has this item: it is not this one's any more. */
+  | { e: "left"; slug: string }
   /** A person answered what this item waited for. */
   | { e: "decided"; slug: string; text: string }
   /** A merge met conflicts in these files. */
@@ -97,12 +102,18 @@ export class Journal {
   /** The last answer and the last begin of each step, with their place in the journal. */
   private readonly answers = new Map<string, Kept>();
   private readonly started = new Map<string, number>();
+  /** Who worked on each step last, in an earlier part of the run. */
+  private readonly before = new Map<string, Worker>();
 
   private constructor(
     private readonly entries: Entry[],
     private file: number | undefined,
   ) {
-    entries.forEach((entry, at) => this.index(entry, at));
+    entries.forEach((entry, at) => {
+      this.index(entry, at);
+      if (entry.e === "agent") this.before.set(entry.key, entry.worker);
+      else if (entry.e === "begin") this.before.delete(entry.key);
+    });
   }
 
   /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
@@ -135,6 +146,13 @@ export class Journal {
   /** An agent started on this step and gave no answer: what it did may still be lying around. */
   cutOff(key: string): boolean {
     return (this.started.get(key) ?? -1) > (this.answers.get(key)?.at ?? -1);
+  }
+
+  /** The agent the end of the last part of the run cut off on this step; only once, so that a conversation that is broken is not opened again and again. */
+  cutOffWorker(key: string): Worker | undefined {
+    const worker = this.cutOff(key) ? this.before.get(key) : undefined;
+    this.before.delete(key);
+    return worker;
   }
 
   /** An agent was asked for this step, whether it answered or not. */
@@ -172,7 +190,8 @@ export class Journal {
             open.on = entry.on;
           }
         }
-      } else if (entry.e === "decided") {
+      } else if (entry.e === "left") items.delete(entry.slug);
+      else if (entry.e === "decided") {
         const open = items.get(entry.slug);
         if (open?.retry !== undefined) {
           open.retry = decided(open.retry, entry.text);

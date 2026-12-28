@@ -1,0 +1,159 @@
+/**
+ * Refills the pool from a backlog that several runs share. What waits there
+ * is taken first, as much as this run has room for. When nothing waits, one
+ * run at a time takes a census, for everybody: one agent for each area, all at
+ * once, and every gap they find goes on the backlog, however many that are.
+ */
+import type { Entry } from "../backlog/backlog.js";
+import type { Lifecycle } from "./lifecycle.js";
+import type { Run } from "./run.js";
+import type { Item } from "./types.js";
+
+/** Between two looks at the backlog, and between two tries to take the census. */
+const LOOK_MS = 20_000;
+const TURN_MS = 60_000;
+
+export function sharedCensus(run: Run, { take }: Lifecycle, room: () => number) {
+  const { state, settings, gates, calls, journal, office, log, phase, fact, begin, busy, wait, parked, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, demand, repository, branch, wake } = run;
+  const { areas, tooling, maxWaves, stallWaves } = settings;
+  let looked = 0;
+
+  /** Items there that nobody has and this run could begin. */
+  async function waiting(entries: readonly Entry[]): Promise<Item[]> {
+    const all = new Map(entries.map((entry) => [entry.item.slug, entry]));
+    const free = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug));
+    const here = there();
+    const out: Item[] = [];
+    for (const { item } of free) {
+      // What it builds on must be in this tree, or come with it.
+      const after: string[] = [];
+      for (const slug of item.after ?? []) {
+        const { state: its, commit } = all.get(slug) ?? {};
+        if (!here.has(slug) && !(its === "merged" && commit !== undefined && (await repository.contains(branch, commit)))) after.push(slug);
+      }
+      if (after.every((slug) => taken.has(slug) || all.get(slug)?.state === "open")) out.push({ ...item, after });
+    }
+    // Runs that look at the same time go for different ones.
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j]!, out[i]!];
+    }
+    return out;
+  }
+
+  const fill = (items: readonly Item[]): Item[] => {
+    const some = gates.evenly(items.map((item) => ({ item })), held()).slice(0, Math.max(room(), 1)).map(({ item }) => item);
+    for (const item of some) take({ item, round: rounds.census, touches: [], rewrites: [] });
+    if (some.length > 0) wake();
+    return some;
+  };
+
+  /** Takes what waits there; returns how many that were. */
+  async function pull(): Promise<{ got: number; entries: Entry[] }> {
+    const entries = await demand.list();
+    const items = await waiting(entries);
+    const some = fill(items);
+    state.lastFresh = some.length;
+    state.lastFull = items.length > some.length;
+    if (some.length > 0) {
+      state.emptyCensus = 0;
+      log(`backlog: took ${some.length} of ${items.length} waiting items: ${some.map(({ slug }) => slug).join(", ")}`);
+    }
+    return { got: some.length, entries };
+  }
+
+  async function takeCensus(entries: readonly Entry[]): Promise<void> {
+    const round = begin("census");
+    fact({ fact: "census", round });
+    phase("Census");
+    const others = entries.filter(({ item }) => !taken.has(item.slug));
+    const known = new Set([
+      ...settled.filter((entry) => entry.outcome !== "in_progress").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]),
+      ...held().flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]),
+      ...proposed,
+      ...others.flatMap(({ item }) => [item.slug, ...(item.closes ?? [])]),
+    ]);
+    let published = 0;
+    let gaps = 0;
+    let answered = false;
+
+    const cover = async (area: { id: string; name: string } | undefined): Promise<void> => {
+      const mine = <T extends { item: Item }>(all: readonly T[]) => all.filter(({ item }) => area === undefined || item.area === undefined || item.area === area.id);
+      for (let part = 1; ; part += 1) {
+        const found = await calls.insist(() =>
+          office.census({
+            round,
+            wanted: Infinity,
+            known: [...known].filter((slug) => area === undefined || (areaOf.get(slug) ?? area.id) === area.id),
+            mine: mine(held()),
+            parked: [...parked].map(([slug, { on }]) => [slug, on] as const),
+            taken: [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))],
+            level: "",
+            everything: { others: mine(others).map(({ item, state: its }) => `${item.slug}: ${item.title} (${its})`), name: [area?.id, part > 1 ? part : undefined].filter((one) => one !== undefined).join("-"), ...(area && { area }) },
+          }),
+        );
+        if (found === null) return log(`census w${round}${area ? ` ${area.id}` : ""}: no answer`);
+        answered = true;
+        const fresh = gates.groupByCause(found.items.filter((one) => !known.has(one.slug) && !taken.has(one.slug) && (tooling || one.kind !== "tooling")));
+        for (const item of fresh) {
+          if (area !== undefined) item.area = area.id;
+          for (const slug of [item.slug, ...(item.closes ?? [])]) known.add(slug);
+          if (item.area) areaOf.set(item.slug, item.area);
+          demand.offer(item);
+        }
+        published += fresh.length;
+        const left = room() > 0 ? fresh.length - fill(fresh).length : fresh.length;
+        state.lastFresh += fresh.length;
+        state.lastFull ||= left > 0;
+        log(`census w${round}${area ? ` ${area.id}` : ""}: ${found.summary} (${fresh.length} items put on the backlog${found.gaps_remaining > 0 ? `, ${found.gaps_remaining} gaps still to be described` : ""})`);
+        if (found.gaps_remaining === 0 || fresh.length === 0) {
+          gaps += found.gaps_remaining;
+          return;
+        }
+      }
+    };
+    await Promise.all(areas.length === 0 ? [cover(undefined)] : areas.map(cover));
+
+    state.lastGaps = published + gaps;
+    journal.write({ e: "census", round, gaps: state.lastGaps });
+    log(`census w${round}: ${published} items put on the backlog`);
+    if (!answered) state.dry = "census_failed";
+    else if (published > 0) state.emptyCensus = 0;
+    else {
+      state.emptyCensus += 1;
+      if (gaps === 0) state.dry = "no_gaps";
+      else if (state.emptyCensus >= stallWaves) state.dry = "census_stalled";
+    }
+  }
+
+  async function sharedRound(): Promise<void> {
+    busy.census = true;
+    try {
+      const rest = looked + LOOK_MS - Date.now();
+      if (rest > 0) await wait(rest);
+      state.settledSinceCensus = 0;
+      state.landedSinceCensus = false;
+      let { got } = await pull();
+      for (let said = false; got === 0 && rounds.census < maxWaves; said = true) {
+        if (await demand.beginCensus()) {
+          // What another run's census put up meanwhile.
+          const now = await pull();
+          if (now.got === 0) await takeCensus(now.entries);
+          demand.endCensus();
+          break;
+        }
+        if (!said) log("census: another run takes one now; this one takes what that finds");
+        await wait(TURN_MS);
+        ({ got } = await pull());
+      }
+    } finally {
+      looked = Date.now();
+      busy.census = false;
+    }
+  }
+
+  /** Whether there may be more: a census of this run's own, or something on the backlog. */
+  const more = (): boolean => rounds.census < maxWaves || state.lastFull || state.settledSinceCensus > 0;
+
+  return { sharedRound, more };
+}

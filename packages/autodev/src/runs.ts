@@ -1,4 +1,5 @@
-import { apply, type Fact, noFacts, type RunFacts } from "./facts.js";
+import { apply, type Fact, noFacts, type Redo, type RunFacts } from "./facts.js";
+import type { Tokens } from "@tack/devkit";
 import type { Message } from "./loop/types.js";
 import type { RunRecord, RunRecorder } from "./record.js";
 
@@ -27,6 +28,9 @@ export interface RunAgent {
   outcome: AgentOutcome;
   startedAt: string;
   endedAt?: string;
+  tokens?: Tokens;
+  /** The item was worked on again when it started, and why (./facts.ts). */
+  redo?: Redo;
 }
 
 export interface RunLine {
@@ -76,7 +80,7 @@ export interface WorkflowEvents {
   /** From the loop only; DSH's engine has no such event. */
   on(event: "workflow/fact", listener: (info: Info, fact: Fact) => void): () => void;
   on(event: "workflow/agent-start", listener: (info: Info, agent: { seq: number; label: string; phase?: string; item?: string; childId: unknown }) => void): () => void;
-  on(event: "workflow/agent-end", listener: (info: Info, agent: { seq: number; outcome: "completed" | "failed" | "cancelled" }) => void): () => void;
+  on(event: "workflow/agent-end", listener: (info: Info, agent: { seq: number; outcome: "completed" | "failed" | "cancelled"; tokens?: Tokens }) => void): () => void;
   on(event: "workflow/end", listener: (info: Info, result: { stopReason: "completed" | "cancelled" | "error"; error?: string; agentsStarted: number }) => void): () => void;
 }
 
@@ -189,7 +193,8 @@ export class RunBoard {
     });
     ctx.on("workflow/agent-start", (info, agent) => {
       const run = this.ensure(info);
-      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), ...(agent.item !== undefined && { item: agent.item }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp() };
+      const redo = agent.item === undefined ? undefined : run.facts?.items[agent.item]?.redo;
+      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), ...(agent.item !== undefined && { item: agent.item }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp(), ...(redo !== undefined && { redo }) };
       run.agents.push(entry);
       this.records.get(run.id)?.agentStart(entry);
       this.changed();
@@ -200,6 +205,7 @@ export class RunBoard {
       if (found === undefined) return;
       found.outcome = agent.outcome;
       found.endedAt = this.stamp();
+      if (agent.tokens !== undefined) found.tokens = agent.tokens;
       this.records.get(run.id)?.agentEnd(found);
       this.changed();
     });

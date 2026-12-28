@@ -9,7 +9,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordTarget } from "../../packages/codex/src/record.js";
-import { retryDelayMs, runPatiently, settleTurn } from "../../packages/codex/src/run.js";
+import type { AgentOrder } from "../../packages/devkit/src/index.js";
+import { retryDelayMs, runPatiently, settleTurn, startCodexRun } from "../../packages/codex/src/run.js";
 import { CodexAppServer, isTransient } from "../../packages/codex/src/wire.js";
 
 type Message = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown };
@@ -274,6 +275,58 @@ describe("@tack/codex wire", () => {
       { kind: "command", command: "python -c 'import rdkit'", cwd: "/work", status: "failed", exitCode: 1 },
       { kind: "file", path: "/work/plan.md", change: "add", status: "completed" },
     ]);
+  });
+});
+
+describe("@tack/codex, what whoever starts an agent asks for", () => {
+  /** One run against the scripted server; `threads` are the ones it can open again. */
+  async function run(order: AgentOrder | undefined, { threads = [] as string[], model = "gpt-a", effort = "low" } = {}) {
+    const server = fakeServer();
+    handshake(server, model);
+    server.on("thread/start", (params, id) => server.reply(id, { thread: { id: THREAD, ephemeral: params.ephemeral }, model }));
+    server.on("thread/resume", ({ threadId }, id) => (threads.includes(String(threadId)) ? server.reply(id, { thread: { id: THREAD, ephemeral: false }, model }) : server.fail(id, "no rollout found")));
+    server.on("model/list", (_params, id) => server.reply(id, { data: [{ id: model, model, supportedReasoningEfforts: ["low", "high"].map((reasoningEffort) => ({ reasoningEffort })) }] }));
+    server.on("hooks/list", (_params, id) => server.reply(id, { data: [] }));
+    server.on("turn/start", (_params, id) => {
+      server.reply(id, { turn: { id: TURN, status: "inProgress", error: null, items: [] } });
+      server.notify("thread/tokenUsage/updated", { threadId: THREAD, turnId: TURN, tokenUsage: { ...usage, last: usage.total, modelContextWindow: null } });
+      server.notify("item/completed", agentMessage("done", "final_answer"));
+      server.notify("turn/completed", completed("completed"));
+    });
+    const never = new Promise<never>(() => {});
+    const unmet: string[] = [];
+    const started = await startCodexRun(
+      { prompt: [{ type: "text", text: "the task" }], signal: signal(), cwd: "/work", parent: {} } as never,
+      {
+        cwd: "/work", ephemeral: false, effort, permissionMode: "never", env: {}, disposeGraceMs: 1, retries: 0, report: () => {}, onUnmet: (what) => unmet.push(what), ...(order && { order }),
+        spawn: () => ({ stdout: server.stdout, stdin: server.stdin, stderr: null, done: never, terminate() {}, waitForExit: async () => {} }) as never,
+      },
+    );
+    expect((await started.result).stopReason).toBe("completed");
+    const turn = server.received.find((message) => message.method === "turn/start")!.params as { effort?: string; input: { text: string }[] };
+    return { said: turn.input[0]!.text, effort: turn.effort, unmet, methods: server.received.map(({ method }) => method) };
+  }
+
+  it("goes on in the conversation it is given, and starts anew where that does not open", async () => {
+    const heard: unknown[] = [];
+    const order: AgentOrder = { resume: { conversation: "old", say: "go on" }, started: (thread) => heard.push(thread), spent: (tokens) => heard.push(tokens) };
+    const again = await run(order, { threads: ["old"] });
+    expect(again.said).toBe("go on");
+    expect(again.methods).not.toContain("thread/start");
+    expect(heard).toEqual([THREAD, { input: 20, cached: 5, output: 10 }]);
+    const anew = await run(order);
+    expect(anew.said).toBe("the task");
+    expect(anew.unmet).toEqual([expect.stringMatching(/old.*no rollout found.*a new agent takes over/)]);
+  });
+
+  it("thinks as hard as asked where the model can, else as configured, and says so once", async () => {
+    expect((await run({ effort: "high" })).effort).toBe("high");
+    const [first, second] = [await run({ effort: "max" }, { model: "gpt-b" }), await run({ effort: "max" }, { model: "gpt-b" })];
+    expect([first.effort, second.effort]).toEqual(["low", "low"]);
+    expect([first.unmet.length, second.unmet.length]).toEqual([1, 0]);
+    const plain = await run(undefined);
+    expect(plain.effort).toBe("low");
+    expect(plain.methods).not.toContain("model/list");
   });
 });
 

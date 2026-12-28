@@ -72,16 +72,19 @@ function waitingOf(chain: readonly RunView[]): Waiting[] {
     .sort((a, b) => b.items.length - a.items.length);
 }
 
+/** When each item was merged. One that an earlier part merged and a later one took out again does not count. */
+export function mergesOf(chain: readonly RunView[]): Map<string, number> {
+  const last = chain.at(-1)!.facts?.items ?? {};
+  return new Map(chain.flatMap((one) => Object.values(one.facts?.items ?? {})).flatMap(({ slug, mergedAt: at }) => (at === undefined || (last[slug] ?? { state: "merged" }).state !== "merged" ? [] : [[slug, Date.parse(at)] as const])));
+}
+
 export function pace(chain: readonly RunView[], now: number = Date.now()): Pace {
   const run = chain.at(-1)!;
   const endOf = (one: RunView) => (one.endedAt === undefined ? now : Date.parse(one.endedAt));
   const from = Date.parse(chain[0]!.startedAt);
   const to = Math.max(endOf(run), from + 1);
 
-  // Merged by an earlier part and taken out again by a later one: it does not count.
-  const last = run.facts?.items ?? {};
-  const mergedAt = new Map(chain.flatMap((one) => Object.values(one.facts?.items ?? {})).flatMap(({ slug, mergedAt: at }) => (at === undefined || (last[slug] ?? { state: "merged" }).state !== "merged" ? [] : [[slug, Date.parse(at)] as const])));
-  const merges = [...mergedAt.values()];
+  const merges = [...mergesOf(chain).values()];
   const hours = chain.reduce((sum, one) => sum + endOf(one) - Date.parse(one.startedAt), 0) / (60 * MIN);
   const round = (value: number) => Math.round(value * 10) / 10;
 

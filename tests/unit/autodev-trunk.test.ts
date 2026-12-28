@@ -353,11 +353,11 @@ describe("what keeps branches from meeting", () => {
   });
 
   it("hands the times taken on the way to Simplify, and still times the finished branch in Verify", async () => {
-    const cpu = { backend: "cpu", built: true, ran: true, t_s: 4.25 };
-    const impl = () => ({ status: "green", summary: "", worktree_path: "/w/df", branch: "autodev/df-mp2", head_sha: "aaa111", backends: [cpu], t_oracle_s: 8.5 });
+    const cpu = { backend: "cpu", built: true, ran: true, t_s: 4.25, threads: 8 };
+    const impl = () => ({ status: "green", summary: "", worktree_path: "/w/df", branch: "autodev/df-mp2", head_sha: "aaa111", backends: [cpu], t_oracle_s: 8.5, oracle_threads: 8 });
     const run = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy({ impl }));
     const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
-    expect(prompt("simplify-df-mp2")).toContain('"head_sha":"aaa111","backends":[{"backend":"cpu","built":true,"ran":true,"t_s":4.25}],"t_oracle_s":8.5');
+    expect(prompt("simplify-df-mp2")).toContain('"head_sha":"aaa111","backends":[{"backend":"cpu","built":true,"ran":true,"t_s":4.25,"threads":8}],"t_oracle_s":8.5,"oracle_threads":8');
     expect(prompt("verify-df-mp2")).not.toContain("4.25");
     const untimed = await runAutodev({ optimize_rounds: 0, max_waves: 1 }, happy());
     expect(untimed.calls.find((call) => call.label === "simplify-df-mp2")!.prompt).not.toContain("Timed already");

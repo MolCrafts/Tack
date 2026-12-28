@@ -6,6 +6,7 @@
  * conversation node shows the run with its phases and members.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import { TEARDOWN } from "@tack/devkit";
 import type { WorkflowMeta } from "./loop/meta.js";
 import type { Message } from "./loop/types.js";
 import type { RunBoard } from "./runs.js";
@@ -106,9 +107,6 @@ export interface Launched {
   jobId?: string;
   result: Promise<WorkflowResult>;
 }
-
-/** What the jobs service says when it cancels a job because Tack stops or the session's agent is closed, not because someone killed it (DSH `dsh-jobs-local`, `cancelForTeardown`). */
-export const TEARDOWN = ["jobs service disposed", "owner disposed"];
 
 export function renderResult(name: string, result: WorkflowResult, maxChars: number): string {
   const count = `${result.agentsStarted} agent${result.agentsStarted === 1 ? "" : "s"}`;

@@ -10,8 +10,9 @@
 export { type AuthState, CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, discoverWeb, login, originOf, readAuth, startWeb, webApi, webInstances, type WebInstance, webLogPath } from "./web-client.js";
 export { expandHome, resolveTackHome, TACK_HOME_DIR_NAME, TACK_HOME_ENV } from "./home.js";
 export { projectDir, projectRoot, WORK_ROOT } from "./project-dir.js";
-export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost } from "./sessions.js";
+export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost, TEARDOWN } from "./sessions.js";
 export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
+export { AGENT_ORDER, type AgentOrder, type Tokens } from "./agent-order.js";
 export { type Activity, type ActivityKind, commandOf, follow, type Outcome, report, reportNative } from "./activity.js";
 export { JUDICIOUS_ROOT, judiciousGuidance } from "./judicious.js";
 export { REVIEW_SERVICE, type Reviewer, type ReviewRequest, type Finding, type Feedback } from "./review.js";

@@ -89,8 +89,11 @@ export interface Stage {
   /** The benchmark as timed at head_sha. */
   backends?: BackendResult[];
   t_oracle_s?: number;
+  oracle_threads?: number;
   /** Not green because of something elsewhere: slugs of other items, or OWNER. */
   waits_for?: string[];
+  /** Stopped by what stopped the attempt before it. */
+  same_obstacle?: boolean;
 }
 
 export interface BackendResult {
@@ -101,6 +104,8 @@ export interface BackendResult {
   accuracy_ok?: boolean;
   max_error?: string;
   t_s?: number;
+  /** CPU threads that really computed in that timing. */
+  threads?: number;
   t_before_s?: number;
   notes?: string;
 }
@@ -127,6 +132,7 @@ export interface Verify {
   irreversible?: string;
   tolerance?: string;
   t_oracle_s?: number;
+  oracle_threads?: number;
   /** The oracle cannot run this at all: no comparison with it, every other speed rule holds. */
   no_oracle_time?: string;
   waits_for?: string[];
@@ -175,9 +181,12 @@ export interface Recheck {
   evidence?: Evidence[];
   /** Timed again when the repair could change the speed. */
   t_oracle_s?: number;
+  oracle_threads?: number;
   backends?: BackendResult[];
   /** The repair changed behaviour or much code: verify and review the whole branch again. */
   full_check: boolean;
+  /** A person decided that its speed is accepted as it is. */
+  perf_exempt?: boolean;
 }
 
 export interface Optimize {
@@ -188,6 +197,10 @@ export interface Optimize {
   backend?: string;
   t_before_s?: number;
   t_after_s?: number;
+  /** The oracle and the backend, timed in the same job as the two times above. */
+  t_oracle_s?: number;
+  oracle_threads?: number;
+  threads?: number;
   accuracy_ok?: boolean;
   waits_for?: string[];
 }
@@ -200,6 +213,7 @@ export interface Simplify {
   no_oracle_time?: string;
   review?: { title: string; taken: boolean; why: string }[];
   t_oracle_s?: number;
+  oracle_threads?: number;
   backends?: BackendResult[];
 }
 
@@ -250,6 +264,10 @@ export interface Retro {
 export interface Gate {
   ok: boolean;
   note: string;
+  /** The times were not taken alike: take them again, the code is not at fault. */
+  unfair?: boolean;
+  /** Missed by so little that the machine's noise may have done it: time it again before anybody works on it. */
+  close?: boolean;
   /** What the speed gate measured, and the speedup over the oracle it asks of each backend. */
   speeds?: Speed[];
   needs?: Record<string, number>;
@@ -265,13 +283,24 @@ export interface Retry {
   reverted?: boolean;
   /** How often this attempt was set aside for another item: its steps are asked anew after each. */
   waited?: number;
+  /** The last attempt was right and only too slow: this one works on the speed alone. */
+  tune?: Tune;
+}
+
+/** A verified branch that missed the speed gate, and what was found about it. */
+export interface Tune extends Pick<Work, "evidence" | "checked" | "faults"> {
+  impl: Stage;
+  /** With the newest times. */
+  verify: Verify;
+  speed: Gate;
 }
 
 /** What an item waits for when a person must decide. */
 export const OWNER = "owner";
 
+export const DECIDED = " DECIDED by the person this run works for: ";
 /** The attempt goes on with what the person decided. */
-export const decided = (retry: Retry, text: string): Retry => ({ ...retry, why: `${retry.why} DECIDED by the person this run works for: ${text}` });
+export const decided = (retry: Retry, text: string): Retry => ({ ...retry, why: `${retry.why}${DECIDED}${text}` });
 
 /** Everything the steps of one attempt at an item have found so far. */
 export interface Work {
@@ -309,6 +338,8 @@ export interface Work {
   /** What a blocked Optimize waits for. */
   waits?: string[];
   simplify?: Simplify | null;
+  /** The verification with the newest times: what `speed` was judged from. */
+  timed?: Verify;
   speed?: Gate;
   followUps?: Suggestion[];
   evidence?: Evidence[];

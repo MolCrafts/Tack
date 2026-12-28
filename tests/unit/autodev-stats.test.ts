@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, type Fact, noFacts } from "../../packages/autodev/src/facts.ts";
 import type { RunView } from "../../packages/autodev/src/runs.ts";
+import { cost } from "../../packages/autodev/src/cost.ts";
 import { chainOf, pace } from "../../packages/autodev/src/pace.ts";
 import { pulse } from "../../packages/autodev/src/pulse.ts";
 import { machineLoad, readLoad } from "../../packages/autodev/src/load.ts";
@@ -31,7 +32,7 @@ describe("autodev run statistics", () => {
       facts: factsOf([[0, item("a", "queued")], [20, item("a", "merged")], [55, item("b", "merged")], [58, item("d", "green")], [59, item("e", "blocked")], [59, item("f", "later")]]),
     };
     expect(pulse(run, 64, 15, { running: 4, queued: 16 }, Date.parse(at(60)))).toBe(
-      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left for later (new_items is off); 1 blocked, 0 for a person; GPU jobs: 4 running, 16 waiting",
+      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked, 0 for a person; GPU jobs: 4 running, 16 waiting",
     );
   });
 
@@ -69,6 +70,37 @@ describe("autodev run statistics", () => {
     ]);
     // Once it is over nobody works on what was in work.
     expect(pace([{ ...second, status: "cancelled", endedAt: at(120) }]).waiting.map((one) => one.why)).toContain("In work when it ended");
+  });
+
+  it("says what a merged item costs step by step, and what was cut off or done again", () => {
+    const call = (childId: string, label: string, phase: string, from: number, to: number, more = {}) => ({ seq: from, label, phase, ...itemOf(label), childId, startedAt: at(from), endedAt: at(to), outcome: "completed" as const, tokens: { input: 1000 * (to - from), cached: 900 * (to - from), output: 0 }, ...more });
+    const base = { name: "autodev", description: "", phases: [], lines: [], saved: { provider: "codex", sessionId: "s", cwd: "/" } };
+    const first: RunView = {
+      ...base, id: "first", status: "error", startedAt: at(0), endedAt: at(20), resumedAs: "second", facts: noFacts(),
+      // One conversation goes on after the stop, the other does not.
+      agents: [call("a1", "impl-a", "Implement", 0, 20, { outcome: "cancelled" }), call("b1", "impl-b", "Implement", 10, 20, { outcome: "cancelled" })],
+    };
+    const second: RunView = {
+      ...base, id: "second", status: "running", startedAt: at(30), facts: factsOf([[59, item("a", "merged")], [59, item("b", "merged")], [59, item("c", "writing")]]),
+      agents: [
+        call("a1", "impl-a", "Implement", 30, 34),
+        call("b2", "impl-b", "Implement", 30, 36),
+        call("b3", "optimize-b", "Optimize", 36, 40, { redo: "slow" }),
+        call("a2", "recheck-a", "Verify", 40, 42),
+        call("m", "merge-b", "Deliver", 42, 44, { redo: "failed" }),
+        call("c1", "impl-c", "Implement", 40, 50, { redo: "failed" }),
+      ],
+    };
+    const all = cost([first, second], Date.parse(at(60)));
+    expect(all.steps).toEqual([
+      { step: "Implement", minutes: 15, tokens: 15000 },
+      { step: "Optimize", minutes: 2, tokens: 2000 },
+      { step: "Verify", minutes: 1, tokens: 1000 },
+      { step: "Merge", minutes: 1, tokens: 1000 },
+    ]);
+    expect(all).toMatchObject({ items: 2, minutes: 19, tokens: 19000, spent: { first: 32, cut: 10, slow: 4, failed: 10, repair: 2 } });
+    expect(all.cached).toBeCloseTo(0.9);
+    expect(cost([first], Date.parse(at(20)))).toMatchObject({ items: 0, minutes: 0, spent: { cut: 30 } });
   });
 
   it("reports agents at once, time per step, and what items waited for", () => {

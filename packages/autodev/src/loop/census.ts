@@ -1,6 +1,7 @@
 /** Refills the pool: how much the run could take on, and the round that asks for it. */
 import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
+import { sharedCensus } from "./shared-census.js";
 import type { Task } from "./types.js";
 
 /** What one census can describe well in one answer; a full one is followed by the next at once. */
@@ -8,7 +9,8 @@ const CENSUS_ITEMS = 40;
 
 export type Census = ReturnType<typeof census>;
 
-export function census(run: Run, { take }: Lifecycle) {
+export function census(run: Run, items: Lifecycle) {
+  const { take } = items;
   const { state, settings, usableNames, gates, places, calls, journal, office, log, phase, fact, begin, busy, withLedger, pool, ready, researching, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, isTooling, resting, conflict } = run;
   const { areas, ahead, tooling, stallWaves } = settings;
 
@@ -68,5 +70,7 @@ export function census(run: Run, { take }: Lifecycle) {
     }
   }
 
-  return { censusRound, backlog, room };
+  /** Another census, or another look at the backlog where several runs share one. */
+  const { sharedRound, more } = sharedCensus(run, items, room);
+  return run.demand.shared ? { censusRound: sharedRound, more, backlog, room } : { censusRound, more: () => run.rounds.census < settings.maxWaves, backlog, room };
 }

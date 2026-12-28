@@ -181,6 +181,33 @@ describe("carrying a run on", () => {
     third.close();
   });
 
+  it("has the very agent that was cut off go on, once, and only where its engine still runs", async () => {
+    const dir = scratch();
+    const w = world(["a"]);
+    const abort = new AbortController();
+    const worker = { child: "c-impl", engine: "codex" };
+    const first = Journal.open("one", { dir });
+    // It had started when Tack stopped.
+    const cut: Reply = (prompt, label) => {
+      if (label === "impl-a") {
+        first.write({ e: "agent", key: "a/0/impl-a", worker });
+        abort.abort("restart");
+      }
+      abort.signal.throwIfAborted();
+      return w.reply(prompt, label);
+    };
+    await expect(runAutodev(ARGS, cut, { journal: first, repository: w.git, signal: abort.signal })).rejects.toBe("restart");
+    first.close();
+    const second = Journal.open("two", { dir, from: "one" });
+    let silent = 1;
+    const rest = await runAutodev(ARGS, (prompt, label) => (label === "impl-a" && silent-- > 0 ? null : w.reply(prompt, label)), { journal: second, repository: w.git });
+    second.close();
+    // It gave no answer: the next one is a new agent, told what it takes over.
+    expect(rest.calls.filter(({ label }) => label === "impl-a").map(({ opts }) => opts.resume)).toEqual([worker, undefined]);
+    expect(rest.calls.filter(({ opts }) => opts.resume !== undefined)).toHaveLength(1);
+    expect(rest.value.landed).toEqual(["a"]);
+  });
+
   it("checks again what changed: an answer given before the step ahead of it was done anew judged other code", async () => {
     const dir = scratch();
     const w = world(["a"]);
@@ -534,7 +561,7 @@ describe("carrying a run on after its last census", () => {
     const second = Journal.open("two", { dir, from: "one" });
     const { facts } = await runAutodev({ ...ARGS, areas }, agents, { journal: second });
     second.close();
-    expect(facts).toMatchObject({ round: 1, items: { aa: { state: "merged", area: "H", round: 1 }, bb: { state: "again", area: "H", attempt: 2, note: "simplify: lint" } } });
+    expect(facts).toMatchObject({ round: 1, items: { aa: { state: "merged", area: "H", round: 1 }, bb: { state: "parked", asks: true, area: "H", attempt: 2, note: expect.stringMatching(/^simplify: lint\. That stopped it twice in a row/) } } });
     expect(facts.items.aa!.mergedAt).toBeUndefined();
     expect(facts.retries).toHaveLength(1);
   });

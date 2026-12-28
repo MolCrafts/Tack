@@ -11,6 +11,9 @@
  *                                     ignored files, commits of no branch
  *   <project>/.tack/autodev/evidence/ one archive per item after 2 idle days,
  *                                     removed after 30
+ *   <project>/.tack/autodev/backlog.git  kept: one small repository with who has
+ *                                     which item of a shared backlog, which
+ *                                     every run brings up to date
  *   <project>/.tack/tmp/, /tmp/tack-work/  2 days; tack-work 100 GiB in all,
  *                                     the longest idle go first
  *   <project>/projects/taskforge/work/<batch>/<item>/<task>/  30 days after the

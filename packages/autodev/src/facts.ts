@@ -14,6 +14,9 @@ export interface Speed {
 /** `again`: it goes on from its kept branch. `parked`: it waits for another item or a person. `later`: this run does not begin it. */
 export type ItemState = "queued" | "writing" | "green" | "merged" | "handed_over" | "blocked" | "again" | "parked" | "later";
 
+/** Why an item is worked on again: it was too slow, or a step failed. */
+export type Redo = "slow" | "failed";
+
 export interface ItemFact {
   slug: string;
   area?: string;
@@ -27,6 +30,8 @@ export interface ItemFact {
   since: string;
   /** Which attempt this is, from 1. */
   attempt: number;
+  /** Set from its second attempt on: what ended the last one. */
+  redo?: Redo;
   /** Why it is in this state. */
   note?: string;
   /** It waits for a person's decision, and `note` says which. */

@@ -6,7 +6,10 @@
  */
 import type { HostSteps } from "../core/engine.js";
 import type { Fact, ItemState } from "../facts.js";
+import type { Backlog } from "../backlog/backlog.js";
+import { local } from "../backlog/local.js";
 import { Calls } from "./calls.js";
+import { demand as demandOf } from "./demand.js";
 import type { Finisher } from "./finish.js";
 import { gates as gatesOf } from "./gates.js";
 import type { Repository } from "./git.js";
@@ -26,6 +29,8 @@ export interface LoopDeps {
   settings: Settings;
   journal: Journal;
   repository: Repository;
+  /** Where the items wait to be taken. Default: this run's own. */
+  backlog?: Backlog;
   /** Removes what items that ended left on disk. */
   finisher?: Finisher;
   /** The target branch, where the run was given the commands to merge by (./trunk.ts). */
@@ -118,6 +123,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const past = journal.past();
   const places = new Places(deps.traffic === undefined ? agents : firstSize(agents));
   const wait = (ms: number): Promise<void> => deps.wait(ms, signal);
+  const demand = demandOf(deps.backlog ?? local, { log, wait });
   /** The tests that fail on the target branch because of a merge that could not be taken out, by item. */
   const knownRed = new Map<string, string[]>(Object.entries(past.broken).map(([slug, { tests }]) => [slug, tests]));
   const calls = new Calls({ call: steps.call, places, journal, log, signal, wait, queued: (slug, phase) => fact({ fact: "next", slug, phase }), first: (slug) => knownRed.has(slug) });
@@ -251,8 +257,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     if (kind !== "census") journal.write({ e: "round", office: kind, round: rounds[kind] });
     return rounds[kind];
   };
-  /** After the last census round the run winds down: what fails now waits for the next run. What an earlier part of this run left gets its attempt. */
-  const resting = (task: Task) => task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves;
+  /** After the last census round the run winds down, unless it goes on with a shared backlog: what fails now waits for the next run. What an earlier part of this run left gets its attempt. */
+  const resting = (task: Task) => !demand.shared && task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves;
 
   let rouse: () => void = () => undefined;
   /** Until something finishes, or somebody has the loop look again. */
@@ -266,7 +272,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   return {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait,
     ground, branch, usable, usableNames, where, verifier, proven, skillPath,
-    gates, places, calls, office, trunk, item,
+    gates, places, calls, office, trunk, item, demand,
     pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, claims, untested, clashes, waits,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
     of, landed, tell, told, isTooling, isSplit, plain, held, there, conflict, crowd, resting, inHand, inFlight, affordable,

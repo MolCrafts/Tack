@@ -139,9 +139,10 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision only a person may take; [] when another attempt can finish it now',
   };
   const noOracleTime = { type: "string", description: "only when the oracle cannot run this calculation at all: what it lacks, and how you made sure; never because timing it is laborious. '' when t_oracle_s is given" };
+  const oracleThreads = { type: "integer", description: "CPU threads that really computed in t_oracle_s, found the same way as threads: many programs stay on one until an option says otherwise; 0 without that time" };
   const backendResultSchema = {
     type: "object",
-    required: ["backend", "built", "ran"],
+    required: ["backend", "built", "ran", "threads"],
     properties: {
       backend: { type: "string" },
       built: { type: "boolean" },
@@ -150,6 +151,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       accuracy_ok: { type: "boolean", description: "CPU: vs the oracle pin; others: vs CPU and the pin" },
       max_error: { type: "string" },
       t_s: { type: "number", description: "wall time on the benchmark" },
+      threads: { type: "integer", description: "CPU threads that really computed in that timing, processes times threads: from the program's own report or its busy threads, never the number asked for; 0 when untimed" },
       t_before_s: { type: "number", description: "same backend on the target branch, built the same way (perf items)" },
       notes: { type: "string" },
     },
@@ -168,12 +170,14 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       docs: { type: "string", description: "the user documentation this step changed, or why none was needed" },
       backends: { type: "array", items: backendResultSchema, description: "the benchmark as timed at head_sha, for each backend you timed" },
       t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, if you timed it" },
+      oracle_threads: oracleThreads,
       waits_for: waitsForSchema,
+      same_obstacle: { type: "boolean", description: "not green, and what stops you is what stopped the last attempt" },
     },
   };
   const verifySchema = {
     type: "object",
-    required: ["status", "summary", "test_commands", "backends"],
+    required: ["status", "summary", "test_commands", "backends", "oracle_threads"],
     properties: {
       status: { type: "string", enum: ["green", "red", "blocked"] },
       summary: { type: "string" },
@@ -189,6 +193,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       irreversible: { type: "string", description: "effects of this branch a git revert would not undo; '' when none" },
       tolerance: { type: "string" },
       t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input" },
+      oracle_threads: oracleThreads,
       no_oracle_time: noOracleTime,
       waits_for: waitsForSchema,
       backends: { type: "array", items: backendResultSchema },
@@ -233,7 +238,9 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       head_sha: { type: "string", description: "the commit checked" },
       evidence: evidenceSchema,
       t_oracle_s: { type: "number" },
+      oracle_threads: oracleThreads,
       backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" },
+      perf_exempt: { type: "boolean", description: "true only when the person this run works for DECIDED that the speed is accepted as it is" },
     },
   };
   const simplifySchema = {
@@ -250,6 +257,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         description: "each review suggestion given to this step, by its title",
       },
       t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in this step" },
+      oracle_threads: oracleThreads,
       no_oracle_time: noOracleTime,
       backends: { type: "array", items: backendResultSchema, description: "timings of the simplified branch: Optimize starts from them" },
     },
@@ -267,6 +275,9 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       backend: { type: "string" },
       t_before_s: { type: "number" },
       t_after_s: { type: "number" },
+      threads: { type: "integer", description: "CPU threads that really computed in t_before_s and t_after_s" },
+      t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in the same job" },
+      oracle_threads: oracleThreads,
       accuracy_ok: { type: "boolean" },
       waits_for: waitsForSchema,
       test_commands: { type: "string" },

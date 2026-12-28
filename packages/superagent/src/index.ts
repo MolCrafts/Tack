@@ -17,7 +17,7 @@
  * (`web`); a one-shot headless run would never reach its first tick.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseConfig, type GitHubSecrets, type SuperagentConfig } from "./config.js";
 import { Engine, type Log } from "./core/engine.js";
@@ -198,7 +198,14 @@ export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
       return [];
     }
   };
-  const workspaceOf = (repo: string) => repoWorkspace(repo, dshWorkspaces());
+  /** The latest checkout of a repository that is still on disk. */
+  const heldBy = (repo: string): string | undefined => {
+    let latest: Task | undefined;
+    for (const [, task] of store.tasks.entries())
+      if (task.repo === repo && task.workspace !== undefined && task.updatedAt >= (latest?.updatedAt ?? 0) && existsSync(task.workspace)) latest = task;
+    return latest?.workspace;
+  };
+  const workspaceOf = (repo: string) => repoWorkspace(repo, dshWorkspaces(), heldBy(repo));
   // Every task belongs to a DSH session (./sessions.ts); opened only where tack web can open sessions.
   let cancelTask: (key: string) => void = () => {};
   const binder = new SessionBinder({

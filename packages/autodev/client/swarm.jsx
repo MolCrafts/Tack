@@ -3,15 +3,10 @@
 import { Field, Icon, Pill, Reference, Steps, Table, insertInChat } from "../../../scripts/plugin-viewers/parts.jsx";
 import {
   ActivityRiver,
-  ClusterMatrix,
-  MetricStrip,
   RailBack,
   RailCard,
-  StreamTable,
   SwarmFlow,
-  TickerList,
   TriageRail,
-  ValveList,
 } from "../../../scripts/plugin-viewers/mission.jsx";
 import { SuperagentReviewCard } from "../../../scripts/plugin-viewers/review-card.jsx";
 import { matchSuperagentTask } from "../../../scripts/plugin-viewers/superagent-task.ts";
@@ -73,7 +68,7 @@ export function AutodevFlow({ model, filterIds, selectedSlug, onSelect, superage
             }
           : null
       }
-      stageBadges={superagentHandoffCount > 0 ? { Merge: `Superagent · ${superagentHandoffCount} PRs` } : null}
+      stageBadges={superagentHandoffCount > 0 ? { "To merge": `Superagent · ${superagentHandoffCount} PRs` } : null}
       filterIds={filterIds}
       selectedId={selectedSlug}
       onSelect={onSelect}
@@ -120,117 +115,15 @@ export function AutodevRiver({ pace, live, openDetail }) {
   );
 }
 
-export function AutodevMatrix({ areas, stages, backends, filterIds, onSelect }) {
-  const columns = useMemo(() => stages.map((s) => s.name), [stages]);
-  const rows = useMemo(
-    () =>
-      areas.map((area) => {
-        const cells = new Map(columns.map((c) => [c, []]));
-        for (const item of area.items) {
-          cells.get(item.stage)?.push({
-            id: item.slug,
-            tone: item.tone,
-            tooltip: `${item.slug} · ${item.statusLabel}`,
-            raw: item,
-          });
-        }
-        const matched = filterIds ? area.items.filter((i) => filterIds.has(i.slug)).length : 0;
-        return {
-          id: area.id,
-          badge: area.id.slice(0, 3),
-          title: area.name,
-          subtitle: `${area.items.length} item${area.items.length === 1 ? "" : "s"}${filterIds && matched > 0 ? ` · ${matched} matched` : ""}`,
-          cells,
-        };
-      }),
-    [areas, columns, filterIds],
-  );
-
-  const parityItems = useMemo(
-    () =>
-      backends.map((b) => {
-        const pct = b.total > 0 ? Math.round((100 * b.met) / b.total) : null;
-        return {
-          key: b.name,
-          label: `${b.name.toUpperCase()} GATE`,
-          value: pct !== null ? `${pct}% passing` : b.where,
-          sub: b.total > 0 ? `${b.met} of ${b.total} measured · ${b.where}` : `Backend ${b.where}`,
-          tone: b.where === "build-only" ? "neutral" : pct === null ? "neutral" : pct >= 80 ? "success" : "accent",
-        };
-      }),
-    [backends],
-  );
-
-  return (
-    <>
-      <ClusterMatrix
-        rowHeader="Area"
-        columns={columns}
-        rows={rows}
-        filterIds={filterIds}
-        onSelect={onSelect}
-        renderTip={(cell) => (
-          <>
-            <span className="tv-mono tv-strong">{cell.raw.slug}</span> · {cell.raw.stage} ·{" "}
-            {cell.raw.waitPath ? `Locked on ${cell.raw.waitPath}` : cell.raw.statusLabel}
-          </>
-        )}
-      />
-      <MetricStrip items={parityItems} />
-    </>
-  );
-}
-
-export function AutodevStream({ items, filterIds, onSelect }) {
-  const rows = useMemo(() => items.map((i) => ({ ...i, id: i.slug })), [items]);
-  return (
-    <StreamTable
-      items={rows}
-      columns={["Item", "Area", "Stage", "Status", "Calls", "Best Speed"]}
-      searchLabel="Filter items"
-      searchPlaceholder="Search slug, area, stage, or lock file…"
-      filterIds={filterIds}
-      matchesQuery={(item, q) =>
-        item.slug.toLowerCase().includes(q) ||
-        item.areaName.toLowerCase().includes(q) ||
-        item.stage.toLowerCase().includes(q) ||
-        (item.waitPath ?? "").toLowerCase().includes(q) ||
-        item.statusLabel.toLowerCase().includes(q)
-      }
-      onSelect={onSelect}
-      renderRow={(item) => (
-        <>
-          <td>
-            <span className="tv-mono tv-strong">{item.slug}</span>
-            {item.waitPath && <div className="tv-meta">{item.waitPath}</div>}
-          </td>
-          <td className="tv-meta">{item.areaName}</td>
-          <td>{item.stage}</td>
-          <td>
-            <Pill status={item.tone === "landed" ? "landed" : item.tone === "blocked" ? "blocked" : item.tone === "working" ? "running" : "waiting"}>
-              {item.statusLabel}
-            </Pill>
-          </td>
-          <td className="tv-mono">{item.calls || "—"}</td>
-          <td className="tv-mono">{item.bestSpeed !== undefined ? `${item.bestSpeed.toFixed(2)}×` : "—"}</td>
-        </>
-      )}
-    />
-  );
-}
-
+/** Beside the stage only when there is something to do there: an item somebody opened, or one that waits for an answer. */
 export function AutodevTriageRail({
   model,
-  live,
-  activeValveId,
-  onToggleValve,
   selectedItem,
   onSelect,
   onClearSelect,
   onAnswer,
   busy,
   inputActions,
-  onOpenPace,
   superagentTasks,
   onRefreshSuperagent,
 }) {
@@ -239,12 +132,12 @@ export function AutodevTriageRail({
     const matchedTask = matchSuperagentTask(superagentTasks, selectedItem.slug);
     return (
       <TriageRail ariaLabel={`Item ${selectedItem.slug}`}>
-        <RailBack label="Back to Bottlenecks & Queue" onClick={onClearSelect} />
+        <RailBack label="Close" onClick={onClearSelect} />
 
         <RailCard>
           <div className="mc-rail-head">
             <span className="tv-mono tv-strong">{selectedItem.slug}</span>
-            <Pill status={selectedItem.tone === "landed" ? "landed" : selectedItem.tone === "blocked" ? "blocked" : selectedItem.tone === "working" ? "running" : "waiting"}>
+            <Pill status={selectedItem.tone === "merged" ? "merged" : selectedItem.tone === "blocked" ? "blocked" : selectedItem.tone === "working" ? "running" : "waiting"}>
               {selectedItem.stage}
             </Pill>
             {inputActions && <Reference onClick={() => insertInChat(inputActions, selectedItem.slug + " ")} />}
@@ -298,49 +191,24 @@ export function AutodevTriageRail({
     );
   }
 
+  if (model.needsYou.length === 0) return null;
   return (
-    <TriageRail ariaLabel="Triage and bottleneck valves">
-      {model.needsYou.length > 0 && (
-        <RailCard label={`Needs You (${model.needsYou.length})`} meta="Action required" tone="warning">
-          {model.needsYou.map((item) => (
-            <div key={item.slug} className="ad-answer-item">
-              <div className="mc-rail-head">
-                <button type="button" className="tv-plain" style={{ padding: 0, minHeight: 22 }} onClick={() => onSelect(item.slug)}>
-                  <span className="tv-mono tv-strong">{item.slug}</span>
-                </button>
-                <span className="tv-meta">{item.waitSince ? duration(item.waitSince) : ""}</span>
-              </div>
-              {item.note && <div className="tv-meta">{item.note}</div>}
-              {item.asks && <AnswerForm slug={item.slug} busy={busy} onAnswer={onAnswer} />}
+    <TriageRail ariaLabel="Items that need you">
+      <RailCard label={`Needs You (${model.needsYou.length})`} meta="Action required" tone="warning">
+        {model.needsYou.map((item) => (
+          <div key={item.slug} className="ad-answer-item">
+            <div className="mc-rail-head">
+              <button type="button" className="tv-plain" style={{ padding: 0, minHeight: 22 }} onClick={() => onSelect(item.slug)}>
+                <span className="tv-mono tv-strong">{item.slug}</span>
+              </button>
+              <span className="tv-meta">{item.waitSince ? duration(item.waitSince) : ""}</span>
             </div>
-          ))}
-        </RailCard>
-      )}
+            {item.note && <div className="tv-meta">{item.note}</div>}
+            {item.asks && <AnswerForm slug={item.slug} busy={busy} onAnswer={onAnswer} />}
+          </div>
+        ))}
+      </RailCard>
 
-      <ValveList
-        label="Bottleneck Valves"
-        hint="Click to filter"
-        valves={model.valves}
-        activeId={activeValveId}
-        onToggle={onToggleValve}
-        emptyText={live ? "No active bottlenecks." : "Run ended with no queued waits."}
-        footer={
-          <button type="button" className="mc-river-link" style={{ alignSelf: "flex-start", paddingLeft: 0 }} onClick={onOpenPace}>
-            Full Queue &amp; Slice Table
-            <Icon name="chevron-right" size={12} />
-          </button>
-        }
-      />
-
-      <TickerList
-        label={`Recently Landed (${model.counts.landed})`}
-        items={model.recentlyLanded.map((i) => ({
-          id: i.slug,
-          title: i.slug,
-          badge: i.bestSpeed !== undefined ? <span className="ad-speed-ok">{i.bestSpeed.toFixed(2)}×</span> : null,
-        }))}
-        onSelect={onSelect}
-      />
     </TriageRail>
   );
 }

@@ -48,7 +48,7 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
   const run = autodevBoard().runs[0]!;
   const { items, tallies } = board(run.progress, run.agents);
   expect(tallies.map((t) => t.count)).toEqual([3, 2, 1]);
-  expect(grouped(items).map((group) => [group.label, group.items.length])).toEqual([["At work", 2], ["Blocked", 1], ["Landed", 3]]);
+  expect(grouped(items).map((group) => [group.label, group.items.length])).toEqual([["At work", 2], ["Blocked", 1], ["Merged", 3]]);
   const row = items.find((r) => r.item.continued)!;
   expect(row.trail.map((t) => t.status)).toEqual(["done", "done", "done", "skipped", "done", "running", "pending"]);
   expect(speeds(row.item).map((s) => s.met)).toEqual([true, false, undefined]);
@@ -60,20 +60,18 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
   ).toEqual(["failed", "pending"]);
 });
 
-it("builds high-density Flow, Matrix, and Bottleneck Valves models including queued items and 500+ agent scale", () => {
+it("places every item in the flow, queued ones too, at the scale of 500 agents and more", () => {
   const run = autodevBoard().runs[0]!;
   const runWithPace = { ...run, pace: pace([run as never]) };
   const { items: rows } = board(runWithPace.progress, runWithPace.agents);
   const model = buildAutodevModel(runWithPace, rows);
   // Includes both the 6 progress items AND the 2 queued facts items (ri-mp2, casscf)
   expect(model.counts.all).toBe(8);
-  expect(model.counts.landed).toBe(3);
+  expect(model.counts.merged).toBe(3);
   expect(model.counts.working).toBe(2);
   expect(model.counts.waiting).toBe(2);
   expect(model.counts.blocked).toBe(1);
-  const fileValve = model.valves.find((v) => v.id === "valve:file");
-  expect(fileValve?.subtitle).toContain("src/scf/rhf.cpp");
-  expect([...(fileValve?.slugs ?? [])]).toEqual(["ri-mp2"]);
+  expect(model.items.filter((item) => item.waitPath === "src/scf/rhf.cpp").map((item) => item.slug)).toEqual(["ri-mp2"]);
 
   // Scale smoke test: 640 items across 6 areas
   const bigFacts = {

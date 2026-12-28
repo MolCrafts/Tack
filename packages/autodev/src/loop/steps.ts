@@ -11,7 +11,7 @@ import { stepKey } from "./journal.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ran } from "./trunk.js";
-import type { Backend, Item, Merged, Optimize, Problem, Recheck, Research, Retry, Review, Simplify, Stage, Suggestion, Verify, Work } from "./types.js";
+import { type Backend, DECIDED, type Item, type Merged, type Optimize, type Problem, type Recheck, type Research, type Retry, type Review, type Simplify, type Stage, type Suggestion, type Verify, type Work } from "./types.js";
 
 export interface StepsDeps {
   settings: Settings;
@@ -48,7 +48,7 @@ export function itemSteps(deps: StepsDeps) {
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
   const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary. `;
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
-  const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, speedVerdict, roundKept } = gates;
+  const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
   const run = <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass);
 
@@ -65,6 +65,9 @@ export function itemSteps(deps: StepsDeps) {
   const testsOf = (s: Work): string => s.verify?.test_commands || s.simplify?.test_commands || s.impl?.test_commands || "the tests this branch added or changed, and those of what it touches";
   /** An earlier step ended this attempt. */
   const over = (s: Work): boolean => !green(s.impl) || (s.ports ?? []).some((port) => !green(port.result)) || s.fault !== undefined || s.unresolved !== undefined || s.simplify === null || (s.simplify !== undefined && (!green(s.simplify) || usedForbidden(s.simplify.test_commands) !== undefined));
+
+  /** The speed gate, by the newest times. */
+  const judged = (s: Work, timed: Verify): Pick<Work, "timed" | "speed"> => ({ timed, speed: gates.speedVerdict(s.item, s.required, timed) });
 
   const PROBLEMS =
     "PROBLEMS are what must be fixed before this branch may merge, and only these four. bug: a wrong result, or a failure a user would meet; its evidence is the exact command you ran and the output it printed. " +
@@ -127,7 +130,7 @@ export function itemSteps(deps: StepsDeps) {
           (s.item.kind === "tooling"
             ? `2) Check the acceptance (${s.item.acceptance}): the tool or check catches the finding it is for and passes on the clean tree; report that as accuracy_ok on cpu. 3) Do not time it. `
             : `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
-              `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `) +
+              `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} in one job, by turns, with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `) +
           `4) Drive it as a user would, on every backend that runs, through the public entry point (${s.item.entry_point || "find it: the public API, command or input file"}), not an internal setter, a test hook or the unit test${s.item.kind === "refactor" ? "; where the change is only to files of tests, benchmarks or tools, the command that runs those files is their public entry point" : ""}. For each backend save the command, its output and the resulting state under ${evidenceRoot}/${s.item.slug}/ (copy a remote job's results there) and report it in evidence with the path, checked to exist. If no public entry point reaches it, report no evidence and say so. Run the examples of the documentation this branch added or changed exactly as written: one that does not do what the text says makes the head red. ` +
           "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
           "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
@@ -170,16 +173,18 @@ export function itemSteps(deps: StepsDeps) {
     return r;
   };
 
-  /** A small repair needs a small check: what it was for, and what it changed. `replay`: the branch was verified before, and the repair may have changed what that said. */
-  const rechecked = async (s: Work, suffix: string, problems: readonly Problem[], fault: string | undefined, replay: boolean): Promise<Recheck> => {
+  /** A small repair needs a small check: what it was for, and what it changed. `replay`: the branch was verified before, and the repair may have changed what that said. `tuned`: only its speed was worked on since. */
+  const rechecked = async (s: Work, suffix: string, problems: readonly Problem[], fault: string | undefined, replay: boolean, tuned = false): Promise<Recheck> => {
+    const timing = `time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) again on every backend that runs and ${oracle}, in one job, by turns, same threads and input, best of 3 warm, and report backends and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}; slow timings never make it red`;
     const r = await run<Recheck>(
       s,
       law +
-        `RECHECK ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You wrote none of this code. ${fault !== undefined ? `A check failed (${fault})` : `An independent check found these problems: ${JSON.stringify(problems)}`}, and a repair followed. ` +
-        `1) Repeat ${fault !== undefined ? "that check" : "the evidence of each one"} at the branch head: is it gone? ${fault !== undefined || problems.some(inCode) ? `2) Run ${testsOf(s)}. ` : ""}3) Read what changed since ${s.checked ?? "that check"} (git log and git diff there): did the repair bring a new problem? ${PROBLEMS}` +
+        `RECHECK ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You wrote none of this code. ${tuned ? `It was verified and only too slow (${s.retry!.why}); since then nothing but its speed was worked on` : `${fault !== undefined ? `A check failed (${fault})` : `An independent check found these problems: ${JSON.stringify(problems)}`}, and a repair followed`}. ` +
+        `1) ${tuned ? `${timing[0]!.toUpperCase()}${timing.slice(1)}. ` : `Repeat ${fault !== undefined ? "that check" : "the evidence of each one"} at the branch head: is it gone? `}${tuned || fault !== undefined || problems.some(inCode) ? `2) Run ${testsOf(s)}. ` : ""}3) Read what changed since ${s.checked ?? "that check"} (git log and git diff there): did ${tuned ? "that work" : "the repair"} bring a new problem? ${PROBLEMS}` +
         (replay
-          ? `4) Replay this evidence through the same public entry points and report it in evidence, saved under ${evidenceRoot}/${s.item.slug}/final/: ${JSON.stringify(s.verify?.evidence ?? [])}; where the repair could change the speed, time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) again on every backend that runs and ${oracle}, same threads and input, best of 3 warm, and report backends and t_oracle_s; slow timings never make it red. `
+          ? `4) Replay this evidence through the same public entry points and report it in evidence, saved under ${evidenceRoot}/${s.item.slug}/final/: ${JSON.stringify(s.verify?.evidence ?? [])}${tuned ? "" : `; where the repair could change the speed, ${timing}`}. `
           : "") +
+        (tuned && s.retry!.why.includes(DECIDED) ? "Set perf_exempt when the person DECIDED above that this speed is accepted as it is, else never. " : "") +
         "Return in problems those still there, under the same title, and any new one. Set full_check when the repair changed behaviour beyond these problems, or so much code that the earlier check no longer describes the branch: then the whole branch is checked again and you need not go on. " +
         `status=red only if a test or that check fails. Fix nothing.${remoteNote} Report the commit you checked in head_sha.`,
       { label: `recheck-${s.item.slug}${suffix}`, phase: replay ? "Verify" : "Review", schema: schemas.recheck },
@@ -188,11 +193,25 @@ export function itemSteps(deps: StepsDeps) {
     return r;
   };
 
-  /** The one complete check, of the code as it will be merged. What it finds is repaired and checked again, alone where that is enough. */
-  const checked = async (s: Work, mark = ""): Promise<Work> => {
+  /** The code is fine, only the times do not compare or missed by a hair: they alone are taken again, once. */
+  const timedAlike = async (s: Work, mark: string): Promise<Work> => {
+    log(`${s.item.slug}: timed again: ${s.speed!.note}`);
+    const again = await run<Simplify>(
+      s,
+      law +
+        `RETIME ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. Its code is verified, ${s.speed!.unfair ? "its times are no comparison" : "and it missed the speed it needs by so little that noise of the machine may have done it"}: ${s.speed!.note}. ` +
+        `Time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on every backend that runs and ${oracle}${s.item.kind === "perf" ? `, and each backend on ${branch} built the same way (t_before_s)` : ""}: in one job, by turns, same threads and input, best of 5 warm. Look at both programs while they run before you trust a time.${remoteNote} ` +
+        `Report backends (t_s and threads each), t_oracle_s and oracle_threads. Change no code. status=green once the times are taken, however slow. Report the branch head in head_sha.`,
+      { label: `retime-${s.item.slug}${mark}`, phase: "Verify", schema: schemas.simplify },
+    );
+    return again === null ? s : { ...s, ...judged(s, gates.finalTimings(s.timed ?? s.verify!, again)) };
+  };
+
+  /** The one complete check, of the code as it will be merged. What it finds is repaired and checked again, alone where that is enough. `tuned`: it had that check, and only its speed was worked on since. */
+  const checked = async (s: Work, mark = "", tuned = false): Promise<Work> => {
     let work: Work = s;
     let open: Problem[] = s.carried ?? [];
-    let whole = true;
+    let whole = !tuned;
     for (let turn = 0; ; turn += 1) {
       const suffix = `${mark}${turn > 0 ? `-r${turn}` : ""}`;
       if (whole) {
@@ -202,10 +221,11 @@ export function itemSteps(deps: StepsDeps) {
         if (verify === null || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
         const found = sift(work, "verification", reviewOn ? verify.problems : []);
         open = found.open;
-        work = { ...work, faults: found.faults, evidence: verify.evidence ?? [], speed: speedVerdict(work.item, work.required, verify), checked: verify.head_sha ?? work.checked };
+        work = { ...work, faults: found.faults, evidence: verify.evidence ?? [], ...judged(work, verify), checked: verify.head_sha ?? work.checked };
       } else {
-        const replay = work.fault !== undefined || open.some(inCode);
-        const again = await rechecked(work, suffix, open, work.fault, replay);
+        const first = tuned && turn === 0;
+        const replay = first || work.fault !== undefined || open.some(inCode);
+        const again = await rechecked(work, suffix, open, work.fault, replay, first);
         if (again.full_check) {
           log(`${work.item.slug}: the repair changed more than the problems: checked as a whole again`);
           whole = true;
@@ -219,11 +239,11 @@ export function itemSteps(deps: StepsDeps) {
           checked: again.head_sha ?? work.checked,
           fault: again.status === "green" ? undefined : `recheck: ${again.summary}`,
           ...(again.evidence?.length && { evidence: again.evidence }),
-          ...(again.backends?.length && { speed: speedVerdict(work.item, work.required, gates.finalTimings(work.verify!, again)) }),
+          ...((again.backends?.length || again.perf_exempt) && judged(work, { ...gates.finalTimings(work.verify!, again), ...(again.perf_exempt && { perf_exempt: true, perf_exempt_reason: "accepted by the person this run works for" }) })),
         };
         if (again.status === "blocked") return work;
       }
-      if (work.fault === undefined && open.length === 0) return work;
+      if (work.fault === undefined && open.length === 0) return (work.speed?.unfair || work.speed?.close) && !low() ? timedAlike(work, mark) : work;
       const fixed = await mended(work, open, "Verify", turn, mark);
       work = fixed.work;
       if (fixed.stop) return work;
@@ -251,15 +271,23 @@ export function itemSteps(deps: StepsDeps) {
   /** Where the worktree of an item is made. */
   const treeOf = (item: Item): string => `<repo>/.tack/worktrees/${item.slug}`;
 
+  /** A step that an attempt at the speed alone leaves out: what it would do was done and checked. */
+  const unlessTuned = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (s.retry?.tune === undefined ? step(s) : s);
+
   const write: ((s: Work) => Promise<Work>)[] = [
     async (s) => {
+      if (s.retry?.tune !== undefined) {
+        const { verify, ...rest } = s.retry.tune;
+        const { summary, test_commands, head_sha, backends, t_oracle_s, oracle_threads } = verify;
+        return { ...s, ...rest, verify, timed: verify, ports: [], repairs: 0, suggestions: [], simplify: { status: "green", summary, test_commands, head_sha, backends, t_oracle_s, oracle_threads } };
+      }
       if (s.research === null || s.research!.status !== "ok") return { ...s, impl: null };
       const cont = s.retry ?? (s.item.continue_branch ? { branch: s.item.continue_branch, why: s.item.continue_why ?? "see the ledger's in_progress entry", attempt: 0 } : undefined);
       const impl = await run<Stage>(
         s,
         law +
           (cont
-            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
+            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: a person is asked then. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
             : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
           scopeOf(s.item) +
           `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research!.algorithm}. Oracle sources: ${s.research!.oracle_files}. Plan: ${s.research!.plan}. Make it fast from the start: ${s.research!.optimizations ?? "follow the oracle's layout"}. ` +
@@ -273,7 +301,7 @@ export function itemSteps(deps: StepsDeps) {
       );
       return { ...s, impl };
     },
-    async (s) => {
+    unlessTuned(async (s) => {
       if (!green(s.impl) || !s.impl!.worktree_path) return { ...s, ports: [] };
       const ports: NonNullable<Work["ports"]> = [];
       for (const name of s.required.filter((n) => n !== "cpu")) {
@@ -301,9 +329,9 @@ export function itemSteps(deps: StepsDeps) {
         if (!green(p)) break;
       }
       return { ...s, ports };
-    },
+    }),
     // The project's own quick check, by program: what a machine finds in minutes takes no agent's reading.
-    async (s) => {
+    unlessTuned(async (s) => {
       let work: Work = { ...s, repairs: 0, suggestions: [] };
       // Carried on behind this check, the worktree holds what a later step was doing.
       const behind = ["review", "simplify"].some((step) => begun(stepKey(s.item.slug, s.retry, `${step}-${s.item.slug}`)));
@@ -316,21 +344,21 @@ export function itemSteps(deps: StepsDeps) {
         if (fixed.stop) return fixed.work;
         work = fixed.work;
       }
-    },
+    }),
     // A second pair of eyes, before anything is made fast or verified: it may still change how the item is built.
-    async (s) => {
+    unlessTuned(async (s) => {
       if (over(s) || !reviewOn) return s;
       const review = await reviewed(s, "", []);
       const { open, faults } = sift(s, "review", review.problems);
       return { ...s, faults, carried: open, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha };
-    },
-    async (s) => {
+    }),
+    unlessTuned(async (s) => {
       if (over(s)) return s;
       const design = s.suggestions!.filter((x) => x.area === "architecture" && x.when === "now");
       const found = s.carried ?? [];
       // Timed already on the way here: only what this step changes is timed again. Verify times the finished branch by itself.
       const timed = [s.impl!, ...(s.ports ?? []).flatMap(({ result }) => (result ? [result] : []))]
-        .map(({ head_sha, backends = [], t_oracle_s }) => ({ head_sha, backends: backends.filter((one) => one.ran && one.t_s), t_oracle_s }))
+        .map(({ head_sha, backends = [], t_oracle_s, oracle_threads }) => ({ head_sha, backends: backends.filter((one) => one.ran && one.t_s), t_oracle_s, oracle_threads }))
         .filter((one) => one.head_sha && (one.backends.length > 0 || one.t_oracle_s));
       const simp = await run<Simplify>(
         s,
@@ -374,17 +402,16 @@ export function itemSteps(deps: StepsDeps) {
         if (fixed.stop) return work;
       }
       return { ...work, carried: words };
-    },
+    }),
     async (s) => {
       if (over(s)) return { ...s, rounds: [] };
       const rounds: NonNullable<Work["rounds"]> = [];
-      // Each speed suggestion of the review gets a round of its own, within max_optimize_rounds.
       const ideas = s.suggestions!.filter((x) => x.area === "performance" && x.when === "now");
-      const planned = Math.max(optimizeRounds, Math.min(ideas.length, maxOptimizeRounds));
       let misses = 0;
       let waits: string[] | undefined;
+      let answered = false;
       let cpuT = byName(s.simplify!.backends, "cpu")?.t_s;
-      const tOracle = s.simplify!.t_oracle_s;
+      let tOracle = gates.unlike(s.simplify!) === undefined ? s.simplify!.t_oracle_s : undefined;
       const gpuT: Record<string, number> = Object.fromEntries(
         s.required
           .filter((n) => n !== "cpu")
@@ -393,11 +420,16 @@ export function itemSteps(deps: StepsDeps) {
             return r?.ran === true && r.t_s ? [[n, r.t_s]] : [];
           }),
       );
-      // Below the speed gate (CPU vs oracle, or a GPU losing to CPU) the item keeps optimizing past optimize_rounds, up to max_optimize_rounds.
+      // Below the speed gate (CPU vs oracle, or a GPU losing to CPU) the item keeps optimizing, up to max_optimize_rounds.
       const cpuBehind = () => againstOracle(s.item) && Boolean(cpuT && tOracle && tOracle / cpuT < oracleSpeedup("cpu"));
-      const gpuOracle = againstOracle(s.item) && tOracle;
-      const gpuBehind = () => (!cpuT ? [] : Object.entries(gpuT).filter(([n, t]) => cpuT! / t < gpuMinSpeedup || (gpuOracle && tOracle / t < oracleSpeedup(n))));
+      const gpuOracle = (n: string): number | undefined => (againstOracle(s.item) && tOracle ? tOracle / gpuT[n]! : undefined);
+      const gpuBehind = () => (!cpuT ? [] : Object.entries(gpuT).filter(([n, t]) => cpuT! / t < gpuMinSpeedup || (gpuOracle(n) ?? Infinity) < oracleSpeedup(n)));
       const behind = () => cpuBehind() || gpuBehind().length > 0;
+      // Each speed suggestion of the review gets a round of its own, within max_optimize_rounds. Beyond those, a branch known to be fast enough is left as it is; optimize_rounds is for one nobody can hold to a speed.
+      const known = againstOracle(s.item) && Boolean(cpuT && tOracle);
+      const planned = Math.max(known ? 0 : optimizeRounds, Math.min(ideas.length, maxOptimizeRounds));
+      // The last attempt missed the gate by its own times, or a person decided how to go on.
+      const tune = s.retry?.tune === undefined ? "" : `This branch is verified and only its speed is worked on. The last attempt stopped at: ${s.retry.why}. Tuning step by step did not reach it, so look for what makes it slow as a whole: compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching where that is it. ${s.retry.why.includes(DECIDED) ? "Follow what was DECIDED; where the person accepts this speed, change nothing and answer status=blocked without waits_for. " : ""}`;
       for (let round = 1; s.item.kind !== "tooling" && (round <= planned || (behind() && round <= maxOptimizeRounds)) && !low(); round += 1) {
         const target =
           (cpuBehind()
@@ -406,18 +438,19 @@ export function itemSteps(deps: StepsDeps) {
           gpuBehind()
             .map(
               ([n, t]) =>
-                `SPEED TARGET: the ${n} path must run at least ${gpuMinSpeedup}x faster than the CPU path${gpuOracle ? ` and ${oracleSpeedup(n)}x faster than ${oracle}` : ""}; it is now ${pace(cpuT! / t, "cpu")}${gpuOracle ? ` and ${pace(tOracle / t, oracle)}` : ""}. Work on the ${n} path until it is. `,
+                `SPEED TARGET: the ${n} path must run at least ${gpuMinSpeedup}x faster than the CPU path${gpuOracle(n) ? ` and ${oracleSpeedup(n)}x faster than ${oracle}` : ""}; it is now ${pace(cpuT! / t, "cpu")}${gpuOracle(n) ? ` and ${pace(gpuOracle(n)!, oracle)}` : ""}. Work on the ${n} path until it is. `,
             )
             .join("");
         const o: Optimize | null = await run<Optimize>(
           s,
           law +
-            `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl!.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ${target}` +
+            `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl!.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ${tune}${target}` +
             `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (${ideas[round - 1] ? `an independent review suggests this one, check it against the profile first: ${JSON.stringify(ideas[round - 1])}` : `ideas: ${s.research!.optimizations ?? "the oracle's own tricks"}`}). ` +
-            `${remoteNote} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend (best of 3, warm). ` +
-            `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, backend, accuracy_ok. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
+            `${remoteNote} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend${againstOracle(s.item) ? ` and ${oracle}, all in one job and by turns, on the same threads and input` : ""} (best of 3, warm); a branch is held to its speed right after this, so the times must be ones another job would repeat. ` +
+            `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, threads, backend, accuracy_ok${againstOracle(s.item) ? ", t_oracle_s, oracle_threads" : ""}. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
           { label: `optimize-${s.item.slug}-${round}`, phase: "Optimize", schema: schemas.optimize },
         );
+        answered ||= o !== null;
         const kept = roundKept(o);
         if (kept.revert && o?.commit) {
           await run<unknown>(s, law + `REVERT in worktree ${s.impl!.worktree_path}: git revert --no-edit ${o.commit} (the optimize round did not qualify: ${kept.note}), then rerun ${testsOf(s)}. Return status and summary.`, {
@@ -428,7 +461,10 @@ export function itemSteps(deps: StepsDeps) {
         }
         rounds.push({ round, kept: kept.keep, note: kept.note });
         const tuned = String(o?.backend ?? "").toLowerCase();
-        if (kept.keep && o?.t_after_s && tuned === "cpu") cpuT = o.t_after_s;
+        const paired = tuned === "cpu" && o?.t_oracle_s && o.threads && o.threads === o.oracle_threads;
+        const now = kept.keep ? o?.t_after_s : paired ? o?.t_before_s : undefined;
+        if (paired && now) [cpuT, tOracle] = [now, o.t_oracle_s];
+        else if (kept.keep && o?.t_after_s && tuned === "cpu") cpuT = o.t_after_s;
         else if (kept.keep && o?.t_after_s && tuned in gpuT) gpuT[tuned] = o.t_after_s;
         misses = kept.keep ? 0 : misses + 1;
         // Another round would meet the same obstacle.
@@ -438,11 +474,16 @@ export function itemSteps(deps: StepsDeps) {
         }
         if (misses >= (behind() ? 3 : 2)) break;
       }
+      if (s.retry?.tune !== undefined && rounds.length > 0 && !answered) throw new Error("no answer at optimize");
       return { ...s, rounds, waits, untried: ideas.slice(rounds.length) };
     },
     async (s) => {
       if (over(s)) return s;
-      const work = await checked(s);
+      let work: Work;
+      if (s.retry?.tune === undefined) work = await checked(s);
+      // Nothing changed: there is nothing to check, only times that did not compare may still say something.
+      else if (!s.rounds!.some((round) => round.kept) && !s.retry.why.includes(DECIDED)) work = s.speed!.unfair && !low() ? await timedAlike(s, "") : s;
+      else work = await checked(s, "", true);
       return { ...work, followUps: [...(work.faults ?? []), ...s.suggestions!.filter((x) => x.when === "later"), ...(s.untried ?? []), ...(s.left ?? [])] };
     },
   ];

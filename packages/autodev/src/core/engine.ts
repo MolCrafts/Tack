@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { AGENT_ORDER, type AgentOrder, type Tokens } from "@tack/devkit";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
 import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
 import type { Message } from "../loop/types.js";
 import type { WorkflowEvents } from "../runs.js";
+import { effortFor, effortsOf } from "./effort.js";
 import type { Decide } from "./pipeline.js";
 import { workerPrompt } from "./prompt.js";
+
+const GO_ON =
+  "Tack was stopped while you were at work, and is up again: go on with your task from where you were. Commands that were running then are gone; compute jobs you had submitted may have gone on. " +
+  "Look first at what is there (git status and git log in your worktree, your files, your jobs), keep what is right, finish only what is missing, and then answer in the form the task asked for.";
 
 const ONE_AGENT = "return await agent(args.prompt, args.options)";
 
@@ -23,6 +29,15 @@ interface Member {
   parent: Info;
   seq: number;
   item?: string;
+  /** What its provider is to know (@tack/codex asks for it). */
+  order: AgentOrder;
+  tokens?: Tokens;
+}
+
+/** An agent that was started: its conversation, and the provider that keeps it. */
+export interface Worker {
+  child: string;
+  engine: string;
 }
 
 /** One agent the host asks: its answer follows `schema`. */
@@ -37,6 +52,10 @@ export interface AgentCall {
   readOnly?: boolean;
   /** It works in a git worktree of its own. */
   worktree?: boolean;
+  /** The agent a stop of Tack cut off on this step: its conversation goes on, where it still opens. */
+  resume?: Worker;
+  /** Hears which agent took the step, where its conversation can be gone on with. */
+  started?(worker: Worker): void;
 }
 
 export interface Steps {
@@ -80,6 +99,8 @@ export class SeriesEvents {
     ctx.on("workflow/phase", (info, title) =>
       this.events.emit("workflow/phase", this.member(info)?.parent ?? info, title),
     );
+    // DSH's engine names a script's first agent "<name> child 1".
+    (ctx as unknown as { on(event: string, listener: (label: string) => AgentOrder | undefined): unknown }).on(AGENT_ORDER, (label) => this.members.get(label.replace(/ child \d+$/, ""))?.order);
     ctx.on("workflow/agent-start", (info, agent) => this.forward("workflow/agent-start", info, agent));
     ctx.on("workflow/agent-end", (info, agent) => this.forward("workflow/agent-end", info, agent));
   }
@@ -89,7 +110,7 @@ export class SeriesEvents {
   }
   private forward(event: string, info: Info, agent: { seq: number }) {
     const member = this.member(info);
-    this.events.emit(event, member?.parent ?? info, member ? { ...agent, seq: member.seq, ...(member.item !== undefined && { item: member.item }) } : agent);
+    this.events.emit(event, member?.parent ?? info, member ? { ...agent, seq: member.seq, ...(member.item !== undefined && { item: member.item }), ...(event === "workflow/agent-end" && member.tokens !== undefined && { tokens: member.tokens }) } : agent);
   }
 
   // The event surface consumed by the existing RunBoard and Followers.
@@ -106,6 +127,7 @@ export class SeriesEvents {
   engine(native: WorkflowEngine, work: (steps: HostSteps) => Promise<unknown>, most = 48): RunEngine {
     return {
       start: (request) => {
+        const efforts = effortsOf(request.args);
         const id = randomUUID();
         const info = { id, meta: request.meta };
         const abort = new AbortController();
@@ -119,7 +141,20 @@ export class SeriesEvents {
           if (count >= allowed) throw new BudgetSpent(allowed);
           const seq = ++count;
           const name = "autodev-" + id + "-" + seq;
-          this.members.set(name, { parent: info, seq, ...(step.item !== undefined && { item: step.item }) });
+          const engine = request.subagentProvider ?? "";
+          const member: Member = {
+            parent: info,
+            seq,
+            ...(step.item !== undefined && { item: step.item }),
+            order: {
+              effort: effortFor(step.phase, efforts),
+              // Another provider cannot open the conversation.
+              ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: GO_ON } }),
+              ...(step.started && { started: (child: string) => step.started?.({ child, engine }) }),
+              spent: (tokens) => (member.tokens = tokens),
+            },
+          };
+          this.members.set(name, member);
           try {
             const child = native.start({
               parent: request.parent,

@@ -1,12 +1,15 @@
 /** The judgements that are the loop's own: pure, over what the agents answered. */
 import type { Speed } from "../facts.js";
 import type { Settings } from "./settings.js";
-import type { BackendResult, Evidence, Gate, Item, Optimize, Problem, Retro, Simplify, Verifier, Verify } from "./types.js";
+import { type BackendResult, DECIDED, type Evidence, type Gate, type Item, type Optimize, type Problem, type Retro, type Simplify, type Verifier, type Verify } from "./types.js";
 
 export type Gates = ReturnType<typeof gates>;
 
 export const green = <T extends { status: string }>(r: T | null | undefined): r is T => r !== null && r !== undefined && r.status === "green";
 export const byName = (list: readonly BackendResult[] | undefined, name: string): BackendResult | undefined => (list ?? []).find((b) => b.backend === name);
+
+/** A miss of the speed gate from this share of the needed speed on may be noise of the machine. */
+const CLOSE = 0.8;
 
 export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpeedup, minSpeedup, requirePerf, oracleSpeedup, minRoundGain }: Settings) {
   const usedForbidden = (commands: string | undefined): string | undefined => forbidden.find((needle) => String(commands ?? "").includes(needle));
@@ -132,14 +135,21 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   const pace = (speedup: number, than: string): string => (speedup >= 1 ? `${speedup.toFixed(2)}x faster than ${than}` : `${(1 / speedup).toFixed(2)}x slower than ${than}`);
 
   /** Verify's report with the timings taken after the last change. CPU and oracle go together: only a pair of one session compares. */
-  function finalTimings(verify: Verify, last: Pick<Simplify, "backends" | "t_oracle_s"> & { no_oracle_time?: string } | null): Verify {
+  function finalTimings(verify: Verify, last: Pick<Simplify, "backends" | "t_oracle_s" | "oracle_threads"> & { no_oracle_time?: string } | null): Verify {
     const paired = Boolean(last?.t_oracle_s && byName(last.backends, "cpu")?.t_s);
     const backends = verify.backends.map((b) => {
-      const t_s = byName(last?.backends, b.backend)?.t_s;
-      return t_s && (b.backend !== "cpu" || paired) ? { ...b, t_s } : b;
+      const { t_s, threads, t_before_s } = byName(last?.backends, b.backend) ?? {};
+      return t_s && (b.backend !== "cpu" || paired) ? { ...b, t_s, threads, ...(t_before_s && { t_before_s }) } : b;
     });
-    return { ...verify, backends, ...(paired && { t_oracle_s: last!.t_oracle_s }), ...(last?.no_oracle_time && { no_oracle_time: last.no_oracle_time }) };
+    return { ...verify, backends, ...(paired && { t_oracle_s: last!.t_oracle_s, oracle_threads: last!.oracle_threads }), ...(last?.no_oracle_time && { no_oracle_time: last.no_oracle_time }) };
   }
+
+  /** The CPU path and the oracle were not shown to have run on the same number of threads: their ratio says nothing. */
+  const unlike = (v: Pick<Simplify, "backends" | "t_oracle_s" | "oracle_threads">): string | undefined => {
+    const cpu = byName(v.backends, "cpu");
+    if (!cpu?.t_s || !v.t_oracle_s || (cpu.threads && cpu.threads === v.oracle_threads)) return undefined;
+    return `cpu ran on ${cpu.threads || "an unknown number of"} threads, the oracle on ${v.oracle_threads || "an unknown number"}: time both again on the same number`;
+  };
 
   /** Held to the oracle's speed: a new capability, and a new backend of one, whose CPU path everybody runs without that device. */
   const againstOracle = (item: Item): boolean => requirePerf && (item.kind === "capability" || item.kind === "backend");
@@ -155,25 +165,27 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
       notes.push(`${backend} ${pace(ratio, than)}`);
       speeds.push({ backend, ratio: Math.round(ratio * 100) / 100, than });
     };
-    const verdict = (ok: boolean, note: string): Gate => ({ ok, note, speeds, needs });
+    const verdict = (ok: boolean, note: string, short = 0): Gate => ({ ok, note, speeds, needs, ...(!ok && short >= CLOSE && { close: true }) });
     const cpu = byName(v.backends, "cpu");
-    const speedup = cpu?.t_s && v.t_oracle_s ? v.t_oracle_s / cpu.t_s : undefined;
+    const unfair = unlike(v);
+    const speedup = unfair === undefined && cpu?.t_s && v.t_oracle_s ? v.t_oracle_s / cpu.t_s : undefined;
     if (speedup !== undefined) measured("cpu", speedup, "oracle");
     for (const name of required.filter((n) => n !== "cpu")) {
       const r = byName(v.backends, name);
       if (r?.ran !== true || !r.t_s || !cpu?.t_s) continue;
       const gain = cpu.t_s / r.t_s;
       measured(name, gain, "cpu");
-      if (gain < gpuMinSpeedup) return verdict(false, `${notes.join(", ")}: ${name} below ${gpuMinSpeedup}x faster than cpu`);
+      if (gain < gpuMinSpeedup) return verdict(false, `${notes.join(", ")}: ${name} below ${gpuMinSpeedup}x faster than cpu`, gain / gpuMinSpeedup);
     }
     if (item.kind === "perf") {
       const gains = required.map((name) => byName(v.backends, name)).flatMap((r) => (r?.ran && r.t_s && r.t_before_s ? [r.t_before_s / r.t_s] : []));
       if (gains.length === 0) return { ok: false, note: "no before/after timing" };
       const best = Math.max(...gains);
       notes.push(`speedup ${best.toFixed(2)}x`);
-      return verdict(best >= minSpeedup, notes.join(", "));
+      return verdict(best >= minSpeedup, notes.join(", "), best / minSpeedup);
     }
     if (!againstOracle(item)) return verdict(true, notes.join(", ") || "untimed (not gated)");
+    if (unfair !== undefined) return { ok: false, unfair: true, note: unfair };
     if (speedup === undefined && v.no_oracle_time && !v.t_oracle_s) {
       const blind = required.find((name) => (name === "cpu" || byName(v.backends, name)?.ran === true) && !byName(v.backends, name)?.t_s);
       return verdict(blind === undefined, `${[...notes, `not compared with the oracle: ${v.no_oracle_time}`].join(", ")}${blind === undefined ? "" : `: no ${blind} timing`}`);
@@ -181,22 +193,30 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     if (speedup === undefined) return { ok: false, note: "no CPU timing against the oracle" };
     const tOracle = v.t_oracle_s!;
     needs.cpu = oracleSpeedup("cpu");
-    let ok = speedup >= needs.cpu;
+    // The share of the needed speed that the slowest backend reaches.
+    let share = speedup / needs.cpu;
     for (const name of required.filter((n) => n !== "cpu")) {
       const r = byName(v.backends, name);
       if (r?.ran !== true) continue;
       if (!r.t_s) return verdict(false, `${notes.join(", ")}: no ${name} timing`);
       measured(name, tOracle / r.t_s, "oracle");
       needs[name] = oracleSpeedup(name);
-      if (tOracle / r.t_s < needs[name]) ok = false;
+      share = Math.min(share, tOracle / r.t_s / needs[name]);
     }
     return verdict(
-      ok,
+      share >= 1,
       `${notes.join(", ")} (needs ${Object.entries(needs)
         .map(([name, x]) => `${name} ${x}x`)
         .join(", ")} faster than oracle)`,
+      share,
     );
   }
+
+  /** An attempt ended as the last one did: in the same words, whatever was counted, measured or added since. */
+  const sameReason = (last: string, now: string): boolean => {
+    const bare = (why: string) => why.split(DECIDED)[0]!.replace(/ \(after [^)]*\)/g, "").replace(/[\d.:]+/g, "").trim();
+    return bare(now) !== "" && bare(last).startsWith(bare(now));
+  };
 
   /** One optimize round counts when it committed, stayed exact and won at least min_round_gain. */
   function roundKept(o: Optimize | null): { keep: boolean; revert: boolean; note: string } {
@@ -207,5 +227,5 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return gain >= minRoundGain ? { keep: true, revert: false, note: `${gain.toFixed(2)}x on ${o.backend ?? "?"}` } : { keep: false, revert: true, note: `only ${gain.toFixed(2)}x` };
   }
 
-  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, againstOracle, speedVerdict, roundKept };
+  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, againstOracle, unlike, speedVerdict, sameReason, roundKept };
 }

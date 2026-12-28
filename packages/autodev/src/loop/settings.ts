@@ -4,6 +4,8 @@
  */
 import { buildSpec, type MolqClient } from "@tack/compute";
 import { WORK_ROOT } from "@tack/devkit";
+import type { BacklogArg } from "../backlog/backlog.js";
+import type { Efforts } from "../core/effort.js";
 import type { Checkout } from "../checkout.js";
 import type { Item } from "./types.js";
 
@@ -87,12 +89,16 @@ export interface Args {
   feedback?: unknown;
   /** The machine that takes heavy commands as molq jobs, where work runs on this host at all. */
   build_slots?: { cluster: string; cpus?: number; memory_gib?: number; time_limit_seconds?: number; whole_machine?: boolean; shared_root?: string; max_cpus?: number };
+  /** Where the items wait to be taken (../backlog/backlog.ts): the run's own ledger, or one that several people's runs share. */
+  backlog?: BacklogArg;
   law?: string;
   benchmark_rule?: string;
   gap_sources?: string;
   build?: string;
   test?: string;
   backend_commands?: unknown;
+  /** How hard the agents think (../core/effort.ts). */
+  effort?: Partial<Efforts>;
 }
 
 /** The commit says what was verified: a branch that moved since is worked on again. */
@@ -238,7 +244,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   // Also where speed decides nothing: the numbers are reported and read.
   law += `BENCHMARK: every speed number comes from a representative benchmark: ${benchmarkRule}. Correctness decks may be tiny; speed decks may not. Give the system size with every number. No fast path, dispatch gate or tuning may apply only to the benchmark's size, shape or component count (e.g. "at most 128 plane waves", "exactly 5 components", "Γ only with one k-point"): every optimization must hold on the general path the feature runs on, or it is rejected. `;
   law +=
-    "TIMING: a ratio is valid only between times taken in one job on one machine, in alternation, at least 3 runs each, with the same threads, input and convergence thresholds; say how loaded the machine was. When the oracle cannot run where the device is, time the CPU path in both places and scale the device's time by the two CPU times. ";
+    "TIMING: a ratio is valid only between times taken in one job on one machine, in alternation, at least 3 runs each, with the same threads, input and convergence thresholds; say how loaded the machine was. SAME THREADS: many programs stay on one thread until an option of their own says otherwise, whatever the environment asks for. Switch the oracle's threading on, look how many threads really compute in each program (its own report, or its busy threads) and report them in threads and oracle_threads; times on different numbers are no comparison and do not pass. When the oracle cannot run where the device is, time the CPU path in both places and scale the device's time by the two CPU times. ";
   if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `;
   if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `;
   if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `;

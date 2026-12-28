@@ -9,6 +9,7 @@
  * browser lists it and its conversation receives the return value.
  */
 import { findWorkspaceRoot, readRunView } from "@tack/lab";
+import { cost } from "./cost.js";
 import { chainOf, pace } from "./pace.js";
 import { runProgress } from "./progress.js";
 import { isPipeline, type RunView } from "./runs.js";
@@ -45,6 +46,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export async function autodevRequest(deps: WebDeps, request: Request): Promise<Response> {
   const board = deps.workflows.board;
+  // A run and those it carries on count as one.
+  const paces = (run: RunView) => {
+    if (isPipeline(run)) return {};
+    const chain = chainOf(board, run);
+    return { pace: pace(chain), cost: cost(chain) };
+  };
   const canResume = (run: RunView) => resumable(board, run, deps.config.persist ? journalDirectory() : undefined);
   try {
     const url = new URL(request.url);
@@ -57,7 +64,7 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
         const journal = root && await readRunView(root, "autodev", run.name, {
           workflowRun: run.id, execution: run.journalLocation?.execution,
         }).catch(() => undefined);
-        return Response.json({ run: { ...run, journal, progress: runProgress(run), ...(!isPipeline(run) && { pace: pace(chainOf(board, run)) }), cancellable: board.canCancel(run.id), resumable: canResume(run) } }, { headers: HEADERS });
+        return Response.json({ run: { ...run, journal, progress: runProgress(run), ...paces(run), cancellable: board.canCancel(run.id), resumable: canResume(run) } }, { headers: HEADERS });
       }
       // Enough to pick a run from; `?run=` has all of it. Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
       const sessionId = url.searchParams.get("session");

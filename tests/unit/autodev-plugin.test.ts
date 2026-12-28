@@ -5,17 +5,18 @@
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JUDICIOUS_NOTE, LOOP, RunBoard, workerPrompt } from "../../packages/autodev/src/index.ts";
 import { mostCalls } from "../../packages/autodev/src/core/config.ts";
+import { AGENT_ORDER, type AgentOrder, TEARDOWN } from "../../packages/devkit/src/index.ts";
 import { SeriesEvents } from "../../packages/autodev/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/autodev/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
 import { autodevRequest } from "../../packages/autodev/src/web.ts";
 import { parseConfig, type Workflows } from "../../packages/autodev/src/host.ts";
 import { Journal } from "../../packages/autodev/src/loop/journal.ts";
-import { TEARDOWN } from "../../packages/autodev/src/launch.ts";
 import { resumeInterrupted, resumeRun } from "../../packages/autodev/src/resume.ts";
 import type { BoardStore, RunView } from "../../packages/autodev/src/runs.ts";
 
@@ -559,6 +560,43 @@ describe("AutoDev pipeline execution on DSH", () => {
       [1, "worker-1", "completed"], [2, "worker-2", "completed"],
     ]);
   });
+  it("tells an agent's provider how hard it is to think and which conversation to go on in, and hears back", async () => {
+    const native = bus();
+    let asks!: (label: string) => AgentOrder | undefined;
+    const series = new SeriesEvents({ on: (event: string, listener: never) => (event === AGENT_ORDER ? (asks = listener) : native.on(event as never, listener)) } as never);
+    const board = new RunBoard();
+    board.listen(series.taps);
+    const orders: (AgentOrder | undefined)[] = [];
+    const heard: unknown[] = [];
+    const engine = series.engine({
+      start(request) {
+        const info = { id: request.meta.name, meta: request.meta };
+        const order = asks(`${request.meta.name} child 1`);
+        orders.push(order);
+        // DSH refuses options that it does not know.
+        expect(Object.keys((request.args as { options: object }).options)).toEqual(["label", "phase", "schema"]);
+        native.emit("workflow/agent-start", info, { seq: 1, childId: "w", label: "x" });
+        order?.started?.("thread-7");
+        order?.spent?.({ input: 10, cached: 8, output: 2 });
+        native.emit("workflow/agent-end", info, { seq: 1, outcome: "completed" });
+        return { ...info, result: Promise.resolve({ stopReason: "completed" as const, value: 1, agentsStarted: 1 }), cancel() {}, async dispose() {} };
+      },
+    }, async ({ call }) => {
+      const step = { label: "x", prompt: "p", schema: {}, started: (worker: unknown) => heard.push(worker) };
+      await call({ ...step, phase: "Census" });
+      await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "codex" } });
+      await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "other" } });
+    });
+    const run = engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex", args: { effort: { code: "xhigh" } } });
+    expect((await run.result).stopReason).toBe("completed");
+    expect(orders.map((order) => [order?.effort, order?.resume?.conversation])).toEqual([["medium", undefined], ["xhigh", "thread-3"], ["xhigh", undefined]]);
+    expect(heard).toEqual(Array(3).fill({ child: "thread-7", engine: "codex" }));
+    expect(board.get(String(run.id))!.agents.map(({ tokens }) => tokens)).toEqual(Array(3).fill({ input: 10, cached: 8, output: 2 }));
+    expect(asks("somebody else's child 1")).toBeUndefined();
+    // The label is DSH's, so a new version of it has to be looked at.
+    expect(readFileSync(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-workflow-ptc"), "utf8")).toContain("label: `${this.meta.name} child ${callId}`");
+  });
+
   it("has a budget of agent calls that its own attempts cannot use up, and names it when one is set lower", async () => {
     const plan = { pipeline: ["dev", "opt"], review: true, publish: true } as never;
     // Discovery and Research; three calls per attempt of both stages; the pull request; three rounds of review.

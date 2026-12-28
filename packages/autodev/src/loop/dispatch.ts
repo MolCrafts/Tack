@@ -13,7 +13,7 @@ export interface Rounds {
   closeRound(): Promise<void>;
 }
 
-export function dispatcher(run: Run, { researchTask, writeTask }: Lifecycle, { census: { censusRound, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
+export function dispatcher(run: Run, { researchTask, writeTask }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
   const { state, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, claims, waits, settled, rounds, isTooling, plain, resting, conflict, crowd, inFlight, affordable } = run;
   const { agents, ahead, maxFailWaves, maxWaves } = settings;
 
@@ -104,7 +104,7 @@ export function dispatcher(run: Run, { researchTask, writeTask }: Lifecycle, { c
     const idle = quiet && inFlight() === 0 && settled.length === state.booked && !busy.close;
     const low = backlog() < ahead || (state.lastFull && room() >= Math.ceil(agents / 4));
     const changed = rounds.census === 0 || state.lastFull || (state.lastFresh > 0 && state.settledSinceCensus > 0) || state.landedSinceCensus || idle;
-    if (state.dry === undefined && !busy.census && rounds.census < maxWaves && low && changed) {
+    if (state.dry === undefined && !busy.census && more() && low && changed) {
       if (!affordable()) {
         if (inFlight() === 0) state.halt = "budget";
         return;

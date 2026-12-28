@@ -12,9 +12,14 @@
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
 import { loadConfig, Molq, molqClient } from "@tack/compute";
 import { agentOf, projectDir, REVIEW_SERVICE, type Reviewer, sessionCwd } from "@tack/devkit";
+import { openBacklog } from "./backlog/backlog.js";
+import { local } from "./backlog/local.js";
 import { checkoutOf, clash, type Place, placeOf } from "./checkout.js";
 import { deployments, mostCalls, planFor } from "./core/config.js";
 import { stages } from "./core/pipeline.js";
@@ -150,7 +155,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
           )
         : events.engine(ctx.workflowEngine, async (steps) => {
             // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
-            projectDir(cwd, "autodev");
+            const home = projectDir(cwd, "autodev");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
             const machine = new Molq(loadConfig);
             let quiet = () => undefined as void;
@@ -160,6 +165,15 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               const molq = await molqClient(loadConfig());
               const settings = readSettings(request.args as Args | undefined, molq, checkout);
               const { clusters, agents, reportEvery, merge } = settings;
+              const backlog = await openBacklog((request.args as Args | undefined)?.backlog, {
+                // One run at a time has this checkout and prefix: it is the same one when it is carried on.
+                owner: createHash("sha256").update([hostname(), checkout.key, place.prefix].join("\n")).digest("hex").slice(0, 8),
+                dir: join(home, "backlog.git"),
+                target: place.target ?? "",
+                objects: join(checkout.common, "objects"),
+                signal: steps.signal,
+              });
+              if (backlog !== local) steps.log(`backlog: ${backlog.name}`);
               quiet = every(reportEvery, async () => {
                 const states = (["running", "queued"] as const).map(async (state) => (await Promise.all(clusters.map((cluster) => machine.jobs(cluster, state)))).reduce((sum, n) => sum + n, 0));
                 const gpu = clusters.length === 0 ? undefined : await Promise.all(states).then(([running, queued]) => ({ running: running!, queued: queued! }), () => undefined);
@@ -168,6 +182,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               });
               return await runLoop(steps, {
                 settings,
+                backlog,
                 journal,
                 repository: repository(cwd),
                 finisher: finisher(cwd, molq),

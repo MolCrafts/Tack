@@ -8,7 +8,7 @@ export { css as missionCss };
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-const TONES = ["working", "waiting", "needs-user", "blocked", "landed"];
+const TONES = ["working", "waiting", "needs-user", "blocked", "merged"];
 
 function useSize() {
   const ref = useRef(null);

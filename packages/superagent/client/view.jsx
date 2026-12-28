@@ -419,7 +419,7 @@ export default function Superagent({ full, chat, back, revision }) {
                       ...(model.counts.waitingReview > 0 ? [["waiting-review", "Review", model.counts.waitingReview, "waiting"]] : []),
                       ...(model.counts.needsUser > 0 ? [["needs-user", "Needs you", model.counts.needsUser, "needs-user"]] : []),
                       ...(model.counts.blocked > 0 ? [["blocked", "Blocked", model.counts.blocked, "blocked"]] : []),
-                      ["done-today", "Done today", model.counts.doneToday, "landed"],
+                      ["done-today", "Done today", model.counts.doneToday, "merged"],
                     ]}
                     activeFacet={facet}
                     onFacet={setFacet}
