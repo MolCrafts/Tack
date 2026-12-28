@@ -228,6 +228,44 @@
   width: min(600px, calc(100% - 32px));
   box-shadow: var(--float);
 }
+/* Floating Liquid Glass Chat overlay directly on top of full-bleed Canvas */
+.tv-plane[data-chat-overlay="true"] > .tack-chat {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  margin: 0;
+  width: min(560px, calc(100% - 280px));
+  min-width: min(320px, calc(100% - 32px));
+  z-index: 4;
+  border: 0.5px solid var(--tack-glass-border);
+  border-radius: var(--r3);
+  background: var(--tack-glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--glass-shadow);
+}
+.tv-plane[data-chat-overlay="true"] > .tack-chat:has(.tack-chat-content[data-blank]) {
+  height: 134px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .tv-plane[data-chat-overlay="true"] > .tack-chat {
+    background: var(--tack-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@container (max-width: 720px) {
+  .tv-plane[data-chat-overlay="true"] > .tack-chat {
+    width: calc(100% - 24px);
+    bottom: 56px;
+  }
+}
+@container (max-width: 420px) {
+  .tv .tv-map {
+    display: none;
+  }
+}
 @container (max-width:290px) {
   .tv .tv-map {
     bottom: 56px;

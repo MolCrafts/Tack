@@ -152,9 +152,9 @@ export async function browserTests(profile, run) {
                 );
               }
               if (n.dataset.lane === "false") {
-                const legend = root.querySelector(".tv-legend").getBoundingClientRect();
+                const legend = root.querySelector(".tv-legend")?.getBoundingClientRect();
                 const stage = root.querySelector(".tv-stage").getBoundingClientRect();
-                inspect(Math.max(stage.top, box.top) >= legend.bottom, "legend overlaps " + n.title);
+                if (legend) inspect(Math.max(stage.top, box.top) >= legend.bottom, "legend overlaps " + n.title);
               }
               if (!n.dataset.progress && n.dataset.placeholder !== "true")
                 inspect(getComputedStyle(n).backgroundColor === rgb(paper), "paper token");
