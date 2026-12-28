@@ -158,8 +158,8 @@ export function buildSuperagentModel(
       Boolean(task.notes?.some((n) => n.kind === "labeled")) ||
       Boolean(task.branch && /(?:^|\/)autodev\b/i.test(task.branch));
 
-    let column: MonitorColumn = "Queued";
-    let tone: MonitorTone = "waiting";
+    let column: MonitorColumn;
+    let tone: MonitorTone;
     if (task.stage === "done") {
       column = "Done Today";
       tone = "landed";
@@ -397,14 +397,14 @@ export function buildSuperagentModel(
 }
 
 /** Identify Superagent tasks that are PR handoffs from Autodev (tack-labeled or autodev branch). */
-export function isAutodevHandoff(task: Task | null | undefined): boolean {
+export function isAutodevHandoff(task: Work | null | undefined): boolean {
   if (!task) return false;
   if (task.notes?.some((n) => n.kind === "labeled")) return true;
   return Boolean(task.branch && /(?:^|\/)autodev\b/i.test(task.branch));
 }
 
 /** Match a live Superagent task to an Autodev item slug (by branch, title, or summary). */
-export function matchSuperagentTask(tasks: readonly Task[] | null | undefined, slug: string | null | undefined): Task | null {
+export function matchSuperagentTask(tasks: readonly Work[] | null | undefined, slug: string | null | undefined): Work | null {
   if (!Array.isArray(tasks) || !slug) return null;
   const needle = slug.toLowerCase();
   return (
