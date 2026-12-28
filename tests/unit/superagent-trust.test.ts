@@ -222,14 +222,16 @@ describe("superagent: what a worker is given", () => {
     while (!existsSync(pids)) await new Promise((resolve) => setTimeout(resolve, 20));
     abort.abort();
     expect((await turn).status).toBe("interrupted");
-    const alive = readFileSync(pids, "utf8").trim().split(" ").filter((pid) => {
+    const alive = () => readFileSync(pids, "utf8").trim().split(" ").filter((pid) => {
       try {
         return process.kill(Number(pid), 0);
       } catch {
         return false;
       }
     });
-    expect(alive).toEqual([]);
+    // A killed process has a pid until the system has collected it.
+    for (let i = 0; i < 40 && alive().length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(alive()).toEqual([]);
   });
 });
 
