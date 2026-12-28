@@ -1,26 +1,14 @@
 import type { Engine } from "../src/core/engine.ts";
 type Work = ReturnType<Engine["snapshot"]>["tasks"][number];
 import { duration } from "../../../scripts/plugin-viewers/format.ts";
+import { isActive, isAutodevHandoff, refOf, short, stage } from "../../../scripts/plugin-viewers/superagent-task.ts";
 
 const span = (ms: number) => duration(0, ms);
-const ESC = String.fromCharCode(27);
-const stripAnsi = (text: string) =>
-  String(text ?? "")
-    .split(ESC)
-    .map((part, i) => (i === 0 ? part : part.replace(/^\[[0-9;]*[A-Za-z]/, "")))
-    .join("");
 const ago = (at: number, now: number) => (at ? `${span(now - at).split(" ")[0]} ago` : "");
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const short = (sha?: string) => String(sha ?? "").slice(0, 7);
-const ACTIVE = ["queued", "running", "waiting"];
-const isActive = (task: Work) => ACTIVE.includes(task.stage);
 const DAY = 86_400_000;
 const originOf = (task: Work) => task.origin ?? "request";
 const KIND: Record<string, string> = { ci: "CI fix", review: "Review", reply: "Reply", request: "Request" };
-
-/** How the inbox names a task: a red branch by its commit, everything else by its number. */
-const refOf = (task: Work) =>
-  originOf(task) === "ci" && task.brokenSha ? `${task.base} · ${short(task.brokenSha)}` : `#${task.number}`;
 
 function checksStep(task: Work, fixing: boolean) {
   if (task.pushedSha === undefined) return { status: "pending", elapsed: "" };
@@ -101,14 +89,6 @@ function steps(task: Work, now: number) {
   ];
 }
 
-export function stage(task: Work, now: number) {
-  if (task.stage === "waiting")
-    return "Waiting · " + { ci: "CI", review: "review", human: "you" }[task.waitingOn ?? "human"];
-  if (task.stage === "running") return task.origin === "review" ? "Reviewing" : "Working";
-  if (task.stage === "queued" && task.nextRunAt && task.nextRunAt > now) return "Waiting · retry";
-  return task.stage;
-}
-
 /* --------------------------------------------------------------------------
  * Superagent Standalone Daemon Monitor Model (shared Mission-Control grammar)
  * -------------------------------------------------------------------------- */
@@ -154,9 +134,7 @@ export function buildSuperagentModel(
 
   const items: MonitorTask[] = visibleRaw.map((task) => {
     const isToday = task.stage === "done" && task.updatedAt >= midnight;
-    const isHandoff =
-      Boolean(task.notes?.some((n) => n.kind === "labeled")) ||
-      Boolean(task.branch && /(?:^|\/)autodev\b/i.test(task.branch));
+    const isHandoff = isAutodevHandoff(task);
 
     let column: MonitorColumn;
     let tone: MonitorTone;
@@ -396,25 +374,4 @@ export function buildSuperagentModel(
   };
 }
 
-/** Identify Superagent tasks that are PR handoffs from Autodev (tack-labeled or autodev branch). */
-export function isAutodevHandoff(task: Work | null | undefined): boolean {
-  if (!task) return false;
-  if (task.notes?.some((n) => n.kind === "labeled")) return true;
-  return Boolean(task.branch && /(?:^|\/)autodev\b/i.test(task.branch));
-}
-
-/** Match a live Superagent task to an Autodev item slug (by branch, title, or summary). */
-export function matchSuperagentTask(tasks: readonly Work[] | null | undefined, slug: string | null | undefined): Work | null {
-  if (!Array.isArray(tasks) || !slug) return null;
-  const needle = slug.toLowerCase();
-  return (
-    tasks.find(
-      (t) =>
-        (t.branch && t.branch.toLowerCase().includes(needle)) ||
-        (t.title && t.title.toLowerCase().includes(needle)) ||
-        (t.summary && t.summary.toLowerCase().includes(needle)),
-    ) ?? null
-  );
-}
-
-export { steps, stripAnsi, short, clock, ago, isActive, originOf, KIND, refOf, DAY };
+export { steps, clock, ago, originOf, KIND, DAY };

@@ -1,12 +1,10 @@
 // Composable Superagent Review & PR widget — embeddable inside Autodev (Classic Item Inspector & Pipeline Series)
-// or standalone inside Superagent's own Monitor without duplicating UI code.
-import { Pill, Icon } from "../../../scripts/plugin-viewers/parts.jsx";
-import { RailCard } from "../../../scripts/plugin-viewers/mission.jsx";
-import { useAction } from "../../../scripts/plugin-viewers/data.js";
-import { duration } from "../../../scripts/plugin-viewers/format.ts";
-import { isActive, isAutodevHandoff, matchSuperagentTask, refOf, short, stage, stripAnsi } from "./model.ts";
-
-export { isAutodevHandoff, matchSuperagentTask };
+// or standalone inside Superagent's own Monitor without duplicating UI code. Bundled by build.mjs.
+import { Pill, Icon } from "./parts.jsx";
+import { RailCard } from "./mission.jsx";
+import { useAction } from "./data.js";
+import { duration } from "./format.ts";
+import { isActive, refOf, short, stage, stripAnsi } from "./superagent-task.ts";
 
 const SUPERAGENT_API = "api/superagent";
 

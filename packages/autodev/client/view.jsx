@@ -35,7 +35,7 @@ import {
   AutodevTriageRail,
 } from "./swarm.jsx";
 import { MissionHeader, MissionShell, missionCss } from "../../../scripts/plugin-viewers/mission.jsx";
-import { isAutodevHandoff } from "../../superagent/client/review-card.jsx";
+import { isAutodevHandoff } from "../../../scripts/plugin-viewers/superagent-task.ts";
 import swarmCss from "./swarm.css";
 
 const endpoint = "api/tack/autodev";

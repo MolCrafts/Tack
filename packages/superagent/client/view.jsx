@@ -40,14 +40,10 @@ import {
   ago,
   buildSuperagentModel,
   clock,
-  isActive,
   originOf,
-  refOf,
-  short,
-  stage,
   steps,
-  stripAnsi,
 } from "./model.ts";
+import { isActive, refOf, short, stage, stripAnsi } from "../../../scripts/plugin-viewers/superagent-task.ts";
 
 const endpoint = "api/superagent";
 const VIEWS = ["Monitor", "Tasks"];

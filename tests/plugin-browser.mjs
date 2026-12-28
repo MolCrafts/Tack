@@ -213,6 +213,8 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   ]) {
     await button(name).click();
     await pane.locator("aside").waitFor();
+    // A field inside a closed <details> has no visible label to check.
+    for (const summary of await pane.locator("aside .tv-form details:not([open]) > summary").all()) await summary.click();
     await check(file);
     await close();
   }
