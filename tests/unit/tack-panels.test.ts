@@ -60,7 +60,7 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
 
 it("builds high-density Flow, Matrix, and Bottleneck Valves models including queued items and 500+ agent scale", () => {
   const run = autodevBoard().runs[0]!;
-  const runWithPace = { ...run, pace: pace([run]) };
+  const runWithPace = { ...run, pace: pace([run as never]) };
   const { items: rows } = board(runWithPace.progress, runWithPace.agents);
   const model = buildAutodevModel(runWithPace, rows);
   // Includes both the 6 progress items AND the 2 queued facts items (ri-mp2, casscf)
