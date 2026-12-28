@@ -150,7 +150,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await capture("01-new-session");
   const search = page.getByLabel("Search sessions");
   await search.fill("no matching session");
-  assert.equal(await page.locator(".tack-session").count(), 0);
+  await page.waitForFunction(() => document.querySelector(".tack-session") === null);
   await search.clear();
   await button("Collapse sidebar").click();
   await button("Open sidebar").click();
