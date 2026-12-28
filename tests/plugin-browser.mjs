@@ -150,14 +150,14 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await capture("01-new-session");
   const search = page.getByLabel("Search sessions");
   await search.fill("no matching session");
-  assert.equal(await page.locator(".tack-session").count(), 0);
+  await page.waitForFunction(() => document.querySelector(".tack-session") === null);
   await search.clear();
   await button("Collapse sidebar").click();
   await button("Open sidebar").click();
   await button("Open right sidebar").click();
   await page.getByRole("menuitem", { name: /Autodev/ }).waitFor();
   await page.getByText("Autodev", { exact: true }).last().click();
-  await node("ccsd").waitFor();
+  await pane.locator(".mc-swarm-svg").waitFor();
   await check("07-autodev");
   const headers = await page.locator(".tack-header").evaluateAll((els) =>
     els.map((e) => {
@@ -184,49 +184,37 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     );
   assert.ok(rows.length && rows.every(Boolean));
   console.log("PASS", width, "sidebar, chat and context headers, session rows and search");
-  assert.equal(await pane.locator(".tv-node .tv-trail,.tv-columns").count(), 0);
-  for (let i = 0; i < 3; i++) await button("Zoom out").click();
-  await geometry("compact lanes");
-  assert.equal(await pane.locator(".tv-node .tv-trail").count(), 0);
-  await button("Zoom to fit").click();
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
-  // How fast it goes, and what waits for what.
-  const figures = pane.locator(".ap");
-  await figures.getByText("2 of 8", { exact: true }).waitFor();
-  await figures.getByText(/^3 in \d/).waitFor();
-  await figures.getByRole("img", { name: /^Items merged/ }).hover();
-  await figures.getByText(/ merged$/).waitFor();
-  await figures.getByRole("button", { name: /A file another item is changing/ }).click();
+  // High-density Swarm Flow, Concurrency River, Bottleneck Valves, Matrix & Stream views.
+  await pane.getByText(/2 of 8 busy/).waitFor();
+  await pane.locator(".mc-river-svg").hover();
+  await pane.getByRole("button", { name: /File Lock/ }).click();
+  await pane.locator(".mc-filter-pill").waitFor();
+  await check("08-autodev-flow");
+  await pane.getByRole("tab", { name: "Matrix", exact: true }).click();
+  await pane.locator(".mc-matrix-table").waitFor();
+  await check("08-autodev-matrix");
+  await pane.getByRole("tab", { name: "Stream", exact: true }).click();
+  await pane.locator(".mc-stream-table").waitFor();
+  await pane.locator(".mc-filter-pill").click();
+  await pane.locator(".mc-stream-row", { hasText: "grid-integrals" }).click();
+  await pane.getByText("Below target").waitFor();
+  await check("08-item");
+  await pane.getByRole("button", { name: /Back to Bottlenecks/ }).click();
+  await pane.getByRole("tab", { name: "Flow", exact: true }).click();
+  await pane.getByRole("button", { name: /Pace & Queue Details/ }).click();
   await pane.locator("aside").getByText("src/scf/rhf.cpp").waitFor();
   await check("08-pace");
   await close();
-  await node("grid-integrals").click();
-  await pane.getByText("Below target").waitFor();
-  await check("08-item");
-  const dock = await pane.locator(".tack-chat").boundingBox();
-  assert.equal(dock.width, 600);
-  const last = await pane.locator(".tv-node").last().boundingBox();
-  assert.ok(last.y + last.height <= dock.y, JSON.stringify({ last, dock }));
-  await close();
-  await page.setViewportSize({ width: 1201, height: 650 });
-  const stage = pane.locator(".tv-stage");
-  await stage.hover();
-  await page.mouse.wheel(0, 1000);
-  await page.waitForFunction(() => {
-    const chat = document.querySelector(".tack-chat").getBoundingClientRect();
-    const nodes = [...document.querySelectorAll(".tv-node")].map((el) => el.getBoundingClientRect().bottom);
-    return nodes.length > 0 && Math.max(...nodes) <= chat.top;
-  });
-  await button("Zoom to fit").click();
-  await sizes("autodev", "ccsd");
   for (const [name, file] of [
-    ["Run logs", "autodev-logs"],
-    ["Optimize", "autodev-phase"],
-    ["Start a run", "autodev-start"],
+    ["Run Logs", "autodev-logs"],
+    ["Start Run…", "autodev-start"],
   ]) {
     await button(name).click();
     await pane.locator("aside").waitFor();
+    // A field inside a closed <details> has no visible label to check.
+    for (const summary of await pane.locator("aside .tv-form details:not([open]) > summary").all()) await summary.click();
     await check(file);
     await close();
   }
@@ -279,7 +267,8 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await capture("02-add-view");
   await add.click();
   const ci = snapshot.tasks[0].title;
-  await node(ci).waitFor();
+  await pane.locator(".mc-metrics").waitFor();
+  await pane.locator(".mc-matrix-table").waitFor();
   const labels = await page.locator(".tack-tab:visible").evaluateAll((tabs) =>
     tabs.map((tab) => {
       const range = document.createRange();
@@ -299,35 +288,31 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   console.log("PASS", width, "tab names fit and clear the close control");
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
-  assert.match(await node(ci).innerText(), /×3/);
+  await pane.locator(".mc-river-svg").waitFor();
   await check("09-superagent");
-  assert.equal(await pane.locator(".tv-node .tv-trail").count(), 0);
-  await sizes("superagent", ci);
-  await button("Exit fullscreen").click();
-  await node(ci).click();
+  assert.equal(await pane.locator(".mc-swarm-svg").count(), 0);
+  await pane.getByRole("tab", { name: "Tasks", exact: true }).click();
+  await pane.locator(".mc-stream-table").waitFor();
+  await pane.locator(".mc-stream-row", { hasText: ci }).click();
   await pane.getByText("Summary", { exact: true }).waitFor();
   await check("10-task");
-  await close();
-  await node(ci).click();
   await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("api/superagent") && r.request().method() === "POST"),
-    button("Cancel task").click(),
+    button("Cancel Task").click(),
   ]);
   assert.equal(actions.at(-1).action, "cancel");
-  await close();
-  await node(snapshot.tasks.find((t) => t.stage === "blocked").title).click();
+  await pane.locator(".mc-stream-row", { hasText: snapshot.tasks.find((t) => t.stage === "blocked").title }).click();
   await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("api/superagent") && r.request().method() === "POST"),
-    button("Run again").click(),
+    button("Run Again").click(),
   ]);
   assert.equal(actions.at(-1).action, "retry");
-  await close();
-  await node("3 more done today").click();
-  await node("Build question 62").waitFor();
-  await node(snapshot.tasks[1].title).click();
+  await pane.locator(".mc-stream-row", { hasText: snapshot.tasks[1].title }).click();
   await pane.getByText(/Checking the new matrix/).waitFor();
   await check("superagent-review");
-  await close();
+  await pane.getByRole("button", { name: /Back to Daemon Triage/ }).click();
+  await pane.getByRole("tab", { name: "Monitor", exact: true }).click();
+  await button("Exit fullscreen").click();
   await button("Pause").click();
   await button("Resume").click();
   await button("Pause").waitFor();
@@ -335,7 +320,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await pane.getByLabel("Issue / PR #").fill("91");
   await pane.getByLabel("What to do").fill("Check the tests");
   await check("superagent-ask");
-  await button("Queue task").click();
+  await button("Queue Task").click();
   await pane.locator("aside").waitFor({ state: "detached" });
   assert.deepEqual(actions.at(-1), {
     action: "enqueue",

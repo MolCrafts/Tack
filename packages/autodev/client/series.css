@@ -10,7 +10,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   max-width: 1140px;
-  margin: var(--s3) auto;
+  margin: var(--s3);
   background: var(--tack-paper);
   border: var(--edge);
   border-radius: var(--r3);
@@ -40,6 +40,14 @@
 .tv .tv-series summary {
   color: var(--tack-muted);
   cursor: pointer;
+  border-radius: 6px;
+}
+.tv .tv-series summary:hover {
+  color: var(--tack-ink);
+}
+.tv .tv-series summary:focus-visible {
+  outline: 2px solid var(--tack-accent);
+  outline-offset: 2px;
 }
 .tv .tv-series pre {
   white-space: pre-wrap;
@@ -75,6 +83,7 @@
   .tv .tv-series-layout {
     grid-template-columns: 210px minmax(0, 1fr);
     width: calc(100% - 40px);
+    margin: var(--s3) auto;
   }
   .tv .tv-series header {
     grid-column: 1 / -1;
