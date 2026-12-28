@@ -5,6 +5,9 @@
  * never cached beyond the token's own lifetime.
  */
 import { createSign } from "node:crypto";
+import { githubError } from "./error.js";
+
+const REQUEST_TIMEOUT_MS = 30_000;
 
 /** The GitHub secrets the bot needs, by role. */
 export type SecretName = "token" | "appId" | "privateKey" | "webhookSecret";
@@ -66,9 +69,10 @@ export class AppAuth implements GitHubAuth {
   private async appRequest(method: string, path: string): Promise<unknown> {
     const response = await this.fetchImpl(`${this.apiUrl}${path}`, {
       method,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: { Authorization: `Bearer ${await this.jwt()}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "tack-superagent" },
     });
-    if (!response.ok) throw new Error(`GitHub App ${method} ${path}: ${response.status}`);
+    if (!response.ok) throw githubError(`GitHub App ${method} ${path}`, response, await response.text());
     return response.json();
   }
 
@@ -88,9 +92,10 @@ export class AppAuth implements GitHubAuth {
       const token = await this.installationToken(this.verifyInstallation(installation));
       for (let page = 1; page <= 10; page++) {
         const response = await this.fetchImpl(`${this.apiUrl}/installation/repositories?per_page=100&page=${page}`, {
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "tack-superagent" },
         });
-        if (!response.ok) throw new Error(`GitHub GET /installation/repositories: ${response.status} ${await response.text()}`);
+        if (!response.ok) throw githubError("GitHub GET /installation/repositories", response, await response.text());
         const batch = ((await response.json()) as { repositories: { full_name: string }[] }).repositories;
         for (const repo of batch) {
           out.push(repo.full_name);

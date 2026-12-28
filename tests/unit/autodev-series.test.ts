@@ -337,6 +337,41 @@ describe("shared discovery and strategy order", () => {
       study.close("succeeded");
     }
   });
+
+  it("waits for a job whose submission molq did not confirm, and takes its result once it did", async () => {
+    const f = fixture();
+    install(f);
+    const config = () => loadConfig({ pollMs: 1000 }, { TACK_HOME: f.d.labRoot });
+    const keys: string[] = [];
+    const molq = new Molq(config, async (_, argv) => {
+      if (argv[0] === "rpc") return { ok: true, result: { value: "demo" } };
+      keys.push(argv.at(-1)!);
+      if (keys.length === 1) return { ok: false, error: { message: "timed out", outcome: "unknown" } };
+      const dir = join(argv[4]!, ".molq", "jobs", "late-job");
+      mkdirSync(dir, { recursive: true });
+      const [program, request, response] = JSON.parse(readFileSync(argv[6]!.slice(1), "utf8")).execution.units[0].command.argv;
+      execFileSync(program, [request, response], { cwd: dir });
+      return { ok: true, result: { ref: { run_id: "late-job" }, snapshot: { state: "completed" } } };
+    });
+    const compute = new ComputeService({ config, table: new MemoryTable<ComputeJob>(), molq, logger: { warn: () => {} } });
+    f.d.remote = { cpus: 2 };
+    const said: string[] = [];
+    const runtime = { sessionId: "remote", runId: "late", local: false, signal: new AbortController().signal, log: (line: string) => void said.push(line), compute };
+    await compute.start();
+    try {
+      const study = await openStudy(f.d, runtime, "public", f.base, true);
+      study.close("succeeded");
+      expect(study.manifest.workload).toBe("public");
+    } finally {
+      compute.stop();
+    }
+    // The same request, asked again: no second job.
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(compute.list()).toMatchObject([{ state: "completed", ref: { run_id: "late-job" } }]);
+    expect(said.some((line) => line.includes("not confirmed by molq yet"))).toBe(true);
+  });
+
   it("runs an installed adapter and records real files, detecting changes between operations", async () => {
     const f = fixture();
     const program = install(f);

@@ -64,12 +64,14 @@ function snapshotOf(job: ComputeJob): Record<string, unknown> {
   };
 }
 
-/** The ledger's job behind molq's ref. */
+/** The ledger's job behind molq's ref, or behind its own id: all it has until molq confirms the submission. */
 function find(ref: Record<string, unknown>): ComputeJob | undefined {
-  return compute().byRef(ref);
+  return compute().byRef(ref) ?? (typeof ref.run_id === "string" ? compute().get(ref.run_id) : undefined);
 }
 
-const unknown = (ref: Record<string, unknown>): MolqReply => ({ ok: false, error: { message: `the compute ledger has no job ${String(ref.run_id)}` } });
+/** The error kind of a job that is not in the ledger. */
+export const MISSING = "missing";
+const unknown = (ref: Record<string, unknown>): MolqReply => ({ ok: false, error: { kind: MISSING, message: `the compute ledger has no job ${String(ref.run_id)}` } });
 
 export async function submitJob(config: TaskforgeConfig, projectRoot: string, spec: Record<string, unknown>, requestKey: string, owner?: JobOwner): Promise<MolqReply> {
   const service = compute();
@@ -77,8 +79,10 @@ export async function submitJob(config: TaskforgeConfig, projectRoot: string, sp
   const sessionId = (owner !== undefined ? await sessionFor(owner) : undefined) ?? "";
   try {
     const job = await service.submit({ label, sessionId, plugin: "taskforge", projectRoot, spec, requestKey, ...(config.cluster !== undefined && { cluster: config.cluster }) });
-    if (job.ref === undefined) return { ok: false, error: { message: job.error ?? "the compute service could not submit the job" } };
-    return { ok: true, result: { ref: job.ref, snapshot: snapshotOf(job) } };
+    // Handed over, but molq has not confirmed it: the service keeps asking with the same request key, so it is not submitted again here.
+    const ref = job.ref ?? (job.state === "submitting" ? { run_id: job.id } : undefined);
+    if (ref === undefined) return { ok: false, error: { message: job.error ?? "the compute service could not submit the job" } };
+    return { ok: true, result: { ref, snapshot: snapshotOf(job) } };
   } catch (error) {
     return { ok: false, error: { message: error instanceof Error ? error.message : String(error) } };
   }
@@ -131,6 +135,8 @@ export interface JobFacts {
   terminal: boolean;
   exitCode: number | null;
   cleanupVerified?: boolean;
+  /** What the ledger says went wrong. */
+  error?: string;
   diagnostic?: unknown;
 }
 
@@ -150,6 +156,7 @@ export function jobFacts(result: Record<string, unknown> | undefined): JobFacts 
     terminal: job.terminal === true || (job.terminal === undefined && TERMINAL.has(state)),
     exitCode: typeof job.exit_code === "number" ? job.exit_code : null,
     ...(typeof diagnostic?.cleanup_verified === "boolean" && { cleanupVerified: diagnostic.cleanup_verified }),
+    ...(typeof job.error === "string" && { error: job.error }),
     ...(diagnostic !== undefined && { diagnostic }),
   };
 }

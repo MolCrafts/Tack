@@ -8,13 +8,11 @@
  * the web app's launch link, or that the instance file of a running `tack
  * web` of this home provides (`discoverWeb`). `tack agent` prints JSON; `tack
  * run --attach` prints the answer like a local run (or JSON with `--json`).
- * Failures print `{ "error": { "code", "message", ... } }` and exit with a
- * fixed code (`agentExitCode`).
+ * A result exits with `resultExitCode`; failures print
+ * `{ "error": { "code", "message", ... } }` and exit with `agentExitCode`.
  */
 import { randomUUID } from "node:crypto";
-import { discoverWeb } from "@tack/devkit";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { type AuthState, CommandError, discoverWeb, login, originOf, readAuth } from "@tack/devkit";
 
 export type AgentAction =
   | { action: "login"; launchUrl: string }
@@ -45,16 +43,39 @@ export class AgentCommandError extends Error {
 
 /**
  * Exit codes every `tack agent` action (and `tack run --attach`) keeps:
- * 0 done, 1 any other failure, 2 bad request, 3 waiting for an answer or still
- * running, 4 not found, 5 no `tack web` / not logged in / not served, 6 conflict.
+ * 0 done, 1 any other failure (also a turn or a tool that failed), 2 bad
+ * request, 3 waiting for an answer, still running or not started, 4 not found,
+ * 5 no `tack web` / not logged in / not served, 6 conflict.
  */
 export const EXIT = { ok: 0, failed: 1, badRequest: 2, waiting: 3, notFound: 4, unavailable: 5, conflict: 6 } as const;
+
+/** The state of a Session as `attach.*` sends it; `outcome` is missing from a `tack web` older than it. */
+interface SessionState {
+  status: string;
+  cursor: number;
+  outcome?: string | null;
+  truncated?: boolean;
+  entries: { kind: string; text?: string }[];
+  interactions: { id: string; kind: string; intent?: string | null; toolName?: string; questions?: { question: string; detail?: string; options?: { label: string }[] }[] }[];
+}
+
+/** Whether what the caller waited for is over: an answer is needed, or a turn ended and nothing runs. */
+const settled = (state: SessionState): boolean => state.status === "waiting" || (state.status === "idle" && state.outcome !== null);
+
+/** The exit code of a result. Only the actions that wait for a turn report on it; reading a Session that runs is done once it is read. */
+export function resultExitCode(action: AgentAction["action"], result: unknown): number {
+  if (action === "invoke") return (result as { isError?: boolean }).isError === true ? EXIT.failed : EXIT.ok;
+  const state = action === "wait" ? result as SessionState : action === "run" || action === "send" ? (result as { state?: SessionState }).state : undefined;
+  if (state === undefined) return EXIT.ok;
+  if (state.status !== "idle" || !settled(state)) return EXIT.waiting;
+  return (state.outcome ?? "completed") === "completed" ? EXIT.ok : EXIT.failed;
+}
 
 /** The exit code of a failure, from its own code or the runtime's. */
 export function agentExitCode(error: AgentCommandError): number {
   const remote = (error.detail?.detail as { code?: unknown } | undefined)?.code;
   const code = typeof remote === "string" ? remote : error.code;
-  if (code === "gateway/bad-request" || /-invalid$|\/attach-|\/task-invalid$/u.test(code)) return EXIT.badRequest;
+  if (code === "gateway/bad-request" || /-invalid$|^agent\/(attach-|usage$|login-token-missing$)/u.test(code)) return EXIT.badRequest;
   if (code === "attach/not-found") return EXIT.notFound;
   if (code === "attach/conflict") return EXIT.conflict;
   if (["attach/unavailable", "attach/denied", "attach/closed", "agent/unavailable", "agent/not-logged-in", "agent/login-failed"].includes(code)) return EXIT.unavailable;
@@ -100,29 +121,20 @@ export function answerBody(options: { option?: string[]; custom?: string; allow?
   return { selected: options.option ?? [], ...(options.custom === undefined ? {} : { custom: options.custom }) };
 }
 
-interface AuthState { default?: string; origins: Record<string, { cookie: string }> }
+const AUTH_CODES = { "url-invalid": "agent/url-invalid", "token-missing": "agent/login-token-missing", "login-refused": "agent/login-failed" } as const;
 
-/** The owner cookie lives in Tack's home, readable only by its owner. */
-export const agentStatePath = (home: string) => join(home, "agent-auth.json");
-
-async function readState(path: string): Promise<AuthState> {
-  try { return { origins: {}, ...(JSON.parse(await readFile(path, "utf8")) as Partial<AuthState>) }; }
-  catch { return { origins: {} }; }
+/** The shared web client's failures under `tack agent`'s own codes. */
+function asAgentError(error: unknown): unknown {
+  return error instanceof CommandError ? new AgentCommandError(error.code === undefined ? "agent/failed" : AUTH_CODES[error.code], error.message) : error;
 }
 
-async function writeState(path: string, state: AuthState): Promise<void> {
-  const temporary = `${path}.${process.pid}.tmp`;
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(temporary, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
-  await chmod(temporary, 0o600);
-  await rename(temporary, path);
-}
-
-function originOf(value: string): URL {
-  let url: URL;
-  try { url = new URL(value); } catch { throw new AgentCommandError("agent/url-invalid", `not a URL: ${value}`); }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new AgentCommandError("agent/url-invalid", `not an http(s) URL: ${value}`);
-  return url;
+/** The saved logins and the origin the caller named. */
+function saved(home: string, url: string | undefined): { state: AuthState; explicit: string | undefined } {
+  try {
+    return { state: readAuth(home), explicit: url ? originOf(url) : undefined };
+  } catch (error) {
+    throw asAgentError(error);
+  }
 }
 
 async function readStdin(input: AsyncIterable<Buffer | string>): Promise<string> {
@@ -142,8 +154,7 @@ export interface AgentDeps {
 /** A caller of `attach.*` on the `tack web` at `url` (default: TACK_WEB_URL, the saved login, else a running one of this home). */
 export async function attachClient(deps: AgentDeps, url?: string): Promise<{ origin: () => string; call: (method: string, body?: Record<string, unknown>) => Promise<Record<string, unknown>> }> {
   const env = deps.env ?? process.env, request = deps.fetch ?? globalThis.fetch;
-  const state = await readState(agentStatePath(deps.home));
-  const explicit = url ? originOf(url).origin : env.TACK_WEB_URL ? originOf(env.TACK_WEB_URL).origin : undefined;
+  const { state, explicit } = saved(deps.home, url || env.TACK_WEB_URL);
   let origin = explicit ?? state.default;
   let cookie = origin === undefined ? undefined : state.origins[origin]?.cookie;
   // A running `tack web` of this home leaves an owner-only instance file: log in with it instead of a pasted link.
@@ -192,28 +203,44 @@ export async function attachClient(deps: AgentDeps, url?: string): Promise<{ ori
   return { origin: () => origin!, call };
 }
 
+/** A command line `tack agent` or `tack run --attach` does not take, as the JSON error an agent reads; commander has already told a person on stderr. */
+export function usageFailure(argv: readonly string[], message: string): { stdout: string; exitCode: number } | undefined {
+  const agent = argv[0] === "agent";
+  if (!agent && !(argv[0] === "run" && argv.includes("--attach"))) return undefined;
+  const error = { code: "agent/usage", message: message.replace(/^error: /u, "") };
+  return { stdout: agent || argv.includes("--json") ? JSON.stringify({ error }, null, 2) + "\n" : "", exitCode: EXIT.badRequest };
+}
+
 /** Run one agent action; returns the JSON value to print. */
 export async function runAgentAction(invocation: AgentInvocation, deps: AgentDeps): Promise<unknown> {
-  const request = deps.fetch ?? globalThis.fetch, statePath = agentStatePath(deps.home);
-  const state = await readState(statePath);
   if (invocation.action === "login") {
-    const launch = originOf(invocation.launchUrl), origin = launch.origin;
-    if (!launch.searchParams.get("token")) throw new AgentCommandError("agent/login-token-missing", "pass the launch link `tack web` printed, including its token");
-    const response = await request(launch.href, { redirect: "manual" });
-    const cookie = response.headers.getSetCookie().map((value) => value.split(";")[0]!).find(Boolean);
-    if (response.status < 300 || response.status >= 400 || !cookie) throw new AgentCommandError("agent/login-failed", "the launch link was refused; it is valid only for the running `tack web` process");
-    await writeState(statePath, { ...state, default: origin, origins: { ...state.origins, [origin]: { cookie } } });
-    return { version: 1, origin, loggedIn: true };
+    try {
+      const { origin } = await login(deps.home, deps.fetch ?? globalThis.fetch, invocation.launchUrl);
+      return { version: 1, origin, loggedIn: true };
+    } catch (error) {
+      if (error instanceof CommandError) throw asAgentError(error);
+      throw new AgentCommandError("agent/unavailable", `no \`tack web\` answers at that link: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   const { call } = await attachClient(deps, invocation.url);
   const text = async (value: string) => value === "-" ? (await readStdin(deps.input ?? process.stdin)).trim() : value;
+  // The runtime sends a long log in parts; the last part carries the newest status, and any part may hold the last turn's end.
+  const whole = async (sessionId: string, first: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    let state = first;
+    while (state.truncated === true) {
+      const next = await call("readAgentSession", { sessionId, after: state.cursor });
+      state = { ...next, outcome: next.outcome ?? state.outcome, entries: [...state.entries as unknown[], ...next.entries as unknown[]] };
+    }
+    return state;
+  };
   // Each Remote wait is bounded by the runtime; loop until the Session needs input, finishes, or the budget ends.
+  // Without a budget, a turn that has not started after a whole Remote wait is not going to.
   const wait = async (sessionId: string, seconds: number | undefined, after?: number) => {
     const deadline = seconds === undefined ? Number.POSITIVE_INFINITY : Date.now() + seconds * 1000;
     for (;;) {
       const timeoutMs = Math.max(0, Math.min(60_000, deadline - Date.now()));
       const current = await call("waitAgentSession", { sessionId, timeoutMs, ...(after === undefined ? {} : { after }) });
-      if (current.status !== "running" || Date.now() >= deadline) return current;
+      if (settled(current as unknown as SessionState) || Date.now() >= deadline || (seconds === undefined && current.status === "idle")) return whole(sessionId, current);
     }
   };
   switch (invocation.action) {
@@ -234,7 +261,7 @@ export async function runAgentAction(invocation: AgentInvocation, deps: AgentDep
       const receipt = await call("startAgentTask", { ...invocation.body, ...workspace, prompt });
       return { ...receipt, state: await wait(String(receipt.sessionId), invocation.wait) };
     }
-    case "status": return call("readAgentSession", { sessionId: invocation.sessionId, ...(invocation.after === undefined ? {} : { after: invocation.after }) });
+    case "status": return whole(invocation.sessionId, await call("readAgentSession", { sessionId: invocation.sessionId, ...(invocation.after === undefined ? {} : { after: invocation.after }) }));
     case "wait": return wait(invocation.sessionId, invocation.timeout, invocation.after);
     case "send": {
       const before = await call("readAgentSession", { sessionId: invocation.sessionId, after: Number.MAX_SAFE_INTEGER });
@@ -259,19 +286,17 @@ export async function runAgentAction(invocation: AgentInvocation, deps: AgentDep
   }
 }
 
-/** What `tack run --attach` prints and its exit code: 0 when the turn ended, 3 when it needs an answer or is still running. */
+/** What `tack run --attach` prints, and its exit code (`resultExitCode`). */
 export function attachRunOutput(result: unknown, json: boolean): { stdout: string; stderr: string; exitCode: number } {
-  const value = result as { sessionId: string; state: { status: string; cursor: number; entries: { kind: string; text?: string }[];
-    interactions: { id: string; kind: string; intent?: string | null; toolName?: string; questions?: { question: string; detail?: string; options?: { label: string }[] }[] }[] } };
-  const { sessionId, state } = value;
-  const exitCode = state.status === "idle" ? 0 : 3;
+  const { sessionId, state } = result as { sessionId: string; state: SessionState };
+  const exitCode = resultExitCode("run", result);
   if (json) return { stdout: JSON.stringify(result, null, 2) + "\n", stderr: "", exitCode };
-  if (state.status === "idle") {
+  if (state.status === "idle" && settled(state)) {
     const answer = state.entries.filter((entry) => entry.kind === "assistant").at(-1)?.text ?? "";
-    return { stdout: answer ? `${answer}\n` : "", stderr: "", exitCode };
+    return { stdout: answer ? `${answer}\n` : "", stderr: exitCode === EXIT.ok ? "" : `tack: the turn of session ${sessionId} did not complete: ${state.outcome}\n`, exitCode };
   }
-  if (state.status === "running") {
-    return { stdout: "", stderr: `tack: session ${sessionId} is still running; follow it with: tack agent wait ${sessionId} --after ${state.cursor}\n`, exitCode };
+  if (state.status !== "waiting") {
+    return { stdout: "", stderr: `tack: session ${sessionId} ${state.status === "running" ? "is still running" : "has not started this task"}; follow it with: tack agent wait ${sessionId} --after ${state.cursor}\n`, exitCode };
   }
   let stdout = "", stderr = `tack: session ${sessionId} is waiting for an answer\n`;
   for (const interaction of state.interactions) {

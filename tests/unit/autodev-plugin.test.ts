@@ -4,10 +4,11 @@
  * stand-in engine, and the Autodev panel API.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JUDICIOUS_NOTE, LOOP, RunBoard, workerPrompt } from "../../packages/autodev/src/index.ts";
+import { mostCalls } from "../../packages/autodev/src/core/config.ts";
 import { SeriesEvents } from "../../packages/autodev/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/autodev/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/autodev/src/record.ts";
@@ -15,7 +16,7 @@ import { autodevRequest } from "../../packages/autodev/src/web.ts";
 import { parseConfig, type Workflows } from "../../packages/autodev/src/host.ts";
 import { Journal } from "../../packages/autodev/src/loop/journal.ts";
 import { TEARDOWN } from "../../packages/autodev/src/launch.ts";
-import { resumeInterrupted } from "../../packages/autodev/src/resume.ts";
+import { resumeInterrupted, resumeRun } from "../../packages/autodev/src/resume.ts";
 import type { BoardStore, RunView } from "../../packages/autodev/src/runs.ts";
 
 const dirs: string[] = [];
@@ -42,6 +43,8 @@ function bus() {
 describe("a worker's prompt", () => {
   it("says what a read-only or worktree step may do, and always ends with Judicious and the skill files it names", () => {
     expect(workerPrompt({ prompt: "p1", worktree: true })).toMatch(/^p1\n\nISOLATION: /);
+    // Which branch, from where and in which directory is the step's to say, once.
+    expect(workerPrompt({ prompt: "p1", worktree: true }).slice(0, -JUDICIOUS_NOTE.length)).not.toMatch(/worktree add|HEAD|-b /);
     expect(workerPrompt({ prompt: "p2", readOnly: true })).toBe(`READ-ONLY: inspect only. Do not edit, create or delete files, and do not commit.\n\np2${JUDICIOUS_NOTE}`);
     expect(workerPrompt({ prompt: "p3" })).toBe(`p3${JUDICIOUS_NOTE}`);
     // Every skill file the note names is shipped.
@@ -70,6 +73,52 @@ describe("run board", () => {
     expect(run.agents.map((agent) => agent.outcome)).toEqual(["completed", "cancelled"]);
     expect(run.lines.map((line) => line.text)).toEqual(["A", "hello"]);
     expect(board.canCancel("run-1")).toBe(false);
+  });
+});
+
+describe("what the board keeps", () => {
+  const start = (events: ReturnType<typeof bus>, id: string) => events.emit("workflow/start", { id, meta: META });
+
+  it("drops no run of its own for scripts the model runs, and keeps the newest of each", () => {
+    let kept: RunView[] = [];
+    const events = bus();
+    const board = new RunBoard(undefined, undefined, { load: () => [], save: (runs) => void (kept = [...runs]) });
+    board.listen(events as never);
+    const end = (id: string) => events.emit("workflow/end", { id, meta: META }, { stopReason: "completed", agentsStarted: 0 });
+    for (let i = 0; i < 25; i += 1) {
+      start(events, `own-${i}`);
+      board.adopt(`own-${i}`, { provider: "codex", sessionId: "s", cwd: "/w" }, { cancel: () => undefined });
+      end(`own-${i}`);
+    }
+    for (let i = 0; i < 60; i += 1) {
+      start(events, `script-${i}`);
+      end(`script-${i}`);
+    }
+    board.flush();
+    const ids = board.list().map((run) => run.id);
+    expect(ids.filter((id) => id.startsWith("own-"))).toHaveLength(20);
+    expect(ids).toEqual(expect.arrayContaining(["own-24", "own-5", "script-59"]));
+    expect(ids.length).toBeLessThanOrEqual(41);
+    expect(kept.filter((run) => run.saved !== undefined)).toHaveLength(20);
+  });
+
+  it("says once that it cannot be saved, or that a run cannot be recorded, and goes on", () => {
+    const warned: string[] = [];
+    const events = bus();
+    let full = true;
+    const board = new RunBoard(undefined, () => { throw new Error("read-only workspace"); }, { load: () => [], save: () => { if (full) throw new Error("ENOSPC"); } }, (message) => void warned.push(message));
+    board.listen(events as never);
+    start(events, "a");
+    board.adopt("a", { provider: "codex", sessionId: "s", cwd: "/w" }, { cancel: () => undefined });
+    board.flush();
+    board.flush();
+    expect(warned).toEqual([expect.stringContaining("read-only workspace"), expect.stringContaining("ENOSPC")]);
+    full = false;
+    board.flush();
+    full = true;
+    board.flush();
+    expect(warned).toHaveLength(3);
+    expect(board.get("a")!.status).toBe("running");
   });
 });
 
@@ -110,9 +159,9 @@ function setup(recorder?: RunRecorder, store?: BoardStore) {
   const events = bus();
   const engine = fakeEngine(events);
   const jobs = fakeJobs();
-  const board = new RunBoard(undefined, recorder, store);
-  board.listen(events as never);
   const warnings: string[] = [];
+  const board = new RunBoard(undefined, recorder, store, (message) => void warnings.push(message));
+  board.listen(events as never);
   const logger = { warn: (message: string) => void warnings.push(message) };
   const followers = new Followers(events as never, logger);
   const records: { type: string; data: unknown }[] = [];
@@ -265,6 +314,26 @@ describe("recording runs in the session's workspace", () => {
     expect(JSON.parse(readFileSync(join(execution, "out", "result.json"), "utf8"))).toEqual({ ok: true });
   });
 
+  it("leaves a project's own index.md alone, says once why the run has no record, and carries the run on", async () => {
+    const root = mkdtempSync(join(tmpdir(), "own-index-"));
+    dirs.push(root);
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, "index.md"), "# My project\n");
+    const t = setup(labRecorder(() => [root]));
+    const launched = launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd: root });
+    await Promise.resolve();
+    const info = { id: launched.runId, meta: META };
+    t.events.emit("workflow/phase", info, "A");
+    t.events.emit("workflow/log", info, "hello");
+    t.engine.started[0]!.settle({ value: { ok: true }, stopReason: "completed", agentsStarted: 0 });
+    await t.jobs.jobs[0]!.outcome;
+    expect(t.warnings).toEqual([expect.stringMatching(new RegExp(`${launched.runId} is not recorded.*the project's own file`))]);
+    expect(t.board.get(launched.runId)).toMatchObject({ status: "completed", value: { ok: true } });
+    expect(readFileSync(join(root, "index.md"), "utf8")).toBe("# My project\n");
+    expect(readdirSync(root).sort()).toEqual([".git", "index.md"]);
+    expect(readdirSync(join(root, ".git"))).toEqual([]);
+  });
+
   it("persists call ownership independently of script phase, sequence and completion order", async () => {
     const root = mkdtempSync(join(tmpdir(), "ownership-"));
     dirs.push(root);
@@ -373,13 +442,28 @@ describe("resumeOnStart", () => {
     expect((await post({ action: "resume", run: "cut" })).error).toContain("carried on as new-1: name that one");
     expect(await post({ action: "resume", run: "changed", args: ["x"] })).toMatchObject({ status: 400 });
     expect(await post({ action: "resume", run: "changed", args: { goal: "new" }, agents: 5 })).toMatchObject({ status: 200, runId: "new-2" });
-    expect(started.pop()!.args).toEqual({ goal: "new", agents: 5 });
+    expect(started.pop()!).toMatchObject({ args: { goal: "new", agents: 5 }, provider: "claude-code" });
+    for (const wrong of [{ gpu_budget: -1 }, { gpu_budget: "2" }, { provider: "" }]) expect(await post({ action: "resume", run: "changed", ...wrong })).toMatchObject({ status: 400 });
     expect((await post({ action: "resume", run: "new-1" })).error).toMatch(/not started by autodev/);
     expect((await post({ action: "resume", run: "pr" })).error).toContain("it publishes: check its delivery first");
     // A pipeline has no journal: it starts over.
     expect(await post({ action: "resume", run: "local" })).toMatchObject({ status: 200 });
     expect(started[1]).not.toHaveProperty("resume");
     expect(started).toHaveLength(2);
+  });
+
+  it("takes another provider and another GPU budget, and says nothing about GPUs when nobody named them", async () => {
+    const asked = async (change: object) => {
+      const board = new RunBoard(undefined, undefined, { load: () => [run("cut", "cancelled", { ...saved("s1"), args: { target: "s1", compute: { cpus: 8, gpu_budget: 4 } } })], save: () => undefined });
+      let started: Record<string, unknown> = {};
+      await resumeRun(board, { run: (request: Record<string, unknown>) => ((started = request), { runId: "new", result: Promise.resolve() }) } as never, async () => ({}) as never, "cut", change);
+      return started;
+    };
+    expect(await asked({})).not.toHaveProperty("gpus");
+    expect(await asked({ gpus: 2, provider: "codex" })).toMatchObject({ gpus: 2, provider: "codex", args: { target: "s1", compute: { cpus: 8, gpu_budget: 2 } } });
+    expect(await asked({ args: { goal: "g", compute: { gpu_budget: 1 } } })).toMatchObject({ gpus: 1, args: { goal: "g", compute: { gpu_budget: 1 } } });
+    expect(await asked({ args: { goal: "g" } })).not.toHaveProperty("gpus");
+    await expect(asked({ args: { compute: { gpu_budget: "all" } } })).rejects.toThrow("whole number");
   });
 
   it("goes on after Tack was stopped in order, not after someone cancelled it", async () => {
@@ -475,6 +559,17 @@ describe("AutoDev pipeline execution on DSH", () => {
       [1, "worker-1", "completed"], [2, "worker-2", "completed"],
     ]);
   });
+  it("has a budget of agent calls that its own attempts cannot use up, and names it when one is set lower", async () => {
+    const plan = { pipeline: ["dev", "opt"], review: true, publish: true } as never;
+    // Discovery and Research; three calls per attempt of both stages; the pull request; three rounds of review.
+    expect(mostCalls(plan, { attempts: 10 } as never)).toBe(2 + 2 * 10 * 3 + 1 + 3 * (10 * 3 + 1));
+    const series = new SeriesEvents(bus() as never);
+    const engine = series.engine({ start: (request: { meta: object }) => ({ id: "c", meta: request.meta, result: Promise.resolve({ stopReason: "completed", value: 1, agentsStarted: 1 }), cancel: () => undefined, dispose: async () => undefined }) } as never, async ({ decide }) => {
+      for (;;) await decide({ phase: "Opt", prompt: "x", schema: {} });
+    }, 48);
+    expect(await engine.start({ parent: {} as never, meta: LOOP, maxTotalAgents: 2 }).result).toMatchObject({ stopReason: "error", agentsStarted: 2, error: expect.stringMatching(/2 agent calls.*maxTotalAgents/) });
+  });
+
   it("cancels the active DSH call and stops the series before the next step", async () => {
     const native = bus();
     const series = new SeriesEvents(native as never);

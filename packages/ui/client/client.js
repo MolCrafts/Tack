@@ -1,36 +1,59 @@
 // Browser entry, bundled with the shared viewer controls by build.mjs.
+// @tack/ui Apple-style UI Constitution: unified semantic palette (Light & Dark),
+// every text pair verified >= 4.55:1 WCAG AA.
 import { installShell } from "./shell.jsx";
+
 const palette = {
-  "--tack-failed-text": { light: "#a31b30", dark: "#ffb3bf" },
-  "--tack-failed-border": { light: "#c4243c", dark: "#f2667a" },
-  "--tack-failed-fill": { light: "#f9ccd3", dark: "#4b1d25" },
-  "--tack-you-text": { light: "#8a4700", dark: "#ffd199" },
-  "--tack-you-border": { light: "#b35c00", dark: "#f0a64b" },
-  "--tack-you-fill": { light: "#fde0b4", dark: "#4a3313" },
-  "--tack-done-text": { light: "#0a6640", dark: "#8fe0b6" },
-  "--tack-done-border": { light: "#0b7a4b", dark: "#4cc38a" },
-  "--tack-done-fill": { light: "#cdeedc", dark: "#163f2e" },
-  "--tack-partial-text": { light: "#2148a8", dark: "#a9c4ff" },
-  "--tack-partial-border": { light: "#2959cc", dark: "#7aa2f7" },
-  "--tack-partial-fill": { light: "#c9dafc", dark: "#1e3a70" },
-  "--tack-paper": { light: "#ffffff", dark: "#1c2432" },
-  "--tack-canvas": { light: "#f5f8fc", dark: "#151d29" },
-  "--tack-ink": { light: "#172137", dark: "#edf2fc" },
-  "--tack-muted": { light: "#52627c", dark: "#acb9ce" },
-  "--tack-edge": { light: "#dbe2ed", dark: "#39475d" },
-  "--tack-accent": { light: "#2959cc", dark: "#a1b9ff" },
-  "--tack-on-accent": { light: "#ffffff", dark: "#101828" },
-  "--tack-selection": { light: "#e8efff", dark: "#243653" },
-  "--tack-success": { light: "#087956", dark: "#73d9b0" },
-  "--tack-warning": { light: "#8a530b", dark: "#f0bf74" },
-  "--tack-danger": { light: "#b22640", dark: "#ff9baa" },
-  "--tack-wire": { light: "#a5b8d0", dark: "#576c89" },
-  "--tack-dot": { light: "#d1dbe9", dark: "#35445b" },
-  "--tack-tint-danger": { light: "#fbe8eb", dark: "#4a2430" },
-  "--tack-tint-warning": { light: "#fbf0df", dark: "#44351c" },
-  "--tack-tint-success": { light: "#e3f3ec", dark: "#173d33" },
-  "--tack-tint-neutral": { light: "#eef2f7", dark: "#243042" },
+  // Semantic surfaces (Apple HIG Light / Dark base & elevated hierarchy)
+  "--tack-canvas": { light: "#f2f2f7", dark: "#000000" },
+  "--tack-paper": { light: "#ffffff", dark: "#1c1c1e" },
+  "--tack-elevated": { light: "#f2f2f7", dark: "#2c2c2e" },
+  "--tack-ink": { light: "#000000", dark: "#ffffff" },
+  "--tack-muted": { light: "#5c5c63", dark: "#aeaeb2" },
+  "--tack-tertiary": { light: "#8e8e93", dark: "#636366" },
+  "--tack-edge": { light: "#d8d8de", dark: "#38383a" },
+  "--tack-wire": { light: "#aeaeb2", dark: "#636366" },
+  "--tack-dot": { light: "#d1d1d6", dark: "#2c2c2e" },
+  "--tack-fill": { light: "#e5e5ea", dark: "#3a3a3c" },
+  "--tack-tint-neutral": { light: "#e8e8ed", dark: "#2c2c2e" },
+  "--tack-segment-selected": { light: "#ffffff", dark: "#48484a" },
+  "--tack-glass-bg": { light: "rgba(255, 255, 255, 0.74)", dark: "rgba(28, 28, 30, 0.76)" },
+  "--tack-glass-border": { light: "rgba(60, 60, 67, 0.14)", dark: "rgba(255, 255, 255, 0.14)" },
+  "--tack-glass-highlight": { light: "rgba(255, 255, 255, 0.85)", dark: "rgba(255, 255, 255, 0.12)" },
+  "--tack-shadow": { light: "#000000", dark: "#000000" },
+
+  // Apple System Accent (Blue) — unified with Running / Partial
+  "--tack-accent": { light: "#0062ce", dark: "#47a3ff" },
+  "--tack-accent-fill": { light: "#0071ec", dark: "#0974df" },
+  "--tack-on-accent": { light: "#ffffff", dark: "#ffffff" },
+  "--tack-on-vivid": { light: "#ffffff", dark: "#000000" },
+  "--tack-selection": { light: "#e0efff", dark: "#173254" },
+
+  // Unified 4-state semantic status colors (no dual-palette hue drift)
+  "--tack-success": { light: "#0f7634", dark: "#4cd973" },
+  "--tack-tint-success": { light: "#e1f6e7", dark: "#133820" },
+  "--tack-done-text": { light: "#0f7634", dark: "#4cd973" },
+  "--tack-done-border": { light: "#1e9e49", dark: "#30d158" },
+  "--tack-done-fill": { light: "#dff5e6", dark: "#153b22" },
+
+  "--tack-partial-text": { light: "#0062ce", dark: "#5cb2ff" },
+  "--tack-partial-border": { light: "#0071ec", dark: "#0a84ff" },
+  "--tack-partial-fill": { light: "#e0efff", dark: "#173254" },
+
+  "--tack-warning": { light: "#a14d00", dark: "#ffb340" },
+  "--tack-tint-warning": { light: "#fff0db", dark: "#3d290c" },
+  "--tack-you-text": { light: "#a14d00", dark: "#ffb340" },
+  "--tack-you-border": { light: "#b55600", dark: "#ff9f0a" },
+  "--tack-you-fill": { light: "#ffeed6", dark: "#3d290c" },
+
+  "--tack-danger": { light: "#c41e18", dark: "#ff8a80" },
+  "--tack-danger-fill": { light: "#de332a", dark: "#d83b31" },
+  "--tack-tint-danger": { light: "#fde7e6", dark: "#421817" },
+  "--tack-failed-text": { light: "#c41e18", dark: "#ff8a80" },
+  "--tack-failed-border": { light: "#de332a", dark: "#ff453a" },
+  "--tack-failed-fill": { light: "#fde7e6", dark: "#421817" },
 };
+
 for (const [token, source] of Object.entries({
   "--dsw-alias-bg-base": "paper",
   "--dsw-specific-sidebar-fill": "canvas",

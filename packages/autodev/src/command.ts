@@ -40,11 +40,12 @@ Commands:
                                done again when it is carried on. With
                                --after-steps none starts and these have 15
                                minutes to finish first
-  resume <run-id> [--agents <n>] [--args-file <file>]
+  resume <run-id> [--agents <n>] [--gpus <n>] [--provider <provider>] [--args-file <file>]
                                carry on a run that was cancelled, cut off or
                                ended early: finished steps are not done again.
                                With --args or --args-file the new args replace
-                               the old ones for everything still to do
+                               the old ones for everything still to do. --gpus
+                               sets molq's GPU budget again; without it that stays
   questions [<run-id>...]      every decision an item waits for, in one list;
                                without an id, of every run that is going
   answer <run-id> <item> <text>
@@ -86,6 +87,21 @@ Examples:
   tack autodev run --args-file args.json --title "Atomiverse vs QE 7.6" --follow
   tack autodev status <run-id> --follow
 `;
+
+/** The options each command reads, besides the common ones: any other is refused, or whoever gave it would think it did something. */
+const COMMON = ["url", "no-start", "json", "help"];
+const OPTIONS: Record<string, readonly string[]> = {
+  run: ["args", "args-file", "workspace", "session", "title", "gpus", "agents", "provider", "follow"],
+  resume: ["args", "args-file", "gpus", "agents", "provider", "follow"],
+  status: ["follow"],
+  cancel: ["after-steps"],
+  add: ["args", "args-file"],
+  answer: [],
+  questions: [],
+  stats: [],
+  report: ["window", "every", "out"],
+  audit: ["contract", "sha256", "head"],
+};
 
 const time = (iso: string) => iso.slice(11, 19);
 
@@ -209,6 +225,10 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
   const workspace = resolve(deps.cwd, values.workspace ?? ".");
   const json = values.json === true;
   try {
+    const reads = OPTIONS[command];
+    if (reads === undefined) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+    const unread = Object.keys(values).filter((name) => !COMMON.includes(name) && !reads.includes(name));
+    if (unread.length > 0) throw new CommandError(`${command} does not take ${unread.map((name) => `--${name}`).join(", ")}`);
     if (command === "audit") {
       if (!target || !values.contract || !values.sha256 || !values.head)
         throw new CommandError("audit needs an evidence file, --contract, --sha256 and --head");
@@ -221,7 +241,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(JSON.stringify(report, null, 2) + "\n");
       return report.ok ? 0 : 2;
     }
-    if (!["run", "status", "stats", "report", "cancel", "resume", "questions", "answer", "add"].includes(command)) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     if (!["run", "stats", "report", "questions"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass autodev's args with --args or --args-file`);
     const connection = await connectWeb(ctx, deps, { probe: `${API}?session=none`, plugin: "@tack/autodev", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
@@ -299,7 +318,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     const started = await webApi(deps, connection, API, {
       body:
         command === "resume"
-          ? { action: "resume", run: target, ...(given !== undefined && { args: given }), ...agents }
+          ? { action: "resume", run: target, ...(given !== undefined && { args: given }), ...agents, ...(values.gpus !== undefined && { gpu_budget: Number(values.gpus) }), ...(values.provider !== undefined && { provider: values.provider }) }
           : {
               action: "run",
               ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),

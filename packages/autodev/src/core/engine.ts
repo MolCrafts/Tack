@@ -10,6 +10,14 @@ import { workerPrompt } from "./prompt.js";
 
 const ONE_AGENT = "return await agent(args.prompt, args.options)";
 
+/** The run asked as many agents as it may: no failure of the step that would have been next, and trying again is no use. */
+export class BudgetSpent extends Error {
+  constructor(most: number) {
+    super(`the run used up its ${most} agent calls; maxTotalAgents of the tack-autodev plugin sets how many a pipeline may make`);
+    this.name = "BudgetSpent";
+  }
+}
+
 type Info = { id: unknown; meta: WorkflowMeta };
 interface Member {
   parent: Info;
@@ -107,7 +115,8 @@ export class SeriesEvents {
         let count = 0;
         const call = async (step: AgentCall): Promise<unknown> => {
           signal.throwIfAborted();
-          if (count >= (request.maxTotalAgents ?? most)) throw new Error("AutoDev agent budget exhausted");
+          const allowed = request.maxTotalAgents ?? most;
+          if (count >= allowed) throw new BudgetSpent(allowed);
           const seq = ++count;
           const name = "autodev-" + id + "-" + seq;
           this.members.set(name, { parent: info, seq, ...(step.item !== undefined && { item: step.item }) });

@@ -38,5 +38,9 @@
     "packages/main/src",
     "packages/taskforge/src",
     "packages/superagent/src"
+  ],
+  "exclude": [
+    "node_modules",
+    "scripts/plugin-viewers/globals.d.ts"
   ]
 }

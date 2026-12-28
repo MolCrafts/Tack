@@ -8,6 +8,13 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+/**
+ * Builds and scratch files of work items, in <WORK_ROOT>/<work>/<item>/, on this
+ * host and on every machine that builds: a literal path, since the temporary
+ * directory of one machine says nothing about another's.
+ */
+export const WORK_ROOT = "/tmp/tack-work";
+
 /** The git checkout `cwd` is in, or `cwd` itself when it is in none. */
 export function projectRoot(cwd: string): string {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {

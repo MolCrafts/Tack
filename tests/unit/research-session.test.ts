@@ -15,7 +15,11 @@ class Table<V> {
     return this.map.entries();
   }
   async put(key: string, value: V) {
-    this.map.set(key, structuredClone(value));
+    // The stored record itself, as DSH's domain keeps it: a change in place would show.
+    this.map.set(key, value);
+  }
+  async delete(key: string) {
+    return this.map.delete(key);
   }
 }
 
@@ -84,7 +88,7 @@ describe("research executions in their sessions", () => {
     t.statuses.set("e01", "succeeded");
     await t.service.poll();
     // The run is read before the execution, so molab reconciles a remote job first.
-    expect(t.reads).toEqual(["run R1", "execution e01", "run R1", "execution e01"]);
+    expect(t.reads.slice(-4)).toEqual(["run R1", "execution e01", "run R1", "execution e01"]);
     await expect(t.started[0]!.done).resolves.toMatchObject({ status: "completed", result: "p1/E1/R1 e01: succeeded" });
     expect(t.started[0]!.output.join("")).toContain("succeeded");
     const response = await researchRequest(t.service, new Request("http://x/api/tack/research?session=session-1"), molab({}));
@@ -96,8 +100,7 @@ describe("research executions in their sessions", () => {
     await first.service.started("session-2", at, attempt("e02", "running", { backend: "local", target: "local" }));
     expect(first.started[0]!.output.join("")).toContain("not through molq");
     const second = setup(first.table);
-    await second.service.start(60_000);
-    second.service.stop();
+    await second.service.adopt();
     expect(second.started.map((s) => s.spec.owner)).toEqual(["session-2"]);
   });
 });

@@ -12,7 +12,8 @@ export interface Pass {
   at: number;
 }
 
-export type Ask = <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string, pass?: Pass) => Promise<T | null>;
+/** `reuse` says whether an answer of an earlier part of the run still counts; without it, it does. */
+export type Ask = <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string, pass?: Pass, reuse?: (kept: T) => boolean) => Promise<T | null>;
 
 export interface CallsDeps {
   call(request: AgentCall): Promise<unknown>;
@@ -35,7 +36,7 @@ export const firstLine = (error: unknown): string => (error instanceof Error ? e
 
 const TRIES = 2;
 const PAUSE = 30_000;
-const LONGEST_PAUSE = 15 * 60_000;
+export const LONGEST_PAUSE = 15 * 60_000;
 /** Tries at a step the run cannot do without, with growing pauses: they outlast an outage of about three quarters of an hour. */
 export const PATIENCE = 8;
 
@@ -52,7 +53,7 @@ export class Calls {
   }
 
   /** A step whose answer is kept under `key`: asked again when it gave none, and null when it still gives none. In a `pass`, an answer older than the one before it judged other code and does not count. */
-  readonly step: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string, pass?: Pass): Promise<T | null> => {
+  readonly step: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">, key?: string, pass?: Pass, reuse: (kept: T) => boolean = () => true): Promise<T | null> => {
     const { journal, log, places, wait } = this.deps;
     if (key === undefined) return this.once<T>(prompt, call, call.label);
     const use = (kept: Kept): T => {
@@ -60,7 +61,7 @@ export class Calls {
       return kept.value as T;
     };
     const kept = journal.answer(key);
-    if (kept !== undefined && kept.at > (pass?.at ?? -1)) return use(kept);
+    if (kept !== undefined && kept.at > (pass?.at ?? -1) && reuse(kept.value as T)) return use(kept);
     for (let tried = 1; ; tried += 1) {
       const text = journal.cutOff(key) ? CUT_OFF + prompt : prompt;
       const answer = await this.once<T>(text, call, key).catch((error: unknown) => {

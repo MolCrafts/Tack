@@ -14,7 +14,7 @@
 import { createInterface } from "node:readline";
 import { describeApi } from "@tack/attach/describe";
 import { directoryScope, PLAN_OPERATIONS, PlanError, runPlanOperation } from "@tack/lab";
-import { AgentCommandError, agentExitCode, attachClient, type AgentDeps, EXIT } from "./agent.js";
+import { AgentCommandError, agentExitCode, attachClient, type AgentDeps, EXIT, resultExitCode } from "./agent.js";
 
 /** MCP tool name for each attach method. */
 export const TOOL_NAMES: Readonly<Record<string, string>> = {
@@ -136,7 +136,9 @@ export class TackMcpServer {
       let body: Record<string, unknown> | undefined = args;
       if (method === "startAgentTask" && args.workspace === undefined) body = { ...args, workspace: this.options.cwd ?? process.cwd(), createWorkspace: true };
       if (method === "describeAgentApi" || method === "agentCatalog") body = undefined;
-      return ok(await this.client.call(method, body));
+      const value = await this.client.call(method, body);
+      // A tool that failed is a failed call here too; its own error stays in the result.
+      return { ...ok(value), ...(method === "invokeAgentTool" && resultExitCode("invoke", value) !== EXIT.ok && { isError: true }) };
     } catch (error) {
       if (!(error instanceof AgentCommandError)) return failure("failed", error instanceof Error ? error.message : String(error), EXIT.failed);
       if (error.code === "agent/not-logged-in" || error.code === "agent/unavailable") this.client = undefined;

@@ -1,4 +1,4 @@
-/** Small child-process helpers over devkit's runner: argv-only (no shell) unless a hook asks for one. */
+/** Child processes over devkit's runner: an abort says why, a failure says what failed without its secrets. */
 import { type ProcessOptions, runProcess } from "@tack/devkit";
 
 export interface ExecResult {
@@ -15,23 +15,11 @@ export async function exec(argv: readonly string[], options: Pick<ProcessOptions
   return { ...result, timedOut: stopped === "timeout" };
 }
 
-/** Run and require exit 0; the error names the command but never its credentials. */
-export async function run(argv: readonly string[], options: Parameters<typeof exec>[1] & { redact?: string[] }): Promise<string> {
-  const result = await exec(argv, options);
-  if (result.code !== 0) {
-    let shown = `${argv.join(" ")}: exit ${result.code}${result.timedOut ? " (timed out)" : ""}: ${result.stderr.trim() || result.stdout.trim()}`;
-    for (const secret of options.redact ?? []) if (secret) shown = shown.replaceAll(secret, "***");
-    throw new Error(shown.replace(/x-access-token:[^@\s]+@/g, "x-access-token:***@"));
-  }
-  return result.stdout;
-}
-
-/** Environment variables that carry GitHub credentials; never passed to workers or hooks. */
-const CREDENTIAL_ENV = /^(SUPERAGENT_GITHUB_.*|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GITHUB_PAT|GH_PAT)$/;
-
-/** The host environment minus credentials, plus `extra`. */
-export function workerEnv(extra: Record<string, string> = {}): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined && !CREDENTIAL_ENV.test(key)) out[key] = value;
-  return { ...out, ...extra };
+/** Run and require exit 0. The error shows the command (as `shown`, when that says more) with every `redact` blanked. */
+export async function run(argv: readonly string[], options: Parameters<typeof exec>[1] & { shown?: string; redact?: readonly string[] }): Promise<string> {
+  const { shown = argv.join(" "), redact = [], ...rest } = options;
+  const result = await exec(argv, rest);
+  if (result.code === 0) return result.stdout;
+  const said = `${shown}: exit ${result.code}${result.timedOut ? " (timed out)" : ""}: ${result.stderr.trim() || result.stdout.trim()}`;
+  throw new Error(redact.reduce((text, secret) => text.replaceAll(secret, "***"), said));
 }

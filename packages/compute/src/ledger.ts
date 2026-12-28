@@ -1,7 +1,8 @@
 /**
  * The compute ledger: one record per job, the only copy of what Tack knows
  * about its compute. The table has DSH's storage-domain `KvTable` shape;
- * `MemoryTable` stands in for tests and hosts without the storage domain.
+ * `MemoryTable` stands in for tests and hosts without the storage domain; like
+ * the domain it hands out the stored records themselves, which nobody may change.
  */
 export type JobState = "submitting" | "queued" | "running" | "completed" | "failed" | "cancelled" | "lost";
 
@@ -25,6 +26,10 @@ export interface ComputeJob {
   diagnostic?: unknown;
   exitCode?: number | null;
   error?: string;
+  /** molq did not say whether it took the submission; it is asked again under the request key. */
+  unconfirmed?: boolean;
+  /** Since when molq has had no record of the job. */
+  absentSince?: string;
   submittedAt: string;
   updatedAt: string;
   endedAt?: string;
@@ -53,7 +58,7 @@ export class MemoryTable<V> implements KvTable<V> {
     return this.map.entries();
   }
   async put(key: string, value: V) {
-    this.map.set(key, structuredClone(value));
+    this.map.set(key, value);
   }
   async delete(key: string) {
     return this.map.delete(key);

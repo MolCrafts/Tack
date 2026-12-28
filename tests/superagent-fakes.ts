@@ -34,11 +34,21 @@ export class FakeTracker implements Tracker {
   ciFailuresBySha = new Map<string, CiFailure[]>();
   /** Errors `issue()` throws next, one per call (simulates GitHub outages). */
   issueErrors: Error[] = [];
-  calls: { kind: string; args: unknown[] }[] = [];
+  calls: { kind: string; args: unknown[]; number?: number }[] = [];
   denied = new Set<string>(["stranger"]);
   nextPr = 100;
   nextIssue = 500;
   failComments = false;
+  /** Every write to GitHub fails while true. */
+  down = false;
+  /** Writes GitHub accepts while the answer is lost, one per entry. */
+  lostReceipts = 0;
+  /** What `canDirect()` throws next, one per call. */
+  permissionErrors: Error[] = [];
+  /** The latest time an issue got the bot's label. */
+  labelEvents = new Map<number, { id: number; actor: string; at: number }>();
+  /** Commits `checks()` was asked about. */
+  checksAsked: string[] = [];
   /** WORKFLOW.md on the default branch, per repository. */
   workflows = new Map<string, string>();
   /** The `watch` each poll was given. */
@@ -86,40 +96,60 @@ export class FakeTracker implements Tracker {
     return this.issues.get(`${repo}#${number}`);
   }
   async checks(_repo: string, sha: string) {
+    this.checksAsked.push(sha);
     return this.checksState.get(sha) ?? "pending";
   }
   async defaultBranch() {
     return "main";
   }
   async canDirect(_repo: string, login: string) {
+    const error = this.permissionErrors.shift();
+    if (error !== undefined) throw error;
     return !this.denied.has(login);
   }
-  async gitUrl() {
-    return this.remote;
+  async labelEvent(_repo: string, number: number) {
+    return this.labelEvents.get(number);
+  }
+  async posted(_repo: string, _what: unknown, marker: string) {
+    const found = this.calls.find((c) => JSON.stringify(c.args).includes(marker));
+    return found === undefined ? undefined : found.number ?? 1;
+  }
+  async gitRemote(): Promise<{ url: string; token?: string }> {
+    return { url: this.remote };
   }
   publicUrl(repo: string) {
     return `https://github.test/${repo}.git`;
   }
   readonly identity = { name: "tack[bot]", email: "tack[bot]@users.noreply.github.com" };
+  /** A write: refused while GitHub is down; kept, but unanswered, when its receipt is lost. */
+  private write(kind: string, args: unknown[], number?: number): void {
+    if (this.down || (kind === "comment" && this.failComments)) throw new Error("GitHub is down");
+    this.calls.push({ kind, args, ...(number !== undefined && { number }) });
+    if (this.lostReceipts > 0) {
+      this.lostReceipts -= 1;
+      throw new Error("socket hang up");
+    }
+  }
   readonly writer = {
-    react: async (...args: unknown[]) => void this.calls.push({ kind: "react", args }),
-    comment: async (...args: unknown[]) => {
-      if (this.failComments) throw new Error("GitHub is down");
-      this.calls.push({ kind: "comment", args });
-    },
+    react: async (...args: unknown[]) => this.write("react", args),
+    comment: async (...args: unknown[]) => this.write("comment", args),
     pullRequest: async (...args: unknown[]) => {
-      this.calls.push({ kind: "pr", args });
+      this.write("pr", args);
       return this.nextPr++;
     },
     openIssue: async (repo: string, spec: { title: string; body: string }) => {
-      this.calls.push({ kind: "issue", args: [repo, spec] });
       const number = this.nextIssue++;
       this.addIssue(repo, number, { title: spec.title, body: spec.body, author: "tack[bot]" });
+      this.write("issue", [repo, spec], number);
       return number;
     },
-    review: async (...args: unknown[]) => void this.calls.push({ kind: "review", args }),
-    merge: async (...args: unknown[]) => void this.calls.push({ kind: "merge", args }),
+    review: async (...args: unknown[]) => this.write("review", args),
+    merge: async (...args: unknown[]) => this.write("merge", args),
   };
+
+  kinds(): string[] {
+    return this.calls.map((c) => c.kind);
+  }
 
   comments(): string[] {
     return this.calls.filter((c) => c.kind === "comment").map((c) => String(c.args[2]));

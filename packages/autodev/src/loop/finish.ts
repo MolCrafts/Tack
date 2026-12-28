@@ -9,13 +9,11 @@
  * removed is returned, and the loop tries it again.
  */
 import { exec, execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { MolqClient } from "@tack/compute";
-
-/** Every build directory and scratch file of item <slug> is in <WORK>/<run>/<slug>/, here and on every machine that builds. */
-export const WORK = "/tmp/tack-work";
+import { WORK_ROOT } from "@tack/devkit";
 
 export interface Ended {
   slug: string;
@@ -29,7 +27,7 @@ export interface Ended {
 
 export interface Finish {
   items: readonly Ended[];
-  /** The run's directory: <WORK>/<run>. */
+  /** This checkout's directory for the target, <WORK_ROOT>/<target>-<key>: item <slug> builds in <slug>/ of it, here and on every machine that builds. */
   root: string;
   /** The branch the run merges into. */
   target: string;
@@ -52,8 +50,10 @@ export interface Finisher {
   finish(request: Finish): Promise<Finished>;
   /** Untracked and ignored paths of the checkout, to see at the end what the run added. */
   untracked(): Promise<Set<string>>;
-  /** Removes what is new since `before` and matches one of `patterns`; returns the rest of what is new. */
+  /** Removes new files since `before` whose name matches one of `patterns`, Python's caches and core dumps; returns the rest of what is new. */
   sweep(before: ReadonlySet<string>, patterns: readonly string[]): Promise<{ removed: string[]; left: string[] }>;
+  /** Which of these branches and worktrees are still there. */
+  kept(items: readonly Pick<Ended, "slug" | "branch" | "worktree">[]): Promise<Finished["left"]>;
 }
 
 export type Shell = (command: string) => Promise<string>;
@@ -63,9 +63,45 @@ const plain = (name: string) => /^\w[\w.-]*$/.test(name);
 const first = (error: unknown) => String((error as { stderr?: string }).stderr || (error as Error).message || error).trim().split("\n")[0]!;
 const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 
-/** What such a machine runs: these items' directories, and any that nothing changed in for two days. */
+/**
+ * What such a machine runs: these items' directories go, and any that nothing changed in for two days. Only real directories
+ * of this user, each reached through real directories of this user: a link is neither followed nor removed.
+ */
 export const remoteScript = (root: string, slugs: readonly string[]): string =>
-  `rm -rf -- ${slugs.map((slug) => `${root}/${slug}`).join(" ")}; for d in ${WORK}/*/*/; do [ -d "$d" ] && [ -z "$(find "$d" -cmin -2880 -print -quit)" ] && rm -rf -- "$d"; done; rmdir ${WORK}/*/ 2>/dev/null; true`;
+  `mine() { [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; }; mine ${WORK_ROOT} || exit 0; ` +
+  `if mine ${root}; then for d in ${slugs.map((slug) => `${root}/${slug}`).join(" ")}; do mine "$d" && rm -rf -- "$d"; done; fi; ` +
+  `for r in ${WORK_ROOT}/*; do mine "$r" || continue; for d in "$r"/*; do mine "$d" && [ -z "$(find "$d" -cmin -2880 -print -quit)" ] && rm -rf -- "$d"; done; rmdir "$r" 2>/dev/null; done; true`;
+
+/** A real directory of this user, not a link to one. */
+function mine(path: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return stat !== undefined && stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid());
+}
+
+/** Directories that a program writes and writes again: the only ones that go by their name. */
+const REMADE = new Set(["__pycache__"]);
+
+/** Whether this file is what a crashed program left, by its content: many a source file is called core. */
+function isCoreDump(path: string): boolean {
+  if (!/^core(\.\d+)?$/.test(basename(path))) return false;
+  const head = Buffer.alloc(20);
+  try {
+    const file = openSync(path, "r");
+    try {
+      if (readSync(file, head, 0, head.length, 0) < head.length) return false;
+    } finally {
+      closeSync(file);
+    }
+  } catch {
+    // Nobody can say what it is: it stays, and is named as left.
+    return false;
+  }
+  const magic = head.readUInt32BE(0);
+  // ELF: ET_CORE. Mach-O, of either word size and byte order: MH_CORE.
+  if (magic === 0x7f454c46) return (head[5] === 2 ? head.readUInt16BE(16) : head.readUInt16LE(16)) === 4;
+  if (magic === 0xcffaedfe || magic === 0xcefaedfe) return head.readUInt32LE(12) === 4;
+  return (magic === 0xfeedfacf || magic === 0xfeedface) && head.readUInt32BE(12) === 4;
+}
 
 /** The slug a job belongs to: the longest one its name starts with. */
 export function ownerOf(job: string, slugs: readonly string[]): string | undefined {
@@ -101,17 +137,20 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
       });
   }
 
-  /** Keeps what a worktree holds and no commit does: changes to tracked files, and new files up to 1 MiB. */
+  /** Keeps what a worktree holds and no commit does: changes to tracked files, and new files up to 1 MiB. Says where, and which files were larger. */
   async function saveLeftover(tree: string, slug: string, evidenceRoot: string): Promise<string | undefined> {
-    const fresh = (await git(tree, "ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter((file) => file !== "" && lstatSync(join(tree, file)).size <= SMALL);
+    const all = (await git(tree, "ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter((file) => file !== "");
+    const fresh = all.filter((file) => lstatSync(join(tree, file)).size <= SMALL);
+    const large = all.filter((file) => !fresh.includes(file));
+    const lost = large.length > 0 ? `not kept, over 1 MiB: ${large.join(", ")}` : undefined;
     await git(tree, "add", "-u");
     for (let i = 0; i < fresh.length; i += 200) await git(tree, "add", "--", ...fresh.slice(i, i + 200));
     const patch = await git(tree, "diff", "--cached", "--binary", "HEAD");
-    if (patch === "") return undefined;
+    if (patch === "") return lost;
     const file = join(evidenceRoot.replace("<repo>", cwd), slug, "leftover.patch");
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, patch);
-    return file;
+    return `uncommitted work kept in ${file}${lost === undefined ? "" : `; ${lost}`}`;
   }
 
   async function removeTree(item: Ended, request: Finish, all: readonly Tree[], done: string[]): Promise<void> {
@@ -123,7 +162,7 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
       if (existsSync(tree.path) && (await git(tree.path, "status", "--porcelain")) !== "") {
         if (item.unfinished) throw new Error(`worktree ${tree.path} has uncommitted work and stays`);
         const saved = await saveLeftover(tree.path, item.slug, request.evidenceRoot);
-        if (saved !== undefined) done.push(`${item.slug}: uncommitted work kept in ${saved}`);
+        if (saved !== undefined) done.push(`${item.slug}: ${saved}`);
       }
       await git(cwd, "worktree", "remove", "--force", tree.path);
       done.push(`worktree ${tree.path}`);
@@ -156,9 +195,10 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
   }
 
   async function removeWork({ items, root, clusters }: Finish): Promise<void> {
-    const mine = items.map(({ slug }) => slug).filter(plain);
-    if (mine.length === 0 || !root.startsWith(`${WORK}/`) || !plain(root.slice(WORK.length + 1))) return;
-    await Promise.all(mine.flatMap((slug) => [join(root, slug), join(cwd, ".tack", "tmp", slug)]).map((path) => rm(path, { recursive: true, force: true })));
+    const slugs = items.map(({ slug }) => slug).filter(plain);
+    if (slugs.length === 0 || !root.startsWith(`${WORK_ROOT}/`) || !plain(root.slice(WORK_ROOT.length + 1))) return;
+    const builds = mine(WORK_ROOT) && mine(root) ? slugs.map((slug) => join(root, slug)).filter(mine) : [];
+    await Promise.all([...builds, ...slugs.map((slug) => join(cwd, ".tack", "tmp", slug))].map((path) => rm(path, { recursive: true, force: true })));
     try {
       rmdirSync(root);
     } catch {
@@ -169,7 +209,7 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
       // A machine molq closed took its disk along, and a job would open it again.
       const { result } = JSON.parse(await shell(`${molq.command} cluster get ${cluster}`)) as { result: { machine?: { state: string } | null } };
       if (result.machine != null && result.machine.state !== "open") continue;
-      await shell(`${molq.command} job submit ${cluster} --project-root ${project} --name autodev-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, mine)}'`);
+      await shell(`${molq.command} job submit ${cluster} --project-root ${project} --name autodev-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, slugs)}'`);
     }
   }
 
@@ -201,11 +241,25 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
       return { done, left };
     },
     untracked,
+    async kept(items) {
+      const known = await trees().catch(() => []);
+      const branches = new Set((await git(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads").catch(() => "")).split("\n"));
+      return items.flatMap(({ slug, branch, worktree }) => {
+        const tree = known.find((one) => (branch != null && one.branch === branch) || (worktree !== undefined && real(one.path) === real(worktree)));
+        const there = [...(branch != null && branches.has(branch) ? [`branch ${branch}`] : []), ...(tree !== undefined && real(tree.path) !== real(cwd) ? [`worktree ${tree.path}`] : [])];
+        return there.length > 0 ? [{ slug, why: `kept: ${there.join(" and ")}` }] : [];
+      });
+    },
     async sweep(before, patterns) {
       const known = patterns.filter((pattern) => /^[\w.*?/-]+$/.test(pattern)).map(glob);
       const fresh = [...(await untracked())].filter((path) => !before.has(path) && !isAbsolute(path) && !/^\.tack(\/|$)/.test(path));
-      const removed = fresh.filter((path) => known.some((pattern) => pattern.test(path.replace(/\/$/, "").split("/").at(-1)!)));
-      const top = removed.length > 0 ? (await git(cwd, "rev-parse", "--show-toplevel")).trim() : cwd;
+      const top = fresh.length > 0 ? (await git(cwd, "rev-parse", "--show-toplevel")).trim() : cwd;
+      const removed = fresh.filter((path) => {
+        const [at, name] = [join(top, path), basename(path)];
+        const stat = lstatSync(at, { throwIfNoEntry: false });
+        if (stat?.isDirectory()) return REMADE.has(name);
+        return stat?.isFile() === true && (known.some((pattern) => pattern.test(name)) || isCoreDump(at));
+      });
       await Promise.all(removed.map((path) => rm(join(top, path), { recursive: true, force: true })));
       return { removed, left: fresh.filter((path) => !removed.includes(path)) };
     },

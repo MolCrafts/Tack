@@ -1,7 +1,7 @@
 {
   "name": "@tack/compute",
   "version": "0.1.0",
-  "description": "Tack's side of compute: the molq service every job goes through, the registered clusters, and the ledger of the jobs Tack's own plugins run",
+  "description": "Tack's side of compute: it keeps molq's shared service up, and the ledger of the jobs Tack's own plugins run",
   "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
@@ -29,7 +29,7 @@
     "compat": ">=0.9.0 <1.0.0",
     "commands": {
       "compute": {
-        "description": "register the cluster once; list, cancel and read the jobs Tack's plugins ran (jobs are submitted with molq)",
+        "description": "list, cancel and read the jobs Tack's plugins ran (jobs are submitted with molq)",
         "module": "./lib/command.js"
       }
     }

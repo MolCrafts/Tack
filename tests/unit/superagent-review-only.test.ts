@@ -97,7 +97,8 @@ describe("Superagent review-only service", () => {
     expect(writes.length).toBe(1);
     expect(writes[0]!.commitId).toBe(req.headSha);
     expect(sessions[0]?.resume).toBeUndefined();
-    expect(sessions[0]?.codex).toEqual({ sandbox: "read-only", networkAccess: false });
+    expect(sessions[0]).toMatchObject({ access: "read-only" });
+    expect(sessions[0]?.codex).toBeUndefined();
     expect(existsSync(sessions[0]!.cwd)).toBe(false);
     expect(await instance().review(req, signal)).toEqual(one);
     expect(sessions.length).toBe(1);

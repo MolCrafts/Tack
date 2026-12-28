@@ -9,6 +9,9 @@ export interface Traffic {
   lost: number;
 }
 
+/** Whether this subagent provider says how each model request went (the event `tack/model-request`): only @tack/codex does. Without that nothing would ever give a run its other half. */
+export const reportsTraffic = (provider: string): boolean => provider === "codex";
+
 /** Minutes between two looks. */
 export const WINDOW_MIN = 5;
 

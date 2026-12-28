@@ -4,7 +4,7 @@
  * in autodev-resume.test.ts.
  */
 import { describe, expect, it } from "@rstest/core";
-import { drive, EVIDENCE, happy, ITEM, PROVEN, type Reply, runAutodev } from "../autodev-loop.ts";
+import { drive, EVIDENCE, happy, ITEM, NO_GIT, PROVEN, type Reply, runAutodev } from "../autodev-loop.ts";
 import { readSettings } from "../../packages/autodev/src/loop/settings.ts";
 
 describe("autodev workflow", () => {
@@ -66,7 +66,7 @@ describe("autodev workflow", () => {
     expect(spec.execution).toEqual({ env: {}, cwd: "<worktree>", units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", "<script>"] } }] });
     expect(port.prompt).toContain("job logs --ref");
     for (const { prompt } of run.calls) expect(prompt).not.toMatch(/tack compute|autodev slot|run\.sh/);
-    expect(port.prompt).toContain("Build outside the sources, in /tmp/tack-work/atomiverse/<slug>/ on the machine's own disk");
+    expect(port.prompt).toContain("Build outside the sources, in /tmp/tack-work/atomiverse-0a1b2c3d/<slug>/ on the machine's own disk");
     expect(port.prompt).toContain("REMOTE BACKENDS (molq jobs): cpu, cuda");
     for (const { prompt } of run.calls) expect(prompt).not.toMatch(/\/src\/|<image>|digest-pinned/);
     expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["research-df-mp2"]);
@@ -635,6 +635,17 @@ describe("autodev workflow", () => {
     expect((run.value as { landed: string[] }).landed.sort()).toEqual(["df-mp2", "fire", "gear"]);
   });
 
+  it("says once in which worktree an item is written, and has nobody but the loop's own rounds write the ledger", async () => {
+    const run = await runAutodev({ max_waves: 1, optimize_rounds: 0 }, happy({}, [ITEM, { ...ITEM, slug: "old", continue_branch: "autodev/old" } as never]));
+    const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
+    expect(prompt("impl-df-mp2")).toContain("on a new branch autodev/df-mp2 from dev. Create it in a worktree of its own: git worktree add -b autodev/df-mp2 <repo>/.tack/worktrees/df-mp2 dev. ");
+    expect(prompt("impl-old")).toContain("git worktree add <repo>/.tack/worktrees/old autodev/old");
+    expect(prompt("impl-old")).not.toContain("worktree add -b");
+    for (const { label, prompt: said } of run.calls) expect([label, /record the reason in the ledger/.test(said)]).toEqual([label, false]);
+    expect(prompt("impl-df-mp2")).toContain("never edit the ledger");
+    expect(prompt("ledger-w1")).not.toContain("never edit the ledger");
+  });
+
   it("wants the commit an earlier run verified", async () => {
     await expect(runAutodev({ verified: [{ slug: "gear", commit: "" }] }, happy())).rejects.toThrow("verified needs a slug and the verified commit");
   });
@@ -952,7 +963,7 @@ describe("autodev workflow", () => {
         return base(prompt, label);
       },
       // The plan of bb did not name the file its branch really changed.
-      { repository: { contains: async () => undefined, changed: async (_target, branch) => (branch === "autodev/bb" ? ["y.cpp", "x.cpp"] : ["x.cpp"]) } },
+      { repository: { ...NO_GIT, changed: async (_target, branch) => (branch === "autodev/bb" ? ["y.cpp", "x.cpp"] : ["x.cpp"]) } },
     );
     expect(run.value.landed.sort()).toEqual(["aa", "bb"]);
   });

@@ -8,7 +8,9 @@ import { digest } from "./gates.js";
 interface Job {
   id: string;
   state: string;
+  /** There once molq confirmed the submission; until then the job is `submitting`, and `unconfirmed` where molq was asked and did not say. */
   ref?: Record<string, unknown>;
+  unconfirmed?: boolean;
   exitCode?: number | null;
   error?: string;
 }
@@ -28,7 +30,7 @@ export interface Compute {
   cancel(id: string): Promise<unknown>;
 }
 
-/** Wait on the existing compute ledger. Register before re-reading to close the completion race. */
+/** Wait on the existing compute ledger until it says the job ended; one that molq has not confirmed is settled there too. Register before re-reading to close the completion race. */
 export async function waitForJob(service: Compute, job: Job, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let off = () => {};
@@ -147,7 +149,7 @@ export class Evaluator {
         requestKey: id,
         argv: [program, request, "response.json"],
       });
-      log("molq job " + job.id);
+      log("molq job " + job.id + (job.unconfirmed ? " · not confirmed by molq yet; Tack asks again" : ""));
       await waitForJob(compute, job, limit);
       if ((await this.checkoutState(limit)) !== before) throw new Error("Checkout changed during the job");
       if (readFileSync(request, "utf8") !== JSON.stringify(payload)) throw new Error("Request changed during the job");

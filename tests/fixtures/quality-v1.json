@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "verifier_cases": [
+    {"name":"wrong-shape","answer":{"release":[0.1175]},"min_score":0,"max_score":0},
+    {"name":"equivalent","answer":{"release":[0.1175,0,0.1]},"min_score":0.8,"max_score":1}
+  ],
+  "claim":{"type":"impossibility","argument":"Assume a feasible solution and derive conflicting bounds.","evidence":{"bounds.txt":"x >= 2 and x <= 1"}},
+  "verdicts":["upheld","dismissed","inconclusive"]
+}

@@ -4,6 +4,7 @@
  * reads, pushes and comments go through this interface, host-side.
  */
 import type { Trigger } from "../core/model.js";
+import type { GitRemote } from "../util/git.js";
 import type { Watch } from "../workflow.js";
 
 export interface IssueSnapshot {
@@ -44,9 +45,13 @@ export interface CiFailure {
   log?: string;
 }
 
-/** Network trouble or a GitHub-side outage: worth retrying without counting it against the task. */
+/** Something the bot wrote, for `posted()`; `since` (epoch ms) is when it was first tried. */
+export type Written = { kind: "comment" | "review"; number: number; since: number } | { kind: "issue"; since: number };
+
+/** Network trouble, a rate limit or a GitHub-side outage: worth retrying without counting it against the task. */
 export function isTransient(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
+  const { status, rateLimited } = (error ?? {}) as { status?: unknown; rateLimited?: unknown };
+  if (rateLimited === true || (error instanceof Error && error.name === "TimeoutError")) return true;
   if (typeof status === "number" && (status >= 500 || status === 429)) return true;
   const message = error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}` : String(error);
   return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|Could not resolve host|Connection (?:reset|timed out|refused)|The requested URL returned error: 5\d\d|RPC failed|early EOF/i.test(message);
@@ -84,8 +89,12 @@ export interface Tracker {
   defaultBranch(repo: string): Promise<string>;
   /** Whether a login may direct the bot in this repository (write access or better). */
   canDirect(repo: string, login: string): Promise<boolean>;
-  /** A fetch/push URL carrying a short-lived credential; never stored or shown to a worker. */
-  gitUrl(repo: string): Promise<string>;
+  /** The latest time the bot's label was put on an issue or pull request; undefined when it never was. */
+  labelEvent(repo: string, number: number): Promise<{ id: number; actor: string; at: number } | undefined>;
+  /** The id of a comment or review, or the number of an issue, whose body carries `marker`: a write whose answer was lost. */
+  posted(repo: string, what: Written, marker: string): Promise<number | undefined>;
+  /** Where to fetch and push, with a short-lived token; never stored or shown to a worker. */
+  gitRemote(repo: string): Promise<GitRemote>;
   /** The URL a workspace's `origin` shows (no credential). */
   publicUrl(repo: string): string;
   readonly writer: TrackerWriter;

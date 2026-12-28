@@ -7,6 +7,7 @@
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
+import { gpuBudget, withGpus } from "./gpus.js";
 import { fruitless, hasJournal } from "./loop/journal.js";
 import { isPipeline, type RunBoard, type RunView } from "./runs.js";
 
@@ -29,7 +30,16 @@ export function resumable(board: RunBoard, run: RunView, journals: string | unde
   return journals !== undefined && (run.status !== "completed" || unfinished.length > 0) && refusal(board, run) === undefined && hasJournal(journals, run.id);
 }
 
-export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: { args?: Record<string, unknown>; agents?: number } = {}): Promise<Started & { sessionId: string }> {
+/** What whoever carries a run on may change. New args take the place of all the old ones. */
+export interface Change {
+  args?: Record<string, unknown>;
+  agents?: number;
+  /** GPUs in use at once; molq is told only when one is named here or in new args. */
+  gpus?: number;
+  provider?: string;
+}
+
+export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}): Promise<Started & { sessionId: string }> {
   const run = board.get(id);
   if (run === undefined) throw new Error(`run ${id} is not on the board`);
   const refuse = () => {
@@ -38,11 +48,15 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
   };
   refuse();
   const saved = run.saved!;
+  if (isPipeline(run) && (change.agents !== undefined || change.gpus !== undefined)) throw new Error("a pipeline takes neither a number of agents nor of GPUs");
+  const named = change.gpus ?? (change.args === undefined ? undefined : gpuBudget(change.args));
+  const gpus = typeof named === "number" ? named : undefined;
   const parent = await agentOf(saved.sessionId);
   // Someone else may have carried it on while the session was being opened: two runs must never share its branches.
   refuse();
-  const args = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
-  const started = workflows.run({ args, ...(!isPipeline(run) && { resume: id }), provider: saved.provider, parent });
+  const kept = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
+  const args = gpus === undefined ? kept : withGpus(kept, gpus);
+  const started = workflows.run({ args, ...(!isPipeline(run) && { resume: id }), ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
   board.resumedAs(id, started.runId);
   return { ...started, sessionId: saved.sessionId };
 }

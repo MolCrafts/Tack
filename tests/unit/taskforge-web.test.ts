@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskforgeHost, taskforgeRequest } from "../../packages/taskforge/src/dsh.ts";
 import { parseConfig } from "../../packages/taskforge/src/shared/config.ts";
-import { addNotice } from "../../packages/taskforge/src/shared/jobs.ts";
+import { addNotice, pendingNotices } from "../../packages/taskforge/src/shared/jobs.ts";
+import { stopOf } from "../../packages/taskforge/src/shared/stop.ts";
 import type { BatchHooks, BatchManifest, BatchRunner, BatchState } from "../../packages/taskforge/src/batch/runner.ts";
 
 const dirs: string[] = [];
@@ -37,7 +38,9 @@ function fakeRunner(manifest: BatchManifest, hooks: BatchHooks) {
     root: manifest.dir,
     /** The messages of the sessions this batch has open: its first item's. */
     notified: [] as string[],
-    host: { notify: (sessionId: string, text: string) => sessionId === `${manifest.name}-thread` && runner.notified.push(text) > 0 },
+    host: {
+      sessions: () => new Map([[`${manifest.name}-thread`, { status: () => "idle", on: () => () => {}, send: async (text: string) => runner.notified.push(text) }]]),
+    },
     state,
     cancelled: [] as string[],
     async run() {
@@ -216,6 +219,63 @@ describe("taskforge batches in tack web", () => {
     await host.run(t.manifest);
     expect(readFileSync(`${t.deps.registry}.bad`, "utf8")).toContain('"/dat');
     expect(warned.join()).toContain("batches.json.bad");
+    await host.stopAll();
+  });
+});
+
+describe("what a person asks of a batch", () => {
+  it("refuses a reply to a delivered item, and says why", async () => {
+    const t = setup();
+    const host = new TaskforgeHost(t.deps);
+    await host.run(t.manifest);
+    await tick();
+    t.runners[0]!.finish("q1");
+    const post = (body: unknown) => taskforgeRequest(host, new Request("http://tack/api/tack/taskforge", { method: "POST", body: JSON.stringify(body) }));
+    const refused = await post({ action: "reply", dir: t.manifest.dir, item: "q1", text: "one more thing" });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/q1.*delivered/);
+    expect((await post({ action: "reply", dir: t.manifest.dir, item: "q2", text: "go on" })).status).toBe(200);
+    await host.stopAll();
+  });
+
+  it("stops the tasks of a batch that is stopped, but not of one that Tack leaves while it restarts", async () => {
+    for (const forGood of [true, false]) {
+      const t = setup();
+      const host = new TaskforgeHost({ ...t.deps, config: () => parseConfig({ stateDir: join(t.dir, "state") }) });
+      await host.run(t.manifest);
+      await tick();
+      const task = t.runners[0]!.state.items.q1!.task!;
+      t.runners[0]!.finish("q2");
+      mkdirSync(task, { recursive: true });
+      writeFileSync(join(t.manifest.dir, "state.json"), JSON.stringify(t.runners[0]!.state));
+      if (forGood) await host.stop(t.manifest.dir);
+      else await host.stopAll();
+      expect(stopOf(task) !== undefined).toBe(forGood);
+      expect(stopOf(t.runners[0]!.state.items.q2!.task!)).toBeUndefined();
+    }
+  });
+
+  it("keeps a notice until the session took it: a message that was refused is offered again", async () => {
+    const t = setup();
+    const config = parseConfig({ stateDir: join(t.dir, "state"), watchSeconds: 0.05 });
+    const host = new TaskforgeHost({ ...t.deps, config: () => config });
+    await host.run(t.manifest);
+    await tick();
+    const sent: string[] = [];
+    const session = {
+      status: () => "idle",
+      on: () => () => {},
+      send: async (text: string) => {
+        sent.push(text);
+        if (sent.length === 1) throw new Error("the session has just ended");
+        return { status: "completed" };
+      },
+    };
+    Object.assign(t.runners[0]!.host, { sessions: () => new Map([["b1-thread", session]]) });
+    addNotice(config, "b1-thread", "/task", "job ended");
+    await host.start(false);
+    await expect.poll(() => pendingNotices(config).length, { timeout: 5000 }).toBe(0);
+    expect(sent).toEqual(["job ended", "job ended"]);
     await host.stopAll();
   });
 });

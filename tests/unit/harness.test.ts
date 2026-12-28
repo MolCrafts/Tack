@@ -15,7 +15,8 @@ import { ClaudeCodeHarness } from "../../packages/harness/src/claude/harness.js"
 import { BRIDGE_TOOL_TIMEOUT_SEC, CodexHarness, codexInstructions, threadSettings } from "../../packages/harness/src/codex/harness.js";
 import { Host, type PluginModule } from "../../packages/harness/src/host.js";
 import { claudeProjectSlug, copyClaudeSession, copyCodexRollouts } from "../../packages/harness/src/record.js";
-import { CODEX_PROVIDER_ID, CODEX_TOKEN_ENV, claudeAccountEnv, codexProviderArgs, isQuotaError } from "../../packages/harness/src/account.js";
+import { CODEX_PROVIDER_ID, CODEX_TOKEN_ENV, claudeAccountEnv, codexProviderArgs } from "../../packages/harness/src/account.js";
+import { isQuotaError, isQuotaTurn } from "../../packages/harness/src/quota.js";
 import type { HarnessEvent, HeadlessSpec, SessionSpec, ToolDefinition } from "../../packages/harness/src/types.js";
 
 const echo = (await import(join(import.meta.dirname, "..", "..", "examples", "plugin-echo", "index.js"))) as PluginModule;
@@ -331,9 +332,21 @@ describe("model accounts (as wagent's API accounts)", () => {
 
   it("recognizes quota failures", () => {
     expect(isQuotaError("You've hit your usage limit. Upgrade to Pro")).toBe(true);
-    expect(isQuotaError("unexpected status 429 Too Many Requests")).toBe(true);
-    expect(isQuotaError("stream disconnected before completion")).toBe(false);
-    expect(isQuotaError(undefined)).toBe(false);
+    for (const spent of ["You exceeded your current quota, please check your plan and billing details.", "insufficient_quota", "Credit balance is too low", "You've hit your limit · resets 3am", "5-hour limit reached", "Your workspace is out of credits", "账户余额不足"]) expect([spent, isQuotaError(spent)]).toEqual([spent, true]);
+    // These pass by themselves: the account is fine.
+    for (const passing of ["unexpected status 429 Too Many Requests", "Rate limit exceeded", "Quota exceeded for requests per minute", "stream disconnected before completion", "context window exceeded", "insufficient permissions", undefined]) expect([passing, isQuotaError(passing)]).toEqual([passing, false]);
+  });
+
+  it("goes by the engine's code first, and by the text where the code leaves it open", () => {
+    const failed = (errorCode: string | undefined, error: string) => isQuotaTurn({ status: "failed", error, ...(errorCode !== undefined && { errorCode }) });
+    expect(failed("usageLimitExceeded", "Try again later.")).toBe(true);
+    expect(failed("billing_error", "")).toBe(true);
+    expect(failed("rateLimitExceeded", "usage limit")).toBe(false);
+    expect(failed("rate_limit", "You've hit your session limit")).toBe(true);
+    expect(failed("rate_limit", "Request rejected (429)")).toBe(false);
+    expect(failed("other", "You've hit your usage limit")).toBe(true);
+    expect(failed(undefined, "You've hit your usage limit")).toBe(true);
+    expect(isQuotaTurn({ status: "completed", answer: "about the usage limit" })).toBe(false);
   });
 });
 

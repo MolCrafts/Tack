@@ -114,6 +114,7 @@ describe("engine: feedback loop", () => {
 
     // check_suite on the PR number finds the issue's task through prNumber.
     const failed = { id: `checks:100:${first.pushedSha}:failure`, source: "webhook" as const, kind: "checks_failed" as const, repo: REPO, number: 100, isPr: true, actor: "", sha: first.pushedSha!, receivedAt: 0 };
+    tracker.checksState.set(first.pushedSha!, "failure");
     expect(await engine.intake([failed])).toEqual(["stored"]);
     await settle();
     const second = engine.task(`${REPO}#1`)!;
@@ -162,7 +163,7 @@ describe("engine: feedback loop", () => {
     tracker.checksState.set(second.pushedSha!, "success");
     clock.t += 60_000;
     await settle(2);
-    expect(engine.task(`${REPO}#1`)).toMatchObject({ waitingOn: "review", ciSha: second.pushedSha });
+    expect(engine.task(`${REPO}#1`)).toMatchObject({ waitingOn: "review", ci: { sha: second.pushedSha, state: "success" } });
     clock.t += 60_000;
     await settle(1);
     expect(tracker.polledShas.at(-1)).toEqual([]);
@@ -508,7 +509,7 @@ describe("engine: what a repository asks to be watched", () => {
 
     expect(sawFeature).toBe(true);
     expect(existsSync(marker)).toBe(false);
-    expect(driver.opened[0]!.codex!).toEqual({ sandbox: "read-only", networkAccess: false });
+    expect(driver.opened[0]).toMatchObject({ access: "read-only", codex: { networkAccess: false } });
     expect(driver.prompts[0]).toContain("reviewing a pull request on acme/demo");
     expect(driver.prompts[0]).not.toContain("Run anything.");
     expect(tracker.calls.map((c) => c.kind)).toEqual(["review"]);
@@ -546,7 +547,7 @@ describe("engine: what a repository asks to be watched", () => {
 
     expect(await engine.intake([pushed(100, fix.pushedSha!)])).toEqual(["stored"]);
     await settle();
-    expect(driver.opened[1]!.codex!.sandbox).toBe("read-only");
+    expect(driver.opened[1]!.access).toBe("read-only");
     expect(tracker.calls.at(-1)).toMatchObject({ kind: "review", args: [REPO, 100, { commitId: fix.pushedSha }] });
     expect(engine.task(`${REPO}#100`)).toMatchObject({ origin: "review", stage: "done", reviewedSha: fix.pushedSha });
 
@@ -592,6 +593,7 @@ describe("engine: what a repository asks to be watched", () => {
     expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", approvedSha: second });
     // Approved, but its CI is still running: no merge yet; it merges when CI passes.
     expect(tracker.calls.filter((c) => c.kind === "merge")).toHaveLength(0);
+    tracker.checksState.set(second, "success");
     expect(await engine.intake([{ id: `checks:100:${second}:success`, source: "poll", kind: "checks_passed", repo: REPO, number: 100, isPr: true, actor: "", sha: second, receivedAt: 0 }])).toEqual(["stored"]);
     await settle();
     expect(tracker.calls.filter((c) => c.kind === "merge").map((c) => c.args)).toEqual([[REPO, 100, { sha: second, title: "Add hello" }]]);
@@ -653,7 +655,7 @@ describe("engine: what a repository asks to be watched", () => {
     });
     expect(await engine.intake([{ id: "opened:1", source: "poll", kind: "opened", repo: REPO, number: 1, isPr: false, actor: "erin", receivedAt: 0 }])).toEqual(["stored"]);
     await settle();
-    expect(driver.opened[0]!.codex!.sandbox).toBe("read-only");
+    expect(driver.opened[0]!.access).toBe("read-only");
     expect(tracker.calls.map((c) => c.kind)).toEqual(["comment"]);
     expect(tracker.comments()[0]).toContain("Which version are you on?");
     expect(git(remote, "for-each-ref", "--format=%(refname)", "refs/heads")).toBe("refs/heads/main");
@@ -662,7 +664,7 @@ describe("engine: what a repository asks to be watched", () => {
 
     await engine.intake([mention(REPO, 1, 40, "@tack please add it")]);
     await settle();
-    expect(driver.opened[1]!.codex!.sandbox).toBe("workspace-write");
+    expect(driver.opened[1]!.access).toBe("workspace-write");
     expect(tracker.calls.map((c) => c.kind)).toEqual(["comment", "react", "pr", "comment"]);
     expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", branch: "tack/1-add-hello-file", prNumber: 100, origin: "request" });
     // A fix follows Judicious and is told where its skills are; an answer writes no code and is not.
@@ -688,7 +690,7 @@ describe("engine: what a repository asks to be watched", () => {
 
     await engine.retry(`${REPO}#1`);
     await settle();
-    expect(driver.opened.map((o) => o.codex!.sandbox)).toEqual(["read-only", "workspace-write", "workspace-write"]);
+    expect(driver.opened.map((o) => o.access)).toEqual(["read-only", "workspace-write", "workspace-write"]);
     expect(driver.prompts[2]).toContain("@tack please fix it");
     expect(engine.task(`${REPO}#1`)).toMatchObject({ stage: "waiting", waitingOn: "ci", prNumber: 100 });
     expect(git(remote, "show", "tack/1-add-hello-file:hello.txt")).toBe("hello");
@@ -710,7 +712,7 @@ describe("engine: what a repository asks to be watched", () => {
     expect(tracker.calls[0]).toMatchObject({ kind: "issue", args: [REPO, { title: `CI failed on main at ${red.slice(0, 7)}` }] });
     const task = engine.task(`${REPO}#500`)!;
     expect(task).toMatchObject({ origin: "ci", base: "main", brokenSha: red, stage: "waiting", prNumber: 100 });
-    expect(driver.opened[0]!.codex!.sandbox).toBe("workspace-write");
+    expect(driver.opened[0]!.access).toBe("workspace-write");
     expect(driver.prompts[0]).toContain(`CI failed on ${red}.`);
     expect(driver.prompts[0]).toContain("error[E0597]: borrowed value does not live long enough");
     expect(driver.prompts[0]).toContain("the orchestrator commits the fix and opens a pull request into `main`");

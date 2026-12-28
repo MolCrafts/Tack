@@ -29,7 +29,9 @@ session; the latest run comes first.
 One file, `$TACK_HOME/footage.db` (SQLite, readable by its owner only), however
 many agents there are; while Tack runs, SQLite's own `-wal` and `-shm` files lie
 beside it. It gets no bigger than 50 MB and no older than 7 days: the oldest
-rows go first, and the space goes back to the disk. To change that, in a patch
+calls go first, and the space goes back to the disk. A session, run, agent or
+item stays as long as a call kept belongs to it. This is done when the file is
+opened, every hour, and after every 20,000 calls. To change that, in a patch
 layer:
 
 ```yaml

@@ -15,14 +15,22 @@ const answers = (config: ComputeConfig) =>
 export interface ServeDeps {
   config: () => ComputeConfig;
   logger: { warn(message: string): void; info?(message: string): void };
+  /** Whether a submission of ours is on its way through the service: it is given more time then. */
+  busy?: () => boolean;
   /** Between two looks at a service that answers. */
   everyMs?: number;
 }
+
+/** Looks in a row that a service we started may leave unanswered before it is ended: one slow answer on a loaded machine is no hang. */
+const MISSES = 3;
+/** The same while a submission is on its way: ending the service leaves its outcome unknown. */
+const MISSES_BUSY = 20;
 
 export class MolqServe {
   private child: ChildProcess | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  private misses = 0;
 
   constructor(private readonly deps: ServeDeps) {}
 
@@ -39,8 +47,13 @@ export class MolqServe {
 
   private async look(): Promise<void> {
     const config = this.deps.config();
-    if ((await answers(config)) || this.stopped) return;
+    const answered = await answers(config);
+    this.misses = answered ? 0 : this.misses + 1;
+    if (answered || this.stopped) return;
+    // Only a service of our own is ended; somebody else's keeps its address, and ours then ends by itself.
+    if (this.child !== undefined && this.misses < (this.deps.busy?.() === true ? MISSES_BUSY : MISSES)) return;
     this.child?.kill();
+    this.misses = 0;
     const child = spawn(config.molq, ["serve"], { stdio: ["ignore", "ignore", "pipe"] });
     this.child = child;
     let said = "";

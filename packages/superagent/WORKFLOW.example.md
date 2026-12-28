@@ -1,12 +1,13 @@
 ---
 # Copy to the root of a repository the bot serves, as WORKFLOW.md.
-# It is read from the task's own checkout, so it follows the branch being worked on.
+# It is read from the branch a task works towards (a pull request's base, else the
+# default branch): an edit takes effect once it is merged there.
 agent:
-  driver: codex          # codex | claude; a comment can override with /codex or /claude
+  driver: codex          # codex | claude (no sandbox); a request can override with /codex or /claude
   # model: gpt-5.5       # passed to the worker as is
   max_turns: 8           # turns per attempt on one worker session
 workspace:
-  hooks:                 # bash -lc in the checkout; trusted like the repository itself
+  hooks:                 # bash -lc in the checkout, without the host's credentials
     after_create: |      # once, on a fresh checkout (failure aborts the attempt)
       python3 -m venv .venv && .venv/bin/pip install -q -e '.[test]'
     before_run: git status --short   # before every attempt (failure aborts it)
@@ -40,7 +41,7 @@ CI failed on {{ ci_sha }}:
 You are on branch `{{ branch }}` (from `{{ base }}`), attempt {{ attempt }}.
 {% if note %}{{ note }}
 {% endif %}
-Run the tests with `.venv/bin/pytest -q` before you finish. Commit your work; do not push.
+Run the tests with `.venv/bin/pytest -q` before you finish. Leave your work uncommitted, and do not push: the orchestrator commits and pushes it.
 
 End your final message with:
 <tack-result>{"status": "ready" | "waiting" | "blocked", "summary": "…", "title": "…"}</tack-result>

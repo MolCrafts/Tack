@@ -20,7 +20,7 @@ import {
   serveFigures,
   type SpecRunner,
 } from "./chart.js";
-import { sessionWorkspaceRoot } from "@tack/lab";
+import { nameHash, sessionIdOf, sessionWorkspaceRoot } from "@tack/lab";
 import { keepChart, type KeptChart } from "./keep.js";
 
 export const name = "tack-molplot";
@@ -127,10 +127,14 @@ function lineSeries(value: unknown): LineSeries[] {
   });
 }
 
-function slug(name: string | undefined, title: string): string {
+function stemOf(name: string | undefined, title: string): string {
   const base = (name ?? title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `${base === "" ? "chart" : base}.html`;
+  return base === "" ? "chart" : base;
 }
+
+/** The page of a chart: drawn again in its session it is replaced, and no other title or session has the same one. */
+const pageOf = (stem: string, request: { name?: string; title: string }, session: string | undefined): string =>
+  `${stem}-${nameHash(JSON.stringify([session ?? null, request.name ?? null, request.title]))}.html`;
 
 export interface ChartDeps {
   runner: SpecRunner;
@@ -165,17 +169,20 @@ export function molplotTools(deps: ChartDeps, workbench: (script: string, port: 
       async execute(args, exec) {
         const request = requestOf(args);
         const spec = await deps.runner.spec(request);
-        const page = slug(request.name, request.title);
+        const stem = stemOf(request.name, request.title);
         const html = chartPage(request.title, spec);
-        const url = deps.server.publish(page, html);
+        const url = deps.server.publish(pageOf(stem, request, sessionIdOf(exec?.agent)), html);
         let asset: string | undefined;
+        let keepError: string | undefined;
         try {
-          asset = deps.keep?.({ name: page.replace(/\.html$/, ""), title: request.title, kind: request.kind, spec, html }, exec);
-        } catch {
-          asset = undefined; // the live page still works
+          asset = deps.keep?.({ name: stem, title: request.title, kind: request.kind, spec, html }, exec);
+        } catch (error) {
+          keepError = error instanceof Error ? error.message : String(error); // the live page still works
         }
-        const kept = asset === undefined ? "" : ` It is kept in the workspace as ${asset}; a saved report cites that reference.`;
-        return { text: `MolPlot chart is at ${url}. Use this live page during the session.${kept}`, meta: { url, kind: request.kind, title: request.title, ...(asset !== undefined && { asset }) } };
+        const kept = asset !== undefined
+          ? ` It is kept in the workspace as ${asset}; a saved report cites that reference.`
+          : keepError !== undefined ? ` It could not be kept in the workspace, so a report cannot cite it: ${keepError}` : "";
+        return { text: `MolPlot chart is at ${url}. Use this live page during the session.${kept}`, meta: { url, kind: request.kind, title: request.title, ...(asset !== undefined && { asset }), ...(keepError !== undefined && { keepError }) } };
       },
     },
     {
@@ -279,7 +286,11 @@ export function apply(ctx: ToolContext): void {
         const python = molplotPython();
         runner = pythonRunner(python);
         figures = await serveFigures(await molplotDist(python), Number(process.env.MOLPLOT_PORT ?? 8771));
-      })();
+      })().catch((error: unknown) => {
+        // What was missing (the port, Python, the bundle) may be there at the next call.
+        ready = undefined;
+        throw error;
+      });
       await ready;
       if (stopped) throw new Error("molplot: plugin is closed");
       return chart.execute(args, exec);

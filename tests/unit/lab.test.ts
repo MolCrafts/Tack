@@ -3,7 +3,7 @@
  * return for the same inputs (computed with molab's Python), and the writer's
  * records are checked for the fields molab's models require.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
@@ -95,14 +95,18 @@ describe("workspace writer", () => {
     }
     expect(record.definition_hash).toBe(runDefinitionHash(experiment.revisionId, { batch: "demo", item: "q1" }));
     expect(experiment.runs().map((item) => item.id)).toEqual([run.id]);
-    expect(run.ref).toBe(`molab:project/${project.id}/experiment/${experiment.id}/run/${run.id}`);
+    expect(run.ref).toBe(`molab:experiment/${experiment.id}/run/${run.id}`);
   });
 
   it("runs an execution: journal tasks, log, heartbeat, seal", () => {
     const run = openWorkspace(temp()).project("p").experiment("e").run({ item: "a" });
     const execution = run.start({ createdBy: software, executor: { dsh_session_id: "s-1" }, workflowName: "flow", tasks: [{ id: "stage01" }, { id: "stage02" }] });
     expect(execution.id).toBe("e01");
-    expect(existsSync(join(execution.dir, "alive"))).toBe(true);
+    // molab reads the attempt directory's own time; there is no heartbeat file.
+    utimesSync(execution.dir, new Date(0), new Date(0));
+    execution.heartbeat();
+    expect(Date.now() - statSync(execution.dir).mtimeMs).toBeLessThan(5_000);
+    expect(existsSync(join(execution.dir, "alive"))).toBe(false);
     execution.task("stage01", { status: "running" });
     execution.task("stage01", { status: "completed" });
     execution.task("round-01", { status: "failed", type: "blind", error: "no score" });
@@ -164,7 +168,7 @@ it("reads only the requested item, its latest execution, document roles and pack
   const source = join(root, "example.txt");
   writeFileSync(source, "example");
   execution.asset({ title: "package v1", source, createdBy: software });
-  run.knowledge({ cls: "Plan", name: "Brief", createdBy: "test", body: "Brief", links: [{ role: "derived_from", label: "item", target: run.ref }] });
+  run.knowledge({ cls: "Note", name: "Brief", createdBy: "test", body: "Brief", links: [{ role: "derived_from", label: "item", target: run.ref }] });
   const read = (item: string) => readRunView(root, "taskforge", "Test batch", { parameters: { item } });
   expect(await read("unknown")).toBeUndefined();
   expect(await read("q1")).toMatchObject({

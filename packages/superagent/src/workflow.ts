@@ -1,7 +1,8 @@
 /**
  * Per-repository policy in `WORKFLOW.md` (Symphony's format): YAML front
- * matter plus a Liquid prompt body, read from the task's workspace checkout so
- * it follows the branch being worked on. Unknown keys are ignored; unknown
+ * matter plus a Liquid prompt body. It decides what runs on this host, so it is
+ * read from the branch a task works towards (its base), as the mirror has it:
+ * a worker's edit takes effect once it is merged. Unknown keys are ignored; unknown
  * template variables fail the attempt (strict rendering).
  *
  * A repository also says here what the bot watches in it, read from its
@@ -12,8 +13,6 @@
  *     pull_requests: true    # review each pull request's new commits
  *     ci: [master]           # fix CI that fails on these branches, in a pull request
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Liquid } from "liquidjs";
 import { parse as parseYaml } from "yaml";
 import type { Driver } from "./core/model.js";
@@ -121,7 +120,7 @@ Pull request #{{ issue.number }} by @{{ issue.author }}: {{ issue.title }}
 Discussion so far (oldest first):
 {% for c in issue.comments %}- @{{ c.author }}: {{ c.body }}
 {% endfor %}{% endif %}
-You are in a read-only checkout of the pull request's head. The change is \`git diff origin/{{ base }}...HEAD\`; read the code around it, and run the relevant tests when you can.
+You are in a read-only checkout of the pull request's head. The change is in {{ diff_path }} (the output of \`git diff origin/{{ base }}...HEAD\`); read the code around it, and run the relevant tests when you can.
 
 Write the review:
 - Findings first, most severe first: bugs, wrong behaviour, missing tests for changed behaviour, security problems. Name each with \`file:line\`, say what goes wrong and when, and what would fix it.
@@ -204,16 +203,6 @@ export function parseWorkflow(source: string | undefined): Workflow {
     template: body === "" ? DEFAULT_TEMPLATE : body,
     source: source === undefined ? "default" : "repo",
   };
-}
-
-export function loadWorkflow(workspace: string): Workflow {
-  let text: string | undefined;
-  try {
-    text = readFileSync(join(workspace, "WORKFLOW.md"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  return parseWorkflow(text);
 }
 
 const liquid = new Liquid({ strictVariables: true, strictFilters: true });

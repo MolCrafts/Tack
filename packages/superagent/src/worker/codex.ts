@@ -3,13 +3,15 @@
  * started or resumed with the workspace as cwd, then one turn after another on
  * it while the process stays up. The connection, the process and the
  * unattended answers are `@tack/harness/codex`; what is the superagent's own is
- * here: a worker's environment without GitHub credentials, the sandbox of
- * WORKFLOW.md (workspace-write by default), and an event for everything the
+ * here: a worker's environment without the host's credentials, the sandbox that
+ * enforces the access it is asked for, and an event for everything the
  * server sends, which the engine reads as "the worker is alive".
  */
 import { AppServerProcess, type ThreadItem, type ThreadStartParams, type TurnStartParams } from "@tack/harness/codex";
-import { workerEnv } from "../util/exec.js";
-import type { OpenSpec, TurnResult, WorkerDriver, WorkerSession } from "./types.js";
+import { workerEnv } from "../util/env.js";
+import type { Access, OpenSpec, TurnResult, WorkerDriver, WorkerSession } from "./types.js";
+
+const SANDBOX = { "read-only": "read-only", "workspace-write": "workspace-write", full: "danger-full-access" } as const satisfies Record<Access, ThreadStartParams["sandbox"]>;
 
 class CodexSession implements WorkerSession {
   ref = "";
@@ -23,11 +25,11 @@ class CodexSession implements WorkerSession {
   async start(): Promise<void> {
     const { server } = this.process;
     await server.initialize({ name: "tack-superagent", title: "Tack Superagent", version: "0.1.0" });
-    const { cwd, model, codex, resume } = this.spec;
+    const { cwd, access, model, codex, resume } = this.spec;
     const settings: ThreadStartParams = {
       cwd,
       approvalPolicy: "never",
-      sandbox: (codex?.sandbox ?? "workspace-write") as ThreadStartParams["sandbox"],
+      sandbox: SANDBOX[access],
       ...(model !== undefined && { model }),
       ...(codex?.config !== undefined && { config: codex.config as ThreadStartParams["config"] }),
     };
@@ -45,9 +47,9 @@ class CodexSession implements WorkerSession {
 
   async turn(text: string): Promise<TurnResult> {
     const { server } = this.process;
-    const { cwd, codex, signal } = this.spec;
+    const { cwd, access, codex, signal } = this.spec;
     const options: Pick<TurnStartParams, "sandboxPolicy"> =
-      codex === undefined || codex.sandbox === "workspace-write"
+      access === "workspace-write"
         ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [cwd], networkAccess: codex?.networkAccess ?? false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } }
         : {};
     try {
@@ -86,7 +88,7 @@ export class CodexDriver implements WorkerDriver {
     if (this.command.length === 0) throw new Error("codexCommand is empty");
     const process = new AppServerProcess(this.command, {
       cwd: spec.cwd,
-      env: workerEnv(spec.env),
+      env: workerEnv(spec.env, "codex"),
       stderr: (text) => spec.onEvent({ type: "stderr", text: text.slice(0, 500) }),
       activity: () => spec.onEvent({ type: "turn" }),
       item: (event, item) => event === "completed" && report(item, spec.onEvent),

@@ -44,7 +44,9 @@ const DOUBTFUL = 2;
 const TURNS = 8;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, check, begun, base, log, low } = deps;
+  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, check, begun, base, log, low } = deps;
+  // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
+  const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary. `;
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, speedVerdict, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
@@ -246,6 +248,9 @@ export function itemSteps(deps: StepsDeps) {
     return green(fixed) ? { work, stop: false } : { work: { ...work, ...held }, stop: true };
   };
 
+  /** Where the worktree of an item is made. */
+  const treeOf = (item: Item): string => `<repo>/.tack/worktrees/${item.slug}`;
+
   const write: ((s: Work) => Promise<Work>)[] = [
     async (s) => {
       if (s.research === null || s.research!.status !== "ok") return { ...s, impl: null };
@@ -254,8 +259,8 @@ export function itemSteps(deps: StepsDeps) {
         s,
         law +
           (cont
-            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : "this worktree (or in the worktree git worktree list shows for it: then work there and add none)"} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
-            : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. `) +
+            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
+            : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
           scopeOf(s.item) +
           `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research!.algorithm}. Oracle sources: ${s.research!.oracle_files}. Plan: ${s.research!.plan}. Make it fast from the start: ${s.research!.optimizations ?? "follow the oracle's layout"}. ` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${["perf", "refactor"].includes(s.item.kind) ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research!.pin_command ?? "offline"}) and its regression case, `}` +

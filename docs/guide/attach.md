@@ -18,7 +18,9 @@ because it holds the launch link. Local clients log in with it, so nothing
 has to be pasted. To reach another `tack web`, pass `--url` or set
 `TACK_WEB_URL`, after logging in once with
 `tack agent login '<launch link>'`. Logins are kept in
-`<TACK_HOME>/agent-auth.json` (mode 600).
+`<TACK_HOME>/agent-auth.json` (mode 600), and the last one is the default;
+finding a running `tack web` by itself changes neither. A file that cannot be
+read is renamed to `agent-auth.json.bad`, with a warning.
 
 ## MCP
 
@@ -43,7 +45,13 @@ The server exposes one tool per Remote method:
 
 A failed call comes back as a tool result with `isError` and
 `{"error": {"code", "message", "exit"}}`, where `exit` is the exit code that
-`tack agent` would use.
+`tack agent` would use. A tool run through `tack_invoke` that fails has
+`isError` too, with the tool's own result.
+
+`tack_read` and `tack_wait` return at most about 200 log entries. `truncated`
+says that more follow; read on with `after` set to `cursor`. `outcome` is how
+the newest turn after the cursor ended (`completed`, `aborted`, `error`, …),
+or null when none did, whether or not its entry is in this part.
 
 ## Command line
 
@@ -64,22 +72,23 @@ tack agent invoke <session> compute_status '{}'       # `-` reads the JSON argum
 tack agent stop <session>
 ```
 
-`tack agent` prints JSON. A failure prints `{"error": {"code", "message",
-…}}`. Every command uses the same exit codes:
+`tack agent` prints JSON, with a long log read to its end. A failure, also a
+wrong command line, prints `{"error": {"code", "message", …}}`. Every command
+uses the same exit codes:
 
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | any other failure |
-| 2 | bad request: the message names the field |
-| 3 | waiting for an answer, or still running at `--wait` |
+| 1 | any other failure: also a turn that ended otherwise than completed, and a tool that failed (`invoke`) |
+| 2 | bad request or command line: the message says what is wrong |
+| 3 | from `run`, `wait` and `send --wait`: the Session waits for an answer, still runs, or has not started the task |
 | 4 | not found: Session, workspace, interaction or tool |
 | 5 | no `tack web`, not logged in, or the method is not served |
 | 6 | conflict: the Session holds other input, or a Plan changed (below) |
 
 `tack run --attach` works in the current directory unless `--workspace` names
 another. It registers the directory as a workspace if needed. It waits until
-the turn ends (exit 0, with the answer on stdout) or needs an answer (exit 3,
+the turn ends (exit 0 when it completed, with the last answer on stdout) or needs an answer (exit 3,
 with the plan on stdout and the `tack agent answer` commands on stderr).
 `--wait <seconds>` bounds the wait, and `--json` prints the receipt and the
 Session state. `--profile` and `--patch` apply only to a local run.
@@ -107,7 +116,9 @@ HTTP carrier (`POST /api/attach/<method>`):
 
 `describeAgentApi` returns each method with the JSON Schema of its single
 `request` argument, and the error codes (`attach/not-found`,
-`attach/conflict`, `attach/unavailable`, `gateway/bad-request`, …).
+`attach/conflict`, `attach/unavailable`, `attach/failed`,
+`gateway/bad-request`, …). `attach/failed` is a failure the host did not
+expect; its reason is in the log of `tack web`, not in the answer.
 
 The plugin uses only DSH's own services: Session commands, the Session
 query, workspaces, jobs, tools, agent presets, and the question and approval
@@ -115,7 +126,9 @@ waterfalls. Any DSH distribution that mounts the web host can load it.
 
 A task runs on DSH's own Session commands. Tack creates the Session in the
 workspace with the chosen mode, applies the model and permission preset,
-enters plan mode when asked, and queues the prompt. `startAgentTask` takes
+enters plan mode when asked, and queues the prompt. A mode, model or
+permission preset the host does not have is refused before there is a
+Session; when a later step fails, the empty Session is archived. `startAgentTask` takes
 an optional caller-minted `sessionId` (`session-<uuid>`) and `requestId` (a
 UUID). Resending the same request returns the original receipt instead of
 starting a second task.

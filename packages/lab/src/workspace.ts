@@ -7,24 +7,25 @@
  *     projects/<slug>/index.md                          type: workspace.project
  *       experiments/<slug>/index.md                     type: workspace.experiment
  *         runs/<k=v_…>/index.md                         type: workspace.run
- *           executions/eNN/{execution.json, workflow.json, run.log, alive}
+ *           executions/eNN/{execution.json, workflow.json, run.log}
  *
  * A writer here owns the records it creates. Opening an existing entity
  * reads its id and never rewrites its record; molab's derived `index:` block
  * is left to molab (`molab index sync`).
  */
 import { type Relation, withRelations } from "./relations.js";
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { appendText, readDoc, readJson, writeDoc, writeJsonAtomic } from "./files.js";
+import { type AgentRef, type AssetInput, type AssetRecord, writeSlot } from "./assets.js";
+import { appendText, peekRecord, readDoc, readJson, writeDoc, writeJsonAtomic } from "./files.js";
 import {
   assetSlug,
-  contentDigest,
   entitySlug,
   executionSeq,
   executionSlug,
   experimentDefinitionHash,
+  nameHash,
   ref,
   runDefinitionHash,
   runSlug,
@@ -33,20 +34,13 @@ import {
   type JsonValue,
 } from "./protocol.js";
 
-/** Who is responsible for a fact (`workspace/history.py`, `AgentRef`). */
-export interface AgentRef {
-  id: string;
-  type: "person" | "software" | "workflow" | "executor" | "system";
-  name?: string;
-}
-
 const now = (): string => new Date().toISOString();
 
 const ROOT_TYPE = "workspace.root";
 
 /** Whether `dir/index.md` is a molab workspace root. */
 export function isWorkspaceRoot(dir: string): boolean {
-  return readDoc(join(dir, "index.md"))?.record.type === ROOT_TYPE;
+  return peekRecord(join(dir, "index.md"))?.type === ROOT_TYPE;
 }
 
 /** The nearest ancestor-or-self of `path` that is a workspace root. */
@@ -78,17 +72,41 @@ export function resolveWorkspaceRoot(cwd: string, hostWorkspaces: readonly strin
   return best;
 }
 
-/** Open a workspace root, writing its `index.md` when the directory is not one yet. */
+/** Open a workspace root, writing its `index.md` when the directory has none. An `index.md` that is the project's own is refused, not taken over. */
 export function openWorkspace(root: string, options: { name?: string } = {}): Workspace {
   const dir = resolve(root);
   const path = join(dir, "index.md");
   const doc = readDoc(path);
   if (doc?.record.type === ROOT_TYPE && typeof doc.record.id === "string") return new Workspace(dir, doc.record.id);
-  if (doc !== undefined && doc.record.type !== undefined) throw new Error(`${path} is a ${String(doc.record.type)} record, not a workspace root`);
+  if (doc !== undefined && readFileSync(path, "utf8").trim() !== "") {
+    throw new Error(doc.record.type === undefined ? `${path} is the project's own file, not a molab workspace record; nothing is written over it. Use another directory as the workspace` : `${path} is a ${String(doc.record.type)} record, not a workspace root`);
+  }
   const id = uuid7();
   const name = options.name ?? basename(dir);
-  writeDoc(path, { record: { type: ROOT_TYPE, id, name, created_at: now(), targets: [] }, body: doc?.body ?? `# ${name}\n` });
+  writeDoc(path, { record: { type: ROOT_TYPE, id, name, created_at: now(), targets: [] }, body: `# ${name}\n` });
   return new Workspace(dir, id);
+}
+
+/**
+ * The directory of the project or experiment named `name` in `container`.
+ * Names that give the same slug are different entities: the later one gets a
+ * hash of its name added. An entity whose recorded name no longer gives its
+ * directory was renamed in molab, which keeps the directory, and is still found
+ * by the name it was made with.
+ */
+export function entityDir(container: string, name: string): string {
+  const slug = slugify(name);
+  if (slug === "") {
+    // Earlier versions named these at random: found by the name they record.
+    const known = (existsSync(container) ? readdirSync(container).sort() : []).find((dir) => peekRecord(join(container, dir, "index.md"))?.name === name);
+    return join(container, known ?? entitySlug(name, nameHash(name)));
+  }
+  const dir = join(container, slug);
+  const own = `${dir}-${nameHash(name)}`;
+  if (existsSync(join(own, "index.md"))) return own;
+  const recorded = peekRecord(join(dir, "index.md"))?.name;
+  const taken = typeof recorded === "string" && recorded !== name && slugify(recorded) === slug;
+  return taken ? own : dir;
 }
 
 /** Read an entity's record, or write a new one. Returns the record. */
@@ -105,7 +123,7 @@ function openRecord(path: string, type: string, create: () => Record<string, unk
 
 /** Options for a knowledge document (molab `docs/en/guide/knowledge.md`). */
 export interface KnowledgeInput {
-  /** Document class: Note, Plan, Observation, Finding, Report, Decision, Milestone, … */
+  /** Document class: Note, Observation, Finding, Report, Decision, Milestone, … A Plan is written by `createPlan` and `appendPlan` only. */
   cls: string;
   name: string;
   body: string;
@@ -120,35 +138,18 @@ export interface KnowledgeInput {
   slug?: string;
 }
 
-/** Options for an asset registration. */
-export interface AssetInput {
-  title: string;
-  /** The file or directory copied into the asset slot. */
-  source: string;
-  createdBy: AgentRef;
-  mediaType?: string;
-  tags?: Record<string, string>;
-  /** Provenance of an import (default: the source's path). */
-  uri?: string;
-}
-
-/** A registered asset. */
-export interface AssetRecord {
-  id: string;
-  ref: string;
-  dir: string;
-  path: string;
-}
-
 /** Something that hosts knowledge documents and assets. */
 abstract class Host {
   constructor(readonly dir: string) {}
 
   /** Write (or replace) a knowledge document under `knowledges/`. Returns its path. */
   knowledge(input: KnowledgeInput): string {
+    if (input.cls === "Plan") throw new Error("a Plan is not rewritten: write it with createPlan and appendPlan");
     const slug = input.slug ?? (slugify(input.name, 120, true) || "note");
     const path = join(this.dir, "knowledges", `${slug}.md`);
     const previous = readDoc(path);
+    // A writer may still turn a document of its own into another class: earlier versions of Tack wrote Plans this way.
+    if (previous?.record.class === "Plan" && previous.record.created_by !== input.createdBy) throw new Error(`${path} is a Plan; it grows with appendPlan and nothing replaces it`);
     const createdAt = typeof previous?.record.created_at === "string" ? previous.record.created_at : now();
     const body = withRelations(input.body, input.links ?? []);
     writeDoc(path, {
@@ -158,37 +159,9 @@ abstract class Host {
     return path;
   }
 
-  /**
-   * @internal Write the asset slot `container/assets/<slot>`. A slot holds one
-   * asset; registering the same title again replaces its bytes and keeps its id.
-   */
-  writeAsset(container: string, slot: string, input: AssetInput, origin: Record<string, JsonValue>): AssetRecord {
-    const dir = join(container, "assets", slot);
-    const previous = readJson<{ id?: unknown; file?: unknown }>(join(dir, "asset.json"));
-    if (typeof previous?.file === "string") rmSync(join(dir, previous.file), { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true });
-    const isDirectory = statSync(input.source).isDirectory();
-    const file = isDirectory ? "payload" : basename(input.source);
-    const path = join(dir, file);
-    cpSync(input.source, path, { recursive: true });
-    const id = typeof previous?.id === "string" ? previous.id : uuid7();
-    writeJsonAtomic(join(dir, "asset.json"), {
-      id,
-      title: input.title,
-      content: contentDigest(path),
-      media_type: input.mediaType ?? null,
-      origin,
-      file,
-      created_at: now(),
-      created_by: input.createdBy,
-      tags: input.tags ?? {},
-    });
-    return { id, ref: ref({ asset: id }), dir, path };
-  }
-
   /** Copy a file or directory in as an imported asset of this host. */
   importAsset(input: AssetInput): AssetRecord {
-    return this.writeAsset(this.dir, assetSlug(input.title), input, { kind: "import", uri: input.uri ?? resolve(input.source) });
+    return writeSlot(this.dir, assetSlug(input.title), input, { kind: "import", uri: input.uri ?? resolve(input.source) });
   }
 }
 
@@ -200,7 +173,7 @@ export class Workspace extends Host {
   /** Open or create the project named `name`. */
   project(name: string, options: { description?: string; tags?: string[] } = {}): Project {
     const id = uuid7();
-    const dir = join(this.dir, "projects", entitySlug(name, id));
+    const dir = entityDir(join(this.dir, "projects"), name);
     const record = openRecord(join(dir, "index.md"), "workspace.project", () => ({
       type: "workspace.project",
       id,
@@ -227,7 +200,7 @@ export class Project extends Host {
   /** Open or create the experiment named `name` (unbound: no molab workflow; executions are written by their owner). */
   experiment(name: string, options: { description?: string; tags?: string[] } = {}): Experiment {
     const id = uuid7();
-    const dir = join(this.dir, "experiments", entitySlug(name, id));
+    const dir = entityDir(join(this.dir, "experiments"), name);
     const description = options.description ?? "";
     const tags = options.tags ?? [];
     const created = now();
@@ -255,7 +228,7 @@ export class Experiment extends Host {
   }
 
   get ref(): string {
-    return ref({ project: this.project.id, experiment: this.id });
+    return ref({ experiment: this.id });
   }
 
   /** Open or create the run for one parameter cell. */
@@ -281,7 +254,7 @@ export class Experiment extends Host {
     if (!existsSync(root)) return [];
     const runs: Run[] = [];
     for (const name of readdirSync(root).sort()) {
-      const record = readDoc(join(root, name, "index.md"))?.record;
+      const record = peekRecord(join(root, name, "index.md"));
       if (record?.type === "workspace.run" && typeof record.id === "string") runs.push(new Run(this, join(root, name), record.id));
     }
     return runs;
@@ -289,7 +262,7 @@ export class Experiment extends Host {
 }
 
 /** Execution statuses (`workspace/domain.py`, `ExecutionStatus`). */
-export type ExecutionStatus = "queued" | "running" | "finalizing" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type ExecutionStatus = "queued" | "running" | "finalizing" | "succeeded" | "failed" | "cancelled" | "interrupted" | "stopped";
 export type TerminalStatus = "succeeded" | "failed" | "cancelled" | "interrupted";
 /** Journal task statuses. */
 export type TaskStatus = "pending" | "running" | "completed" | "failed" | "skipped";
@@ -313,7 +286,7 @@ export class Run extends Host {
   }
 
   get ref(): string {
-    return ref({ project: this.experiment.project.id, experiment: this.experiment.id, run: this.id });
+    return ref({ experiment: this.experiment.id, run: this.id });
   }
 
   /** The attempts on disk, oldest first. */
@@ -391,7 +364,7 @@ function journalTask(id: string, type: string | undefined, config: Record<string
 
 const TERMINAL_TASK = new Set<TaskStatus>(["completed", "failed", "skipped"]);
 
-/** One attempt: its record, its journal, its log and its heartbeat. */
+/** One attempt: its record, its journal and its log. */
 export class Execution {
   readonly id: string;
 
@@ -400,7 +373,7 @@ export class Execution {
   }
 
   get ref(): string {
-    return ref({ project: this.run.experiment.project.id, experiment: this.run.experiment.id, run: this.run.id, execution: this.id });
+    return ref({ experiment: this.run.experiment.id, run: this.run.id, execution: this.id });
   }
 
   /** The `execution.json` record as it is on disk. */
@@ -474,20 +447,21 @@ export class Execution {
     appendText(join(this.dir, "metrics.mlp.jsonl"), `${JSON.stringify({ t: "scalar", k: key, s: step, w: now(), v: value, tags })}\n`);
   }
 
-  /** Touch `alive`, molab's liveness signal for an attempt owned elsewhere. */
+  /** Touch the attempt's directory: its time of change is what molab takes for the owner's heartbeat (`workspace/run_heartbeat.py`). */
   heartbeat(): void {
     if (this.sealed) return;
-    writeJsonAtomic(join(this.dir, "alive"), { at: now(), host: hostname(), pid: process.pid });
+    const at = new Date();
+    utimesSync(this.dir, at, at);
   }
 
-  /** Touch `alive` every `ms` (molab treats 600 s of silence as dead) until the returned stop is called or the attempt is sealed. */
+  /** Beat every `ms` (molab treats 600 s of silence as dead) until the returned stop is called, the attempt is sealed or its directory is gone. */
   keepAlive(ms = 60_000): () => void {
     const timer = setInterval(() => {
       try {
-        if (this.sealed) clearInterval(timer);
+        if (!existsSync(this.dir) || this.sealed) clearInterval(timer);
         else this.heartbeat();
       } catch {
-        clearInterval(timer);
+        // A full or absent disk may be back by the next beat; one missed beat does not end the attempt.
       }
     }, ms);
     timer.unref();
@@ -522,7 +496,7 @@ export class Execution {
     this.assertOpen();
     const experiment = this.run.experiment;
     const slot = assetSlug(input.title, basename(this.run.dir));
-    return experiment.writeAsset(experiment.dir, slot, input, {
+    return writeSlot(experiment.dir, slot, input, {
       kind: "execution",
       project_id: experiment.project.id,
       experiment_id: experiment.id,

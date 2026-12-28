@@ -5,6 +5,7 @@
  */
 import { report, type Activity } from "@tack/devkit";
 import type { ItemState } from "./facts.js";
+import { AGENTS } from "./loop/settings.js";
 import type { RunView, WorkflowEvents } from "./runs.js";
 
 /** The steps as a reader follows an item through them; a phase that is none of them is its own step. */
@@ -47,7 +48,7 @@ export function reportRuns(events: WorkflowEvents, runOf: (id: string) => RunVie
       name: target === undefined ? info.meta.name : `${info.meta.name}: ${target}`,
       plugin: saved === undefined ? "workflow" : "autodev",
       step: stepsOf(info.meta.phases ?? []).join(","),
-      ...(saved !== undefined && { session: saved.sessionId, size: typeof args?.agents === "number" ? args.agents : 16 }),
+      ...(saved !== undefined && { session: saved.sessionId, size: typeof args?.agents === "number" ? args.agents : AGENTS }),
     });
     return id;
   };

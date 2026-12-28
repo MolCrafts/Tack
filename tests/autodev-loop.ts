@@ -5,7 +5,7 @@ import { apply, noFacts } from "../packages/autodev/src/facts.ts";
 import type { Repository } from "../packages/autodev/src/loop/git.ts";
 import { Journal } from "../packages/autodev/src/loop/journal.ts";
 import { runLoop } from "../packages/autodev/src/loop/loop.ts";
-import type { Args } from "../packages/autodev/src/loop/settings.ts";
+import { type Args, readSettings } from "../packages/autodev/src/loop/settings.ts";
 import type { Finisher } from "../packages/autodev/src/loop/finish.ts";
 import type { Trunk } from "../packages/autodev/src/loop/trunk.ts";
 import type { Message } from "../packages/autodev/src/loop/types.ts";
@@ -23,7 +23,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, impatient = false }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; impatient?: boolean } = {}) {
+export async function runAutodev(args: Args, reply: Reply, { journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -48,13 +48,12 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
       },
     },
     {
-      args,
-      molq: { command: "molq", cluster: "lavas" },
+      settings: readSettings(args, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
       repository,
-      checkout: "engine",
       ...(finisher && { finisher }),
       ...(trunk && { trunk: () => trunk }),
+      ...(traffic && { traffic }),
       wait: async (ms, until) => {
         // How long an ending run waits for its steps, which ends when they are done; no test waits for the clock.
         if (until !== signal && !impatient) return new Promise((_, stop) => until.addEventListener("abort", () => stop(new Error("not needed any more")), { once: true }));
@@ -68,7 +67,7 @@ export async function runAutodev(args: Args, reply: Reply, { journal = Journal.o
 }
 
 /** Git cannot say: the loop goes by what the agents report. */
-export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined };
+export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined, head: async () => undefined };
 
 export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark", string> & { area?: string } = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
 

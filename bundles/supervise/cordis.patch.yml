@@ -3,9 +3,12 @@
 # DSH's `@deepseek-ai/dsh-subagent-claude-code` and Tack's `@tack/codex`,
 # through the tools those packages register.
 #
-# Its guardrails are structural: the rows that run commands, edit files, or
+# Its guardrails are structural: the DSH rows that run commands, edit files, or
 # spawn in-process agents are off, and `write`/`edit` (which share a row with
-# `read`) are masked. The official one-shot tools stay on.
+# `read`) are masked. The engine it runs on brings a shell and edit tools of its
+# own, so the main harness is bound to read-only: Codex's sandbox refuses every
+# write, and Claude Code gets no shell or edit tool. The official one-shot tools
+# stay on; the subagents they start keep their own access.
 
 # ── Persona ──────────────────────────────────────────────────────────────────
 - id: system-prompt
@@ -21,6 +24,11 @@
       self-contained task and how to verify it. The tool starts the subagent;
       wait for its result before you report the outcome, including failures.
       Answer directly when no work is needed.
+
+# ── The engine's own tools change nothing ────────────────────────────────────
+- id: tack-main
+  config:
+    permissions: read-only
 
 # ── No command execution, no in-process agents ───────────────────────────────
 - id: tool-bash

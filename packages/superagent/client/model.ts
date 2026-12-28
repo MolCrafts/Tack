@@ -19,6 +19,16 @@ const KIND = { ci: "CI fix", review: "Review", reply: "Reply", request: "Request
 /** How the inbox names a task: a red branch by its commit, everything else by its number. */
 const refOf = (task: Work) =>
   originOf(task) === "ci" && task.brokenSha ? `${task.base} · ${short(task.brokenSha)}` : `#${task.number}`;
+/** The pushed commit's checks, from what GitHub said of the commit as a whole; older tasks only know that something was reported. */
+function checksStep(task: Work, fixing: boolean) {
+  if (task.pushedSha === undefined) return { status: "pending", elapsed: "" };
+  if (fixing) return { status: "failed", elapsed: `failed on ${short(task.ci?.sha ?? task.pushedSha)} · fixing` };
+  const state = task.ci?.sha === task.pushedSha ? task.ci?.state : undefined;
+  if (state === "success") return { status: "completed", elapsed: `passed on ${short(task.pushedSha)}` };
+  if (state === "failure") return { status: "failed", elapsed: `failed on ${short(task.pushedSha)}` };
+  if (task.stage === "waiting" && task.waitingOn === "ci") return { status: "running", elapsed: `running on ${short(task.pushedSha)}` };
+  return { status: "skipped", elapsed: "no result reported" };
+}
 function steps(task: Work, now: number) {
   const origin = originOf(task);
   const last = task.history[task.history.length - 1];
@@ -70,16 +80,7 @@ function steps(task: Work, now: number) {
     task.pending.some((id) => id.startsWith("checks:")) ||
     (task.stage === "running" &&
       task.notes.some((n) => n.kind === "checks_failed" && n.at >= (last?.startedAt ?? 0) - 600_000));
-  const checks =
-    task.pushedSha === undefined
-      ? { status: "pending", elapsed: "" }
-      : fixing
-        ? { status: "failed", elapsed: `failed on ${short(task.ciSha)} · fixing` }
-        : task.stage === "waiting" && task.waitingOn === "ci"
-          ? { status: "running", elapsed: `running on ${short(task.pushedSha)}` }
-          : task.ciSha === task.pushedSha
-            ? { status: "completed", elapsed: `passed on ${short(task.pushedSha)}` }
-            : { status: "skipped", elapsed: "no result reported" };
+  const checks = checksStep(task, fixing);
   const merge =
     task.stage === "done"
       ? { status: "completed", elapsed: task.summary ?? "merged" }

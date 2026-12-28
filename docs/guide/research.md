@@ -107,13 +107,18 @@ costs and unresolved issues. The agent drives these steps from session
 instructions. To resume in a fresh session, point it at the saved Goal.
 
 **Each execution belongs to its session.** `@tack/research` watches each
-successful `molab_start_execution` and keeps
-the execution in a ledger in `tack web`. It carries the execution as a
-`research` background job of the session that started it, and follows it in
-molab until it ends. The Jobs control lists the execution, `job_wait`
-follows it, the session is told when it ends, and opening the session opens
-the **Research** tab. An execution that ran on the molab host (target
-`local`) rather than through molq says so in its job output.
+successful `molab_start_execution` and keeps the execution in a ledger (DSH
+storage domain `research_executions`, one file per execution in
+`$TACK_HOME/storages/research_executions/`): every unfinished one and the
+last 2,000 finished ones, each under molab's own ids. `tack web` carries the
+execution as a `research` background job of the session that started it, and
+follows it in molab until it ends. The Jobs control lists the execution,
+`job_wait` follows it, the session is told when it ends, and opening the
+session opens the **Research** tab. One that molab no longer knows, because
+it was deleted or because `molab serve` now serves another scope, ends there
+as `lost`; it may still be running in the scope it was started in. An
+execution that ran on the molab host (target `local`) rather than through
+molq says so in its job output.
 
 **The Research canvas.** Choose **Research** under the new session composer or
 in the pane’s **New tab** menu to open it beside the conversation. The canvas includes knowledge
@@ -149,8 +154,10 @@ that in `target`.
 
 **Waiting on compute.** The Research preset mounts DSH's schedule tools: after
 starting an attempt the agent schedules its own check, and the web host's
-schedule service delivers it back to the same session, across restarts. Tack
-polls nothing and writes no wait record.
+schedule service delivers it back to the same session, across restarts. Beside
+that, `tack web` asks molab about the unfinished executions of its ledger every
+30 seconds (`pollMs` of the `tack-research` row), which is how the background
+job ends and the session hears of it.
 
 **Records.** A knowledge document's sources are `molab:` refs (an execution is
 cited as its run), URLs or DOIs, and workspace files; other knowledge document
@@ -160,7 +167,9 @@ links a page served from this machine: the MolPlot pages are for looking
 during the session. `molplot_chart` also keeps each chart (its page and its
 Vega-Lite spec) as an asset of the session's workspace,
 `projects/molplot/assets/<title>`, and returns its `molab:asset/<id>`, which a
-report cites.
+report cites; when it could not be kept, the tool says why. The same title
+replaces the chart. A directory whose `index.md` is the project's own file is
+never made a workspace.
 
 **Notes in force.** A persona that writes `{{molab_active_notes}}` gets the
 served scope's Notes whose `fields.status` is `active` (molab's default
@@ -172,7 +181,8 @@ not write the variable reads nothing.
 
 `tack run --profile research-run` mounts the same tools and persona on the
 headless stack. It can submit a budgeted attempt, but has no schedule
-service. It returns questions or attempt references for follow-up.
+service. It returns questions or attempt references for follow-up. What it
+started is in the same ledger, and `tack web` follows it from its next start.
 Use the web profile for scheduled checks.
 
 `MOLAB_TOKEN` carries a bearer token when molab runs with `--auth`. The

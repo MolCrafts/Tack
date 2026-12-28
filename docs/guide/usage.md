@@ -132,19 +132,27 @@ A `.env` file in the working directory or in `$TACK_HOME` is also read.
 ## What Tack leaves on disk
 
 Tack writes to a project's `.tack/` (which git ignores), to `/tmp`, and to
-`$TACK_HOME`; nowhere else. `tack web` removes what is old when it starts and
+`$TACK_HOME`; research records and Taskforge's tasks go in the molab workspace. `tack web` removes what is old when it starts and
 every six hours, over every project in its workspace list. Ages count from the
-last change.
+last change of anything inside, looked up again right before a directory goes;
+what Tack cannot read, a link, and another user's directory stay.
 
 | What | Kept |
 | --- | --- |
-| `.tack/.molq/jobs/` what a job itself wrote in its directory | 7 days; molq removes its own files when the job ends |
-| `.tack/worktrees/` | 7 idle days; never one with uncommitted work, and the branch always stays |
+| `.tack/.molq/jobs/` what a job itself wrote in its directory | 7 days, and never while Tack's compute ledger has the job open; molq removes its own files when the job ends |
+| `.tack/worktrees/` | 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count); `tack tidy` says which and why |
 | `.tack/autodev/evidence/` | one archive per item after 2 idle days, removed after 30 |
 | `.tack/tmp/` | 2 days |
-| `/tmp/tack-work/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |
+| `projects/taskforge/work/<batch>/<item>/<task>/`: `work/validation-archive/`, `work/scales/`, `atif/vN/trajectories.zip` ([Taskforge](../../packages/taskforge/README.md)) | 30 days after the task's delivery; a task not delivered keeps them, and the rest of a task always stays |
+| `/tmp/tack-work/<target>-<checkout key>/<slug>/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |
 | Tack's own temporary directories in `/tmp` | 1 day |
 | `$TACK_HOME/autodev/journals/`, `load/` | 7 days |
-| `$TACK_HOME/footage.db` ([Footage](footage.md)) | 7 days, and 50 MB in all |
+| `$TACK_HOME/question/jobs/`, `notices/` | 90 days, once the job is settled or the notice delivered, and its task is delivered or gone |
+| `$TACK_HOME/tack-main/sessions.json` | one entry per session; the main harness drops entries unused for 60 days itself |
+| `$TACK_HOME/footage.db` ([Footage](footage.md)) | 7 days, and 50 MB in all; a session, run or agent stays while a kept call belongs to it |
+| `$TACK_HOME/storages/research_executions/` ([Research](research.md)) | every unfinished execution and the last 2,000 finished ones |
+| Superagent's checkouts, `projects/superagent/work/<owner>__<name>/<number>/` ([Superagent](superagent.md)) | gone when the task ends; a blocked task keeps its checkout until the issue is closed |
+| `projects/superagent/work/<owner>__<name>/mirror.git`, `projects/superagent/experiments/` | kept: one mirror per repository served, and the run records |
+| `$TACK_HOME/superagent/sessions.json`, `review-only/*.json` | kept: one line per task; a receipt stops a second review of the same commit |
 
-`tack tidy [<project>...]` does it at once, and `--dry-run` only lists.
+`tack tidy [<project>...]` does it at once; `--dry-run` makes the same checks and only lists.

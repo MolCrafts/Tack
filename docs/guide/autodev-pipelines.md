@@ -79,6 +79,11 @@ and have absolute paths. Example values are in
 | `local`, `remote` | Explicitly allowed local execution or molq jobs with this many CPUs (`{"cpus": 16}`) |
 | `publish` | Permit opt-in delivery through Git and `gh` on this host |
 
+A pipeline may make as many agent calls as its `attempts` can use: three per
+attempt of each stage, plus discovery, delivery and three review rounds, and never fewer than 48. `maxTotalAgents` in the `tack-autodev` row config sets
+another limit. A pipeline that reaches it ends with an error that says so; the
+attempt under way is not counted as rejected.
+
 An agent supplies structured source replacements. Tack verifies paths,
 regular file modes and unique source anchors and applies edits in a private
 Git index. The user's checkout, index and branch remain in place. A

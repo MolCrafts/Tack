@@ -19,7 +19,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { BatchRunner, batchState, type BatchHooks, type BatchManifest, type BatchState, type ItemState } from "../batch/runner.js";
 import { readState, writeJsonAtomic, type TerminalStatus } from "@tack/lab";
 import { loadConfig, type TaskforgeConfig } from "../shared/config.js";
-import { startWatcher } from "../watch.js";
+import { stopTask } from "../shared/stop.js";
+import { startWatcher, type Notify } from "../watch.js";
 
 interface JobHandle {
   append(text: string): void;
@@ -67,6 +68,21 @@ function eventLine(line: Record<string, unknown>): string {
   const at = typeof line.at === "string" ? line.at.slice(11, 19) : "";
   const parts = SUMMARY_KEYS.filter((key) => key !== "type" && line[key] !== undefined && line[key] !== null).map((key) => `${key}=${String(line[key]).replace(/\s+/gu, " ").slice(0, 300)}`);
   return `${at} ${String(line.type ?? "event")}${parts.length > 0 ? ` ${parts.join(" ")}` : ""}\n`;
+}
+
+/**
+ * Hand a notice to the session that is open in one of these hosts. It counts
+ * once a turn took it: `Host.notify` answers before that and keeps a refusal to
+ * itself, so a message to a session that ends meanwhile would be gone.
+ */
+function deliver(hosts: BatchRunner["host"][], sessionId: string, text: string): ReturnType<Notify> {
+  const session = hosts.map((host) => host.sessions().get(sessionId)).find((found) => found !== undefined);
+  if (session === undefined || ["closed", "failed"].includes(session.status())) return false;
+  return new Promise((resolve) => {
+    // Behind a running turn it waits its own, and the next turn that starts may be another message's.
+    const off = session.status() === "running" ? undefined : session.on((event) => { if (event.type === "turn.start") resolve(true); });
+    void session.send(text).then(() => resolve(true), () => resolve(false)).finally(() => off?.());
+  });
 }
 
 export class TaskforgeHost {
@@ -150,7 +166,8 @@ export class TaskforgeHost {
       .run()
       .catch((error: unknown) => this.deps.logger.warn(`taskforge: batch ${normalized.name} stopped: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
-        if (this.runners.get(dir) === runner) this.runners.delete(dir);
+        if (this.runners.get(dir) !== runner) return; // stopped, or already run again
+        this.runners.delete(dir);
         if (!this.suspending) this.remember((batches) => batches.map((batch) => (batch.dir === dir ? { ...batch, running: false } : batch)));
       });
     return this.list().find((batch) => batch.dir === dir)!;
@@ -180,7 +197,13 @@ export class TaskforgeHost {
   private watch(): void {
     this.stopWatcher ??= startWatcher(
       () => (this.runners.size === 0 ? undefined : (this.deps.config ?? loadConfig)()),
-      (sessionId, text) => [...this.runners.values()].some((runner) => runner.host.notify(sessionId, text)),
+      (sessionId, text) => deliver([...this.runners.values()].map((runner) => runner.host), sessionId, text),
+      (harness, spec) => {
+        // Every batch's host has the same harnesses, and the watcher rests while there is none.
+        const [runner] = this.runners.values();
+        if (runner === undefined) throw new Error("no batch is running");
+        return runner.host.harness(harness).headless(spec);
+      },
       (message) => this.deps.logger.warn(`taskforge: watcher: ${message}`),
     );
   }
@@ -194,15 +217,27 @@ export class TaskforgeHost {
     this.runners.clear();
   }
 
-  /** Stop one batch for good (it does not resume). */
+  /** Stop one batch for good (it does not resume), with the tasks of its unfinished items. */
   async stop(dir: string): Promise<boolean> {
     const key = resolve(dir);
     const runner = this.runners.get(key);
     this.remember((batches) => batches.map((batch) => (batch.dir === key ? { ...batch, running: false } : batch)));
-    if (runner === undefined) return false;
-    await runner.stop();
-    this.runners.delete(key);
-    return true;
+    if (runner !== undefined) {
+      await runner.stop();
+      this.runners.delete(key);
+    }
+    // Also when it no longer ran: another batch's watcher would go on with its plans.
+    if (this.batches.some((batch) => batch.dir === key)) await this.stopTasks(key);
+    return runner !== undefined;
+  }
+
+  private async stopTasks(dir: string): Promise<void> {
+    const config = (this.deps.config ?? loadConfig)();
+    for (const { id, task, status } of Object.values(this.stateOf(dir)?.items ?? {})) {
+      if (task === undefined || status === "done") continue;
+      const { errors } = await stopTask(config, task, "its batch was stopped");
+      if (errors.length > 0) this.deps.logger.warn(`taskforge: ${id}: jobs still running: ${errors.join("; ")}`);
+    }
   }
 
   /** A reply to an item (a decision answer, or words for its controller); the runner reads it at its next pass. */
@@ -211,6 +246,7 @@ export class TaskforgeHost {
     const batch = this.batches.find((known) => known.dir === key);
     if (batch === undefined) throw Object.assign(new Error(`no batch ${dir} in this host`), { status: 404 });
     if (!batch.manifest.items.some((candidate) => candidate.id === item)) throw Object.assign(new Error(`batch ${batch.manifest.name} has no item ${item}`), { status: 404 });
+    if (this.stateOf(key)?.items[item]?.status === "done") throw Object.assign(new Error(`${item} of batch ${batch.manifest.name} is delivered and takes no more replies; put further work in a new item`), { status: 409 });
     const inbox = join(key, "inbox");
     mkdirSync(inbox, { recursive: true });
     writeFileSync(join(inbox, `${Date.now()}-${randomUUID().slice(0, 8)}.json`), JSON.stringify({ item, text, ...(decision !== undefined && { decision }) }));

@@ -36,7 +36,7 @@ export interface SuperagentConfig {
   maxWorkers: number;
   /** Scheduler pass interval. */
   tickMs: number;
-  /** Polling interval; 0 disables polling (webhook only). */
+  /** Polling interval; 0 disables polling: the webhook alone reports, and nothing under a repository's `watch:` does. */
   pollIntervalMs: number;
   /** Reconcile interval for running and waiting tasks against GitHub. */
   reconcileMs: number;

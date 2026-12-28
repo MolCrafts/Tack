@@ -10,8 +10,8 @@ import type { Ground } from "./setup.js";
 import { type Census, type Culprits, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask }) {
-  const { target, oracle, mode, areas, deliver, handoffLabel, ledger, branchPrefix, feedback, intermediates, evidenceRoot, jobRoot, molq, compute } = settings;
-  const { branch, usableNames, runnable, remote, law, verifier, proven, skillPath } = ground;
+  const { oracle, mode, areas, deliver, handoffLabel, ledger, branchPrefix, feedback } = settings;
+  const { branch, usableNames, runnable, law, verifier, proven, skillPath } = ground;
   return {
     /** The gaps to take next. `known` are not to be named again, `mine` are at work, `parked` wait for others, `taken` are files being restructured. */
     census: ({
@@ -129,7 +129,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
         law +
           `LEDGER round ${round}. Update ${ledger}: move ${JSON.stringify(merged.map((entry) => entry.slug))} to ## done with the date and their notes ${JSON.stringify(merged.map(({ note: g }) => ({ slug: g.slug, closes: g.closes, evidence: g.evidence, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
           `record ${JSON.stringify(blocked.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
-          (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far), never under blocked, and out of ## done where one had got there: its merge was taken back; ` : "") +
+          (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far and what it waits for), never under blocked, and out of ## done where one had got there: its merge was taken back; ` : "") +
           (merged.some(({ note }) => note.closes?.length) ? "remove from ## pending every gap a done item closes; " : "") +
           (held.length ? `put ${JSON.stringify(held.map((h) => ({ slug: h.slug, branch: h.branch, why: h.why, evidence: h.evidence })))} under ## handed_over (waiting for a person) with the reason; ` : "") +
           (followUps.length

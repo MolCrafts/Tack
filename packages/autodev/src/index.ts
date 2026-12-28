@@ -10,13 +10,13 @@
  * `tack autodev run` opens a new session in its workspace (@tack/devkit). The
  * Autodev panel in Tack's browser UI follows every run.
  */
-import { basename } from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { realpathSync } from "node:fs";
 import { loadConfig, Molq, molqClient } from "@tack/compute";
 import { agentOf, projectDir, REVIEW_SERVICE, type Reviewer, sessionCwd } from "@tack/devkit";
-import { deployments, planFor } from "./core/config.js";
+import { checkoutOf, clash, type Place, placeOf } from "./checkout.js";
+import { deployments, mostCalls, planFor } from "./core/config.js";
 import { stages } from "./core/pipeline.js";
 import { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
 import { SeriesEvents } from "./core/engine.js";
@@ -36,7 +36,8 @@ import { hasJournal, Journal } from "./loop/journal.js";
 import { runLoop } from "./loop/loop.js";
 import { finisher } from "./loop/finish.js";
 import { LOOP } from "./loop/meta.js";
-import { AGENTS, type Args } from "./loop/settings.js";
+import { type Args, readSettings } from "./loop/settings.js";
+import { reportsTraffic } from "./loop/throttle.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
 import { mountAutodevWeb, type AutodevWebContext } from "./web.js";
@@ -49,9 +50,6 @@ export type { Deployment } from "./core/config.js";
 export type { Pipeline, Decision } from "./core/pipeline.js";
 export const name = "tack-autodev";
 export const inject = ["tools", "workflowEngine"];
-
-/** Minutes between two reports a run gives of itself. */
-const REPORT_EVERY = 15;
 
 /** Tack's `tack run` command-line service (`@tack/plugins/headless-startup`), present only in a headless run. */
 const HEADLESS_SERVICE = "headlessStartup";
@@ -92,7 +90,8 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       return [];
     }
   };
-  const board = new RunBoard(undefined, labRecorder(workspaceDirs), config.persist ? fileBoardStore(undefined, (message) => ctx.logger.warn(`tack-autodev: ${message}`)) : undefined);
+  const warn = (message: string): void => ctx.logger.warn(`tack-autodev: ${message}`);
+  const board = new RunBoard(undefined, labRecorder(workspaceDirs, warn), config.persist ? fileBoardStore(undefined, warn) : undefined, warn);
   board.listen(events.taps);
   reportRuns(events.taps, (id) => board.get(id));
   ctx.effect(() => () => board.flush(), "tack-autodev: keep the board");
@@ -102,15 +101,18 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   // One entry per model request of a worker, from its provider (@tack/codex): was it served?
   const traffic = { served: 0, lost: 0 };
   (ctx as unknown as { on(event: string, listener: (served: boolean) => void): unknown }).on("tack/model-request", (served) => void (served ? (traffic.served += 1) : (traffic.lost += 1)));
-  /** Two runs in one checkout would merge past each other and share its worktrees. */
-  const working = new Map<string, string>();
+  /** What each live run of the loop holds, by its id. */
+  const working = new Map<string, Place>();
 
   const workflows: Workflows = {
     board,
     run(request) {
-      const cwd = sessionCwd((service) => ctx.get(service), request.parent);
+      const workspace = sessionCwd((service) => ctx.get(service), request.parent);
+      // The session may be in a subdirectory: the run is the project's.
+      const checkout = checkoutOf(workspace);
+      const cwd = checkout.root;
       const adapter =
-        request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === realpathSync(cwd));
+        request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === cwd || d.checkout === realpathSync(workspace));
       const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
       const meta = plan
         ? {
@@ -121,14 +123,21 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
           }
         : LOOP;
-      const place = realpathSync(cwd);
-      const other = plan === undefined ? working.get(place) : undefined;
-      if (other !== undefined) throw new Error(`run ${other} is already at work in ${cwd}: give it the work (tack autodev add ${other} --args-file items.json), or end it and carry it on with new args (tack autodev resume)`);
+      const place = placeOf(checkout, request.args);
+      const other = plan === undefined ? [...working].find(([, one]) => clash(one, place)) : undefined;
+      if (other !== undefined) {
+        const [id, its] = other;
+        const instead = its.root === cwd ? "" : `. A run in another worktree of the same repository needs a target_branch and a branch_prefix of its own (that one has ${its.target ?? "no branch"} and ${its.prefix})`;
+        throw new Error(`run ${id} is already at work in ${its.root}: give it the work (tack autodev add ${id} --args-file items.json), or end it and carry it on with new args (tack autodev resume)${instead}`);
+      }
       const gpus = gpuBudget(request.args);
       // A run that is carried on was asked when it began.
       if (gpus === "unasked" && request.resume === undefined) throw new Error(ASK_GPUS);
       const journals = config.persist ? journalDirectory() : undefined;
       if (request.resume !== undefined && (journals === undefined || !hasJournal(journals, request.resume))) throw new Error(`run ${request.resume} left no journal to carry on from; start a new run: its ledger says where the work stands`);
+      const provider = request.provider?.trim() || config.provider;
+      const known = providers((service) => ctx.get(service));
+      if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
       const engine = plan
         ? events.engine(ctx.workflowEngine, (steps) =>
             runSeries(steps, cwd, plan, adapter, {
@@ -137,33 +146,33 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               compute: ctx.get("tackCompute") as Compute | undefined,
               reviewer: ctx.get(REVIEW_SERVICE) as Reviewer | undefined,
             }),
+            mostCalls(plan, adapter),
           )
         : events.engine(ctx.workflowEngine, async (steps) => {
             // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
             projectDir(cwd, "autodev");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
-            const args = request.args as Args | undefined;
             const machine = new Molq(loadConfig);
-            const clusters = args?.compute?.clusters ?? [];
-            const minutes = args?.report_every ?? REPORT_EVERY;
-            const quiet = every(minutes, async () => {
-              const states = (["running", "queued"] as const).map(async (state) => (await Promise.all(clusters.map((cluster) => machine.jobs(cluster, state)))).reduce((sum, n) => sum + n, 0));
-              const gpu = clusters.length === 0 ? undefined : await Promise.all(states).then(([running, queued]) => ({ running: running!, queued: queued! }), () => undefined);
-              const view = board.get(steps.runId);
-              if (view !== undefined) steps.log(pulse(view, args?.agents ?? AGENTS, minutes, gpu));
-            });
+            let quiet = () => undefined as void;
             try {
-              if (typeof gpus === "number" && request.resume === undefined) await machine.setGpuBudget(gpus);
+              const budget = request.resume === undefined ? gpus : request.gpus;
+              if (typeof budget === "number") await machine.setGpuBudget(budget);
               const molq = await molqClient(loadConfig());
+              const settings = readSettings(request.args as Args | undefined, molq, checkout);
+              const { clusters, agents, reportEvery, merge } = settings;
+              quiet = every(reportEvery, async () => {
+                const states = (["running", "queued"] as const).map(async (state) => (await Promise.all(clusters.map((cluster) => machine.jobs(cluster, state)))).reduce((sum, n) => sum + n, 0));
+                const gpu = clusters.length === 0 ? undefined : await Promise.all(states).then(([running, queued]) => ({ running: running!, queued: queued! }), () => undefined);
+                const view = board.get(steps.runId);
+                if (view !== undefined) steps.log(pulse(view, agents, reportEvery, gpu));
+              });
               return await runLoop(steps, {
-                args,
-                molq,
+                settings,
                 journal,
                 repository: repository(cwd),
-                checkout: basename(cwd),
                 finisher: finisher(cwd, molq),
-                ...(args?.merge && { trunk: (names: { target: string; prefix: string }) => trunk(cwd, args.merge!, names, steps.signal) }),
-                traffic: () => ({ ...traffic }),
+                ...(merge && { trunk: (names: { target: string; prefix: string }) => trunk(cwd, merge, names, steps.signal) }),
+                ...(reportsTraffic(provider) && { traffic: () => ({ ...traffic }) }),
                 maxCalls: config.maxTotalAgents,
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });
@@ -172,9 +181,6 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               journal.close();
             }
           }, Infinity);
-      const provider = request.provider?.trim() || config.provider;
-      const known = providers((service) => ctx.get(service));
-      if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
       const launched = launch({ ...deps, engine }, followers, {
         meta,
         ...(adapter && { labRoot: adapter.labRoot }),
@@ -182,14 +188,14 @@ export function apply(ctx: Context, rawConfig: unknown): void {
         provider,
         ...(plan && config.maxTotalAgents !== undefined && { maxTotalAgents: config.maxTotalAgents }),
         parent: request.parent,
-        cwd,
+        cwd: workspace,
         ...(request.toolCall !== undefined && { toolCall: request.toolCall }),
         ...(request.background !== undefined && { background: request.background }),
         ...(request.signal !== undefined && { signal: request.signal }),
       });
       if (plan === undefined) {
-        working.set(place, launched.runId);
-        const free = () => void working.delete(place);
+        working.set(launched.runId, place);
+        const free = () => void working.delete(launched.runId);
         launched.result.then(free, free);
       }
       if (config.resumeOnStart && !plan && launched.jobId !== undefined) void launched.result.then(({ stopReason }) => stopReason === "error" && again(launched.runId));

@@ -41,15 +41,20 @@ its calls, or open an item for its speed gates, steps and outstanding needs.
 **Cancel run** is available for a live run Tack can cancel.
 The run's session shows the same run as DSH's workflow node,
 and receives the return value. The board is kept in
-`$TACK_HOME/autodev/board.json` (`persist`, on by default). A run that was
-going when Tack stopped shows as interrupted.
+`$TACK_HOME/autodev/board.json` (`persist`, on by default). It holds the last 20
+runs of autodev, and beside them the last 20 workflow scripts that models ran. A run that was
+going when Tack stopped shows as interrupted. A board that cannot be saved, or a run
+that cannot be recorded in the workspace, is reported once in Tack's log and does not stop the run.
 
 <a id="carrying-on"></a>
 **Carrying a run on.** `tack autodev resume <run>`, or **Carry on this run** in the
 panel, goes on with a run that was cancelled, was cut off by a restart, or ended
 with items unfinished. It opens a new run in the same session, with the same args
-and provider. `--agents <n>` changes how many agents work. `--args-file <file>`
+and provider. `--agents <n>` changes how many agents work, `--provider <name>` who
+they are. `--gpus <n>` sets molq's GPU budget again; without it, and without a
+`compute.gpu_budget` in new args, that budget stays as it is. `--args-file <file>`
 gives new args in place of the old ones: other rules, a wider goal, more rounds.
+An option that a command does not use is refused.
 To change a run that is going, end it with `tack autodev cancel <run> --after-steps`
 and carry it on: no new step starts, those under way have 15 minutes to answer, and
 what takes longer is taken over from its worktree when the run goes on. A plain `cancel` breaks them off, and they are done again.
@@ -69,16 +74,19 @@ Either way:
 - *Nothing finished is done again.* Each answer is written to
   `$TACK_HOME/autodev/journals/<run>.jsonl` as it arrives. An item's finished steps
   return their answers at once, and it goes on at the step that was cut off, on its
-  branch and in its worktree.
+  branch and in its worktree. The backends and the verification skill are looked at
+  again when the last look failed, or when the arguments it depended on changed.
 - *A change of version* needs no wait: cancel, restart `tack web`, resume. Steps
   under way go on from what they left in their worktrees.
 - *More work* for a run that is going: `tack autodev add <run> --args-file f.json`
-  with `{"items": [{"slug", "kind", "title", "acceptance"}]}`. A checkout takes
-  one run at a time.
+  with `{"items": [{"slug", "kind", "title", "acceptance"}]}`. A project takes
+  one run at a time, in whichever of its directories the session is. A second one in another
+  worktree of the same repository needs its own `target_branch` and `branch_prefix`.
 - *A step that was cut off* is given to a new agent, which is told to look first at
   what the last one left. Work inside that one step may be repeated.
 - *Nothing is merged twice.* The loop asks git whether the target branch already
-  holds a branch.
+  holds a branch, and whether that merge was reverted. A merge or a revert that was cut off
+  before it was written down is found this way, and still tested.
 
 Runs from before journals existed cannot be carried on: start a new one, and its
 census follows the ledger. Pipeline runs keep no journal either: they start over,
@@ -86,7 +94,7 @@ and one that publishes needs explicit recovery.
 
 Registered pipelines write to the operator’s separate `labRoot`. Other runs are written to the session's workspace in molab's format (the
 molab workspace enclosing the working directory, else the DSH workspace
-containing it), so it outlives the process and molab's workbench shows it:
+containing it, unless that has an `index.md` of its own), so it outlives the process and molab's workbench shows it:
 `projects/autodev/experiments/autodev/runs/…/executions/eNN/` with its
 status, one journal task per phase and per `agent()` call, the log lines in
 `run.log` and the return value in `out/result.json`.
@@ -159,17 +167,21 @@ and a free place takes the next one at once (see
     kept as `leftover.patch` with the item's evidence. What cannot be removed is
     tried again with the next items. At the end of the run the merge queue's
     worktree, the builds of unfinished items and profiler output in the checkout
-    go too. `left_on_disk` in the result lists what is still there, and why.
+    go too, as do Python's `__pycache__` and core dumps. No other directory is removed for
+    its name, and a file called `core` only when it is a core dump. `left_on_disk` in the result lists what is still there, and why:
+    also the branches and worktrees that stay because their items are not merged or not proven.
 14. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
     it. The ledger is `<repo>/.tack/autodev/ledgers/<target>.md` (or the `ledger`
-    argument), which git ignores, so no branch or PR carries it. Workers also never
+    argument), which git ignores, so no branch or PR carries it. Only the rounds of the loop
+    write it, one at a time: workers return what belongs in it. Workers also never
     commit run logs, job ids or timing tables; those go in their summaries.
 
 **On disk** a run stays inside the project: worktrees are in `.tack/worktrees/`,
 evidence and ledgers in `.tack/autodev/`, job output in `.tack/.molq/jobs/`,
-builds and scratch files of an item in `/tmp/tack-work/<run>/<slug>/` (or
+builds and scratch files of an item in `/tmp/tack-work/<target>-<key>/<slug>/` (or
 `.tack/tmp/<slug>/`), which the loop itself removes when the item ends, on this
-host and on the build machine. Workers write one JSON Lines file, not a file per
+host and on the build machine. The key stands for the checkout: two checkouts never build in
+one directory, and a run that is carried on finds its builds again. Links there are not followed. Workers write one JSON Lines file, not a file per
 case. `.tack/` ignores itself in git, and Tack removes what is old ([What Tack leaves on disk](usage.md#disk)).
 
 **Compute runs where molq sends it.** Every backend is built, tested and timed as a molq
@@ -282,6 +294,11 @@ go into the target branch at once, with the complete tests after that:
   tests the change can reach. `TACK_BASE` is the commit the worktree left the
   target branch at. Exit code 0 lets them in; when it fails, each half goes by
   itself. No agent takes part.
+- *Not possible just then.* When git does not move the target branch (its checkout has changes
+  in the way, say), or it moved during three checks in a row, merging pauses: the log and
+  the waiting items say why. It is tried again when that checkout changes, and every 15
+  minutes. No agent is asked to repair a branch for it. When nothing else is left to do for
+  45 minutes, the run ends with status `merge_refused` and the branches kept, to be carried on.
 - *Conflicts.* A branch that conflicts, or fails the check alone, gets one agent
   in its own worktree, beside everything else. It settles the merge and says in a
   sentence what has to be checked again: nothing (only documents or lists were in
@@ -301,6 +318,8 @@ go into the target branch at once, with the complete tests after that:
   when the suites fail in nothing else, nobody looks for the cause again, and the
   branch still counts as red. For that a suite prints one line `failing: <name>`
   per failure; without such lines an agent looks every time.
+- *At the end* the result says under `suites` which commit passed them last (`last_green`),
+  whether the target branch is `green`, `red` or `untested`, and which merged items are `unproven`.
 
 A file in which branches conflict `split_after` times (default 6) becomes an item
 of its own that splits it; nobody new starts on that file until then.
@@ -348,11 +367,12 @@ What usually limits a run is something else, and each has its own valve:
 - *The model service.* It serves so many requests at once and no more; agents
   beyond that only wait in its queue. A worker that hits a rate limit, an
   overload, a full gateway or a dropped connection waits (15 s, doubling to 5 min) and goes on in the same thread
-  (`retries`, default 10, in the `@tack/codex` row). `agents` is the most: a run
+  (`retries`, default 10, in the `@tack/codex` row). `agents` is the most. On `codex`,
+  which reports how its model requests went, a run
   starts with half of it, and every five minutes it looks at how many model requests
   got no answer. Over a fifth, with no more steps finished than before, it goes on
   with that much fewer agents (15 to 50 %); under a tenth it goes up again, slowly
-  near the number that was too much.
+  near the number that was too much. On any other provider all of them start at once.
 
 `tack autodev report` prints the run in short as tables: agents online, features
 merged, agent time per feature, first agent to merge, and CPU and GPU load, each
@@ -448,7 +468,8 @@ Other arguments:
 - `verified`: branches an earlier run verified and did not merge, as
   `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
   `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight
-  to the merge queue; a branch whose head moved since is worked on again.
+  to the merge queue; a branch whose head moved since is worked on again. Tack compares
+  the two commits itself.
 - `max_waves`: census rounds, default 3 (1 to 200), or `null` for no limit.
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
@@ -472,7 +493,8 @@ Other arguments:
   which); `{"enabled": false}`
   keeps everything on this host. Clusters are molq's (see [Compute](compute.md)).
 - `intermediates`: file names (`*` allowed) that Finish removes from the checkout
-  when they are new and git does not track them; default: common profiler output.
+  when they are new and git does not track them; default: common profiler output. They
+  name files only, never directories or links.
 - `benchmark_rule`: what a representative speed benchmark is for this target.
 - `max_agents`: agent calls in the whole run, no limit unless set. A run that nears
   it takes fewer and fewer items.

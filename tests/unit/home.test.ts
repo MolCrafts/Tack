@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { join } from "node:path";
-import { resolveTackHome } from "../../packages/tack/src/home.js";
+import { resolveTackHome } from "../../packages/devkit/src/home.js";
 import { bindHome } from "../../packages/tack/src/runtime/dsh.js";
 
 describe("resolveTackHome", () => {
@@ -25,6 +25,12 @@ describe("bindHome", () => {
     bindHome("/x/tack", env, (line) => warnings.push(line));
     expect(env.DSH_HOME).toBe("/x/tack");
     expect(warnings).toEqual([]);
+  });
+
+  it("hands plugins the resolved home, not what was typed", () => {
+    const env: NodeJS.ProcessEnv = { TACK_HOME: "~/mytack" };
+    bindHome("/home/u/mytack", env, () => undefined);
+    expect(env.TACK_HOME).toBe("/home/u/mytack");
   });
 
   it("overrides a different pre-set runtime home and warns once", () => {

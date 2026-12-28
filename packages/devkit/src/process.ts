@@ -20,6 +20,8 @@ export interface ProcessOptions {
   signal?: AbortSignal;
   /** Characters kept of each stream (default 1,000,000): the head of stdout, the tail of stderr. */
   maxOutput?: number;
+  /** Told every piece of both streams as it comes, whatever `maxOutput` keeps: a log file, a parser of lines. */
+  onOutput?: (text: string, stream: "stdout" | "stderr") => void;
   /** Stop the program when its stdout exceeds `maxOutput`, instead of dropping the rest. */
   killOnOverflow?: boolean;
 }
@@ -77,11 +79,13 @@ export function runProcess(argv: readonly string[], options: ProcessOptions): Pr
 
     child.stdout.setEncoding("utf8").on("data", (text: string) => {
       received += text.length;
+      options.onOutput?.(text, "stdout");
       if (stdout.length + text.length > maxOutput && options.killOnOverflow === true) kill("overflow");
       stdout = (stdout + text).slice(0, maxOutput);
     });
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
       received += text.length;
+      options.onOutput?.(text, "stderr");
       stderr = (stderr + text).slice(-maxOutput);
     });
     // A program that exits without reading its input closes the pipe; its exit is the result.

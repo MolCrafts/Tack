@@ -223,11 +223,12 @@ function Swarm({ swarm, width, height, open }) {
           <path key={tone} d={d} className="fg-dots" data-tone={tone} strokeWidth={gap * 1.38} />
         ))}
         {chosen && <circle cx={cx} cy={cy} r={gap * 0.7 + 4} className="fg-ring" />}
-        {row.map(({ group, along, across, radius }) => {
+        {row.map(({ group, along, across, radius, dots: groupDots }) => {
           const { name, working, waiting, over } = group;
           const [x, y] = flat ? [along, labels] : [side + deep + 20, along - 6];
           const anchor = flat ? "middle" : "start";
           const slow = waiting.length > working.length && waiting.length > 1;
+          const lead = groupDots[0]?.id;
           const lines = over.length
             ? [[count(over.length)]]
             : [
@@ -236,7 +237,23 @@ function Swarm({ swarm, width, height, open }) {
                 ...(waiting.length ? [[count(waiting.length) + " waiting", slow]] : []),
               ];
           return (
-            <g key={name} textAnchor={anchor}>
+            <g
+              key={name}
+              textAnchor={anchor}
+              className="fg-cluster"
+              {...(lead !== undefined && {
+                role: "button",
+                tabIndex: 0,
+                "aria-label": `${name}: ${lines.map(([text]) => text).join(", ")}`,
+                onFocus: () => point(lead),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    open(lead);
+                  }
+                },
+              })}
+            >
               {!working.length && !waiting.length && !over.length && (
                 <circle cx={xy(along, across)[0]} cy={xy(along, across)[1]} r={Math.max(3, radius * 0.6)} className="fg-none" />
               )}
@@ -381,7 +398,18 @@ function One({ one, width, open }) {
               className="fg-piece"
               data-kind={row.kind}
               data-tone={piece.tone}
-              {...(known && { role: "button", tabIndex: 0, onClick: () => open(piece.id), onKeyDown: (e) => e.key === "Enter" && open(piece.id) })}
+              {...(known && {
+                role: "button",
+                tabIndex: 0,
+                "aria-label": `${piece.name}, ${clock(piece.start)}, ${duration(piece.start, piece.end)}`,
+                onClick: () => open(piece.id),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    open(piece.id);
+                  }
+                },
+              })}
             >
               <title>{`${piece.name}, ${clock(piece.start)}, ${duration(piece.start, piece.end)}`}</title>
               <rect x={a} y={top + at[n] * (thick + 2)} width={w} height={thick} rx={Math.min(4, w / 3, thick / 3)} />

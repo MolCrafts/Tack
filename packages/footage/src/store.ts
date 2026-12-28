@@ -61,6 +61,9 @@ const KNOWN = 50_000;
 /** Calls between two looks at the size. */
 const CHECK_EVERY = 20_000;
 
+/** The kinds of {@link passing}, in SQL. */
+const CALLS = "'tool', 'command', 'file'";
+
 /** A call is told of twice, by one process: nobody else asks for it by its id. */
 const passing = (kind: RowKind): boolean => kind === "tool" || kind === "command" || kind === "file";
 
@@ -164,17 +167,28 @@ export class Footage {
 
   /** Remove what is too old, and the oldest while the file is too big. */
   prune(): void {
-    const oldest = this.now() - this.limits.days * DAY;
-    let gone = this.prepare("DELETE FROM calls WHERE start < ?").run(oldest).changes;
-    while (this.bytes() > this.limits.bytes) {
-      const cut = this.prepare("SELECT start FROM calls ORDER BY start LIMIT 1 OFFSET (SELECT count(*) / 10 FROM calls)").get() as { start: number } | undefined;
-      const { changes } = cut === undefined ? { changes: 0 } : this.prepare("DELETE FROM calls WHERE start <= ?").run(cut.start);
-      if (Number(changes) === 0) break;
-      gone = Number(gone) + Number(changes);
-    }
-    if (Number(gone) === 0) return;
+    let gone = 0;
+    this.whole(() => {
+      gone = this.dropBefore(this.now() - this.limits.days * DAY);
+      while (this.bytes() > this.limits.bytes) {
+        const cut = this.prepare(`SELECT start FROM calls WHERE kind IN (${CALLS}) ORDER BY start LIMIT 1 OFFSET (SELECT count(*) / 10 FROM calls WHERE kind IN (${CALLS}))`).get() as { start: number } | undefined;
+        if (cut === undefined) break;
+        gone += this.dropBefore(cut.start + 1);
+      }
+    });
+    if (gone === 0) return;
     this.known.clear();
     this.db.exec("PRAGMA incremental_vacuum;");
+  }
+
+  /** Remove the calls that began before `start`, and each older session, run, agent, item or job that no row left refers to: a week-old session with a call of today stays. */
+  private dropBefore(start: number): number {
+    let gone = Number(this.prepare(`DELETE FROM calls WHERE start < ? AND kind IN (${CALLS})`).run(start).changes);
+    const named = ["session", "agent", "run", "item"].map((column) => `AND NOT EXISTS (SELECT 1 FROM calls AS c WHERE c.${column} = calls.id AND c.id <> calls.id)`).join(" ");
+    const whole = this.prepare(`DELETE FROM calls WHERE start < ? AND kind NOT IN (${CALLS}) ${named} AND id NOT IN (SELECT parent FROM calls WHERE parent IS NOT NULL AND parent IS NOT id)`);
+    // The last agent of a run goes first, then the run, then its session.
+    for (let last = -1; last !== 0; gone += last) last = Number(whole.run(start).changes);
+    return gone;
   }
 
   /** What the rows take, without the pages that are free. */

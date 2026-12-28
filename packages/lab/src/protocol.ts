@@ -81,6 +81,9 @@ function short(fallback: string): string {
   return createHash("sha256").update(fallback || "molab").digest("hex").slice(0, 8);
 }
 
+/** Eight hex characters that stand for a name whose slug says nothing or is taken. */
+export const nameHash = (name: string): string => short(`sha256:${createHash("sha256").update(name).digest("hex")}`);
+
 /** Directory name of a project or experiment (`naming.entity_slug`). */
 export function entitySlug(name: string, fallback: string): string {
   return slugify(name) || short(fallback);
@@ -135,15 +138,15 @@ export function executionSeq(slug: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
-/** A `molab:` reference (`workspace/refs.py`, `MolabRef.__str__`). */
-export function ref(parts: { project?: string; experiment?: string; run?: string; execution?: string; asset?: string }): string {
-  if (parts.asset !== undefined) return `${REF_SCHEME}asset/${parts.asset}`;
+/** A `molab:` reference (`workspace/refs.py`, `MolabRef.__str__`): a project alone, an experiment with what is under it, or an asset. */
+export function ref(parts: { project: string } | { experiment: string; run?: string; execution?: string } | { asset: string }): string {
+  if ("asset" in parts) return `${REF_SCHEME}asset/${parts.asset}`;
+  if ("project" in parts) return `${REF_SCHEME}project/${parts.project}`;
+  if (parts.execution !== undefined && parts.run === undefined) throw new Error("an execution reference needs a run");
   const segments: string[] = [];
-  if (parts.project !== undefined) segments.push("project", parts.project);
-  if (parts.experiment !== undefined) segments.push("experiment", parts.experiment);
+  segments.push("experiment", parts.experiment);
   if (parts.run !== undefined) segments.push("run", parts.run);
   if (parts.execution !== undefined) segments.push("execution", parts.execution);
-  if (segments.length === 0) throw new Error("a reference needs a project, an experiment, or an asset");
   return REF_SCHEME + segments.join("/");
 }
 

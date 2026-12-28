@@ -89,6 +89,20 @@ export function deployments(value: unknown): Deployment[] {
   });
 }
 
+/** Agent calls of a pipeline at the least, whatever its adapter allows. */
+const FEWEST_CALLS = 48;
+/** What one attempt asks: which files, the patch, and its inspection (../strategies/patch.ts, ./series.ts). */
+const CALLS_PER_ATTEMPT = 3;
+/** Rounds of review that change the pull request (../delivery/review.ts). */
+const REVIEW_ROUNDS = 3;
+
+/** The agent calls a pipeline can make when every attempt it may take is taken: its cap, which it so never meets by itself. */
+export function mostCalls({ pipeline, publish, review }: Pick<Plan, "pipeline" | "publish" | "review">, adapter?: Pick<Deployment, "attempts">): number {
+  const attempts = (adapter?.attempts ?? 0) * CALLS_PER_ATTEMPT;
+  const discovery = 2;
+  return Math.max(discovery + pipeline.length * attempts + (publish ? 1 : 0) + (review ? REVIEW_ROUNDS * (attempts + 1) : 0), FEWEST_CALLS);
+}
+
 export interface ResumeFrom {
   runId: string;
   sha256: string;

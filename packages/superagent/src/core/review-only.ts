@@ -158,7 +158,7 @@ export class ReviewOnly implements Reviewer {
         cwd,
         env: {},
         signal: AbortSignal.any([signal, AbortSignal.timeout(600000)]),
-        codex: { sandbox: "read-only", networkAccess: false },
+        access: "read-only",
         onEvent: (e) => {
           if (e.type === "file" || e.type === "command") changed = true;
         },

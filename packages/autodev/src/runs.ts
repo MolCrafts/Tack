@@ -86,8 +86,11 @@ export interface BoardStore {
   save(runs: RunView[]): void;
 }
 
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 const CUT_SHORT = "interrupted: tack web stopped while the run was going";
 const MAX_LINES = 4000;
+/** Runs kept of each kind: those started here, and the scripts the model runs, which are many and would push the others out. */
 const MAX_RUNS = 20;
 
 export class RunBoard {
@@ -99,11 +102,14 @@ export class RunBoard {
   readonly interrupted: RunView[] = [];
 
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The last save failed, and was reported. */
+  private unsaved = false;
 
   constructor(
     private readonly now: () => Date = () => new Date(),
     private readonly recorder?: RunRecorder,
     private readonly store?: BoardStore,
+    private readonly warn: (message: string) => void = () => undefined,
   ) {
     // Runs kept from an earlier process: one still running then was cut off when it died, one marked when it stopped in order.
     for (const run of store?.load() ?? []) {
@@ -131,8 +137,11 @@ export class RunBoard {
     this.saveTimer = undefined;
     try {
       this.store?.save([...this.runs.values()]);
-    } catch {
-      // The board stays usable in memory.
+      this.unsaved = false;
+    } catch (error) {
+      // The board stays usable in memory; a full disk is reported once, not twice a second.
+      if (!this.unsaved) this.warn(`the board could not be saved, so a restart now loses what is new on it: ${reasonOf(error)}`);
+      this.unsaved = true;
     }
   }
 
@@ -142,7 +151,8 @@ export class RunBoard {
     let record: RunRecord | undefined;
     try {
       record = this.recorder(run);
-    } catch {
+    } catch (error) {
+      this.warn(`run ${run.id} is not recorded in its workspace: ${reasonOf(error)}`);
       return;
     }
     if (record === undefined) return;
@@ -229,6 +239,7 @@ export class RunBoard {
     if (run !== undefined) {
       run.saved = saved;
       this.record(run);
+      this.prune();
     } else this.pending.set(runId, saved);
     this.live.set(runId, live);
     this.changed();
@@ -330,13 +341,16 @@ export class RunBoard {
     this.runs.set(id, run);
     this.record(run);
     this.changed();
-    // Forget the oldest settled runs; a live run is never dropped.
-    if (this.runs.size > MAX_RUNS) {
-      for (const [key, entry] of this.runs) {
-        if (this.runs.size <= MAX_RUNS) break;
-        if (entry.status !== "running") this.runs.delete(key);
-      }
-    }
+    this.prune();
     return run;
+  }
+
+  /** Forget the oldest settled runs of each kind; a live run is never dropped. */
+  private prune(): void {
+    for (const own of [true, false]) {
+      const kind = [...this.runs.values()].filter((run) => (run.saved !== undefined) === own);
+      const settled = kind.filter((run) => run.status !== "running");
+      for (const run of settled.slice(0, Math.max(kind.length - MAX_RUNS, 0))) this.runs.delete(run.id);
+    }
   }
 }

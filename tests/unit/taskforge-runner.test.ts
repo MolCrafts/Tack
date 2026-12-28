@@ -4,13 +4,15 @@
  * nothing an item does can take the process down.
  */
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Host, type Harness, type HarnessEvent, type Session, type SessionStatus, type Turn } from "../../packages/harness/src/index.ts";
 import { openWorkspace } from "../../packages/lab/src/index.ts";
 import { BatchRunner, itemTask, type BatchHooks, type BatchManifest } from "../../packages/taskforge/src/batch/runner.ts";
 import { itemRun, itemWorkDir } from "../../packages/taskforge/src/batch/lab.ts";
+import { addNotice, loadJob, markDelivered, saveJob } from "../../packages/taskforge/src/shared/jobs.ts";
+import { stopOf } from "../../packages/taskforge/src/shared/stop.ts";
 
 class FakeSession implements Session {
   readonly harness = "fake";
@@ -250,5 +252,141 @@ describe("batch runner: places", () => {
     await t.runner.init();
     expect(configs).toEqual([{ watch: false }]);
     expect(JSON.parse(readFileSync(join(t.manifest.dir, "state.json"), "utf8")).name).toBe("b");
+  });
+});
+
+/** The jobs directory of the runner's configuration, so a test can put a job or a notice there. */
+const stateOf = (t: ReturnType<typeof setup>) => t.runner.config;
+
+describe("batch runner: items that wait for jobs", () => {
+  const waiting = async (policy?: BatchManifest["policy"]) => {
+    const t = setup({ items: ["a"], ...(policy !== undefined && { policy }) });
+    await t.runner.fill();
+    await settle();
+    saveJob(stateOf(t), { runId: "j1", ref: { run_id: "j1" }, kind: "compute", task: t.item("a").task!, projectRoot: "/p", name: "fit", submittedAt: "2026-12-01T00:00:00Z", summary: {} });
+    t.opened[0]!.end(COMPLETED);
+    await settle();
+    expect(t.item("a").status).toBe("waiting-jobs");
+    return t;
+  };
+  const done = (t: ReturnType<typeof setup>) => saveJob(stateOf(t), { ...loadJob(stateOf(t), "j1")!, handled: true });
+
+  it("reminds one that has no job and no notice left to wait for", async () => {
+    const t = await waiting();
+    await t.runner.wake();
+    await t.runner.wake();
+    expect(t.opened[0]!.sent).toHaveLength(1); // the job is still open
+    done(t);
+    const notice = addNotice(stateOf(t), t.item("a").sessionId, t.item("a").task!, "ended")!;
+    await t.runner.wake();
+    await t.runner.wake();
+    expect(t.opened[0]!.sent).toHaveLength(1); // its notice is on the way
+    markDelivered(stateOf(t), notice);
+    await t.runner.wake();
+    expect(t.opened[0]!.sent).toHaveLength(1); // the notice's turn may be about to start
+    await t.runner.wake();
+    await settle();
+    expect(t.opened[0]!.sent).toHaveLength(2);
+    expect(t.item("a")).toMatchObject({ status: "running", nudges: 1 });
+  });
+
+  it("gives up on one that reminders do not move", async () => {
+    const t = await waiting({ maxNudges: 0 });
+    done(t);
+    await t.runner.wake();
+    await t.runner.wake();
+    await settle();
+    expect(t.item("a").status).toBe("stalled");
+  });
+});
+
+describe("batch runner: replies, stops and the loop", () => {
+  it("refuses a reply to a delivered item, and never blocks the others with it", async () => {
+    const t = setup({ items: ["a"], policy: { maxNudges: 0 } });
+    await t.runner.fill();
+    await settle();
+    t.item("a").status = "done";
+    t.runner["sessions"].clear();
+    t.reply("a", "one more thing");
+    await t.runner.inbox();
+    expect(readdirSync(join(t.manifest.dir, "inbox"))).toEqual([]);
+    expect(readFileSync(join(t.manifest.dir, "events.jsonl"), "utf8")).toContain("reply-refused");
+  });
+
+  it("logs a reopening that failed, and sets the reply aside after a few tries", async () => {
+    const t = setup({ items: ["a"], policy: { maxNudges: 0 } });
+    await t.runner.fill();
+    await settle();
+    t.opened[0]!.end(COMPLETED);
+    await settle();
+    t.runner.host.start = async () => {
+      throw new Error("no such account");
+    };
+    t.reply("a", "go on");
+    for (let i = 0; i < 5; i++) await t.runner.inbox();
+    const log = readFileSync(join(t.manifest.dir, "events.jsonl"), "utf8");
+    expect(log.match(/no such account/g)!.length).toBeGreaterThanOrEqual(3);
+    expect(t.item("a")).toMatchObject({ status: "failed", note: expect.stringContaining("no such account") });
+    const [kept] = readdirSync(join(t.manifest.dir, "inbox"));
+    expect(kept).toMatch(/\.failed$/);
+  });
+
+  it("stops at once, waits for its loop, and starts nothing after", async () => {
+    const t = setup();
+    let ended = false;
+    const run = t.runner.run(60).then(() => (ended = true));
+    await settle();
+    await t.runner.stop();
+    expect(ended).toBe(true);
+    await run;
+    const opened = t.opened.length;
+    await settle();
+    expect(t.opened).toHaveLength(opened);
+  });
+
+  it("tells a spent quota by the engine's code, whatever its words", async () => {
+    const t = setup({ items: ["a"] });
+    await t.runner.fill();
+    await settle();
+    t.opened[0]!.end({ status: "failed", error: "request refused", errorCode: "usageLimitExceeded" });
+    await settle();
+    expect(t.item("a")).toMatchObject({ status: "needs-user", note: expect.stringContaining("out of quota") });
+  });
+
+  it("puts a stop on a cancelled item's task, and takes it off when a person takes the item up again", async () => {
+    const t = setup({ items: ["a"] });
+    await t.runner.fill();
+    await settle();
+    const task = t.item("a").task!;
+    await t.runner.cancelItem("a");
+    expect(stopOf(task)).toMatchObject({ reason: "cancelled by its owner" });
+    t.reply("a", "go on after all");
+    await t.runner.inbox();
+    await settle();
+    expect(stopOf(task)).toBeUndefined();
+    expect(t.item("a").status).toBe("running");
+  });
+
+  it("starts a new conversation when the engine has lost the old one, and keeps the old one on any other refusal", async () => {
+    for (const [message, fresh] of [["fake: no conversation thread-1", true], ["the service is overloaded", false]] as const) {
+      const t = setup({ items: ["a"], policy: { maxNudges: 0 } });
+      await t.runner.fill();
+      await settle();
+      const record = t.item("a").record;
+      t.opened[0]!.end(COMPLETED);
+      await settle();
+      expect(t.item("a").status).toBe("stalled");
+      t.runner.host.harness("fake").resume = async () => {
+        throw new Error(message);
+      };
+      t.reply("a", "go on");
+      await t.runner.inbox();
+      await settle();
+      expect(t.opened).toHaveLength(fresh ? 2 : 1);
+      expect(t.item("a")).toMatchObject({ status: fresh ? "running" : "failed", sessionId: fresh ? "thread-2" : "thread-1" });
+      if (!fresh) continue;
+      expect(t.opened[1]!.sent[0]).toContain("由你接手");
+      expect(t.item("a").record).not.toBe(record);
+    }
   });
 });

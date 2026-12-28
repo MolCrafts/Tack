@@ -81,8 +81,20 @@ describe("tack autodev", () => {
     expect(await run(["resume", "old-1", "--agents", "40"], t.ctx, deps)).toBe(0);
     expect(posts).toEqual([{ action: "resume", run: "old-1" }, { action: "resume", run: "old-1", agents: 40 }]);
     expect(t.out.join("")).toContain("carrying on as run run-1 in session session-9");
+    expect(await run(["resume", "old-1", "--gpus", "2", "--provider", "claude-code"], t.ctx, deps)).toBe(0);
+    expect(posts[2]).toEqual({ action: "resume", run: "old-1", gpu_budget: 2, provider: "claude-code" });
     expect(await run(["resume"], t.ctx, deps)).toBe(1);
     expect(await run(["resume", "old-1", "--agents", "0"], t.ctx, deps)).toBe(1);
+  });
+
+  it("refuses an option that the command would not read", async () => {
+    const { fetch, posts } = web();
+    const t = context();
+    writeFileSync(join(t.home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));
+    const deps = { fetch, env: {}, cwd: t.home, sleep: async () => {}, startWeb: async () => "" };
+    for (const argv of [["resume", "old-1", "--title", "x"], ["cancel", "old-1", "--agents", "3"], ["status", "old-1", "--gpus", "2"], ["add", "old-1", "--args", "{\"items\":[]}", "--provider", "codex"]]) expect(await run(argv, t.ctx, deps)).toBe(1);
+    expect(t.err).toEqual(["resume does not take --title", "cancel does not take --agents", "status does not take --gpus", "add does not take --provider"].map((line) => `tack autodev: ${line}\n`));
+    expect(posts).toEqual([]);
   });
 
   it("follows a run until it ends and exits by its status", async () => {

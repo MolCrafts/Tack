@@ -6,10 +6,9 @@
  * Footage panel (./views.ts). It only listens: a fault here never reaches the
  * work.
  */
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
-import { type Activity, follow, type Outcome } from "@tack/devkit";
+import { type Activity, follow, type Outcome, resolveTackHome } from "@tack/devkit";
 import { z } from "zod";
 import { Footage } from "./store.js";
 import { FOOTAGE_API, footageRequest } from "./web.js";
@@ -18,6 +17,8 @@ export const name = "tack-footage";
 
 /** What is heard is written this often, together. */
 const WRITE_MS = 250;
+/** What is too old is removed this often, however little is recorded; opening the file and every 20 000 calls do it too. */
+const PRUNE_MS = 3600_000;
 
 export { Footage, type Row } from "./store.js";
 export { FOOTAGE_API, footageRequest } from "./web.js";
@@ -32,7 +33,7 @@ const Config = z
   .strict();
 
 /** `$TACK_HOME/footage.db`. */
-export const footagePath = (): string => join(process.env.TACK_HOME?.trim() || join(homedir(), ".tack"), "footage.db");
+export const footagePath = (): string => join(resolveTackHome(), "footage.db");
 
 interface ToolExecution {
   callId: unknown;
@@ -108,7 +109,16 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   };
   ctx.effect(() => {
     const leave = follow(hear);
+    const pruning = setInterval(() => {
+      try {
+        footage?.prune();
+      } catch (error) {
+        complain(error);
+      }
+    }, PRUNE_MS);
+    pruning.unref();
     return async () => {
+      clearInterval(pruning);
       leave();
       if (heard.length > 0) await write();
       await opened;

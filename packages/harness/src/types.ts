@@ -41,6 +41,17 @@ export interface RoleSpec {
   model?: string;
 }
 
+/**
+ * What the agent's own tools may change. Every engine enforces the level, and
+ * refuses to run where it cannot; none runs wider than asked.
+ *
+ * - `read-only`: nothing. No native tool writes a file.
+ * - `workspace-write`: the working directory and the temporary directories.
+ * - `full`: no limit.
+ *
+ * The plugins' tools (`SessionSpec.toolsUrl`) are the host's: they work at every
+ * level, under the host's own policy.
+ */
 export type Permissions = "full" | "workspace-write" | "read-only";
 
 /**
@@ -84,25 +95,37 @@ export interface SessionSpec {
   ephemeral?: boolean;
 }
 
+/**
+ * How a turn ended: `completed`, the agent finished it; `interrupted`, it was
+ * stopped (`interrupt()` or the signal of `send`), whatever the engine calls
+ * that; `failed`, everything else.
+ */
 export type TurnStatus = "completed" | "interrupted" | "failed";
 
+/** What one turn used, counted the same for every engine. */
 export interface TurnUsage {
+  /** All input tokens, those read from and written to the prompt cache included. */
   inputTokens?: number;
+  /** The part of `inputTokens` read from the cache. */
   cachedInputTokens?: number;
+  /** The part of `inputTokens` written to the cache, where the engine tells. */
+  cacheWriteInputTokens?: number;
   outputTokens?: number;
 }
 
 export interface Turn {
   status: TurnStatus;
-  /** The agent's final message of the turn. */
+  /** The agent's final message of the turn; never the text of an error. */
   answer?: string;
+  /** Why a failed turn failed, in the engine's own words. */
   error?: string;
-  /** The engine's own code for the error (Codex's `codexErrorInfo`), when it gives one. */
+  /** The engine's own code for the error (Codex's `codexErrorInfo`, Claude Code's message error or terminal reason), when it gives one. */
   errorCode?: string;
   /** What this turn alone used. */
   usage?: TurnUsage;
 }
 
+/** `failed`: the engine is gone; the session takes no more messages, and `Harness.resume` may continue it. */
 export type SessionStatus = "starting" | "idle" | "running" | "closed" | "failed";
 
 /** One thing that happened in a session, in harness-neutral terms. */
@@ -189,6 +212,12 @@ export interface HeadlessLaunch {
 export interface Harness {
   readonly id: string;
   start(spec: SessionSpec): Promise<Session>;
+  /**
+   * Continue a session of an earlier process. Rejects when the engine no longer
+   * has the conversation, so the caller can start a new one. Both engines keep
+   * the instructions a conversation began with: changed `instructions` have to
+   * be told in a message too.
+   */
   resume(sessionId: string, spec: SessionSpec): Promise<Session>;
   headless(spec: HeadlessSpec): HeadlessLaunch;
 }

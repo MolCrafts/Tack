@@ -11,6 +11,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "@rstest/core";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { claudeAccess } from "../../packages/harness/src/claude/access.ts";
+import { threadSettings } from "../../packages/harness/src/codex/harness.ts";
+import type { Permissions } from "../../packages/harness/src/types.ts";
 import { readClosureFile } from "../../scripts/runtime-closure.ts";
 import { parseDumpRows, spawnTack, tempHome, type DumpRow } from "../helpers.js";
 
@@ -94,6 +97,17 @@ describe("supervise profile", () => {
     for (const id of ["tool-bash", "tool-pwsh", "tool-subagent", "tool-subagent-fork"]) {
       expect(row("supervise", id).disabled).toBe("true");
     }
+  });
+
+  it("binds the engine itself to read-only, whichever it is, and leaves the default profile's alone", () => {
+    const rowPermissions = (profile: string) => /^\s+permissions: (\S+)$/m.exec(row(profile, "tack-main").lines.join("\n"))?.[1];
+    expect(rowPermissions("default")).toBeUndefined();
+    const permissions = rowPermissions("supervise") as Permissions;
+    expect(permissions).toBe("read-only");
+    expect(threadSettings({ cwd: "/w", instructions: "", permissions })).toMatchObject({ sandbox: "read-only", approvalPolicy: "never" });
+    const claude = claudeAccess(permissions, "/w", "mcp__tack__");
+    for (const tool of ["Bash", "Write", "Edit", "NotebookEdit"]) expect(claude.tools).not.toContain(tool);
+    expect(claude.permissionMode).not.toBe("plan"); // it would stop the bridged subagent tools
   });
 
   it("registers the official tools and keeps the supervisor from running commands", async () => {

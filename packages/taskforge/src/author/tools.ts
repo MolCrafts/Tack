@@ -11,11 +11,13 @@ import type { ToolCallContext, ToolDefinition } from "@tack/harness";
 import type { TaskforgeConfig } from "../shared/config.js";
 import { openJobs } from "../shared/jobs.js";
 import { buildImage, planImage, resolveImage } from "../shared/molq.js";
-import { appendJsonl, inside, readJson, readJsonl, requireTask, writeJson } from "../shared/task.js";
+import { appendJsonl, inside, readJson, readJsonl, requireTask, sha256File, writeJson } from "../shared/task.js";
 import { computeStatus, submitCompute, taskJobs, type ComputeRequest } from "./compute.js";
 import { exportTaskAtif, regrade } from "../grade/index.js";
 import { roundDirs, roundPackage, roundResult, startRounds, type Headless } from "../solve/index.js";
+import { advanceValidation } from "../solve/pipeline.js";
 import { serviceReady, serviceSession } from "../solve/service.js";
+import { evaluationPath } from "../flow/validation.js";
 
 type Args = Record<string, unknown>;
 
@@ -37,10 +39,6 @@ function taskOf(args: Args): string {
   const task = resolve(args.task_dir);
   requireTask(task);
   return task;
-}
-
-function versionOf(args: Args, task: string): number {
-  return typeof args.version === "number" ? args.version : roundPackage(task).frozen.version;
 }
 
 /** Decision requests (taskforge_decide) without an answer, oldest first. */
@@ -69,7 +67,7 @@ export function taskStatus(config: TaskforgeConfig, task: string): Record<string
       const result = roundResult(dir);
       return { mode, round: result?.round, status: result?.status ?? "unknown", reward: result?.reward ?? null, termination: result?.termination ?? null };
     }));
-    current = { revision: pkg.revision, digest: pkg.frozen.digest, max_blind_rounds: pkg.rounds, analysis_threshold: pkg.threshold, rounds };
+    current = { plan: pkg.protocol.plan, evaluation: readJson(evaluationPath(join(task, pkg.revision))), revision: pkg.revision, digest: pkg.frozen.digest, max_blind_rounds: pkg.rounds, analysis_threshold: pkg.threshold, rounds };
   } catch (error) {
     current = { none: error instanceof Error ? error.message : String(error) };
   }
@@ -132,10 +130,16 @@ export function authorTools(config: TaskforgeConfig): ToolDefinition[] {
         const context = resolve(task, String(args.context ?? ""));
         if (!inside(task, context) || !existsSync(join(context, "Dockerfile"))) throw new Error("context must be a directory inside the task with a Dockerfile");
         if (typeof args.family !== "string" || !/^[a-z0-9][a-z0-9-]{0,48}$/.test(args.family)) throw new Error("family must match [a-z0-9][a-z0-9-]{0,48}");
+        const dockerfile = join(context, "Dockerfile");
+        const digest = sha256File(dockerfile);
         const profile = { context, family: args.family };
         const reply = args.action === "plan" ? await planImage(config, profile) : await buildImage(config, profile);
         if (!reply.ok) throw new Error(`${String(args.action)} failed: ${JSON.stringify(reply.error).slice(0, 2000)}`);
-        if (args.action === "build") writeJson(join(task, "work", "images", `${args.family}.json`), reply.result);
+        if (args.action === "build") {
+          if (sha256File(dockerfile) !== digest) throw new Error("Dockerfile changed during build");
+          writeJson(join(task, "work", "images", `${args.family}.json`), reply.result);
+          writeJson(join(task, "work", "images", "builds", `${digest}.json`), reply.result);
+        }
         return reply.result;
       },
     ),
@@ -167,14 +171,18 @@ export function solveTools(config: TaskforgeConfig, headless: Headless): ToolDef
   return [
     tool(
       "taskforge_solve",
-      "The blind-solving execution service of Stage04. `ready`: ready the service for the current package and write its readiness receipt (pass it to taskforge_blind action=service-ready). `run` with mode=blind runs fresh solvers (an official agent CLI in an isolated, time-limited job that sees only instruction.md and environment/), `count` rounds in parallel (default: the rounds still needed); mode=oracle runs the package's reference solution (calibration: the grader should give full marks). Each round is graded in a separate verifier job; one message arrives when the whole batch is graded, listing the Stage04 result files to record with taskforge_blind — end your turn after starting. `status` lists rounds. `regrade` reruns the verifier of one round on its sealed submission (after a grading fix in the same package).",
+      "Stage04 execution service. ready writes a receipt; bind it using taskforge_blind service-ready. run without overrides starts or resumes the configured plan, including controls and fresh Tack solvers, each with a separate verifier. Calibration stops on the first score above threshold. Evaluation fills every model/attempt. End your turn after starting. Tack records the evidence and sends a terminal notice. status lists rounds. On a plan use regrade with repair to rescore sealed submissions. Optionally supply scales on the initial run. Manual count, oracle, and model overrides are legacy only.",
       {
         task_dir: taskArg,
         action: { type: "string", enum: ["ready", "run", "status", "regrade"] },
         version: int("The package version (default: the current one)."),
         mode: { type: "string", enum: ["blind", "oracle"] },
         count: int("run: rounds to start now."),
-        round: int("regrade: the round number."),
+        round: int("legacy regrade: the round number."),
+        repair: { type: "object", additionalProperties: false, required: ["tests","reviewer","reason","evidence_id"],
+          properties: { tests: str("New tests directory"), reviewer: str("Reviewer"), reason: str("Defect"), evidence_id: str("Current evaluation digest") } },
+        scales: { type: "array", items: { type: "object", additionalProperties: false, required: ["scale","inputs"],
+          properties: { scale: int("Increasing input scale"), inputs: str("Directory, first matches environment/inputs") } } },
         harness: str("run: solver harness override (default from configuration)."),
         model: str("run: solver model override (default from configuration)."),
       },
@@ -186,16 +194,23 @@ export function solveTools(config: TaskforgeConfig, headless: Headless): ToolDef
         if (args.action === "ready") {
           return serviceReady(config, task, { harness, model });
         }
-        const version = versionOf(args, task);
+        const pkg = roundPackage(task, typeof args.version === "number" ? args.version : undefined);
+        const version = pkg.frozen.version;
         const mode = (args.mode as "blind" | "oracle" | undefined) ?? "blind";
         if (args.action === "status") {
-          return { version, rounds: (["oracle", "blind"] as const).flatMap((item) => roundDirs(task, version, item).map((dir) => ({ dir: relative(task, dir), ...roundResult(dir) }))) };
+          const path = evaluationPath(join(task, pkg.revision));
+          return { version, evaluation: readJson(path), evidence_id: existsSync(path) ? sha256File(path) : undefined, rounds: (["oracle", "blind"] as const).flatMap((item) => roundDirs(task, version, item).map((dir) => ({ dir: relative(task, dir), ...roundResult(dir) }))) };
+        }
+        if (pkg.protocol.plan) {
+          if ((args.action !== "run" && args.action !== "regrade") || args.round !== undefined || args.count !== undefined || args.harness !== undefined || args.model !== undefined || mode !== "blind") throw new Error("run the bound plan without overrides");
+          if ((args.action === "regrade") !== (args.repair !== undefined) || (args.action === "regrade" && args.scales !== undefined)) throw new Error("planned regrade requires repair only");
+          return advanceValidation(config, task, version, headless, context.sessionId, undefined, { repair: args.repair, scales: args.scales });
         }
         if (args.action === "regrade") {
           if (typeof args.round !== "number") throw new Error("round is required");
           return regrade(config, task, version, mode, args.round, context.sessionId);
         }
-        if (mode === "blind" && serviceSession(task, version, roundPackage(task, version).frozen.digest) === undefined) {
+        if (mode === "blind" && serviceSession(task, version, pkg.frozen.digest) === undefined) {
           throw new Error("ready the service for this package first (taskforge_solve action=ready, then taskforge_blind action=service-ready)");
         }
         return startRounds(config, { task, version, mode, ...(typeof args.count === "number" && { count: args.count }), ...(typeof args.harness === "string" && { harness: args.harness }), ...(typeof args.model === "string" && { model: args.model }), sessionId: context.sessionId }, headless);
@@ -219,7 +234,7 @@ export function gradeTools(config: TaskforgeConfig): ToolDefinition[] {
   return [
     tool(
       "taskforge_atif",
-      "Export every trajectory of the task (controller sessions and blind rounds) to ATIF with Harbor's own converters, and validate each with Harbor's validator. Writes grading/atif/ and grading/atif/summary.json.",
+      "Export every trajectory of the task (controller sessions and blind rounds) to ATIF with Harbor's own converters, and validate each with Harbor's validator. Writes atif/summary.json and groups scored trajectories by version, model and attempt.",
       { task_dir: taskArg },
       ["task_dir"],
       (args) => exportTaskAtif(config, taskOf(args)),

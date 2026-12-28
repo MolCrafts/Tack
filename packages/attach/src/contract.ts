@@ -105,7 +105,12 @@ export interface AttachSessionState {
   readonly planMode: { readonly active: boolean; readonly pending: boolean } | null
   readonly route: AttachRoute
   readonly interactions: readonly AttachInteraction[]
+  /** How the newest turn that ended after `after` ended (`completed`, `aborted`, `error`, `max-tokens`, …); null when none did. It looks at the whole log, not only at `entries`. */
+  readonly outcome: string | null
+  /** The first entries after `after`, oldest first. */
   readonly entries: readonly AttachEntry[]
+  /** More entries follow: read again with `after` set to `cursor`. */
+  readonly truncated: boolean
   /** Pass back as `after` to read only newer entries. */
   readonly cursor: number
 }

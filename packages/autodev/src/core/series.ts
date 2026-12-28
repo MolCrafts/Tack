@@ -9,7 +9,7 @@ import { GitHub, type Delivery, type Pull } from "../delivery/github.js";
 import { reviewLoop } from "../delivery/review.js";
 import { dev, opt, propose, type Context, type Strategy } from "../strategies/patch.js";
 import type { Deployment, Plan } from "./config.js";
-import type { Steps } from "./engine.js";
+import { BudgetSpent, type Steps } from "./engine.js";
 import { Repository, type Patch } from "./repository.js";
 import { fields, type StrategyName } from "./pipeline.js";
 
@@ -209,6 +209,7 @@ export async function runSeries(
           if (kind === "dev" || accepted >= (adapter.maxAccepted ?? 1) || i === adapter.attempts) break;
         } catch (error) {
           signal.throwIfAborted();
+          if (error instanceof BudgetSpent) throw error;
           const reason = message(error);
           const attempt = { stage, title: patch?.title, accepted: false, reason };
           attempts.push(attempt);
@@ -296,6 +297,7 @@ export async function runSeries(
             if (!result.verdict.ok) continue;
           } catch (error) {
             signal.throwIfAborted();
+            if (error instanceof BudgetSpent) throw error;
             const rejection = { stage, accepted: false, reason: message(error) };
             attempts.push(rejection);
             study.record(stage + "-rejected", rejection);

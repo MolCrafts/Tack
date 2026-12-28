@@ -9,7 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { writeAtomic } from "@tack/lab";
-import type { Effect, Task } from "./model.js";
+import type { Effect, Task, Trigger } from "./model.js";
 
 export interface KvTable<V> {
   get(key: string): V | undefined;
@@ -19,11 +19,20 @@ export interface KvTable<V> {
   delete(key: string): Promise<boolean>;
 }
 
+/** An event whose sender's permission could not be checked: asked again until GitHub answers. */
+export interface Deferred {
+  trigger: Trigger;
+  since: number;
+  tries: number;
+  nextAt: number;
+}
+
 export interface GlobalState {
   paused: boolean;
   /** Per-repo polling cursors (ISO timestamps). */
   cursors: Record<string, string>;
   effectSeq: number;
+  deferred?: Deferred[];
 }
 
 export interface Store {

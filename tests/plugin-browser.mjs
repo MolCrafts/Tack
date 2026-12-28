@@ -115,13 +115,13 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       await field.blur();
       const [label, top, bottom, , tag, appearance, radius] = await properties();
       assert.ok(label);
-      assert.equal(top, tag === "TEXTAREA" ? "1px" : "0px");
+      assert.equal(top, "1px");
       assert.equal(bottom, "1px");
-      if (tag === "TEXTAREA") assert.equal(radius, "6px");
+      assert.equal(radius, "8px");
       if (tag === "SELECT") assert.equal(appearance, "none");
       await field.focus();
       const focused = await properties();
-      assert.equal(focused[2], tag === "TEXTAREA" ? "1px" : "2px");
+      assert.equal(focused[2], "1px");
       assert.equal(focused[3], "none");
     }
     await geometry(name);
@@ -425,9 +425,9 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     }
     await close();
     if (name === "Taskforge") {
-      await button("Knowledge").click();
+      await pane.getByRole("tab", { name: "Knowledge", exact: true }).click();
       await node("report.md").waitFor();
-      await button("Assets").click();
+      await pane.getByRole("tab", { name: "Assets", exact: true }).click();
       await node("Result package").waitFor();
     }
     list.length = 0;
@@ -469,12 +469,12 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   assert.equal(await pane.locator('[data-row="caller"]').count(), 3);
   assert.ok((await pane.locator('[data-row="lane"] rect').count()) > 20);
   await check("footage-one");
-  await button("Calls").click();
+  await pane.getByRole("tab", { name: "Calls", exact: true }).click();
   await heading.getByText(/^13,\d+ calls, \d+ failed\. 1 plugin was never used$/).waitFor();
   await pane.locator('[data-track="tool:lab"]').getByText("nobody called it").waitFor();
   await check("footage-calls");
   recorded = "another";
-  await button("Swarm").click();
+  await pane.getByRole("tab", { name: "Swarm", exact: true }).click();
   await button("Refresh").click();
   await pane.locator(".tv-empty").getByText("No agent has run here yet").waitFor();
   await check("footage-empty");

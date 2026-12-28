@@ -4,7 +4,7 @@
 
 ## 0. 原则
 
-1. **流程逐阶段确定**：阶段划分、每阶段的输入输出文件与字段、程序检查与拒绝条件、给 agent 的指导内容、路由与判定，全部按本规格及 `question-flow/` 下的阶段规格执行，不增不减。同样的材料与配置，应当产出基本相同的题目。
+1. **流程逐阶段确定**：（计划任务的自动执行是后来增加的协议，由 `question-flow/09-validation-plans.md` 单独规定；其余不增不减。）阶段划分、每阶段的输入输出文件与字段、程序检查与拒绝条件、给 agent 的指导内容、路由与判定，全部按本规格及 `question-flow/` 下的阶段规格执行，不增不减。同样的材料与配置，应当产出基本相同的题目。
 2. **只有软件架构可以有自己的设计**（见 §2）：插件与工具形态、harness、计算层、盲解执行服务、用户交互通道。架构上的不同不得改变任何阶段的语义、文件内容或判定结果。
 3. **规格以实际行为为准**：阶段规格里标注的"说明文字与实际行为不一致"之处，一律按实际行为实现，并在 §4 列出。
 4. **逐阶段隔离验证**：每个阶段单独运行，用固定输入与基准结果逐项对比（§5）；所有阶段对齐后再跑端到端。
@@ -20,6 +20,7 @@
 | 实时研究与追问（Stage02/03/06/07/08 共用） | taskforge_research | question-flow/research-live-inquiry.md |
 | Stage03 初版题包与整题审核 | taskforge_author | question-flow/03-author.md |
 | Stage04 隔离限时盲解 | taskforge_blind | question-flow/04-blind.md |
+| 验证计划：Stage04 的自动执行及其对 Stage01–03、06–08 的要求 | taskforge_solve | question-flow/09-validation-plans.md |
 | Stage06 解题原因调查 | taskforge_experience | question-flow/06-07-experience-reconstruct.md |
 | Stage07 科学重构 | taskforge_reconstruct | question-flow/06-07-experience-reconstruct.md |
 

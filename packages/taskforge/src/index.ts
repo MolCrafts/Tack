@@ -64,7 +64,8 @@ function registerTools(ctx: TaskforgeContext, raw: PluginConfig): void {
     ctx.instructions.add(authorInstructions());
     ctx.roles.add(ANSWERER_ROLE);
   }
-  if (parts.solve) tools.push(...solveTools(config, (harness, spec) => ctx.harness.headless(harness, spec)));
+  const headless = ctx.harness.headless.bind(ctx.harness);
+  if (parts.solve) tools.push(...solveTools(config, headless));
   if (parts.grade) tools.push(...gradingTools(), ...gradeTools(config));
   // The configuration file is re-read before every call, so a corrected setting
   // (e.g. a solver CLI path) applies without restarting the host.
@@ -78,14 +79,14 @@ function registerTools(ctx: TaskforgeContext, raw: PluginConfig): void {
     });
   }
   if (raw.watch !== false && (parts.solve || parts.grade || parts.author)) {
-    ctx.effect(() => startWatcher(() => config, (sessionId, text) => ctx.harness.notify(sessionId, text), (message) => console.error(`[taskforge] watcher: ${message}`)), "taskforge: job watcher");
+    ctx.effect(() => startWatcher(() => config, (sessionId, text) => ctx.harness.notify(sessionId, text), headless, (message) => console.error(`[taskforge] watcher: ${message}`)), "taskforge: job watcher");
   }
 }
 
 export { loadConfig, parseConfig, type TaskforgeConfig } from "./shared/config.js";
 export { finalDelivery, openDecisions, taskStatus } from "./author/tools.js";
 export { intakePrepare } from "./flow/intake.js";
-export { stagePackageDigest } from "./flow/author.js";
+export { stagePackageDigest } from "./flow/digest.js";
 export { roundPackage } from "./solve/index.js";
 export { watchOnce } from "./watch.js";
 export { exportTaskAtif } from "./grade/index.js";

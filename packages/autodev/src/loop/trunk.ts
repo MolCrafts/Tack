@@ -8,10 +8,12 @@
  * commit at a time, while more branches go in. The last commit that passed them
  * is the branch `<prefix>green`: new work starts there, and only it may be published.
  */
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { finished } from "node:stream/promises";
+import { runProcess } from "@tack/devkit";
 
 export interface Ran {
   ok: boolean;
@@ -30,15 +32,24 @@ export interface Refused {
   output: string;
 }
 
+/** What became of the target branch: it took the commit, somebody moved it meanwhile, or git would not move it and said why. */
+export type Landing = "landed" | "moved" | { refused: string };
+
 export interface Trunk {
   /** Put the merge worktree on the target branch and merge these into it, one after another. `inside` were in it before. */
   gather(branches: readonly string[]): Promise<{ merged: { branch: string; commit: string }[]; inside: string[]; refused: Refused[] }>;
-  /** Undo these merges on top of the target branch, in the merge worktree; a refusal leaves nothing. */
+  /** The merge commit that brought this branch, as it is now, into the target branch. */
+  mergeOf(branch: string): Promise<string | undefined>;
+  /** The commit of the target branch that took this merge out of it again. */
+  undone(merge: string): Promise<string | undefined>;
+  /** Undo this merge on top of the target branch, in the merge worktree; a refusal leaves nothing. */
   revert(merge: string): Promise<Refused | undefined>;
   /** The quick check: of the merge worktree, or of an item's own. */
   check(worktree?: string): Promise<Ran>;
-  /** Move the target branch to what the merge worktree holds; false when it has moved meanwhile. */
-  land(): Promise<boolean>;
+  /** Move the target branch to what the merge worktree holds. */
+  land(): Promise<Landing>;
+  /** What decides whether git moves the target branch: another answer says that it is worth trying again. */
+  state(): Promise<string>;
   /** The newest commit of the target branch. */
   head(): Promise<string>;
   /** The complete suites, all at once, on this commit. When all pass it is the green one. */
@@ -109,32 +120,19 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     return path;
   };
 
-  const run = (command: string, dir: string, base: string, log: string): Promise<Ran> =>
-    new Promise((resolve) => {
-      mkdirSync(scratch, { recursive: true });
-      const path = join(scratch, `${log}.log`);
-      const file = createWriteStream(path);
-      // A group of its own: what the command started ends with it.
-      const child = spawn("bash", ["-c", command], { cwd: dir, env: { ...process.env, TACK_BASE: base }, stdio: ["ignore", "pipe", "pipe"], detached: true });
-      const stop = () => {
-        try {
-          process.kill(-child.pid!, "SIGTERM");
-        } catch {
-          // It has ended already.
-        }
-      };
-      const timer = setTimeout(stop, LIMIT);
-      child.stdout.pipe(file, { end: false });
-      child.stderr.pipe(file, { end: false });
-      signal.addEventListener("abort", stop, { once: true });
-      const end = (ok: boolean, note = "") => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", stop);
-        file.end(note, () => resolve(ok ? { ok, output: "" } : { ok, output: failed(command, path), failing: named(path) }));
-      };
-      child.once("error", (error) => end(false, String(error)));
-      child.once("close", (code, by) => end(code === 0, by === null ? "" : `\nstopped by ${by}`));
-    });
+  const run = async (command: string, dir: string, base: string, log: string): Promise<Ran> => {
+    signal.throwIfAborted();
+    mkdirSync(scratch, { recursive: true });
+    const path = join(scratch, `${log}.log`);
+    const file = createWriteStream(path);
+    const written = finished(file).then(() => undefined, (error: unknown) => error as Error);
+    const { code, stopped } = await runProcess(["bash", "-c", command], { cwd: dir, env: { ...process.env, TACK_BASE: base }, timeoutMs: LIMIT, signal, maxOutput: 1, onOutput: (text) => void file.write(text) })
+      .catch((error: unknown) => (file.write(String(error)), { code: 1, stopped: undefined }));
+    file.end(stopped !== undefined ? `\nstopped: ${stopped}` : code === null ? "\nstopped by a signal" : "");
+    const lost = await written;
+    if (lost !== undefined) return { ok: false, output: `its output could not be written: ${lost.message}\n$ ${command}` };
+    return code === 0 && stopped === undefined ? { ok: true, output: "" } : { ok: false, output: failed(command, path), failing: named(path) };
+  };
 
   const refusal = async (dir: string, branch: string, output: string): Promise<Refused> => {
     const files = (await git(dir, "diff", "--name-only", "--diff-filter=U")).out.split("\n").filter(Boolean);
@@ -173,21 +171,42 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
       const refused = await refusal(dir, merge, out);
       await git(dir, "revert", "--abort");
       await must(dir, "reset", "--hard", target);
-      return refused;
+      // Taken out before: there was nothing left to undo.
+      return refused.files.length === 0 && (await this.undone(merge)) !== undefined ? undefined : refused;
     },
     async check(worktree) {
       const dir = worktree ?? (await own("merge-queue"));
       const base = await must(dir, "merge-base", target, "HEAD");
       return run(commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
     },
+    async mergeOf(branch) {
+      const tip = await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+      if (tip.code !== 0) return undefined;
+      const merges = await must(cwd, "rev-list", "--merges", "--first-parent", "--parents", `${tip.out.trim()}..${target}`);
+      return merges.split("\n").map((line) => line.split(" ")).find(([, , ...others]) => others.includes(tip.out.trim()))?.[0];
+    },
+    async undone(merge) {
+      const { code, out } = await git(cwd, "log", "-1", "--format=%H", "--fixed-strings", `--grep=This reverts commit ${merge}`, `${merge}..${target}`);
+      return code === 0 && out.trim() !== "" ? out.trim() : undefined;
+    },
     async land() {
       const commit = await must(await own("merge-queue"), "rev-parse", "HEAD");
       const home = await treeOf(target);
-      const { code } = home === undefined ? await git(cwd, "fetch", ".", `${commit}:refs/heads/${target}`) : await git(home, "merge", "--ff-only", commit);
-      return code === 0;
+      const { code, out } = home === undefined ? await git(cwd, "fetch", ".", `${commit}:refs/heads/${target}`) : await git(home, "merge", "--ff-only", commit);
+      if (code === 0) return "landed";
+      // Built on the newest commit there, it could have gone in: then something else is in the way.
+      return (await contains(commit, target)) ? { refused: out.trim().slice(-TAIL) || `git ended with code ${code}` } : "moved";
+    },
+    async state() {
+      const home = await treeOf(target);
+      const at = await git(cwd, "rev-parse", target);
+      if (home === undefined) return at.out;
+      const lock = resolve(home, (await git(home, "rev-parse", "--git-path", "index.lock")).out.trim());
+      return [home, at.out, existsSync(lock), (await git(home, "status", "--porcelain")).out].join("\n");
     },
     head: () => must(cwd, "rev-parse", target),
     async test(commit) {
+      signal.throwIfAborted();
       const dir = await own("suite");
       await must(dir, "reset", "--hard", commit);
       const base = await this.green();

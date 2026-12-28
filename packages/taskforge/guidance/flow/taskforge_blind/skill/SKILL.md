@@ -9,6 +9,21 @@ description: 用真实限时隔离盲解检验科研题，复核评价证据并�
 question_skill读取绑定题型入口及blind指导。共同科学要求与阶段操作入口由
 generic_references提供。题型专属评价问题留在题型指导中。
 
+## Tack 自动执行
+
+若 context.protocol.plan 存在，按计划使用 taskforge_solve ready，登记 service-ready 后 run 一次，等待 Tack 发来的终态通知。下文的外部闹钟、手工提交与逐轮登记只用于没有计划的旧任务。自动执行仍须检查隔离、实际提交、评分记录和科学证据。
+
+- calibration 逐轮运行，有非空提交且正常结束的样本严格超过阈值时停止并转 needs_analysis，全部未超过转 blind_resisted。
+- evaluation 按模型和次数完成固定样本。不得因高分提前停止，复核全部样本后 decide evaluation_complete。
+- 有校准对照时，首次 run 可提供 scales 数组，每项填写递增的正整数 scale 和完整 inputs 目录。第一项与当前 environment/inputs 一致。其余目录只在前一规模未通过对照后启用，最多共四项。先确保不同规模保留题面、科学目标与数据格式。
+- 评分器缺陷应单独复制 tests 目录并修复，保留可执行的 test.sh。用 taskforge_solve status 读取 evidence_id，再以 action=regrade 提交 repair 对象，含 tests、reviewer、reason 和 evidence_id。等待通知后重新审核并导出轨迹。若收到 continue_blind 再 run 补缺项。
+- 其他 repair_execution 先修复再 run 补缺项。calibration_failed 应复核对照实验，用 needs_review 和 validation_fault=true 进入 Stage06。
+- budget_exhausted 表示剩余工作超出累计预算。更便宜的版本仍在余额内时同样进入 Stage06，否则用 taskforge_decide 询问用户。
+- 轮次记录中的 submission_error 说明 terminal-v1 输出被拒的原因，该样本按空提交评分。
+- 超时和无提交样本计入样本数，不计为通过。缺少正常结束的非空提交时转 needs_review。
+- blind_resisted 和 evaluation_complete 的 decide 或 resolve-review 文件必须带 quality_review 对象。使用本轮终态通知或 run 返回的 evidence_id，填写 reviewer、science、feasibility、difficulty、analysis。分析中引用具体样本和对照结果。
+- 发布前执行 taskforge_atif。核对当前版本每个计分样本都有有效轨迹。
+
 ## 先调查实验在检验什么
 
 任务要求研究者完成什么科学工作？本轮要检验哪个难度判断，什么观察可以推翻？

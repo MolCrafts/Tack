@@ -19,7 +19,7 @@ import { basename, join } from "node:path";
 import { assetSlug, openWorkspace, type AgentRef, type Execution, type Run, type TaskStatus, type TerminalStatus } from "@tack/lab";
 import { finalDelivery } from "../author/tools.js";
 import { readJson } from "../shared/task.js";
-import { roundDirs, roundResult } from "../solve/index.js";
+import { roundDirs, roundResult, type RoundResult } from "../solve/index.js";
 
 export const AUTHOR: AgentRef = { id: "tack-taskforge", type: "software", name: "Tack taskforge" };
 const AUTHOR_NAME = "Tack taskforge";
@@ -64,7 +64,8 @@ function versions(task: string, qid: string): number[] {
     .sort((a, b) => a - b);
 }
 
-const ROUND_STATUS: Record<string, TaskStatus> = { running: "running", grading: "running", scored: "completed", platform_failure: "failed", grading_failed: "failed" };
+/** Every status a round can have: a new one does not compile until it is placed here. */
+const ROUND_STATUS: Record<RoundResult["status"], TaskStatus> = { pending_verifier: "running", running: "running", grading: "running", scored: "completed", claim: "completed", platform_failure: "failed", grading_failed: "failed" };
 
 /** The flow's progress, read from its files, as ordered journal tasks. */
 export function flowTasks(task: string): { id: string; type: string; status: TaskStatus; reason?: string }[] {
@@ -86,8 +87,8 @@ export function flowTasks(task: string): { id: string; type: string; status: Tas
         tasks.push({
           id: `v${version}-${mode}-${name}`,
           type: `stage04-${mode}`,
-          status: result === undefined ? "running" : (ROUND_STATUS[result.status] ?? "running"),
-          ...(result?.reward !== undefined && { reason: `reward ${result.reward}` }),
+          status: result === undefined ? "running" : ROUND_STATUS[result.status],
+          ...(result?.status === "claim" ? { reason: "impossibility claim" } : result?.reward !== undefined && { reason: `reward ${result.reward}` }),
         });
       }
     }
@@ -111,7 +112,8 @@ export function syncItem(run: Run, execution: Execution | undefined, task: strin
   const qid = typeof config?.question_id === "string" ? config.question_id : undefined;
   const brief = join(task, "inputs", "brief", "QuestionDesignBrief.md");
   if (existsSync(brief)) {
-    run.knowledge({ cls: "Plan", name: "设计简报", slug: "design-brief", createdBy: AUTHOR_NAME, body: readFileSync(brief, "utf8"), links: [{ role: "derived_from", label: "item", target: run.ref }] });
+    // A note, not a Plan: Stage02 may write the brief again, and a molab Plan only grows.
+    run.knowledge({ cls: "Note", name: "设计简报", slug: "design-brief", createdBy: AUTHOR_NAME, body: readFileSync(brief, "utf8"), links: [{ role: "derived_from", label: "item", target: run.ref }] });
   }
   if (qid === undefined || execution === undefined) return;
   const packages: { version: number; ref: string }[] = [];

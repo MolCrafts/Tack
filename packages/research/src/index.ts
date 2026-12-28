@@ -22,7 +22,8 @@ import type { ResearchDeps, ToolSpec } from "./tools/types.js";
 import { bindSessions, type SessionContext } from "./session/api.js";
 
 export { RESEARCH_API, researchRequest, locatorOf, domainSpec } from "./session/api.js";
-export { SessionExecutions, startedExecution, TERMINAL, type SessionExecution } from "./session/executions.js";
+export { KEPT, keyOf, SessionExecutions, startedExecution, type SessionExecution } from "./session/executions.js";
+export { TERMINAL } from "./session/statuses.js";
 
 export const name = "tack-research";
 export const inject = ["tools", "storageDomain"];

@@ -1,0 +1,94 @@
+{
+  "material": "﻿记录 B\r\n含零的批次\r\n共 4 行。\r\n含零的批次\r\n共 4 行。\r\n",
+  "valid": [
+    {
+      "source": "materials/source-1.md",
+      "quote": "含零的批次\r\n共 4 行。",
+      "finding": "计入零值。",
+      "start_page": 98,
+      "byte_end": 2,
+      "source_sha256": "fake"
+    }
+  ],
+  "expected": {
+    "schema_version": 1,
+    "evidence": [
+      {
+        "source": "source-1.md",
+        "quote": "含零的批次\n共 4 行。",
+        "finding": "计入零值。",
+        "source_sha256": "3b191c91b36bbd65bfc911e470e9db245b37aa0c0bea33e1cb3749bfad0cc71f",
+        "text_sha256": "2005cdb29083442cf324f20c6ce5954f2fc2f839ebbb100f723f2116ffad289f",
+        "byte_start": 9,
+        "byte_end": 37,
+        "start_line": 2,
+        "end_line": 3,
+        "start_page": null,
+        "end_page": null
+      }
+    ]
+  },
+  "invalid": [
+    [],
+    [
+      null
+    ],
+    [
+      {
+        "source": "../source-1.md",
+        "quote": "含零的批次\r\n共 4 行。",
+        "finding": "计入零值。",
+        "start_page": 98,
+        "byte_end": 2,
+        "source_sha256": "fake"
+      }
+    ],
+    [
+      {
+        "source": "source-2.md",
+        "quote": "含零的批次\r\n共 4 行。",
+        "finding": "计入零值。",
+        "start_page": 98,
+        "byte_end": 2,
+        "source_sha256": "fake"
+      }
+    ],
+    [
+      {
+        "source": "materials/source-1.md",
+        "quote": "含零的批次\n共 5 行。",
+        "finding": "计入零值。",
+        "start_page": 98,
+        "byte_end": 2,
+        "source_sha256": "fake"
+      }
+    ],
+    [
+      {
+        "source": "materials/source-1.md",
+        "quote": " ",
+        "finding": "计入零值。",
+        "start_page": 98,
+        "byte_end": 2,
+        "source_sha256": "fake"
+      }
+    ],
+    [
+      {
+        "source": "materials/source-1.md",
+        "quote": "含零的批次\r\n共 4 行。",
+        "finding": "\t",
+        "start_page": 98,
+        "byte_end": 2,
+        "source_sha256": "fake"
+      }
+    ]
+  ],
+  "pdf": [
+    {
+      "source": "source-1.txt",
+      "quote": "Beta batch contains four samples.",
+      "finding": "The second batch contains four samples."
+    }
+  ]
+}

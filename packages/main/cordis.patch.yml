@@ -7,8 +7,6 @@
 - insert:
     - id: tack-main
       name: '@tack/main'
-      config:
-        stateDir: !!js dshHomePath('tack-main')
 
 - id: agent-default-model
   config:

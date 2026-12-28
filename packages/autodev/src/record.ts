@@ -37,14 +37,16 @@ const AGENT_STATUS: Record<RunAgent["outcome"], TaskStatus> = { running: "runnin
 const SEAL: Record<Exclude<RunView["status"], "running">, TerminalStatus> = { completed: "succeeded", cancelled: "cancelled", error: "failed" };
 
 /** Record runs in the workspace of the session that started them; `workspaces` lists DSH's workspace directories. */
-export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
+export function labRecorder(workspaces: () => readonly string[], warn: (message: string) => void = () => undefined): RunRecorder {
   return (run) => {
     const saved = run.saved;
     if (saved === undefined) return undefined;
     const root = saved.labRoot ?? resolveWorkspaceRoot(saved.cwd, workspaces());
     if (root === undefined) return undefined;
+    // It refuses a directory whose index.md is the project's own: then nothing is to be hidden there either.
+    const workspace = openWorkspace(root);
     hideRecords(root);
-    const target = openWorkspace(root)
+    const target = workspace
       .project("autodev", { description: "Autodev runs on DSH's workflow engine" })
       .experiment(run.name, { description: run.description })
       .run(saved.labRoot ? { series: run.id } : {});
@@ -74,6 +76,7 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
         execution.scalar("progress", phase.current / phase.total, phase.current, { task: phase.phase, progress_total: phase.total, wave: phase.wave, unit: phase.unit });
       }
     };
+    let incomplete = false;
     // The board hands its live view of the run here, so each event sees everything before it.
     const guard = (work: () => void): void => {
       try {
@@ -81,8 +84,10 @@ export function labRecorder(workspaces: () => readonly string[]): RunRecorder {
           work();
           if (!execution.sealed) progress(run);
         }
-      } catch {
-        // a record that cannot be written never stops the run
+      } catch (error) {
+        // A record that cannot be written never stops the run; one that has a hole says so once.
+        if (!incomplete) warn(`the record of run ${run.id} in ${root} is incomplete: ${error instanceof Error ? error.message : String(error)}`);
+        incomplete = true;
       }
     };
     return {

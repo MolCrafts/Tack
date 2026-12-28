@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { formatVersion } from "../../packages/tack/src/commands.js";
-import { doctorExitCode, formatDoctorReport, type DoctorReport } from "../../packages/tack/src/doctor.js";
+import { collectDoctorReport, doctorExitCode, formatDoctorReport, type DoctorReport } from "../../packages/tack/src/doctor.js";
+import type { Runtime } from "../../packages/tack/src/runtime/dsh.js";
 
 const base: DoctorReport = {
   tack: "0.1.0",
@@ -57,5 +58,16 @@ describe("doctorExitCode", () => {
     expect(doctorExitCode({ ...base, compose: { profile: "default", rows: 1, missing: ["agent-loop"] } })).toBe(1);
     expect(doctorExitCode({ ...base, error: "boom" })).toBe(1);
     expect(doctorExitCode({ ...base, compose: undefined })).toBe(1);
+  });
+});
+
+describe("collectDoctorReport", () => {
+  it("is not ready when a bundle of the profile's own template did not load, and boots nothing", async () => {
+    const profile = { ...base.profiles[0]!, broken: "tack: the \"default\" profile cannot start without its own bundles" };
+    const runtime = { name: "DSH", version: "1", packageManager: { name: "pnpm", version: "1" }, ensureProfile: () => profile, listProfiles: () => [profile],
+      composeRowIds: () => ["agent-loop"], readiness: () => { throw new Error("must not boot"); } } as unknown as Runtime;
+    const report = await collectDoctorReport(runtime, { tackVersion: "0", home: "/x", profile: "default", requiredRowIds: ["agent-loop"] });
+    expect(report.error).toContain("cannot start without its own bundles");
+    expect([doctorExitCode(report), formatDoctorReport(report)]).toEqual([1, expect.stringContaining("Ready       no")]);
   });
 });

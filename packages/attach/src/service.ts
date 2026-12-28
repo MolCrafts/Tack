@@ -32,7 +32,8 @@ export const listSchema = z.object({
 }).strict();
 export const invokeSchema = z.object({ tool: text(256), arguments: z.record(z.string(), z.unknown()).optional() }).strict();
 
-const MAX_ENTRIES = 200, MAX_TEXT = 8_000, MAX_TOOL_TEXT = 2_000;
+// An answer is what the caller asked for, so only one beyond reason is cut.
+const MAX_ENTRIES = 200, MAX_ANSWER = 200_000, MAX_TEXT = 8_000, MAX_TOOL_TEXT = 2_000;
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Row : undefined;
@@ -57,7 +58,7 @@ export function condense(events: readonly { seq: number; type: string; data: unk
     } else if (event.type === "assistant/message") {
       const content = field(data, "message", "content"), thinking = blocks(content, "reasoning"), value = blocks(content, "text");
       if (thinking) entries.push({ seq: event.seq, kind: "thinking", text: clip(thinking, MAX_TOOL_TEXT) });
-      if (value) entries.push({ seq: event.seq, kind: "assistant", text: clip(value, MAX_TEXT) });
+      if (value) entries.push({ seq: event.seq, kind: "assistant", text: clip(value, MAX_ANSWER) });
     } else if (event.type === "tool/call") {
       entries.push({ seq: event.seq, kind: "tool-call", callId: String(field(data, "callId")), name: String(field(data, "name")), input: clip(String(field(data, "arguments") ?? ""), MAX_TOOL_TEXT) });
     } else if (event.type === "tool/result") {
@@ -71,6 +72,13 @@ export function condense(events: readonly { seq: number; type: string; data: unk
     }
   }
   return entries;
+}
+
+/** The first entries, never cut inside one event: a message with its thinking is two entries with one cursor. */
+function firstPage(entries: readonly AttachEntry[]): readonly AttachEntry[] {
+  let end = Math.min(MAX_ENTRIES, entries.length);
+  while (end < entries.length && entries[end]!.seq === entries[end - 1]!.seq) end++;
+  return entries.slice(0, end);
 }
 
 interface Agent { readonly id: string; readonly session: unknown; readonly ctx: unknown }
@@ -91,7 +99,7 @@ export interface AttachContext {
     list(): Promise<readonly Preset[]>; resolve(id?: string): Promise<Preset>
     serviceFor(agent: { ctx: unknown }, name: string): unknown
   }
-  readonly workspaceRegistry: { get(id: string): Workspace | undefined; list(): readonly Workspace[]; create(path: string): Promise<Workspace> }
+  readonly workspaceRegistry: { get(id: string): Workspace | undefined; list(): readonly Workspace[]; create(path: string): Promise<Workspace>; archiveSession(id: string): Promise<unknown> }
   readonly sessionQuery: {
     observeSession(id: string, options: { signal?: AbortSignal; projectionMode: "all" }): Promise<Observation>
     listSessions(signal?: AbortSignal): Promise<readonly { header: SessionHeader; live: boolean }[]>
@@ -112,7 +120,7 @@ export interface AttachContext {
 }
 
 type PermissionService = { catalog(): { options: readonly { value: string; name: string; description?: string }[] }; resolve(name: string): unknown; set(session: unknown, name: string): void };
-type LlmService = { listProviders(): readonly { id: string; name?: string }[]; listModels(provider: string): Promise<readonly { id: string; name?: string }[]> };
+type LlmService = { resolveCallConfig(config: { provider: string; model: string; reasoningEffort?: string }): Promise<unknown>; listProviders(): readonly { id: string; name?: string }[]; listModels(provider: string): Promise<readonly { id: string; name?: string }[]> };
 type DefaultModel = { currentSelection(): { provider: string; model: string; reasoningEffort?: string } };
 type PlanMode = { set(agent: unknown, active: boolean): string };
 type UserQuestions = { answer(agent: unknown, callId: string, answer: QuestionAnswer): boolean };
@@ -175,14 +183,43 @@ export class AttachService {
     return queued.length || observation.events.some((event) => event.type === "turn/start" || event.type === "user/message") ? "used" : "blank";
   }
 
+  /** Refuse a model or permission preset the host does not have before a Session exists for it. */
+  private async checkChoices({ model, permissionPreset }: Pick<AttachStartRequest, "model" | "permissionPreset">): Promise<void> {
+    const refuse = (what: string, error?: unknown) => new AttachError("bad-request", `${what}${error instanceof Error ? `: ${error.message}` : ""}; the catalog lists what this host has`, { cause: error });
+    if (model) {
+      const llm = this.ctx.get("llm", false) as LlmService | undefined;
+      if (!llm) throw new AttachError("unavailable", "Native model routes are unavailable");
+      const named = `model ${model.provider}/${model.model}`;
+      const listed = llm.listProviders().some((row) => row.id === model.provider) && (await llm.listModels(model.provider).catch((error: unknown) => { throw refuse(named, error); })).some((row) => row.id === model.model);
+      if (!listed) throw refuse(`${named} is not available`);
+      await llm.resolveCallConfig(model).catch((error: unknown) => { throw refuse(named, error); });
+    }
+    if (permissionPreset !== undefined) {
+      const permissions = this.ctx.get("permissionPresets", false) as PermissionService | undefined;
+      if (!permissions) throw new AttachError("unavailable", "Native permission presets are unavailable");
+      try { permissions.resolve(permissionPreset); } catch (error) { throw refuse(`permission preset ${permissionPreset}`, error); }
+    }
+  }
+
+  /** Put away a Session made for a start that failed, unless its prompt got in after all. The first failure is what the caller hears. */
+  private async discard(sessionId: string, requestId: string): Promise<void> {
+    try {
+      if (await this.prior(sessionId, requestId, new AbortController().signal) === "blank") await this.ctx.workspaceRegistry.archiveSession(sessionId);
+    } catch { /* The blank Session stays in the list; the caller still gets the reason of the start. */ }
+  }
+
   async start(input: AttachStartRequest, signal: AbortSignal): Promise<AttachStartReceipt> {
     const request = startSchema.parse(input);
     if ((request.sessionId === undefined) !== (request.requestId === undefined))
       throw new AttachError("bad-request", "Send sessionId and requestId together, or neither");
     const workspace = await this.workspace(request.workspace, request.createWorkspace === true);
     signal.throwIfAborted();
-    const preset = await this.ctx.agentPresets.resolve(request.mode);
+    const preset = await this.ctx.agentPresets.resolve(request.mode).catch((error: unknown) => {
+      if (request.mode === undefined) throw error;
+      throw new AttachError("bad-request", `mode ${request.mode} is not one of this host; the catalog lists them`, { cause: error });
+    });
     if (preset.broken) throw new AttachError("unavailable", `Mode ${preset.id} is unavailable`);
+    await this.checkChoices(request);
     const sessionId = request.sessionId ?? "session-" + randomUUID(), requestId = request.requestId ?? randomUUID(), routeTo = request.route ?? "agent";
     const receipt: AttachStartReceipt = { version: 1, sessionId, workspaceId: workspace.id, mode: preset.id, planMode: request.planMode === true, route: routeTo };
     if (request.sessionId !== undefined) {
@@ -215,7 +252,10 @@ export class AttachService {
       const result = await this.ctx.sessionController.prompt({ sessionId, requestId, mode: "queue", content: [{ type: "text", text: request.prompt }] }, signal);
       if (!result.accepted) throw new AttachError("conflict", "The Session did not accept the prompt");
     } catch (error) {
-      if (request.sessionId === undefined) this.interactions.setRoute(sessionId, "browser");
+      if (request.sessionId === undefined) {
+        this.interactions.setRoute(sessionId, "browser");
+        await this.discard(sessionId, requestId);
+      }
       throw error;
     }
     return receipt;
@@ -242,13 +282,14 @@ export class AttachService {
     const interactions: AttachInteraction[] = [...this.interactions.list(id), ...continued];
     const activity = await this.ctx.waterfall("workspace/session-activity", { sessionId: id }, () => Promise.resolve([]));
     const running = Array.isArray(activity) && activity.some((family) => field(family, "kind") === "turn");
-    const all = condense(observation.events, after), entries = all.slice(0, MAX_ENTRIES);
+    const all = condense(observation.events, after), entries = firstPage(all), truncated = entries.length < all.length;
+    const ended = all.findLast((entry) => entry.kind === "turn-end");
     const plan = record(field(values, "plan")), title = field(values, "title"), mode = field(values, "agentPreset");
     return { version: 1, sessionId: id, title: typeof title === "string" ? title : null, mode: typeof mode === "string" ? mode : null,
       status: interactions.length ? "waiting" : running ? "running" : "idle",
       planMode: plan ? { active: plan.active === true, pending: plan.pending === true } : null,
-      route: this.interactions.route(id), interactions, entries,
-      cursor: all.length > MAX_ENTRIES ? entries.at(-1)!.seq : observation.cursor };
+      route: this.interactions.route(id), interactions, outcome: ended?.kind === "turn-end" ? ended.reason : null, entries, truncated,
+      cursor: truncated ? entries.at(-1)!.seq : observation.cursor };
   }
 
   /**
@@ -260,7 +301,7 @@ export class AttachService {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const state = await this.state(raw, after, signal);
-      const ended = state.status === "idle" && state.entries.some((entry) => entry.kind === "turn-end");
+      const ended = state.status === "idle" && state.outcome !== null;
       if (state.status === "waiting" || ended || Date.now() >= deadline) return state;
       await this.interactions.changedSince(AbortSignal.any([signal, AbortSignal.timeout(Math.min(1_000, Math.max(1, deadline - Date.now())))]));
       signal.throwIfAborted();

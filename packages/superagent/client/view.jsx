@@ -143,7 +143,9 @@ function Task({ task, close, refresh, now }) {
           {task.stage !== "running" && task.stage !== "done" && (
             <IconButton icon="refresh" label="Run again" disabled={busy} onClick={() => run("retry")} />
           )}
-          {isActive(task) && <IconButton icon="stop" label="Cancel task" disabled={busy} onClick={() => run("cancel")} />}
+          {isActive(task) && (
+            <IconButton icon="stop" label="Cancel task" data-role="destructive" disabled={busy} onClick={() => run("cancel")} />
+          )}
         </>
       }
     >
@@ -325,7 +327,7 @@ export default function Superagent({ full, chat, back, revision }) {
     action.error,
     health.pollError && "GitHub polling failed " + health.pollFailures + "× in a row\n" + health.pollError,
     health.tickError,
-    ...shown.map((r) => watch[r]?.error && r + " · WORKFLOW.md cannot be read\n" + watch[r].error),
+    ...shown.map((r) => watch[r]?.error && r + " · WORKFLOW.md: what to watch\n" + watch[r].error),
     effects.failed.length &&
       effects.failed.length +
         " GitHub writes failed\n" +

@@ -1,5 +1,6 @@
 import { RunFrame, openRun, runPage } from "./run.jsx";
-import { quoteEdit, reference } from "./reference.ts";
+import { quoteEdit, reference, runOfRef } from "./reference.ts";
+import { TERMINAL } from "../src/session/statuses.ts";
 import { planSegments } from "./plan.ts";
 import { citations } from "../../../scripts/plugin-viewers/graph.ts";
 import { runState } from "../../../scripts/plugin-viewers/state.ts";
@@ -28,7 +29,6 @@ import {
 const { useState, useEffect, useMemo } = React;
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
-const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 const query = (params) => requestUrl(ENDPOINT, params);
 function age(at) {
   const ms = Date.now() - Date.parse(at ?? "");
@@ -36,8 +36,6 @@ function age(at) {
   const m = Math.round(ms / 60000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
 }
-/** The run a molab ref names, if it names one: `molab:experiment/<e>/run/<r>[/execution/<x>]`. */
-const runOfRef = (ref) => ref.match(/^molab:experiment\/[^/]+\/run\/([^/]+)/)?.[1];
 
 /**
  * The canvas graph: every document, every run a document cites, and every
@@ -100,12 +98,14 @@ function markdown(tokens, follow) {
     switch (t.type) {
       case "space":
         return null;
-      case "heading":
+      case "heading": {
+        const Tag = t.depth === 1 ? "h2" : "h3";
         return (
-          <div key={i} className={t.depth === 1 ? "tv-title" : "tv-strong"}>
+          <Tag key={i} className={t.depth === 1 ? "tv-title" : "tv-strong"} style={{ margin: "0 0 6px" }}>
             {children}
-          </div>
+          </Tag>
         );
+      }
       case "paragraph":
         return <p key={i}>{children}</p>;
       case "blockquote":

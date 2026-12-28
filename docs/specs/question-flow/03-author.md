@@ -1,5 +1,7 @@
 # Stage03 初版题包 —— 行为规格（独立重写用）
 
+> 计划任务另需对照、构建收据、评分样例与 terminal-v1 检查，见 `09-validation-plans.md` §3。
+
 参考系统：/mdata/lijichen/（只读）。本文件只描述行为，不含代码。所有"路径"均为相对任务目录（task_dir）的路径，除非特别说明为绝对路径。
 覆盖来源：taskforge_author/，《stage03》、external-resources.md、review-dialogue.md、review-questions.json、scientific-question-quality.md、authoring-quality-repair.md，README.md Stage03 段，skillbank/*/*/stages/author.md；并读取了被调用的依赖 实现（generic_references）、实现（require/snapshot/review/reassess）、实现，以及 Stage01 中产生输入字段的 实现。
 
@@ -112,7 +114,7 @@ finalize（成功时）：
 ### 3.3 摘要计算（可逐字节复现）
 
 - 文件摘要：文件原始字节的 SHA-256 十六进制小写。
-- 目录摘要（"package digest"，本阶段用于 initial_package.sha256、stage_skill.digest、source_package.sha256）：对目录递归下所有普通文件，按相对 POSIX 路径排序；**排除**路径中含 "__pycache__" 段或扩展名为 ".pyc" 的文件；对每个文件依次喂入"相对路径的 UTF-8 字节 + 一个 0x00 字节 + 文件全部字节 + 一个 0x00 字节"，最终 SHA-256。目录本身、空目录不参与。计算前拒绝根或任一后代为符号链接。
+- 目录摘要（"package digest"，本阶段用于 initial_package.sha256、stage_skill.digest、source_package.sha256）：对目录递归下所有普通文件，按相对 POSIX 路径排序；**排除**路径中含 "__pycache__" 段或扩展名为 ".pyc" 的文件；对每个文件依次喂入"相对路径的 UTF-8 字节 + 一个 0x00 字节 + 文件全部字节 + 一个 0x00 字节"，最终 SHA-256。目录本身、空目录不参与。计算前拒绝根或任一后代为符号链接。Tack 中已发布的题包在各阶段都用这一种摘要；旧任务里按全部文件计算的摘要仍能通过核对。
 - 注意差异：实时研究模块的目录摘要算法相同但**不排除** 实现c；它用于 finish 交付物与 finalize 时的比对（见 4.3）。
 - JSON 摘要（manifest_sha256）：把 JSON 值按"键排序、紧凑分隔符（逗号、冒号无空格）、保留非 ASCII"序列化为 UTF-8，再 SHA-256。
 
@@ -173,7 +175,7 @@ stdout JSON：{prepared: true, task_dir, context: agent-context 绝对路径, qu
 
 ### 4.3 finalize 研究/审核门
 11. （a）旧式访谈状态 inputs/authoring-loop/state.json 存在时：inputs 或 inputs/authoring-loop 是符号链接 → "linked state directory"；state.json 是符号链接 → "linked state file"；对每个已快照审核轮次，归档包 inputs/authoring-loop/round-N/package 的摘要（该模块自有算法：每个文件 相对路径→SHA-256 的映射，按键排序 JSON 序列化后再 SHA-256；空包或含符号链接拒绝）与记录不符 → "reviewed snapshot was modified"；归档 brief 副本缺失或摘要不符 → "archived review basis was modified"；若有原生执行存储，则逐轮核对执行凭据（细节属实时研究/原生证据规格）。此门**不**要求任何审核存在、不要求 accept、不限审核次数。
-12. （b）实时研究必需时，author 阶段门：规则同第 10 条，stage=author，依据输入为 {brief_json: Brief JSON 当前摘要, brief_markdown: Brief MD 当前摘要}，交付物为 package_dir。额外：package_dir 必须在 task_dir 之内，否则 "inquiry evidence and deliverables must be inside the task"；package_dir 的目录摘要（**不**排除 pycache 的算法）须与 author 运行 finished 事件中某个 kind=directory 的交付物摘要相等，否则 "deliverable changed after inquiry review; …"。
+12. （b）实时研究必需时，author 阶段门：规则同第 10 条，stage=author，依据输入为 {brief_json: Brief JSON 当前摘要, brief_markdown: Brief MD 当前摘要}，交付物为 package_dir。额外：package_dir 必须在 task_dir 之内，否则 "inquiry evidence and deliverables must be inside the task"；package_dir 的目录摘要（3.3 算法；旧记录按全部文件计算的摘要也接受）须与 author 运行 finished 事件中某个 kind=directory 的交付物摘要相等，否则 "deliverable changed after inquiry review; …"。
    
 
 ### 4.4 题包结构
@@ -374,7 +376,7 @@ instruction.md 内容（包括"题目背景"小节是否存在、四问是否回
 - 进度页：taskforge_research render / serve 0 / note。
 - 可选成品审核：snapshot、review、review-question、review-answer、review-followup、review-preliminary、review-history、review-reconcile、reassess、start-cycle。
 
-7.4 推荐的 Agent 操作顺序（由契约推出，非程序强制）：prepare → 提供进度页预览 → 在任务内工作目录（不能是目的地本身）编写题包，期间按实时研究协议提问—调查—真实回答—复核 → 对实际完整题包做整题审核（可借 10 问清单）→ 最终 review（artifacts 含题包目录）为 sufficient → finish（deliverables 为同一目录，字节不再变动；注意运行测试产生的 __pycache__ 也会改变研究模块的目录摘要）→ finalize → 按执行范围交给 Stage04 或 Stage08。
+7.4 推荐的 Agent 操作顺序（由契约推出，非程序强制）：prepare → 提供进度页预览 → 在任务内工作目录（不能是目的地本身）编写题包，期间按实时研究协议提问—调查—真实回答—复核 → 对实际完整题包做整题审核（可借 10 问清单）→ 最终 review（artifacts 含题包目录）为 sufficient → finish（deliverables 为同一目录，字节不再变动；运行测试产生的 __pycache__ 不计入摘要）→ finalize → 按执行范围交给 Stage04 或 Stage08。
 
 ---
 
@@ -403,7 +405,7 @@ instruction.md 内容（包括"题目背景"小节是否存在、四问是否回
 确定性项（应逐字节或逐字段相等）：
 - agent-context.json 中：schema_version、stage、task_id、question_id、question_type、profile、brief、materials、source_package（path、source、sha256、immutable_snapshot）、skill_root、skill_digest、question_skill、authoring_focus、package_destination、required_package_paths（含顺序）、required_package_directories、instruction 文本、research_process（legacy 时）。common_specs 的 sha256 与 stage_skill.digest 仅当两边捆绑的 Skill 文件字节相同才相等（若新系统重写了 Skill 文本，则只对比"算法"：对同一目录算出的摘要一致）。
 - 所有绝对路径字段（generic_references、stage_skill.root、common_specs.path、review_protocol、prepare/finalize 返回中的路径）：只对比相对结构/文件名，不比绝对前缀。
-- 目的地题包整树（字节一致，含 __pycache__ 被复制但不计入摘要）；initial_package.root、sha256、brief_json_sha256、brief_markdown_sha256、skill、difficulty_layout、research_process（legacy 为 null）。
+- 目的地题包整树（字节一致；__pycache__ 与 .pyc 不进入已发布的题包）；initial_package.root、sha256、brief_json_sha256、brief_markdown_sha256、skill、difficulty_layout、research_process（legacy 为 null）。
 - manifest 其余字段保持原值；manifest_sha256 = 对去掉该字段后整体（含 updated_at）的 JSON 摘要——由于 updated_at 是时间，比对方式为：两边各自用自身 updated_at 重新计算并验证自洽，或冻结时钟后直接比对。
 - stdout 结果对象的键集合与非路径值；错误消息文本与退出码。
 - JSON 文件格式：2 空格缩进、键排序、非 ASCII 原样、末尾换行。

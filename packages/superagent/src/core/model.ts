@@ -11,6 +11,8 @@
  * the worker's behalf, durably and with retries.
  */
 
+import type { ChecksState } from "../tracker/types.js";
+
 export type Driver = "codex" | "claude";
 
 export type TriggerKind =
@@ -45,6 +47,8 @@ export interface Trigger {
   sha?: string;
   /** For `branch_failed`: the branch whose CI failed. */
   branch?: string;
+  /** For `labeled`: when the label was put on (epoch ms). */
+  at?: number;
   receivedAt: number;
 }
 
@@ -96,6 +100,8 @@ export interface Task {
   /** The head a merge was asked for (asked once per head). */
   mergeSha?: string;
   driver: Driver;
+  /** The worker a person with write access asked for (`/codex`, `/claude`); wins over WORKFLOW.md and the default. */
+  driverChoice?: Driver;
   /** Branch the worker commits on and the orchestrator pushes. */
   branch?: string;
   base?: string;
@@ -103,7 +109,9 @@ export interface Task {
   prNumber?: number;
   /** Last sha the orchestrator pushed. */
   pushedSha?: string;
-  /** The pushed sha whose CI result has been seen (checks stop being polled for it). */
+  /** What GitHub last said of a pushed commit's CI as a whole. A merge asks again. */
+  ci?: { sha: string; state: ChecksState };
+  /** Written by versions before `ci`: a sha whose result was seen, not what it was. Read as unknown, dropped when `ci` is written. */
   ciSha?: string;
   /** Attempts lost to GitHub outages or network trouble; reset when an attempt finishes. */
   transientFailures?: number;
@@ -112,6 +120,8 @@ export interface Task {
   session?: { driver: Driver; ref: string };
   /** Trigger ids received but not yet given to a worker, oldest first. */
   pending: string[];
+  /** Trigger ids the running attempt was given; pending again if it does not finish, a crash of this host included. */
+  consumed?: string[];
   /** Trigger bodies kept with the task so a prompt can quote them after the dedupe table is pruned. */
   notes: { triggerId: string; kind: TriggerKind; actor: string; body?: string; at: number }[];
   attempts: number;
@@ -127,10 +137,13 @@ export interface Task {
   updatedAt: number;
 }
 
-export type EffectKind = "react" | "comment" | "push" | "pull_request" | "review" | "merge";
+/** `issue` opens the issue of a red branch, which becomes the fix's task; until then its `taskKey` names the branch. */
+export type EffectKind = "react" | "comment" | "push" | "pull_request" | "review" | "merge" | "issue";
 
 export interface Effect {
   id: string;
+  /** Unique for ever (`id` counts from 1 in a new store): written into what it posts, so a repeat finds it. Absent on effects stored before it existed. */
+  uid?: string;
   taskKey: string;
   /** Effects of one task run in seq order; a push must land before its pull request. */
   seq: number;
@@ -138,9 +151,17 @@ export interface Effect {
   payload: Record<string, unknown>;
   tries: number;
   nextAt: number;
+  /** When it was first tried; set before the write, so after a crash it is known that GitHub may have it. */
+  startedAt?: number;
   doneAt?: number;
+  /** Why it was given up without having failed (its task was cancelled, CI turned red before a merge). */
+  dropped?: string;
+  /** The last failure; gone once it succeeds. */
   error?: string;
 }
+
+/** What marks a comment, review or issue as one effect's. */
+export const effectMarker = (uid: string): string => `<!-- tack-effect ${uid} -->`;
 
 /** Ignore the bot's own output even when its login changes. */
 export const BOT_MARKER = "<!-- tack-superagent -->";
@@ -156,4 +177,9 @@ export function taskKey(repo: string, number: number): string {
 /** Symphony's failure backoff: 10 s doubling, capped. `n` is the failure count (1-based). */
 export function failureBackoffMs(n: number, capMs: number): number {
   return Math.min(10_000 * 2 ** Math.max(0, n - 1), capMs);
+}
+
+/** The worker named in a request (`/codex`, `/claude`). */
+export function namedDriver(body: string | undefined): Driver | undefined {
+  return /(^|\s)\/(codex|claude)\b/i.exec(body ?? "")?.[2]?.toLowerCase() as Driver | undefined;
 }

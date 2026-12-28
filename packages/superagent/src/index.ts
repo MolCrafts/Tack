@@ -18,7 +18,6 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseConfig, type GitHubSecrets, type SuperagentConfig } from "./config.js";
 import { Engine, type Log } from "./core/engine.js";
@@ -33,7 +32,7 @@ import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
 import { LabRecorder, repoHome, repoWorkspace, type Recorder } from "./lab.js";
 import { recorders, SessionBinder, type Jobs } from "./sessions.js";
-import { openSession, REVIEW_SERVICE, sessionExists, type Reviewer } from "@tack/devkit";
+import { openSession, resolveTackHome, REVIEW_SERVICE, sessionExists, type Reviewer } from "@tack/devkit";
 import { ReviewOnly } from "./core/review-only.js";
 import { CodexDriver } from "./worker/codex.js";
 import { ClaudeDriver } from "./worker/claude.js";
@@ -140,7 +139,6 @@ function githubTracker(config: SuperagentConfig, secrets: SecretResolver): GitHu
     ...(config.auth === "token" && { readAuth: new TokenAuth(secrets) }),
     trigger: config.trigger,
     label: config.label,
-    branchPrefix: config.branchPrefix,
   });
 }
 
@@ -172,7 +170,7 @@ export function build(config: SuperagentConfig, store: Store, secrets: SecretRes
 }
 
 export async function apply(ctx: Ctx, rawConfig: unknown): Promise<void> {
-  const home = process.env.TACK_HOME?.trim() || join(homedir(), ".tack");
+  const home = resolveTackHome();
   const config = parseConfig({ stateDir: join(home, "superagent"), ...(rawConfig as object) });
   const logger = ctx.logger;
   const log: Log = (level, message) => (logger ? logger[level](message) : console[level === "info" ? "log" : level](`[superagent] ${message}`));

@@ -11,8 +11,9 @@
  * CPU itself.
  */
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { cpus, homedir, hostname } from "node:os";
+import { cpus, hostname } from "node:os";
 import { join, resolve } from "node:path";
+import { resolveTackHome } from "@tack/devkit";
 
 export interface LoadSample {
   at: string;
@@ -33,7 +34,7 @@ export interface MachineLoad {
   peak: number;
 }
 
-export const loadDirectory = (dir?: string): string => (dir === undefined ? join(process.env.TACK_HOME ?? join(homedir(), ".tack"), "autodev", "load") : resolve(dir));
+export const loadDirectory = (dir?: string): string => (dir === undefined ? join(resolveTackHome(), "autodev", "load") : resolve(dir));
 
 const isSample = (value: unknown): value is LoadSample => {
   const s = value as LoadSample | null;

@@ -10,6 +10,8 @@ export interface Repository {
   contains(target: string, branch: string): Promise<boolean | undefined>;
   /** The files `branch` changed since it left `target`. */
   changed(target: string, branch: string): Promise<string[] | undefined>;
+  /** The newest commit of `branch`. */
+  head(branch: string): Promise<string | undefined>;
 }
 
 export function repository(cwd: string): Repository {
@@ -30,6 +32,11 @@ export function repository(cwd: string): Repository {
       if (!usable(target, branch)) return undefined;
       const { code, out } = await git("diff", "--name-only", "-z", `${target}...${branch}`, "--");
       return code === 0 ? out.split("\0").filter((path) => path !== "") : undefined;
+    },
+    async head(branch) {
+      if (!usable(branch)) return undefined;
+      const { code, out } = await git("rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+      return code === 0 ? out.trim() : undefined;
     },
   };
 }

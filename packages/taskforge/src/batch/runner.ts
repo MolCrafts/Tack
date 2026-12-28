@@ -21,17 +21,19 @@
  * project's `work/`; each controller session is one attempt of the run.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { report, reportNative } from "@tack/devkit";
-import { Host, isQuotaError, type Session, type Turn } from "@tack/harness";
+import { Host, isQuotaTurn, type Session, type Turn } from "@tack/harness";
 import { accountKey, resolveAccount } from "../shared/accounts.js";
 import * as plugin from "../index.js";
 import { finalDelivery, openDecisions } from "../author/tools.js";
 import { loadConfig, type TaskforgeConfig } from "../shared/config.js";
-import { openJobs } from "../shared/jobs.js";
+import { expectsNotice, openJobs } from "../shared/jobs.js";
+import { clearStop, stopTask } from "../shared/stop.js";
 import { appendJsonl, readJson, writeJson } from "../shared/task.js";
 import { intakePrepare } from "../flow/intake.js";
+import { ANALYSIS_THRESHOLD } from "../flow/validation.js";
 import { findWorkspaceRoot, type Execution, type Run, type TerminalStatus } from "@tack/lab";
 import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "./lab.js";
 
@@ -93,11 +95,23 @@ export interface BatchState {
 
 const SETTLED: ItemStatus[] = ["done", "failed", "stalled", "needs-user"];
 
+/** Passes in a row a waiting item must have nothing to wait for: the turn of a notice just taken may be about to start. */
+const QUIET_PASSES = 2;
+/** How often a reply is tried on an item whose session does not open. */
+const REPLY_ATTEMPTS = 3;
+const MAX_NUDGES = 3;
+
 const NUDGE =
   "[operator] 请按流程继续推进当前任务。若在等待计算或盲解，确认它们已提交后结束本轮；若需要用户决定，请用 taskforge_decide 提出（附推荐项）；若已达到执行范围的完成标准，请用 taskforge_publish 冻结或发布到交付目录，并给出最终报告。";
 
 export const RESUME_TEXT =
   "[operator] 主机进程曾重启，上一轮可能被中断。请先用 `tack taskforge task status`（或 taskforge_research status、taskforge_solve status）恢复上下文：当前阶段、题包版本、盲解轮次、作业与未决决定；核对最后一步是否完成，然后按流程继续。";
+
+const FRESH_TEXT =
+  "[operator] 本任务此前在另一个会话中进行，该会话的记录已不存在，由你接手。以上是任务说明；已完成的部分都在任务目录中。请先用 taskforge_research status、taskforge_solve status 和任务目录中的文件核对当前阶段、题包版本、盲解轮次、作业与未决决定，不要重做已完成的步骤，然后按流程继续。";
+
+/** Whether an engine refused to resume because it no longer has the conversation (Claude Code's and Codex's words). Any other refusal may pass, and the conversation is kept. */
+const isLostConversation = (error: unknown): boolean => /no conversation\b|no rollout found|thread not found/iu.test(error instanceof Error ? error.message : String(error));
 
 /** A name-based UUID (RFC 4122 version 5 layout over SHA-1): the same batch and item always name the same task. */
 export function itemTaskId(batch: string, item: string): string {
@@ -154,8 +168,9 @@ ${item.goal ?? "请从参考材料中提炼研究背景和目标判断，生成�
 【验证配置】
 如果执行范围为“只出题”，请忽略本节。
 - 盲解执行服务：taskforge_solve（Researcher harness ${String(researcher.harness ?? config.solver.harness)}，模型 ${String(researcher.model ?? config.solver.model)}${config.solver.effort ? `，推理强度 ${config.solver.effort}` : ""}）
-- 分析阈值：${String(validation.analysis_threshold ?? 0.6)}（有效得分严格高于它进入原因分析）
-- 最大盲解轮数：${String(validation.max_blind_rounds ?? 3)}
+- 计划：${JSON.stringify(validation)}
+${validation.mode === "evaluation" ? "正式评测按模型跑满固定次数，复核后提交 evaluation_complete。" : `- 分析阈值：${String(validation.analysis_threshold ?? ANALYSIS_THRESHOLD)}（有效得分严格高于它进入原因分析）
+- 最大盲解轮数：${String(validation.max_blind_rounds ?? 3)}`}
 
 【启动规则】
 1. 先检查材料、题型、执行范围、交付目录、验证配置和运行环境，用 taskforge_intake finalize 记录环境检查；不要直接写题。
@@ -199,7 +214,14 @@ export class BatchRunner {
   /** The workspace the items' runs are written to. */
   readonly root: string;
   private readonly statePath: string;
+  /** Consecutive passes a waiting item had neither a job nor a notice to wait for, by item. */
+  private readonly quiet = new Map<string, number>();
+  /** How often each inbox file failed to reopen its item. */
+  private readonly replyFailures = new Map<string, number>();
   private stopped = false;
+  /** The loop of `run()`, and what ends its sleep. */
+  private loop: Promise<void> | undefined;
+  private wakeLoop: () => void = () => {};
 
   constructor(
     readonly manifest: BatchManifest,
@@ -349,17 +371,31 @@ export class BatchRunner {
     }
   }
 
+  /** Resume the item's conversation, or start one; one that the engine has lost is replaced, as the flow's state is in the task. */
   private async openSession(item: BatchItem, state: ItemState): Promise<void> {
+    try {
+      await this.startSession(item, state);
+    } catch (error) {
+      if (state.sessionId === undefined || !isLostConversation(error)) throw error;
+      this.log(item.id, { type: "session-lost", session: state.sessionId, error: String(error) });
+      delete state.sessionId;
+      delete state.record; // the old one keeps what it holds
+      await this.startSession(item, state, true);
+    }
+  }
+
+  private async startSession(item: BatchItem, state: ItemState, replacing = false): Promise<void> {
     // Stage01 prepare, once: a restarted runner finds the task's question config and leaves its snapshots alone.
     const run = itemRun(this.root, this.manifest.name, item.id);
     state.run = run.dir;
     const work = itemWorkDir(run, item.id);
     const task = state.task ?? itemTask(this.manifest.name, item, work);
     if (!existsSync(join(task, "inputs", "question-config.json"))) {
-      const prepared = intakePrepare(itemRequest(this.manifest.name, item, work));
+      const prepared = await intakePrepare(itemRequest(this.manifest.name, item, work));
       this.log(item.id, { type: "intake-prepared", task: prepared.task_dir, question_id: prepared.question_id });
     }
     state.task = task;
+    clearStop(task); // opened again on a person's word, or by running its batch
     if (this.hooks.session !== undefined) {
       try {
         const bound = await this.hooks.session(item, state);
@@ -396,7 +432,7 @@ export class BatchRunner {
     state.sessionId = session.id;
     state.startedAt ??= new Date().toISOString();
     this.log(item.id, { type: resume === undefined ? "started" : "resumed", session: session.id, account: state.account ?? "login" });
-    if (resume === undefined) this.turn(item, state, launchMessage(item, task, state.delivery, this.config));
+    if (resume === undefined) this.turn(item, state, [launchMessage(item, task, state.delivery, this.config), ...(replacing ? [FRESH_TEXT] : [])].join("\n\n"));
     else if (state.inTurn || ["running", "idle"].includes(state.status)) this.turn(item, state, RESUME_TEXT);
     else {
       state.status = "waiting-jobs";
@@ -451,9 +487,9 @@ export class BatchRunner {
     this.sync(item.id);
     const session = this.sessions.get(item.id);
     if (session === undefined) return;
-    const policy = { autoAccept: true, maxNudges: 3, maxRetries: 5, ...this.manifest.policy };
+    const policy = { autoAccept: true, maxRetries: 5, ...this.manifest.policy };
     if (turn.status === "failed") {
-      if (isQuotaError(turn.error)) {
+      if (isQuotaTurn(turn)) {
         // Out of quota: no retries on the same account; wait for the operator to switch accounts in the config.
         state.status = "needs-user";
         state.note = `the model account ${state.account ?? "login"} is out of quota; switch controllerAccount in the config to continue`;
@@ -520,7 +556,13 @@ export class BatchRunner {
       this.save();
       return;
     }
-    if (state.nudges < policy.maxNudges) {
+    await this.remind(item, state);
+  }
+
+  /** Nothing is running for the item and nothing is on its way: remind it a bounded number of times, then give its place to the next one. */
+  private async remind(item: BatchItem, state: ItemState): Promise<void> {
+    const maxNudges = this.manifest.policy?.maxNudges ?? MAX_NUDGES;
+    if (state.nudges < maxNudges) {
       state.nudges++;
       state.status = "idle";
       this.save();
@@ -528,11 +570,30 @@ export class BatchRunner {
       return;
     }
     state.status = "stalled";
-    state.note = `no progress after ${policy.maxNudges} reminders; reply to it to continue`;
+    state.note = `no progress after ${maxNudges} reminders; reply to it to continue`;
     this.save();
     this.log(item.id, { type: "stalled" });
     await this.close(item.id, "failed", { error: state.note });
     await this.fill();
+  }
+
+  /**
+   * Remind the items that wait for jobs and have none left: the job was lost,
+   * or its notice went to a session that has ended since. Nothing else would
+   * ever wake them.
+   */
+  async wake(): Promise<void> {
+    for (const item of this.manifest.items) {
+      const state = this.state.items[item.id]!;
+      const session = this.sessions.get(item.id);
+      const quiet = state.status === "waiting-jobs" && !state.inTurn && session !== undefined && session.status() !== "running" && !expectsNotice(this.config, state.task!, state.sessionId);
+      const passes = quiet ? (this.quiet.get(item.id) ?? 0) + 1 : 0;
+      this.quiet.set(item.id, passes);
+      if (passes < QUIET_PASSES) continue;
+      this.quiet.delete(item.id);
+      this.log(item.id, { type: "nothing-to-wait-for" });
+      await this.remind(item, state);
+    }
   }
 
   /**
@@ -580,10 +641,20 @@ export class BatchRunner {
     if (!existsSync(dir)) return;
     for (const name of readdirSync(dir).filter((file) => file.endsWith(".json")).sort()) {
       const path = join(dir, name);
-      const message = JSON.parse(readFileSync(path, "utf8")) as { item: string; text: string; decision?: string };
+      const message = readReply(path);
+      if (message === undefined) {
+        this.log("*", { type: "reply-unreadable", file: name });
+        renameSync(path, `${path}.failed`);
+        continue;
+      }
       const item = this.manifest.items.find((candidate) => candidate.id === message.item);
       const state = item === undefined ? undefined : this.state.items[item.id];
       if (item === undefined || state === undefined) {
+        rmSync(path);
+        continue;
+      }
+      if (state.status === "done") {
+        this.log(item.id, { type: "reply-refused", reason: "the item is delivered", text: message.text.slice(0, 400) });
         rmSync(path);
         continue;
       }
@@ -592,10 +663,14 @@ export class BatchRunner {
           state.status = "pending";
           state.nudges = 0;
           state.retries = 0;
-          await this.open(item, state).catch(() => undefined);
+          await this.open(item, state).catch((error: unknown) => {
+            this.openFailed(state, error);
+            this.setAside(path);
+          });
         }
         if (!this.sessions.has(item.id)) continue;
       }
+      this.replyFailures.delete(path);
       if (message.decision !== undefined && state.task !== undefined) {
         appendJsonl(join(state.task, "decisions.jsonl"), { type: "answer", id: message.decision, at: new Date().toISOString(), choice: message.text, by: "user" });
       }
@@ -603,6 +678,15 @@ export class BatchRunner {
       state.nudges = 0;
       this.turn(item, state, message.text);
     }
+  }
+
+  /** A reply whose item does not open is tried again at the next passes, then kept beside the inbox: it would hold the batch open for good. */
+  private setAside(path: string): void {
+    const failures = (this.replyFailures.get(path) ?? 0) + 1;
+    this.replyFailures.set(path, failures);
+    if (failures < REPLY_ATTEMPTS || !existsSync(path)) return;
+    this.replyFailures.delete(path);
+    renameSync(path, `${path}.failed`);
   }
 
   /** Close the item's session and seal its attempt (interrupted unless the item finished). */
@@ -615,16 +699,24 @@ export class BatchRunner {
     this.endAttempt(id, status, options.error);
   }
 
-  /** Stop one item for good (its owner cancelled it): the session closes, the item fails. */
+  /** Put a person's stop on an item's task: its jobs are cancelled and its validation plan starts nothing more. */
+  private async stopItemTask(state: ItemState, reason: string): Promise<void> {
+    if (state.task === undefined) return;
+    const { cancelled, errors } = await stopTask(this.config, state.task, reason);
+    if (cancelled > 0 || errors.length > 0) this.log(state.id, { type: "jobs-cancelled", cancelled, ...(errors.length > 0 && { error: errors.join("; ") }) });
+  }
+
+  /** Stop one item for good (its owner cancelled it): the session closes, its jobs are cancelled, the item fails. A delivered item has nothing left to stop. */
   async cancelItem(id: string, reason = "cancelled by its owner"): Promise<boolean> {
     const state = this.state.items[id];
-    if (state === undefined) return false;
+    if (state === undefined || state.status === "done") return false;
     state.status = "failed";
     state.note = reason;
     state.finishedAt = new Date().toISOString();
     this.save();
     this.log(id, { type: "cancelled", reason });
     await this.close(id, "interrupted", { force: true }); // now, not after the running turn
+    await this.stopItemTask(state, reason); // once the session is gone and can submit nothing more
     return true;
   }
 
@@ -632,17 +724,39 @@ export class BatchRunner {
     return this.active() === 0 && Object.values(this.state.items).every((item) => SETTLED.includes(item.status));
   }
 
-  async run(pollSeconds = 15): Promise<void> {
+  /** Run the batch until every item has settled, or `stop()`. */
+  run(pollSeconds = 15): Promise<void> {
+    this.loop = this.follow(pollSeconds);
+    return this.loop;
+  }
+
+  private sleep(seconds: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, seconds * 1000);
+      this.wakeLoop = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
+  private pendingReplies(): boolean {
+    const dir = join(this.manifest.dir, "inbox");
+    return existsSync(dir) && readdirSync(dir).some((name) => name.endsWith(".json"));
+  }
+
+  private async follow(pollSeconds: number): Promise<void> {
     try {
       await this.init();
       await this.fill();
       while (!this.stopped) {
-        await new Promise((resolve) => setTimeout(resolve, pollSeconds * 1000));
+        await this.sleep(pollSeconds);
+        if (this.stopped) break;
         await this.followConfig().catch((error: unknown) => this.log("*", { type: "config-error", error: String(error) }));
         await this.inbox().catch((error: unknown) => this.log("*", { type: "inbox-error", error: String(error) }));
+        await this.wake().catch((error: unknown) => this.log("*", { type: "wake-error", error: String(error) }));
         await this.fill();
-        if (this.done() && !existsSync(join(this.manifest.dir, "inbox"))) break;
-        if (this.done() && readdirSync(join(this.manifest.dir, "inbox")).length === 0) break;
+        if (this.done() && !this.pendingReplies()) break;
       }
     } finally {
       // Sessions are left only when the loop itself failed; nothing would follow them.
@@ -653,17 +767,30 @@ export class BatchRunner {
   /** Stop without waiting for turns: harness processes end now; sessions resume on the next start. */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.wakeLoop();
     for (const timer of this.retries.values()) clearTimeout(timer);
     this.retries.clear();
     await Promise.all([...this.sessions.values()].map((session) => session.close({ force: true }).catch(() => undefined)));
     this.sessions.clear();
     for (const id of [...this.attempts.keys()]) this.endAttempt(id, "interrupted", "the batch runner was stopped");
+    await this.loop?.catch(() => undefined); // its error belongs to whoever called run()
   }
 }
 
 /** A session whose harness process is gone: it takes no more messages. */
 function dead(session: Session): boolean {
   return ["failed", "closed"].includes(session.status());
+}
+
+/** A reply file, or undefined when it holds none. */
+function readReply(path: string): { item: string; text: string; decision?: string } | undefined {
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8")) as { item?: unknown; text?: unknown; decision?: unknown } | null;
+    if (typeof value?.item !== "string" || typeof value.text !== "string") return undefined;
+    return { item: value.item, text: value.text, ...(typeof value.decision === "string" && { decision: value.decision }) };
+  } catch {
+    return undefined;
+  }
 }
 
 export function batchState(dir: string): BatchState | undefined {

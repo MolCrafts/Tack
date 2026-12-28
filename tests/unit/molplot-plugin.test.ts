@@ -44,8 +44,8 @@ describe("molplot", () => {
       series: [{ id: "e", values: [28.91, 15.19] }],
       yLabel: "eV",
     });
-    expect(value.meta.url).toBe("http://127.0.0.1:8771/chain-energy.html");
-    expect(pages.get("chain-energy.html")).toContain("<molplot-chart");
+    expect(value.meta.url).toMatch(/^http:\/\/127\.0\.0\.1:8771\/chain-energy-[0-9a-f]{8}\.html$/);
+    expect(pages.get(String(value.meta.url).split("/").at(-1)!)).toContain("<molplot-chart");
     await expect(chart!.execute({ kind: "bar", title: "Bad", categories: ["a"], series: [{ id: "e", values: [1, 2] }] })).rejects.toThrow(/values/);
     const bench = await workbench!.execute({ script: "figures.py" });
     expect(bench.meta.url).toBe("http://127.0.0.1:8772/?script=figures.py");

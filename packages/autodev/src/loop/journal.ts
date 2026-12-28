@@ -11,6 +11,7 @@
  */
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Ended } from "./finish.js";
 import { decided, type Item, OWNER, type Retry, type Settled } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
@@ -27,7 +28,6 @@ export type Entry =
   | { e: "queued"; item: Item; round: number }
   | { e: "census"; round: number; gaps: number }
   | { e: "round"; office: Office; round: number }
-  /** An attempt at an item ended. With `retry` the item goes on; with `on`, not before those are merged. */
   /** A person answered what this item waited for. */
   | { e: "decided"; slug: string; text: string }
   /** A merge met conflicts in these files. */
@@ -36,6 +36,9 @@ export type Entry =
   | { e: "broken"; slug: string; tests: string[]; why: string }
   /** The complete suites passed again. */
   | { e: "mended" }
+  /** What the last stage still has to remove, all of it, each time that changes. */
+  | { e: "owed"; items: Ended[] }
+  /** An attempt at an item ended. With `retry` the item goes on; with `on`, not before those are merged. */
   | { e: "settled"; settled: Settled; retry?: Retry; on?: string[] }
   /** The first `upto` settled attempts are in the ledger; what the retrospective left for later rounds. */
   | { e: "closed"; upto: number; sightings: Record<string, number>; proposed: string[]; regressions: string[] };
@@ -60,6 +63,8 @@ export interface Past {
   clashes: Record<string, number>;
   /** The tests that fail on the target branch until these items are repaired. */
   broken: Record<string, { tests: string[]; why: string }>;
+  /** Ended items that left something to remove. */
+  owed: Ended[];
   /** Agent calls made. */
   calls: number;
 }
@@ -144,7 +149,7 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, owed: [], calls: 0 };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
@@ -176,6 +181,7 @@ export class Journal {
       } else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
       else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
       else if (entry.e === "mended") past.broken = {};
+      else if (entry.e === "owed") past.owed = entry.items;
       else if (entry.e === "closed") {
         past.closed = entry.upto;
         past.sightings = entry.sightings;

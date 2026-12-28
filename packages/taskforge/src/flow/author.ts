@@ -13,10 +13,14 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FlowError, bySegments, fileSha256, writeAtomic } from "./files.js";
-import { Real, canonicalSha256, fileText, sha256Hex } from "./json.js";
+import { dropCaches, stagePackageDigest } from "./digest.js";
+import { FlowError, fileSha256, writeAtomic } from "./files.js";
+import { Real, canonicalSha256, fileText } from "./json.js";
 import { prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
 import { briefFiles, isObject, readyTask, skillDigest, type Obj } from "./stage-inputs.js";
+import { verifiedBriefCitations } from "./sources.js";
+import { TERMINAL, configuredPlan, verifierCases } from "./validation.js";
+import { readJson } from "../shared/task.js";
 import { guidanceRoot } from "../shared/guidance.js";
 
 const fail = (message: string): never => {
@@ -26,31 +30,7 @@ const fail = (message: string): never => {
 export const REQUIRED_PATHS = ["instruction.md", "task.toml", "environment", "environment/resources.yaml", "environment/resource.json", "tests", "tests/test.sh"];
 export const REQUIRED_DIRECTORIES = ["environment", "tests"];
 const RESOURCE_FIELDS = ["name", "source", "usage", "conditions", "access"];
-const INSTRUCTION = "Read the stage Skill, shared quality requirements, bound question-type definition, Brief and sources. Deliver a complete standalone scientific package with consistent resources and evaluation. Write for a scientifically literate reader unfamiliar with this specialty, following the shared background guidance: develop the Brief research setting into an understandable statement and explain necessary terms on first use, while preserving scientific difficulty and solver freedom. The main agent chooses investigation, reproduction, reference solutions and review methods according to the user request and Skill. Live inquiry is required for new tasks: ask, investigate, answer and review in order, deciding follow-ups from the evidence. Final review must inspect the actual package; finish with its path. Legacy dialogue tools are optional aids; there is no authoring review cap or Oracle prerequisite. Explain changes to research claims and preserve truthful evidence. Structural ready is not scientific acceptance.";
-
-/**
- * Package digest of the stage: files by path, each as "path\0bytes\0",
- * leaving out `__pycache__` and `.pyc`; symbolic links refused.
- */
-export function stagePackageDigest(dir: string): string {
-  if (lstatSync(dir).isSymbolicLink()) fail(`symlinks are not allowed in the initial package: ${dir}`);
-  const files: string[] = [];
-  const walk = (current: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const path = join(current, entry.name);
-      if (entry.isSymbolicLink()) fail(`symlinks are not allowed in the initial package: ${path}`);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) {
-        const rel = relative(dir, path).split(sep).join("/");
-        if (!rel.split("/").includes("__pycache__") && !rel.endsWith(".pyc")) files.push(rel);
-      }
-    }
-  };
-  walk(dir);
-  const parts: Buffer[] = [];
-  for (const file of files.sort(bySegments)) parts.push(Buffer.from(file, "utf8"), Buffer.from([0]), readFileSync(join(dir, file)), Buffer.from([0]));
-  return sha256Hex(Buffer.concat(parts));
-}
+const INSTRUCTION = "Read the stage Skill, shared quality requirements, bound question-type definition, Brief and sources. Deliver a complete standalone scientific package with consistent resources and evaluation. Write for a scientifically literate reader unfamiliar with this specialty, following the shared background guidance: develop the Brief research setting into an understandable statement and explain necessary terms on first use, while preserving scientific difficulty and solver freedom. The main agent chooses investigation, reproduction, reference solutions and review methods according to the user request and Skill. Live inquiry is required for new tasks: ask, investigate, answer and review in order, deciding follow-ups from the evidence. Final review must inspect the actual package; finish with its path. Legacy dialogue tools are optional aids; follow the configured validation controls. For repeats, author the smallest useful instance with a reproducible build/Dockerfile, digest-pinned image, private solution/baseline.sh and solution/solve.sh. Use progressively larger inputs only when smaller ones fail scientific checks. Keep the verifier and answers outside the public environment. Explain changes to research claims and preserve truthful evidence. Structural ready is not scientific acceptance.";
 
 function stageSkill(): { root: string; digest: string } {
   const root = join(guidanceRoot(), "taskforge_author", "skill");
@@ -72,6 +52,7 @@ function briefInputs(task: string): Obj {
 function checkedTask(taskDir: string) {
   const ready = readyTask(taskDir);
   const brief = briefFiles(ready.task);
+  verifiedBriefCitations(ready.task, ready.manifest, ready.config);
   requireInquiry(ready.task, "brief", "recorded", [brief.json, brief.markdown]);
   return { ...ready, brief };
 }
@@ -120,7 +101,8 @@ export function authorPrepare(taskDir: string): Obj {
     common_specs: specs,
     authoring_focus: { background: { required: true, same_instruction_file: true, source_grounded: true, must_not_contain: ["answer mapping", "method recommendation", "solver steps", "hidden grader labels"] } },
     package_destination: destination,
-    required_package_paths: REQUIRED_PATHS,
+    validation: config.validation,
+    required_package_paths: [...REQUIRED_PATHS, ...controlFiles(config)],
     required_package_directories: REQUIRED_DIRECTORIES,
     review_protocol: join(contracts, "review-dialogue.md"),
     instruction: INSTRUCTION,
@@ -139,7 +121,8 @@ export function authorPrepare(taskDir: string): Obj {
     stage_skill_digest: skill.digest,
     common_specs: specs,
     package_destination: join(task, destination),
-    required_package_paths: REQUIRED_PATHS,
+    validation: config.validation,
+    required_package_paths: [...REQUIRED_PATHS, ...controlFiles(config)],
     required_package_directories: REQUIRED_DIRECTORIES,
     source_package: source,
     next: "conduct live inquiry while authoring in the task; review and finish against the actual package, then finalize",
@@ -251,7 +234,7 @@ export function checkTaskToml(root: string): Obj {
   return toml;
 }
 
-/** Copy a package tree to its destination through a staging sibling and a rename. */
+/** Copy a package tree, without Python's caches, to its destination through a staging sibling and a rename. */
 function publishCopy(source: string, destination: string): void {
   const rel = relative(source, destination);
   if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) fail("initial package source and destination overlap");
@@ -260,6 +243,7 @@ function publishCopy(source: string, destination: string): void {
   const staging = join(dirname(destination), `.staging-${process.pid}-${Date.now()}`);
   try {
     cpSync(source, staging, { recursive: true, preserveTimestamps: true });
+    dropCaches(staging);
     rmSync(destination, { recursive: true, force: true });
     renameSync(staging, destination);
   } finally {
@@ -267,16 +251,60 @@ function publishCopy(source: string, destination: string): void {
   }
 }
 
+function controlFiles(config: Obj) {
+  return configuredPlan(config)?.repeats ? ["build/Dockerfile", "solution/baseline.sh", "solution/solve.sh"] : [];
+}
+
+export function checkRunContract(task: string, root: string, config: Obj): void {
+  const toml = checkTaskToml(root);
+  const cases = join(root,"solution","verifier-cases.json");
+  if (existsSync(cases)) verifierCases(readJson(cases), toml.submission_format);
+  if (toml.submission_format === "terminal-v1") {
+    const env = toml.environment as Obj;
+    const artifacts = toml.artifacts as Obj[];
+    if (env.workdir !== "/app" || artifacts.length !== 1 || artifacts[0]?.source !== "/app/outputs" || artifacts[0]?.destination !== "outputs" ||
+        !isPositiveInteger(env.cpus) || !isPositiveInteger(env.memory_mb)) fail("terminal-v1 requires /app, /app/outputs → outputs and explicit CPU/memory limits");
+    if (existsSync(join(root, "environment", "outputs"))) fail("terminal-v1 must start with empty outputs");
+    const limits = toml.calibration;
+    if (!isTable(limits) || !isPositiveInteger(limits.baseline_timeout_sec) || !isPositiveInteger(limits.reference_timeout_sec)) {
+      fail("terminal-v1 requires positive calibration.baseline_timeout_sec and calibration.reference_timeout_sec");
+    }
+    const probe = readJson<unknown>(join(root, "environment", "probe.json"));
+    if (!isObject(probe) || probe.python !== TERMINAL.python || !Array.isArray(probe.commands) || !probe.commands.includes("bash") ||
+        probe.commands.length > 32 || probe.commands.some((cmd: unknown) => typeof cmd !== "string" || !/^[A-Za-z0-9][A-Za-z0-9+_.-]{0,63}$/.test(cmd)) ||
+        !Array.isArray(probe.packages) || probe.packages.some((dep: unknown) => !isObject(dep) ||
+          ["name", "module", "version"].some((key) => typeof dep[key] !== "string" || !dep[key].trim()))) {
+      fail("terminal-v1 requires environment/probe.json with Python " + TERMINAL.python + ", commands including bash and pinned packages");
+    }
+  }
+  for (const file of controlFiles(config)) {
+    const path = join(root, file);
+    if (!existsSync(path) || !lstatSync(path).isFile() || statSync(path).size === 0) fail(`validation requires ${file}`);
+  }
+  const plan = configuredPlan(config);
+  if (!plan) return;
+  const env = toml.environment as Obj;
+  if (plan.repeats) {
+    const digest = fileSha256(join(root, "build", "Dockerfile"));
+    const receipt = join(task, "work", "images", "builds", `${digest}.json`);
+    if (!/@sha256:[0-9a-f]{64}$/.test(String(env.docker_image)) || !existsSync(receipt) || !readFileSync(receipt, "utf8").includes(JSON.stringify(env.docker_image))) {
+      fail("build build/Dockerfile with taskforge_image and pin the returned image in environment.docker_image");
+    }
+  }
+  for (const key of ["cpus", "memory_mb"]) if (key in env && !isPositiveInteger(env[key])) fail(`environment.${key} must be a positive integer`);
+  if (isObject(config.researcher) && config.researcher.timeout_sec !== undefined && config.researcher.timeout_sec !== (toml.agent as Obj).timeout_sec) fail("researcher timeout contradicts the package agent timeout");
+}
+
 /** Stage03 finalize. */
 export function authorFinalize(taskDir: string, packageDir: string): Obj {
-  const { task, manifest, questionType, questionId, brief } = checkedTask(taskDir);
+  const { task, manifest, config, questionType, questionId, brief } = checkedTask(taskDir);
   const skill = stageSkill();
   const source = resolve(packageDir);
   if (!existsSync(source) || lstatSync(packageDir).isSymbolicLink() || !statSync(source).isDirectory()) fail(`initial package source must be an existing regular directory: ${source}`);
   const receipt = requireInquiry(task, "author", briefInputs(task), [source]);
   checkRequiredPaths(source);
   checkResourceJson(source);
-  checkTaskToml(source);
+  checkRunContract(task, source, config);
   const destination = join(task, "artifacts", questionId, "v1", "problems");
   publishCopy(source, destination);
   checkRequiredPaths(destination);

@@ -250,7 +250,7 @@ export function Canvas({
     const observer = new ResizeObserver((entries) => {
       measure((previous) => {
         const next = new Map(previous);
-        for (const entry of entries) next.set(entry.target.dataset.id, entry.borderBoxSize[0].blockSize);
+        for (const entry of entries) next.set(/** @type {HTMLElement} */ (entry.target).dataset.id, entry.borderBoxSize[0].blockSize);
         return next;
       });
     });
@@ -259,6 +259,7 @@ export function Canvas({
   }, [level, groups, nodes]);
   const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width, heights, loops, flow));
   const scene = place(k);
+  const frames = /** @type {any[] | undefined} */ ("frames" in scene ? scene.frames : undefined);
   const positions = new Map(scene.nodes.map((n) => [n.id, n]));
   const focus = positions.get(selected);
   const origin = focus && !frameAll && !groups && !overview ? center(focus) : { x: scene.w / 2, y: scene.h / 2 };
@@ -375,11 +376,11 @@ export function Canvas({
             transform: `translate(${Math.round(offset.x)}px,${Math.round(offset.y)}px)`,
           }}
         >
-          {scene.frames?.map((f) => (
+          {frames?.map((f) => (
             <LoopFrame key={f.until} frame={f} open={open} />
           ))}
           {!groups && (
-            <Edges links={links} positions={positions} overview={overview} line={line} flow={flow} frames={scene.frames} />
+            <Edges links={links} positions={positions} overview={overview} line={line} flow={flow} frames={frames} />
           )}
           {scene.nodes
             .filter((n) => n.parallel)

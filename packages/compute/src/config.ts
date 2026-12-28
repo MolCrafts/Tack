@@ -5,8 +5,8 @@
  * `$TACK_HOME/compute.json` holds these few keys, if they differ from the defaults.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveTackHome } from "@tack/devkit";
 import { z } from "zod";
 
 export const ComputeConfigSchema = z.strictObject({
@@ -19,7 +19,7 @@ export const ComputeConfigSchema = z.strictObject({
 export type ComputeConfig = z.infer<typeof ComputeConfigSchema>;
 
 export function tackHome(env: NodeJS.ProcessEnv = process.env): string {
-  return env.TACK_HOME ?? join(homedir(), ".tack");
+  return resolveTackHome(env);
 }
 
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {

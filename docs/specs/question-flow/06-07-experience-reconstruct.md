@@ -1,5 +1,7 @@
 # Stage06 解题原因调查 / Stage07 科学重构 —— 行为规格
 
+> 计划任务的 Stage07 另核对运行合同与 `max_versions`；没有已评分轮次的故障终态也可进入 Stage06，见 `09-validation-plans.md` §5。
+
 参考系统：/mdata/lijichen/（只读）。本文只描述行为，不含代码。
 路径均相对于"任务目录"（下称 TASK），除非另注。行号为大致位置。
 
@@ -122,14 +124,14 @@ Stage07 所有子命令（除问答四命令）都要求：来源加载（2.1）
 ### 2.6 摘要算法（两实现逐项对比时必须一致）
 
 - 规范 JSON 摘要：键排序、紧凑分隔（逗号、冒号无空格）、不转义非 ASCII、UTF-8 编码后 SHA-256 十六进制；拒绝 NaN/Infinity（Stage07 的本地版本未显式拒绝，但输入已被前序检查约束）。
-- 包摘要：目录本身及树中任何位置不得有符号链接；对树中全部普通文件按相对路径（POSIX 形式）排序；依次喂入"相对路径 UTF-8 字节 + 0 字节 + 文件内容 + 0 字节"；取 SHA-256 十六进制。目录本身不计入；空目录不影响摘要。
+- 包摘要：目录本身及树中任何位置不得有符号链接；对树中全部普通文件按相对路径（POSIX 形式）排序；依次喂入"相对路径 UTF-8 字节 + 0 字节 + 文件内容 + 0 字节"；取 SHA-256 十六进制。目录本身不计入；空目录不影响摘要。`__pycache__` 与 `.pyc` 不计入（与 Stage03 相同；旧记录按全部文件计算的摘要仍接受）。
 - 文件摘要：文件字节 SHA-256。
 
 ### 2.7 路径与安全规则
 
 - 任务内路径：不能是绝对路径、不能含 ..，逐段检查不能经过符号链接。
 - 所有 JSON 写入为原子写（临时文件后替换），格式为缩进 2、键排序、不转义非 ASCII、末尾换行。
-- 任务级记录锁：文件 inputs/experience/.record.lock 上的排他锁；Stage06 prepare 写 context、finalize 全程、问答各操作、问答初始化、Stage07 finalize 全程均在锁内。Stage07 prepare 与两阶段的 interview-ready 外层不加锁（初始化问答时内部加锁）。
+- 任务级记录锁：文件 inputs/experience/.record.lock 上的排他锁；Stage06 prepare 写 context、finalize 全程、问答各操作、问答初始化、Stage07 finalize 全程均在锁内。Stage07 prepare 与两阶段的 interview-ready 也在锁内。锁文件写明持有者（进程、主机、令牌），跨进程互斥，同一进程内可重入；持有者已退出时可以接管。
 
 ---
 
@@ -188,7 +190,7 @@ content.dialogue（仅当 inputs/experience/dialogue.json 存在）：{path: 归
 
 ### 3.4 Stage07 prepare 产物
 
-写 inputs/difficulty/agent-context.json（不加锁，每次覆盖），字段：
+写 inputs/difficulty/agent-context.json（在锁内，每次覆盖），字段：
 - schema_version = 1；stage = "difficulty"
 - research_process（实时研究 prepare，阶段名 difficulty，依据 = {package_sha256: 当前包摘要, experience: Stage06 卡片引用}）
 - generic_references；interview_plan_required = false；question_skill = {root: "skillbank"}
@@ -219,7 +221,7 @@ prepare 不检查目标版本目录是否已存在（只在 finalize 时检查�
 
 1. 新版本号 = 当前版本目录名数字 + 1；当前目录名必须是 vN 形式。
 2. 目标目录（problems）已存在即拒绝（"保留其证据后再准备另一版本"）——**禁止覆盖已有目标版本**。
-3. 复制：拒绝源树中任何符号链接；源与目标不能相同或目标位于源内；先复制到同级临时目录（保留文件时间戳等元数据）再原子替换为目标；复制后重算目标包摘要，必须等于候选摘要。
+3. 复制：拒绝源树中任何符号链接；__pycache__ 与 .pyc 不进入新版本；源与目标不能相同或目标位于源内；先复制到同级临时目录（保留文件时间戳等元数据）再原子替换为目标；复制后重算目标包摘要，必须等于候选摘要。
 4. 写 <vN+1 根>/trace/difficulty/design.json：schema_version = 1、stage = "difficulty"、task_id、question_id、source_package_sha256、candidate_package_sha256、source_decision_sha256（决策规范摘要）、source_design_sha256（设计收据文件字节 SHA-256）、experience（卡片引用）、design（设计收据对象，追加 research_process 收据与 dialogue 引用，见下）、recorded_at。
    - design.dialogue（仅当 inputs/difficulty/dialogue.json 存在）：先取 {path, sha256, accepted, applies_to_current_basis}，再把问答状态原样复制到 <vN+1 根>/trace/difficulty/dialogue.json，并把 path 改为该归档路径。
 5. 写修订记录，同一内容两份：<vN+1 根>/changelog/difficulty.json 与 <vN+1 根>/trace/difficulty/revision.json。字段：schema_version = 1、stage = "difficulty"、action = "difficulty_ready"、task_id、question_id、source_revision、revision（vN+1）、source_package、source_package_sha256、package（新包相对路径）、package_sha256、design（design.json 相对路径）、experience（卡片引用）、stage_skill {root, digest}、next_stage = "stage04-blind"、recorded_at。

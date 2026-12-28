@@ -6,9 +6,13 @@
  *   compute   — results are copied where the agent asked; one notice per group
  *   solver    — the round's outputs and agent logs are kept; its verifier job is submitted
  *   verifier  — the reward is read; when every round of a batch is graded, one notice
+ *
+ * What a task needs later is in the task: a handled job and a delivered notice
+ * are only read again to list a task's earlier computations, so old ones may
+ * be deleted.
  */
-import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { TaskforgeConfig } from "./config.js";
 import { jobFacts, submitJob, type JobFacts } from "./molq.js";
@@ -17,6 +21,8 @@ import { readJson, writeJson } from "./task.js";
 export type JobKind = "compute" | "solver" | "verifier";
 
 export interface RoundRef {
+  /** The round's own id: its directory name is used again once its package has changed. Absent on older records. */
+  id?: string;
   version: number;
   /** `blind` (an agent solves) or `oracle` (the reference solution runs). */
   mode: "blind" | "oracle";
@@ -46,6 +52,10 @@ export interface JobRecord {
   handled?: boolean;
   /** solver: how many times its verifier job was refused (part of the next request's key). */
   verifierRefused?: number;
+  /** How many times settling it failed (watch.ts gives up after a while). */
+  settleAttempts?: number;
+  /** How many passes in a row the compute ledger did not have it. */
+  missedPasses?: number;
   copiedTo?: string;
 }
 
@@ -134,10 +144,31 @@ export function copyRun(job: JobRecord, target: string): boolean {
   return true;
 }
 
-export function addNotice(config: TaskforgeConfig, sessionId: string | undefined, task: string, text: string): Notice | undefined {
+/**
+ * Copy the named entries of a finished job's run directory to `target`, and
+ * nothing else: a job may write what it likes there, a grade or a round record
+ * included. Links are left out.
+ */
+export function copyOutputs(job: JobRecord, target: string, names: readonly string[]): boolean {
+  const run = runDirectory(job);
+  if (!existsSync(run)) return false;
+  mkdirSync(target, { recursive: true });
+  for (const name of names) {
+    const source = join(run, name);
+    if (existsSync(source)) cpSync(source, join(target, name), { recursive: true, filter: (path) => !lstatSync(path).isSymbolicLink() });
+  }
+  return true;
+}
+
+/** Queue a message for a session. `key` names what it tells: the same key again is the same notice, not a second one. */
+export function addNotice(config: TaskforgeConfig, sessionId: string | undefined, task: string, text: string, key?: string): Notice | undefined {
   if (sessionId === undefined) return undefined;
-  const notice: Notice = { id: randomUUID(), sessionId, task, text, createdAt: new Date().toISOString() };
-  writeJson(join(noticesDir(config), `${notice.id}.json`), notice);
+  const id = key === undefined ? randomUUID() : createHash("sha256").update(`${sessionId}\0${task}\0${key}`).digest("hex").slice(0, 32);
+  const path = join(noticesDir(config), `${id}.json`);
+  const known = key === undefined ? undefined : readJson<Notice>(path);
+  if (known !== undefined) return known;
+  const notice: Notice = { id, sessionId, task, text, createdAt: new Date().toISOString() };
+  writeJson(path, notice);
   return notice;
 }
 
@@ -152,6 +183,11 @@ export function markDelivered(config: TaskforgeConfig, notice: Notice): void {
 /** Jobs of one task that have not reached a terminal state. */
 export function openJobs(config: TaskforgeConfig, task: string): JobRecord[] {
   return unhandledJobs(config).filter((job) => job.task === task && job.facts?.terminal !== true);
+}
+
+/** Whether a message about this task is still to come: a job the watcher has not settled, or a notice the session has not taken. */
+export function expectsNotice(config: TaskforgeConfig, task: string, sessionId: string | undefined): boolean {
+  return unhandledJobs(config).some((job) => job.task === task) || pendingNotices(config).some((notice) => notice.sessionId === sessionId);
 }
 
 /** The jobs of one blind/oracle batch of a task. */

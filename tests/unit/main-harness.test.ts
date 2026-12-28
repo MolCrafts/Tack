@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Harness, HarnessEvent, Session, SessionSpec, Turn } from "../../packages/harness/src/index.ts";
-import { MainAdapter, activityLine, pendingInput, runTurn, transcript } from "../../packages/main/src/adapter.ts";
+import { MainAdapter, activityLine, runTurn } from "../../packages/main/src/adapter.ts";
+import { knownAfter, pendingInput, transcript } from "../../packages/main/src/conversation.ts";
 import { apply } from "../../packages/main/src/index.ts";
 import { HarnessSessions } from "../../packages/main/src/sessions.ts";
 import { dshTools, type ToolRuntime } from "../../packages/main/src/tools.ts";
@@ -111,6 +112,7 @@ describe("main harness", () => {
     const a = await first.bind({ dshSessionId: "s1", engine: "codex", instructions: "sys" });
     expect(a.fresh).toBe(true);
     expect(codex.started[0]).toMatchObject({ cwd: "/w", instructions: "sys", permissions: "workspace-write" });
+    await first.delivered(a, knownAfter([user("hi")], "sys"));
     const again = await first.bind({ dshSessionId: "s1", engine: "codex", instructions: "sys" });
     expect([again.fresh, again.session.id, codex.started.length]).toEqual([false, "codex-1", 1]);
 
@@ -146,6 +148,7 @@ describe("main harness", () => {
     const request = { dshSessionId: "s1", engine: "codex" as const, instructions: "" };
     for (const step of [1, 2]) {
       const bound = await sessions.bind(request);
+      await sessions.delivered(bound, knownAfter([user("hi")], ""));
       const heard: string[] = [];
       const off = bound.session.on((event) => heard.push(event.type));
       await callTool(codex.started[0]!.toolsUrl!);

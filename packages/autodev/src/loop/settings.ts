@@ -2,12 +2,16 @@
  * An autodev run's arguments, read once: the numbers that steer the loop, and
  * `law`, the rules every worker's prompt starts with.
  */
-import { WORK } from "./finish.js";
 import { buildSpec, type MolqClient } from "@tack/compute";
+import { WORK_ROOT } from "@tack/devkit";
+import type { Checkout } from "../checkout.js";
 import type { Item } from "./types.js";
 
 /** Agents at the same time when nobody says how many. */
 export const AGENTS = 16;
+
+/** Minutes between two reports a run gives of itself. */
+const REPORT_EVERY = 15;
 
 export interface Args {
   target?: string;
@@ -107,7 +111,7 @@ export interface Verified {
 
 export type Settings = ReturnType<typeof readSettings>;
 
-export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }, checkout = "this-repository") {
+export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }, checkout: Pick<Checkout, "name" | "key"> = { name: "this-repository", key: "0" }) {
   const target = a.target ?? "this repository";
   const goal = a.goal ?? "close the largest capability, backend or performance gap against the oracle";
   const oracle = a.oracle ?? "the reference implementation named in the project's docs";
@@ -199,7 +203,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const intermediates =
     Array.isArray(a.intermediates) && a.intermediates.length > 0
       ? a.intermediates
-      : ["perf.data*", "*.nsys-rep", "*.ncu-rep", "*.qdrep", "*.sqlite (profiler exports)", "gmon.out", "callgrind.out.*", "massif.out.*", "core", "core.*", "__pycache__/", "*.prof", "benchmark/profiling output the run wrote"];
+      : ["perf.data*", "*.nsys-rep", "*.ncu-rep", "*.qdrep", "gmon.out", "callgrind.out.*", "massif.out.*", "*.prof"];
 
   // Verification: the project-local skill that says how to launch, check, drive and clean up the
   // target, with a feature map. `verification.skill` names it; else it is discovered or generated.
@@ -218,8 +222,9 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const slots = a.build_slots;
   // Everything a job leaves is in one place, which Tack cleans up.
   const jobRoot = "<repo>/.tack";
-  /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts). */
-  const workRoot = `${WORK}/${a.target ? targetSlug : checkout.replace(/[^\w.-]+/g, "-").replace(/^[.-]+/, "") || "run"}`;
+  /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts): of this checkout, and the same one when the run is carried on. */
+  const workName = (a.target ? targetSlug : checkout.name.replace(/[^\w.-]+/g, "-")).replace(/^[^a-zA-Z0-9]+/, "").slice(0, 60).replace(/[-.]+$/, "") || "run";
+  const workRoot = `${WORK_ROOT}/${workName}-${checkout.key}`;
   const following = `Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'.`;
   const output = `its output with ${molq.command} job logs --ref '<ref>' [--stream stderr] (.result.text)`;
 
@@ -250,7 +255,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. ";
   law += "Before a step that changed files reports green, run the project's own formatter and linter on them exactly as its merge gate does, and commit the result: a branch that fails there comes back from the merge queue. ";
   law +=
-    "When a step cannot finish because another item must be merged first, or because a person must decide, finish and commit all the rest, record the reason in the ledger's ## proposals or ## pending, and return blocked with waits_for naming it: the item is set aside without using up an attempt. ";
+    "When a step cannot finish because another item must be merged first, or because a person must decide, finish and commit all the rest, and return blocked with the reason in summary and waits_for naming it: the item is set aside without using up an attempt. ";
   law +=
     "DOCUMENTATION is part of the change, not a later step: a branch that adds or changes behaviour a user sees also updates what users read about it (guide pages, API docs and docstrings, examples, help text), where and in the language the project keeps them: what it does, how to call it, its limits and the backends it runs on, with an example that runs as written. A branch that changes nothing a user sees leaves the docs alone. ";
   law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. ";
@@ -309,6 +314,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     mode,
     targetBranch,
     agents,
+    reportEvery: a.report_every ?? REPORT_EVERY,
     ahead,
     mergeBatch,
     merge: deliver === "merge" ? merge : undefined,

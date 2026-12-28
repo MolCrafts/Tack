@@ -1,4 +1,4 @@
-/** Tack home resolution. Knows nothing about the runtime. */
+/** Tack home resolution, one way for the CLI and every plugin. Knows nothing about the runtime. */
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 

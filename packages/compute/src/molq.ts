@@ -12,12 +12,29 @@ import type { ComputeConfig } from "./config.js";
 export interface MolqReply {
   ok: boolean;
   result?: Record<string, unknown>;
-  error?: { kind?: string; message?: string } & Record<string, unknown>;
+  /** `outcome` (molq's word): "not_applied" when nothing was done, "unknown" when it may have been. */
+  error?: { kind?: string; message?: string; outcome?: string } & Record<string, unknown>;
 }
+
+/** Refusals that are about reaching molq or the cluster now, not about the job. */
+const PASSING = new Set(["RUNTIME_UNAVAILABLE", "TRANSPORT_UNAVAILABLE", "SCHEDULER_UNAVAILABLE", "CONNECTION_TIMEOUT", "STATE_BUSY", "AUTH_REQUIRED"]);
+
+/**
+ * Whether a failed submission may still have reached the cluster. Once one is
+ * in doubt (`open`), only an answer about the job itself settles it: that molq
+ * cannot be asked now says nothing about the first time.
+ */
+export function undecided({ error }: MolqReply, open = false): boolean {
+  if (error?.outcome === "unknown" || error?.kind === "OUTCOME_UNKNOWN") return true;
+  return open && (error?.kind === undefined || PASSING.has(error.kind));
+}
+
+/** molq says it has no such job: another registry, a removed cluster, a native id that is another job's now. */
+export const unknownJob = (error: MolqReply["error"]): boolean => ["REGISTRY_MISMATCH", "CLUSTER_NOT_FOUND", "JOB_IDENTITY_MISMATCH"].includes(error?.kind ?? "");
 
 export type MolqRunner = (config: ComputeConfig, args: readonly string[], timeoutMs: number) => Promise<MolqReply>;
 
-/** Parse the last JSON object molq printed. */
+/** Parse the last JSON object molq printed. Without one nobody knows what it did. */
 export function parseReply(stdout: string, failure?: string): MolqReply {
   const line = stdout.trim().split("\n").filter((text) => text.trim().startsWith("{")).at(-1);
   let parsed: { result?: unknown; error?: { data?: Record<string, unknown>; message?: string } } = {};
@@ -27,13 +44,16 @@ export function parseReply(stdout: string, failure?: string): MolqReply {
     parsed = {};
   }
   if (parsed.result !== undefined && parsed.error === undefined) return { ok: true, result: parsed.result as Record<string, unknown> };
-  const data = parsed.error?.data ?? {};
-  return { ok: false, error: { ...data, message: (data.message as string | undefined) ?? parsed.error?.message ?? failure ?? "molq printed no result" } };
+  if (parsed.error === undefined) return { ok: false, error: { message: failure ?? "molq printed no result", outcome: "unknown" } };
+  const data = parsed.error.data ?? {};
+  return { ok: false, error: { ...data, message: (data.message as string | undefined) ?? parsed.error.message ?? failure ?? "molq failed" } };
 }
 
 export const execMolq: MolqRunner = (config, args, timeoutMs) =>
   new Promise((settle) => {
     execFile(config.molq, [...args, "--json"], { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
+      // It never ran, so it did nothing.
+      if (error !== null && typeof error.code === "string" && ["ENOENT", "EACCES", "E2BIG"].includes(error.code)) return settle({ ok: false, error: { message: `cannot run ${config.molq}: ${error.message}`, outcome: "not_applied" } });
       settle(parseReply(`${stdout}`, `molq ${args.slice(0, 2).join(" ")} failed: ${error?.message ?? ""} ${`${stderr}`.slice(-1500)}`.trim()));
     });
   });

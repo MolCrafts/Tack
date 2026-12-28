@@ -11,10 +11,14 @@ import type { Backend, Boot, Verifier } from "./types.js";
 export type Ground = Exclude<Awaited<ReturnType<typeof setUp>>, { stopped: unknown }>;
 
 export async function setUp({ settings, schemas, gates, ask, phase, log }: { settings: Settings; schemas: Schemas; gates: Gates; ask: Ask; phase(title: string): void; log(message: string): void }) {
-  const { target, oracle, targetBranch, agents, maxWaves, areas, requestedBackends, allowBuildOnly, deliver, ledger, branchPrefix, remoteOn, localOn, verificationSkill, createSkill, evidenceRoot, namedBackends } = settings;
+  const { target, targetBranch, agents, maxWaves, areas, requestedBackends, allowBuildOnly, deliver, ledger, branchPrefix, remoteOn, localOn, verificationSkill, createSkill, evidenceRoot, namedBackends } = settings;
   const { provenSkill } = gates;
   const { compute } = settings;
   let law = settings.law;
+  /** The backends of this answer that the run can work with. */
+  const usableOf = (boot: Boot): Backend[] => (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && ((remoteOn && b.remote === true) || (b.toolchain === true && ((localOn && b.device === true) || (allowBuildOnly && b.name !== "cpu")))));
+  // Backends named in the arguments are part of the goal: work without one would look finished and is not. The CPU is always there.
+  const absentIn = (usable: readonly Backend[]): string[] => namedBackends.filter((name) => name !== "cpu" && !usable.some((b) => b.name === name));
   // ── Bootstrap ────────────────────────────────────────────────────────────────
   phase("Bootstrap");
   const boot = await ask<Boot>(
@@ -35,18 +39,19 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
       branchPrefix +
       " from earlier runs (do not remove them). Return status, summary, branch, backends.",
     { label: "bootstrap", phase: "Bootstrap", schema: schemas.boot },
-    // Carried on with other backends, a run looks again whether they work here.
-    `bootstrap:${requestedBackends.join("+")}`,
+    // Carried on with other arguments, a run looks again whether they work here; and so it does when it could not start.
+    `bootstrap:${JSON.stringify([requestedBackends, targetBranch, localOn, remoteOn, settings.clusters, ledger])}`,
+    undefined,
+    (kept) => kept.status !== "blocked" && absentIn(usableOf(kept)).length === 0,
   );
   if (boot === null || boot.status === "blocked") return { stopped: { status: "blocked", summary: boot?.summary ?? "bootstrap failed" } };
   // The answer may be that of an earlier part of the run, given before the arguments named another branch.
   const branch = targetBranch || boot.branch || "the current branch";
-  const usable = (boot.backends ?? []).filter((b) => requestedBackends.includes(b.name) && ((remoteOn && b.remote === true) || (b.toolchain === true && ((localOn && b.device === true) || (allowBuildOnly && b.name !== "cpu")))));
+  const usable = usableOf(boot);
   const where = (b: Backend): string => (localOn && b.device === true ? "local" : remoteOn && (b.remote === true || (!localOn && b.name === "cpu")) ? "remote" : "build-only");
   if (!usable.some((b) => b.name === "cpu")) usable.unshift({ name: "cpu", toolchain: true, device: localOn, remote: !localOn });
   const usableNames = usable.map((b) => b.name);
-  // Backends named in the arguments are part of the goal: work without one would look finished and is not.
-  const absent = namedBackends.filter((name) => !usableNames.includes(name));
+  const absent = absentIn(usable);
   if (absent.length > 0)
     return {
       stopped: {
@@ -80,7 +85,10 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
       `Then prove the skill, found or generated: follow its own text to launch, doctor, drive ONE mapped feature through its public entry point, capture evidence under ${evidenceRoot}/verifier/ and clean up; check the evidence still exists afterwards. ${localBackend ? `Drive it on ${localBackend}, which runs here at once: the whole run waits for you, so submit no compute job; the items prove the other backends as they use them. ` : ""}Fix the skill where its text was wrong and drive again. ` +
       "status=proven only if that drive ran and its evidence is there; otherwise draft, with what stopped it in summary. Never edit product code.",
     { label: "verifier", phase: "Verifier", schema: schemas.verifier },
-    "verifier",
+    `verifier:${JSON.stringify([target, branch, verificationSkill, createSkill, localBackend ?? null])}`,
+    undefined,
+    // A skill that could not be proven then may be now.
+    (kept) => provenSkill(kept) || (kept.status === "missing" && !createSkill),
   );
   const proven = provenSkill(verifier);
   const skillPath = verifier?.skill_dir ? `${verifier.worktree_path ? `${verifier.worktree_path}/` : ""}${verifier.skill_dir}` : "";

@@ -1,5 +1,7 @@
 # Stage04 盲解：行为规格
 
+> 本文件描述手动任务。`validation.mode` 存在的计划任务由 Tack 自动提交、登记与路由，不同之处见 `09-validation-plans.md`：record 不可手工调用，没有外部闹钟，路由多出 `evaluation_complete`、`calibration_failed`、`repair_execution`、`budget_exhausted`。
+
 
 术语约定：
 - “任务目录”指 Stage01 建立、Stage03 发布后的任务根目录（含 inputs/、skillbank/、artifacts/）。
@@ -225,28 +227,29 @@ score 恰等于 T 视为未超过。
 
 ### 5.2 decide 的动作校验
 
-- 允许的 action：needs_analysis、blind_resisted、continue_blind、needs_review。
+- 允许的 action：needs_analysis、blind_resisted、continue_blind、needs_review；计划任务另有 evaluation_complete。
 - action 为 needs_review：仅当“score ≤ T 且 r < M 且未声明 validation_fault=true”时拒绝（“提前审核需要验证故障证据”）；也就是说，高分轮、最后一轮、或声明了 validation_fault 时都可选 needs_review。
 - 其他 action 必须等于路由函数结果，否则拒绝（“research-loop-v2 must route to X; Stage05 is disabled”）。
 - 不可能性轮（submission_status=impossibility_submitted）：只能选 needs_review（专门审核交接，不按分数路由）。
 - 决策的 round 字段可省略；给出时必须等于最新已完成轮。
 - 决策的 stage 字段只能是缺省或 "blind"。
-- 至少需要一个已完成轮；平台故障不能单独支撑决策。
+- 至少需要一个已完成轮；平台故障不能单独支撑决策。例外：计划任务以故障终态结束时，可用 needs_review 加 validation_fault=true（`09-validation-plans.md` §5）。
 
 ### 5.3 next_stage 映射
 
-needs_analysis → stage06-experience；blind_resisted → post-validation-review；continue_blind → stage04-blind；needs_review → agent-review。
+needs_analysis → stage06-experience；blind_resisted、evaluation_complete → post-validation-review；continue_blind → stage04-blind；needs_review → agent-review。
 
 ### 5.4 继续/停止条件
 
-- 高分即停：一旦索引中任一已完成轮 score > T，record 拒绝任何新结果（含平台故障），提示先进入 Stage06。
-- 不可能性提交待裁决：索引中任一轮为不可能性提交，record 拒绝新结果，需外部单独裁决（裁决流程不在 Stage04，未确定由谁实现）。
+- 高分即停（evaluation 计划除外）：一旦索引中任一已完成轮 score > T，record 拒绝任何新结果（含平台故障），提示先进入 Stage06。
+- 不可能性提交待裁决：索引中任一轮为不可能性提交，record 拒绝新结果，需单独裁决：先 decide needs_review，再由独立审核者用 taskforge_blind adjudicate 登记（upheld、dismissed 或 inconclusive）。
 - 到达 M 轮：record 拒绝轮号超出范围；最后一轮未超阈值即 blind_resisted。
 - record 并不要求上一轮先有 continue_blind 决策。参照运行是每轮都 decide 一次。
 - decide 可重复调用并覆盖 decision.json（不追加历史；只有 resolve-review 会归档）。
 
 ### 5.5 needs_review 与 resolve-review
 
+- 计划任务修复评分器用 taskforge_solve regrade（`09-validation-plans.md` §6）。
 - needs_review 表示执行或评价缺陷：保留原证据和 needs_review 记录，修复当前版本（不建新版本，不重置轮号），再恢复。
 - resolve-review 要求：审核文件 ready=true；next_action ∈ {needs_analysis, blind_resisted, continue_blind}；rationale 非空字符串；evidence 为非空字符串列表且每项非空；当前 decision.json 的 action 为 needs_review，且其 package_sha256、service_session_id 与当前一致，task_config_sha256 与当前配置一致；至少一个已完成轮；最新轮不能是不可能性提交；next_action 必须等于路由函数结果（不接受 validation_fault 例外）。
 - 动作：把原决策加上 review_resolution_sha256 归档到 reviews/review-<审核内容规范化摘要前 24 位>.json，然后写新决策与 changelog 副本。

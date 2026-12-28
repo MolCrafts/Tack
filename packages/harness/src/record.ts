@@ -5,7 +5,7 @@
  * `sessions/projects/<cwd-slug>/<id>.jsonl` for Claude Code). Transcripts are
  * copied from where the CLI keeps them, never rewritten.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { cp, mkdir, open, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -108,6 +108,16 @@ export async function copyClaudeSession(configDir: string, cwd: string, sessionI
     }
   }
   return copied;
+}
+
+/** Whether Claude Code still has a conversation. It keeps one per project directory, and resumes it from any other. */
+export async function hasClaudeSession(configDir: string, sessionId: string): Promise<boolean> {
+  const projects = join(configDir, "projects");
+  const names = await readdir(projects).catch((error: unknown) => {
+    if (missing(error)) return [];
+    throw error;
+  });
+  return names.some((name) => existsSync(join(projects, name, `${sessionId}.jsonl`)));
 }
 
 /** The session's own facts beside its transcripts. */

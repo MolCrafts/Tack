@@ -251,6 +251,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
           <IconButton
             icon="stop"
             label="Cancel run"
+            data-role="destructive"
             disabled={busy}
             onClick={() => act({ action: "cancel", run: run.id })}
           />

@@ -4,66 +4,18 @@
  * a set that fails together, and a merge the complete suites find out later.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Calls } from "../../packages/autodev/src/loop/calls.ts";
-import { repository } from "../../packages/autodev/src/loop/git.ts";
 import { Journal } from "../../packages/autodev/src/loop/journal.ts";
 import { Places } from "../../packages/autodev/src/loop/places.ts";
 import { firstSize, nextSize } from "../../packages/autodev/src/loop/throttle.ts";
-import { trunk } from "../../packages/autodev/src/loop/trunk.ts";
 import type { Message } from "../../packages/autodev/src/loop/types.ts";
-import { happy, ITEM, type Reply, runAutodev } from "../autodev-loop.ts";
+import { happy, ITEM, runAutodev } from "../autodev-loop.ts";
+import { clearWorlds, world, worlds } from "../autodev-world.ts";
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
-/** The quick check fails where left and right are together; the complete suite where the file `bad` is. */
-const MERGE = { check: "! { test -f left && test -f right; } || { echo left and right clash; exit 1; }", suites: ["test ! -f bad || { echo 'test_total FAILED'; exit 1; }", "true"] };
-
-function world(files: Record<string, Record<string, string>>, answers: Record<string, (tree: string, prompt: string) => unknown> = {}, merge = MERGE) {
-  const dir = mkdtempSync(join(tmpdir(), "autodev-trunk-"));
-  dirs.push(dir);
-  const git = (at: string, ...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  git(dir, "init", "-q", "-b", "dev");
-  git(dir, "config", "user.name", "t");
-  git(dir, "config", "user.email", "t@t");
-  writeFileSync(join(dir, ".gitignore"), ".tack\n");
-  writeFileSync(join(dir, "list"), "one\n");
-  git(dir, "add", ".");
-  git(dir, "commit", "-qm", "start");
-  const treeOf = (slug: string) => join(dir, ".tack", "wt", slug);
-  const commit = (slug: string, changed: Record<string, string>, message = slug) => {
-    for (const [name, text] of Object.entries(changed)) writeFileSync(join(treeOf(slug), name), text);
-    git(treeOf(slug), "add", "-A");
-    git(treeOf(slug), "commit", "-qm", message);
-  };
-  const base = happy({}, Object.keys(files).map((slug) => ({ ...ITEM, slug })));
-  const reply: Reply = async (prompt, label) => {
-    const slug = Object.keys(files).find((one) => label.split("-").includes(one));
-    const own = Object.keys(answers).find((prefix) => label.startsWith(prefix));
-    if (own !== undefined) return answers[own]!(slug === undefined ? dir : treeOf(slug), prompt);
-    if (label.startsWith("impl-") && slug !== undefined) {
-      if (!existsSync(treeOf(slug))) {
-        mkdirSync(join(dir, ".tack", "wt"), { recursive: true });
-        git(dir, "worktree", "add", "-q", "-b", `autodev/${slug}`, treeOf(slug), /from (\S+)\. /.exec(prompt)?.[1] ?? "dev");
-        commit(slug, files[slug]!);
-      }
-      return { status: "green", summary: "", worktree_path: treeOf(slug), branch: `autodev/${slug}` };
-    }
-    if (label.startsWith("research-")) return { status: "ok", algorithm: "a", oracle_files: "f", plan: "p", touches: Object.keys(files[slug!]!) };
-    return base(prompt, label);
-  };
-  const signal = new AbortController().signal;
-  const its = trunk(dir, merge, { target: "dev", prefix: "autodev/" }, signal);
-  const run = (args: object = {}, more: Parameters<typeof runAutodev>[2] = {}) => runAutodev({ optimize_rounds: 0, max_waves: 1, agents: 4, backends: ["cpu"], merge, target_branch: "dev", ...args }, reply, { repository: repository(dir), trunk: its, ...more });
-  const inDev = () => git(dir, "ls-tree", "--name-only", "dev").split("\n");
-  return { dir, git: (...args: string[]) => git(dir, ...args), at: git, commit, treeOf, run, inDev, trunk: its };
-}
+afterEach(clearWorlds);
 
 describe("merging first and testing afterwards", () => {
   it("merges finished branches without an agent, proves the result with the suites, and marks it", async () => {
@@ -148,7 +100,7 @@ describe("merging first and testing afterwards", () => {
       },
     );
     const dir = mkdtempSync(join(tmpdir(), "autodev-trunk-journal-"));
-    dirs.push(dir);
+    worlds.push(dir);
     const journal = Journal.open("one", { dir });
     const run = await w.run({ max_waves: 2 }, { journal });
     expect(fixed).toBe(true);
@@ -302,7 +254,7 @@ describe("merging first and testing afterwards", () => {
     const w = world({ a: { a: "1" } }, { "optimize-a": (tree) => (writeFileSync(join(tree, "left"), ""), writeFileSync(join(tree, "right"), ""), stop.abort("restart"), Promise.reject(new Error("cut off"))) });
     const stop = new AbortController();
     const dir = mkdtempSync(join(tmpdir(), "autodev-trunk-journal-"));
-    dirs.push(dir);
+    worlds.push(dir);
     const first = Journal.open("one", { dir });
     await expect(w.run({ optimize_rounds: 1 }, { journal: first, signal: stop.signal })).rejects.toBe("restart");
     first.close();

@@ -26,6 +26,7 @@ function resources(job) {
 
 function Job({ job, refresh }) {
   const [logs, set] = React.useState(null);
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
   const { act, error, busy } = useAction(endpoint, refresh);
   const live = !terminal.has(job.state);
   return (
@@ -47,14 +48,34 @@ function Job({ job, refresh }) {
             <IconButton
               icon="stop"
               label="Cancel job"
+              data-role="destructive"
               disabled={busy}
               onClick={() => act({ action: "cancel", job: job.id })}
             />
+          ) : confirmDelete ? (
+            <>
+              <button
+                type="button"
+                className="tv-destructive-solid"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  act({ action: "delete", jobs: [job.id] });
+                }}
+              >
+                Confirm delete
+              </button>
+              <button type="button" className="tv-plain" disabled={busy} onClick={() => setConfirmDelete(false)}>
+                Keep
+              </button>
+            </>
           ) : (
             <button
+              type="button"
+              className="tv-destructive"
               title="Remove from ledger and keep staged results on disk"
               disabled={busy}
-              onClick={() => act({ action: "delete", jobs: [job.id] })}
+              onClick={() => setConfirmDelete(true)}
             >
               Delete
             </button>
@@ -65,8 +86,8 @@ function Job({ job, refresh }) {
       <Section label="Results">
         <Log>{resultsDir(job)}</Log>
       </Section>
-      {job.diagnostic && !live && job.state !== "completed" && (
-        <Section label="Scheduler diagnostic">
+      {job.diagnostic && (job.unconfirmed || (!live && job.state !== "completed")) && (
+        <Section label={job.unconfirmed ? "Not confirmed by molq yet" : "Scheduler diagnostic"}>
           <Log>{JSON.stringify(job.diagnostic, null, 2)}</Log>
         </Section>
       )}

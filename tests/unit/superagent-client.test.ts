@@ -13,7 +13,7 @@ it("tracks a CI fix through checks and review", () => {
     ["Merge", "pending"],
   ]);
   expect(steps(task, now)[0]?.elapsed).toBe("main · a6e9812");
-  expect(steps({ ...task, waitingOn: "review", ciSha: task.pushedSha }, now).map((s) => s.status)).toEqual([
+  expect(steps({ ...task, waitingOn: "review", ci: { sha: task.pushedSha!, state: "success" } }, now).map((s) => s.status)).toEqual([
     "completed",
     "completed",
     "completed",

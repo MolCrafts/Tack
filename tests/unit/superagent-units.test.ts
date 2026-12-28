@@ -1,5 +1,5 @@
 import { createHmac, generateKeyPairSync, createVerify } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,7 +82,8 @@ describe("GitHub tracker", () => {
       const auth = new Headers(init?.headers).get("authorization");
       if (auth !== "Bearer tok") return new Response("unauthorized", { status: 401 });
       if (!(key in routes)) return new Response("not found", { status: 404 });
-      const value = routes[key];
+      const route = routes[key];
+      const value: unknown = typeof route === "function" ? (route as (page: number) => unknown)(Number(url.searchParams.get("page") ?? 1)) : route;
       return typeof value === "string" ? new Response(value) : Response.json(value);
     }) as typeof fetch;
     return { impl, seen };
@@ -92,7 +93,7 @@ describe("GitHub tracker", () => {
     const api = fakeApi(routes);
     const apiUrl = "https://api.github.com";
     const auth = new AppAuth(apiUrl, async () => undefined, OPTS.botLogin, api.impl);
-    const t = new GitHubTracker({ apiUrl, auth, readAuth: { kind: "token", token: async () => "tok" }, trigger: OPTS.trigger, label: OPTS.label, branchPrefix: "tack", fetchImpl: api.impl, now: () => Date.parse("2026-12-09T12:00:00Z") });
+    const t = new GitHubTracker({ apiUrl, auth, readAuth: { kind: "token", token: async () => "tok" }, trigger: OPTS.trigger, label: OPTS.label, fetchImpl: api.impl, now: () => Date.parse("2026-12-09T12:00:00Z") });
     return { t, seen: api.seen };
   };
 
@@ -107,7 +108,7 @@ describe("GitHub tracker", () => {
       "GET /repos/acme/demo/pulls/comments": [{ id: 4, body: "rename this", user: { login: "bob" }, html_url: "https://github.com/acme/demo/pull/9#r4", pull_request_url: ".../pulls/9", created_at: "", updated_at: "" }],
       "GET /repos/acme/demo/pulls/9/reviews": [{ id: 10, state: "CHANGES_REQUESTED", body: "fix", user: { login: "bob" }, submitted_at: "2026-12-09T11:59:00Z", html_url: "r" }],
       "GET /repos/acme/demo/issues": [{ number: 6, html_url: "i6", body: "" }],
-      "GET /repos/acme/demo/issues/6/events": [{ event: "labeled", label: { name: "tack" }, actor: { login: "carol" } }],
+      "GET /repos/acme/demo/issues/6/events": [{ id: 61, event: "labeled", label: { name: "tack" }, actor: { login: "carol" }, created_at: "2026-12-09T11:30:00Z" }],
       "GET /repos/acme/demo/commits/abc/check-runs": { check_runs: [{ status: "completed", conclusion: "failure" }] },
       "GET /repos/acme/demo/commits/abc/status": { state: "success", total_count: 0 },
     };
@@ -119,7 +120,7 @@ describe("GitHub tracker", () => {
       ["comment:1", "mention", 5, "alice"],
       ["review-comment:4", "review", 9, "bob"],
       ["review:10", "review", 9, "bob"],
-      ["labeled:6", "labeled", 6, "carol"],
+      ["labeled:6:61", "labeled", 6, "carol"],
       ["checks:9:abc:failure", "checks_failed", 5, ""],
     ]);
   });
@@ -173,7 +174,7 @@ describe("GitHub tracker", () => {
     expect(quiet.triggers.map((x) => x.kind)).not.toContain("branch_failed");
   });
 
-  it("checks write permission, reads checks and builds credentialed git URLs without leaking them elsewhere", async () => {
+  it("checks write permission, reads checks and keeps the token out of git URLs", async () => {
     const { t } = tracker({
       "GET /repos/acme/demo/collaborators/alice/permission": { permission: "write" },
       "GET /repos/acme/demo/collaborators/eve/permission": { permission: "read" },
@@ -187,9 +188,18 @@ describe("GitHub tracker", () => {
     expect(await t.canDirect("acme/demo", "nobody")).toBe(false); // 404
     expect(await t.checks("acme/demo", "s1")).toBe("success");
     expect(await t.checks("acme/demo", "s2")).toBe("none"); // no check runs and no statuses: the repository runs no CI on it
-    expect(await t.gitUrl("acme/demo")).toBe("https://x-access-token:tok@github.com/acme/demo.git");
+    expect(await t.gitRemote("acme/demo")).toEqual({ url: "https://github.com/acme/demo.git", token: "tok" });
     expect(t.publicUrl("acme/demo")).toBe("https://github.com/acme/demo.git");
     expect(webOrigin("https://ghe.corp/api/v3")).toBe("https://ghe.corp");
+  });
+
+  it("finds a failed check beyond the first hundred", async () => {
+    const passed = Array.from({ length: 100 }, () => ({ status: "completed", conclusion: "success" }));
+    const { t } = tracker({
+      "GET /repos/acme/demo/commits/s4/check-runs": (page: number) => ({ check_runs: page === 1 ? passed : [{ status: "completed", conclusion: "failure" }] }),
+      "GET /repos/acme/demo/commits/s4/status": { state: "pending", total_count: 0 },
+    });
+    expect(await t.checks("acme/demo", "s4")).toBe("failure");
   });
 
   it("collects failed checks with cleaned Actions logs and failed commit statuses", async () => {
@@ -291,7 +301,7 @@ describe("GitHub App auth", () => {
     };
     const auth = new AppAuth(apiUrl, async (n) => n === "appId" ? "123" : pem, login, impl);
     const readAuth = { kind: "token" as const, token: async () => "personal" };
-    const { writer } = new GitHubTracker({ apiUrl, auth, readAuth, trigger: "@tack-bot", label: "tack", branchPrefix: "tack", fetchImpl: impl });
+    const { writer } = new GitHubTracker({ apiUrl, auth, readAuth, trigger: "@tack-bot", label: "tack", fetchImpl: impl });
     await writer.comment(repo, 3, "answer");
     await writer.react(repo, 4, "issue", "eyes");
     const review = { body: "verified", commitId: sha };
@@ -362,6 +372,7 @@ describe("config, store, backoff, workspaces", () => {
     expect(isTransient(Object.assign(new Error("x"), { status: 503 }))).toBe(true);
     expect(isTransient(Object.assign(new Error("x"), { status: 429 }))).toBe(true);
     expect(isTransient(new TypeError("fetch failed"))).toBe(true);
+    expect(isTransient(new DOMException("The operation was aborted due to timeout", "TimeoutError"))).toBe(true);
     expect(isTransient(new Error("git fetch: fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com"))).toBe(true);
     expect(isTransient(Object.assign(new Error("x"), { status: 404 }))).toBe(false);
     expect(isTransient(new Error("WORKFLOW.md agent.driver must be codex or claude"))).toBe(false);
@@ -394,9 +405,9 @@ describe("config, store, backoff, workspaces", () => {
   });
 
   it("keeps workspace paths inside the repository's home", () => {
-    const w = new Workspaces("/state", { gitUrl: async () => "", identity: { name: "n", email: "e" } });
+    const w = new Workspaces("/state", { gitRemote: async () => ({ url: "" }), identity: { name: "n", email: "e" } });
     expect(w.path("acme/demo", 3)).toBe("/state/work/acme__demo/3");
-    expect(new Workspaces((repo) => `/ws/${repo.replace("/", "__")}`, { gitUrl: async () => "", identity: { name: "n", email: "e" } }).path("acme/demo", 3)).toBe("/ws/acme__demo/3");
+    expect(new Workspaces((repo) => `/ws/${repo.replace("/", "__")}`, { gitRemote: async () => ({ url: "" }), identity: { name: "n", email: "e" } }).path("acme/demo", 3)).toBe("/ws/acme__demo/3");
     for (const bad of ["../..", "..", "a/..", "a/b/c", "a b/c"]) expect(() => w.path(bad, 3)).toThrow(/not a repository/);
   });
 });
@@ -409,7 +420,7 @@ describe("Codex driver (fake app-server)", () => {
     const logPath = join(cwd, "..", `${cwd.split("/").pop()}.log`);
     const events: WorkerEvent[] = [];
     const driver = new CodexDriver([process.execPath, script]);
-    const session = await driver.open({ cwd, env: { FAKE_LOG: logPath }, signal: new AbortController().signal, onEvent: (e) => events.push(e), codex: { sandbox: "workspace-write", networkAccess: false } });
+    const session = await driver.open({ cwd, env: { FAKE_LOG: logPath }, signal: new AbortController().signal, onEvent: (e) => events.push(e), access: "workspace-write", codex: { networkAccess: false } });
     expect(session.ref).toBe("thread-new");
     expect(await session.turn("first")).toEqual({ status: "completed", answer: "done: first", usage: { input: 10, output: 5 } });
     expect((await session.turn("second")).answer).toBe("done: second");
@@ -427,10 +438,10 @@ describe("Codex driver (fake app-server)", () => {
   it("resumes a thread, and falls back to a new one when it is gone", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "superagent-codex-"));
     const driver = new CodexDriver([process.execPath, script]);
-    const a = await driver.open({ cwd, resume: "thread-old", env: {}, signal: new AbortController().signal, onEvent: () => {} });
+    const a = await driver.open({ cwd, access: "workspace-write", resume: "thread-old", env: {}, signal: new AbortController().signal, onEvent: () => {} });
     expect([a.ref, a.resumed]).toEqual(["thread-old", true]);
     await a.close();
-    const b = await driver.open({ cwd, resume: "gone", env: {}, signal: new AbortController().signal, onEvent: () => {} });
+    const b = await driver.open({ cwd, access: "workspace-write", resume: "gone", env: {}, signal: new AbortController().signal, onEvent: () => {} });
     expect([b.ref, b.resumed]).toEqual(["thread-new", false]);
     await b.close();
   });
@@ -438,7 +449,7 @@ describe("Codex driver (fake app-server)", () => {
   it("interrupts a turn when the attempt is aborted", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "superagent-codex-"));
     const abort = new AbortController();
-    const session = await new CodexDriver([process.execPath, script]).open({ cwd, env: {}, signal: abort.signal, onEvent: () => {} });
+    const session = await new CodexDriver([process.execPath, script]).open({ cwd, access: "workspace-write", env: {}, signal: abort.signal, onEvent: () => {} });
     const pending = session.turn("hang");
     setTimeout(() => abort.abort(), 100);
     expect((await pending).status).toBe("interrupted");
@@ -447,7 +458,7 @@ describe("Codex driver (fake app-server)", () => {
 
   it("says how a server that died mid-turn exited", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "superagent-codex-"));
-    const session = await new CodexDriver([process.execPath, script]).open({ cwd, env: {}, signal: new AbortController().signal, onEvent: () => {} });
+    const session = await new CodexDriver([process.execPath, script]).open({ cwd, access: "workspace-write", env: {}, signal: new AbortController().signal, onEvent: () => {} });
     expect(await session.turn("die")).toEqual({ status: "failed", error: "codex app-server exited (code 7)" });
     await session.close();
   });
@@ -461,7 +472,7 @@ describe("Codex driver (fake app-server)", () => {
       const envScript = join(cwd, "..", `${cwd.split("/").pop()}-env.mjs`);
       const { writeFileSync } = await import("node:fs");
       writeFileSync(envScript, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(process.env)); await import(${JSON.stringify(script)});`);
-      const session = await new CodexDriver([process.execPath, envScript]).open({ cwd, env: { SUPERAGENT_TASK: "a/b#1" }, signal: new AbortController().signal, onEvent: () => {} });
+      const session = await new CodexDriver([process.execPath, envScript]).open({ cwd, access: "workspace-write", env: { SUPERAGENT_TASK: "a/b#1" }, signal: new AbortController().signal, onEvent: () => {} });
       await session.close();
       const seen = JSON.parse(readFileSync(logPath, "utf8"));
       expect(seen.SUPERAGENT_TASK).toBe("a/b#1");
@@ -474,7 +485,7 @@ describe("Codex driver (fake app-server)", () => {
   });
 
   it("explains a missing binary", async () => {
-    await expect(new CodexDriver(["/nonexistent/codex", "app-server"]).open({ cwd: tmpdir(), env: {}, signal: new AbortController().signal, onEvent: () => {} })).rejects.toThrow(/cannot start app-server/);
+    await expect(new CodexDriver(["/nonexistent/codex", "app-server"]).open({ cwd: tmpdir(), access: "workspace-write", env: {}, signal: new AbortController().signal, onEvent: () => {} })).rejects.toThrow(/cannot start app-server/);
   });
 });
 
@@ -487,7 +498,7 @@ describe("Claude driver (fake CLI)", () => {
     process.env.SUPERAGENT_GITHUB_TOKEN = "ghp_secret";
     try {
       const events: WorkerEvent[] = [];
-      const session = await new ClaudeDriver({ command: [process.execPath, script] }).open({ cwd, env: { FAKE_LOG: log }, signal: new AbortController().signal, onEvent: (e) => events.push(e) });
+      const session = await new ClaudeDriver({ command: [process.execPath, script] }).open({ cwd, access: "full", env: { FAKE_LOG: log }, signal: new AbortController().signal, onEvent: (e) => events.push(e) });
       const first = session.ref;
       expect(await session.turn("one")).toEqual({ status: "completed", answer: "ok: one", usage: { input: 3, output: 2 } });
       expect(await session.turn("two")).toMatchObject({ status: "completed", answer: "ok: two" });
@@ -496,7 +507,7 @@ describe("Claude driver (fake CLI)", () => {
       expect(calls[0].args).toEqual(expect.arrayContaining(["-p", "--output-format", "stream-json", "--dangerously-skip-permissions", "--session-id", first]));
       expect(calls[1].args).toEqual(expect.arrayContaining(["--resume", first]));
       expect(calls[0].stdin).toBe("one");
-      expect(calls[0].cwd).toBe(cwd);
+      expect(calls[0].cwd).toBe(realpathSync(cwd)); // macOS: /var is a link to /private/var
       expect(calls[0].env.IS_SANDBOX).toBe("1");
       expect(calls[0].env.SUPERAGENT_GITHUB_TOKEN).toBeUndefined();
     } finally {
@@ -507,7 +518,7 @@ describe("Claude driver (fake CLI)", () => {
   it("starts a new session when the one to resume is gone", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "superagent-claude-"));
     const log = join(cwd, "calls.jsonl");
-    const session = await new ClaudeDriver({ command: [process.execPath, script] }).open({ cwd, resume: "gone", env: { FAKE_LOG: log }, signal: new AbortController().signal, onEvent: () => {} });
+    const session = await new ClaudeDriver({ command: [process.execPath, script] }).open({ cwd, access: "full", resume: "gone", env: { FAKE_LOG: log }, signal: new AbortController().signal, onEvent: () => {} });
     expect((await session.turn("x")).status).toBe("completed");
     expect(session.ref).not.toBe("gone");
     const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -516,9 +527,9 @@ describe("Claude driver (fake CLI)", () => {
 
   it("reports a failed result and a missing binary", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "superagent-claude-"));
-    const failing = await new ClaudeDriver({ command: [process.execPath, script] }).open({ cwd, env: {}, signal: new AbortController().signal, onEvent: () => {} });
+    const failing = await new ClaudeDriver({ command: [process.execPath, script] }).open({ cwd, access: "full", env: {}, signal: new AbortController().signal, onEvent: () => {} });
     expect(await failing.turn("fail")).toMatchObject({ status: "failed", error: "model overloaded" });
-    const missing = await new ClaudeDriver({ command: ["/nonexistent/claude"] }).open({ cwd, env: {}, signal: new AbortController().signal, onEvent: () => {} });
+    const missing = await new ClaudeDriver({ command: ["/nonexistent/claude"] }).open({ cwd, access: "full", env: {}, signal: new AbortController().signal, onEvent: () => {} });
     expect((await missing.turn("x")).error).toMatch(/cannot start/);
   });
 });

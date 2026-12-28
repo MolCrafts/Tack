@@ -1,6 +1,6 @@
 /**
  * `tack taskforge`: run and inspect taskforge batches, and call the flow's stage
- * commands. Declared in package.json (`tack.commands.question`); Tack runs
+ * commands. Declared in package.json (`tack.commands.taskforge`); Tack runs
  * `run(argv, context)` in its own process with everything after the name.
  * The commands are listed in USAGE.
  */
@@ -15,10 +15,10 @@ import { FlowError } from "./flow/files.js";
 import { intakeFinalize, intakePrepare } from "./flow/intake.js";
 import { briefFinalize, briefPrepare } from "./flow/brief.js";
 import { authorFinalize, authorPrepare } from "./flow/author.js";
-import { blindDecide, blindPrepare, blindRecord, blindResolveReview, blindServiceReady } from "./flow/blind.js";
+import { adjudicate, blindDecide, blindPrepare, blindRecord, blindResolveReview, blindServiceReady } from "./flow/blind.js";
 import { experienceFinalize, experienceInterviewReady, experiencePrepare } from "./flow/experience.js";
 import { reconstructFinalize, reconstructInterviewReady, reconstructPrepare } from "./flow/reconstruct.js";
-import { freezePrepare, publishFinalize, publishFreeze, publishPrepare } from "./flow/publish.js";
+import { freezePrepare, packTrajectories, publishFinalize, publishFreeze, publishPrepare } from "./flow/publish.js";
 import { reopenInquiry, researchAction, researchEvent, researchHelp, researchStatus } from "./flow/research.js";
 import { printed, printedInOrder } from "./flow/json.js";
 
@@ -37,6 +37,7 @@ const USAGE = [
   "  tack taskforge batch cancel <batch dir> <item>     stop one item for good",
   "  tack taskforge batch stop <batch dir>              stop the batch (it does not resume)",
   "  tack taskforge task status <task dir>              a task's status (Stage01, current package and rounds, delivery, jobs, decisions)",
+  "  tack taskforge pack <task dir>                     archive reviewed ATIF, scores and sealed submissions (requires zip)",
   "  tack taskforge atif <task dir>                     export and validate every trajectory of a task",
   "  tack taskforge flow <stage> <action> --task-dir <task> ...  a flow stage command (intake, brief, author, blind, experience, reconstruct, publish)",
   "  tack taskforge flow research <task> <action> [JSON file]    the live inquiry",
@@ -130,6 +131,10 @@ async function dispatch(argv: string[], context: CommandContext): Promise<number
     print(JSON.stringify(taskStatus(loadConfig(), resolve(rest[0])), null, 2));
     return 0;
   }
+  if (command === "pack" && sub !== undefined && !rest.length) {
+    print(JSON.stringify(packTrajectories(resolve(sub)), null, 2));
+    return 0;
+  }
   if (command === "atif" && sub !== undefined) {
     print(JSON.stringify(await exportTaskAtif(loadConfig(), resolve(sub)), null, 2));
     return 0;
@@ -173,7 +178,7 @@ async function dispatch(argv: string[], context: CommandContext): Promise<number
     const optional = (name: string): string | undefined => (args.includes(name) ? option(name) : undefined);
     try {
       let result: unknown;
-      if (sub === "intake" && action === "prepare") result = intakePrepare(JSON.parse(readFileSync(option("--input"), "utf8")));
+      if (sub === "intake" && action === "prepare") result = await intakePrepare(JSON.parse(readFileSync(option("--input"), "utf8")));
       else if (sub === "intake" && action === "finalize") result = intakeFinalize(option("--task-dir"), JSON.parse(readFileSync(option("--environment-config"), "utf8")));
       else if (sub === "brief" && action === "prepare") result = briefPrepare(option("--task-dir"));
       else if (sub === "brief" && action === "finalize") result = briefFinalize(option("--task-dir"), option("--brief-json"), option("--brief-md"));
@@ -184,6 +189,7 @@ async function dispatch(argv: string[], context: CommandContext): Promise<number
       else if (sub === "blind" && action === "record") result = blindRecord(option("--task-dir"), option("--result"));
       else if (sub === "blind" && action === "decide") result = blindDecide(option("--task-dir"), option("--decision"));
       else if (sub === "blind" && action === "resolve-review") result = blindResolveReview(option("--task-dir"), option("--review"));
+      else if (sub === "blind" && action === "adjudicate") result = adjudicate(option("--task-dir"), option("--review"));
       else if (sub === "experience" && action === "prepare") result = experiencePrepare(option("--task-dir"), optional("--revision"));
       else if (sub === "experience" && action === "interview-ready") result = experienceInterviewReady(option("--task-dir"), option("--plan"), optional("--revision"));
       else if (sub === "experience" && action === "finalize") result = experienceFinalize(option("--task-dir"), option("--card"), optional("--revision"));

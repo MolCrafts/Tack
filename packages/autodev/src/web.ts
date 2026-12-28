@@ -18,7 +18,7 @@ import { describeWorkflow, providers, type Workflows, type WorkflowsConfig } fro
 import { LOOP } from "./loop/meta.js";
 import type { Item } from "./loop/types.js";
 import { journalDirectory } from "./persist.js";
-import { resumable, resumeRun } from "./resume.js";
+import { type Change, resumable, resumeRun } from "./resume.js";
 
 export const AUTODEV_API = "/api/tack/autodev";
 
@@ -96,7 +96,14 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
       if (typeof body.run !== "string") return Response.json({ error: "Name the run to carry on." }, { status: 400, headers: HEADERS });
       if (body.agents !== undefined && !(Number.isSafeInteger(body.agents) && (body.agents as number) > 0)) return Response.json({ error: "agents must be a positive whole number" }, { status: 400, headers: HEADERS });
       if (body.args !== undefined && !isRecord(body.args)) return Response.json({ error: "args must be a JSON object" }, { status: 400, headers: HEADERS });
-      const change = { ...(body.args !== undefined && { args: body.args }), ...(body.agents !== undefined && { agents: body.agents as number }) };
+      if (body.gpu_budget !== undefined && !(Number.isSafeInteger(body.gpu_budget) && (body.gpu_budget as number) >= 0)) return Response.json({ error: "gpu_budget must be a whole number of GPUs, 0 or more" }, { status: 400, headers: HEADERS });
+      if (body.provider !== undefined && (typeof body.provider !== "string" || body.provider.trim() === "")) return Response.json({ error: "provider must be the name of a subagent provider" }, { status: 400, headers: HEADERS });
+      const change: Change = {
+        ...(body.args !== undefined && { args: body.args }),
+        ...(body.agents !== undefined && { agents: body.agents as number }),
+        ...(body.gpu_budget !== undefined && { gpus: body.gpu_budget as number }),
+        ...(body.provider !== undefined && { provider: body.provider as string }),
+      };
       const started = await resumeRun(board, deps.workflows, (sessionId) => agentOf<Agent>((service) => deps.get(service), sessionId), body.run, change);
       started.result.catch(() => undefined);
       return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });

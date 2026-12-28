@@ -33,7 +33,7 @@ function world(slugs: string[]) {
   const merged = new Set<string>();
   const merges: string[] = [];
   const own = (label: string) => slugs.find((slug) => label.split("-").includes(slug));
-  const git: Repository = { contains: async (_target, branch) => merged.has(branch), changed: async () => [] };
+  const git: Repository = { contains: async (_target, branch) => merged.has(branch), changed: async () => [], head: async () => undefined };
   const base = happy({
     census: () => {
       const open = slugs.filter((slug) => !merged.has(`autodev/${slug}`));
@@ -475,6 +475,27 @@ describe("carrying a run on after its last census", () => {
     const second = Journal.open("two", { dir, from: "one" });
     expect((await runAutodev(ARGS, happy(), { journal: second })).value).toMatchObject({ landed: ["df-mp2"], unfinished: [] });
     second.close();
+  });
+
+  it("asks the set-up again when it failed, or when it was given for other arguments", async () => {
+    const dir = scratch();
+    let n = 0;
+    const part = async (args: object, reply: Reply) => {
+      const journal = Journal.open(`s${n + 1}`, { dir, ...(n > 0 && { from: `s${n}` }) });
+      n += 1;
+      const { labels } = await runAutodev({ ...ARGS, ...args }, reply, { journal });
+      journal.close();
+      return labels.filter((label) => label === "bootstrap" || label === "verifier");
+    };
+    const down = { status: "blocked", summary: "the cluster is down", branch: "dev", backends: [] };
+    expect(await part({}, happy({ bootstrap: () => down }))).toEqual(["bootstrap"]);
+    // The same arguments: it was the cluster that failed.
+    expect(await part({}, happy({ verifier: () => ({ status: "draft", summary: "it did not start", skill_dir: "s" }) }))).toEqual(["bootstrap", "verifier"]);
+    expect(await part({}, happy())).toEqual(["verifier"]);
+    expect(await part({}, happy())).toEqual([]);
+    expect(await part({ goal: "another", agents: 5 }, happy())).toEqual([]);
+    expect(await part({ compute: { cluster: "other" } }, happy())).toEqual(["bootstrap"]);
+    expect(await part({ compute: { cluster: "other" }, verification: { skill: "skills/mine" } }, happy())).toEqual(["verifier"]);
   });
 
   it("gives it one attempt, not a new series of them", async () => {

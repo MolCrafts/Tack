@@ -62,6 +62,7 @@ export function toTriggers(event: string, payload: Payload, options: WebhookOpti
     case "issues": {
       if (issue === undefined) return [];
       if (payload.action === "labeled" && options.label !== "" && payload.label?.name === options.label) {
+        // The delivery does not name the label's event; the engine asks for it (its id is what polling reports).
         return [{ ...base, id: `labeled:${issue.number}`, kind: "labeled", number: issue.number, isPr: false, ...(issue.html_url !== undefined && { url: issue.html_url }) }];
       }
       if (payload.action === "closed") return [{ ...base, id: `closed:${issue.number}:${issue.closed_at}`, kind: "closed", number: issue.number, isPr: false }];

@@ -1,5 +1,7 @@
 # 行为规格：整体流程、Stage08 冻结与发布、整题科学审核
 
+> 计划任务的交付目录、质量复核、轨迹与引文要求见 `09-validation-plans.md` §7。
+
 参考系统：/mdata/lijichen/（只读）。本文只描述行为，不含代码。路径均相对该仓库根目录；"任务目录"指单次出题任务的产物根目录（下称 TASK）。"vN"指当前题目版本目录 `artifacts/<question-id>/vN/`。
 
 主要来源：README.md（全文）、AGENTS.md、taskforge_publish/、《stage08》、《review-questions》、《review-dialogue》、实现（review/require，约 280–345 行）、实现（required/require/archive，约 88–355 行）、《stage04》、实现、《scientific-question-quality》、《type-skill-format-v1》、skillbank/*/v*/review.md。
@@ -132,7 +134,7 @@ Stage08 是"Agent 编辑 + 程序核验交接"：程序不翻译、不评判文�
 2. **inputs/input-manifest.json**：普通文件（非链接）；对象，status 必须为 "ready"。题包记录取 `current_package`，没有则取 `initial_package`；记录须含字符串 root 与 sha256。
 3. **inputs/question-config.json**：对象，必须含对象型 `execution`。question_id 取配置中的值，缺省取 manifest 中的值；必须匹配"首字符字母数字，其后仅字母数字、点、下划线、连字符"。task_id 同样配置优先、manifest 兜底。
 4. **当前源题包**：manifest 记录的 root 必须严格等于 `artifacts/<question-id>/v<正整数，无前导零>/problems`；是普通目录且内部无任何符号链接；其包摘要必须等于记录的 sha256。
-   - 包摘要定义：对目录下所有文件（不含目录本身、空目录不计），按相对 POSIX 路径排序，依次喂入"相对路径 UTF-8 字节 + 一个零字节 + 文件内容 + 一个零字节"，取 SHA-256 十六进制。
+   - 包摘要定义：对目录下所有文件（不含目录本身、空目录不计），按相对 POSIX 路径排序，依次喂入"相对路径 UTF-8 字节 + 一个零字节 + 文件内容 + 一个零字节"，取 SHA-256 十六进制。`__pycache__` 与 `.pyc` 不计入（与 Stage03 相同；旧记录按全部文件计算的摘要仍接受）。
 5. **终态验证依据（两种模式不同）**：
    - 发布模式：
      - 配置的验证协议必须有效（workflow=research-loop-v2、阈值合法、Hint 关闭）。

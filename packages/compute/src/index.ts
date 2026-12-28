@@ -19,7 +19,7 @@ export const inject = ["storageDomain"];
 
 export { loadConfig, configPath, type ComputeConfig } from "./config.js";
 export { MolqServe } from "./serve.js";
-export { ComputeService, describe, KEPT, runDir } from "./service.js";
+export { ABSENT_MS, ComputeService, CONFIRM_MS, describe, KEPT, runDir } from "./service.js";
 export { Molq, type MolqClient, molqClient, parseReply } from "./molq.js";
 export { buildSpec } from "./spec.js";
 export { MemoryTable, stateOf, type ComputeJob } from "./ledger.js";
@@ -39,7 +39,7 @@ interface Context {
   get(name: string): unknown;
   provide(name: string, value: unknown): void;
   effect(execute: () => (() => unknown) | Promise<() => unknown>, label?: string): unknown;
-  inject<K extends "tools" | "connection">(names: K[], callback: (ctx: Context & Services) => void): unknown;
+  inject<K extends "tools" | "connection" | "webApp">(names: K[], callback: (ctx: Context & Services) => void): unknown;
   logger: { warn(message: string): void; info(message: string): void };
 }
 
@@ -73,15 +73,19 @@ export async function apply(ctx: Context, rawConfig: unknown): Promise<void> {
     workspace: async (sessionId) => sessionCwd((service) => ctx.get(service), await agentOf((service) => ctx.get(service), sessionId)),
     logger: ctx.logger,
   });
-  const serve = new MolqServe({ config, logger: ctx.logger });
-  ctx.effect(() => {
+  ctx.effect(() => () => {
+    service.stop();
+    return domain.close();
+  }, "tack-compute: ledger");
+  // Only a host that stays (the web app) follows jobs and keeps molq's service up: `tack doctor` and `tack check` boot this row too.
+  ctx.inject(["webApp"], (c) => c.effect(() => {
+    const serve = new MolqServe({ config, logger: ctx.logger, busy: () => service.submitting });
     void serve.start().then(() => service.start()).catch((error: unknown) => ctx.logger.warn(`tack-compute: start failed: ${String(error)}`));
-    return async () => {
+    return () => {
       service.stop();
       serve.stop();
-      await domain.close();
     };
-  }, "tack-compute: watcher");
+  }, "tack-compute: watcher"));
   ctx.provide(COMPUTE_SERVICE, service);
   ctx.inject(["tools"], (c) => {
     for (const tool of computeTools(service, molq, config)) c.effect(() => c.tools.register(tool), `tack-compute: tool ${(tool as { name?: string }).name ?? ""}`);

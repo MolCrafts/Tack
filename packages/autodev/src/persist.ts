@@ -1,11 +1,11 @@
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveTackHome } from "@tack/devkit";
 import { readState, writeAtomic } from "@tack/lab";
 import type { BoardStore, RunView } from "./runs.js";
 
 /** `$TACK_HOME/autodev/board.json`: the autodev board, kept across tack web restarts. */
 export function boardPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.TACK_HOME ?? join(homedir(), ".tack"), "autodev", "board.json");
+  return join(resolveTackHome(env), "autodev", "board.json");
 }
 
 /** `$TACK_HOME/autodev/journals/<run>.jsonl`: what each run finished, for whoever carries it on. */

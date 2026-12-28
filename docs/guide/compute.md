@@ -46,6 +46,8 @@ molq job wait --ref '<.result.ref of the answer>'
 When molq's configuration names a shared service (`serve` and `client` in
 `~/.molcrafts/molq/config.json`), `tack web` keeps `molq serve` running. Only
 that service needs the scheduler keys, and waiting jobs start only while it runs.
+Tack ends and starts again only a service it started itself, after three looks
+without an answer (more while a job is being submitted through it).
 
 A longer script goes inside a spec, on stdin: `--spec @- <<'EOF' … EOF`. There is
 no script file and no job directory to make. A cluster can be a machine that molq
@@ -68,4 +70,13 @@ the last 2,000 finished ones, each carried in its session as a background job.
 The Compute tab, `compute_status`, `compute_cancel`, `compute_logs` and `tack
 compute list | status | cancel | delete | logs` read it. After a restart
 unfinished jobs are polled again, and one that was on its way to molq is handed
-over again with the same request key, which molq submits at most once.
+over again with the same request key, which molq submits at most once. Jobs are
+followed, and `molq serve` is kept up, in `tack web` only.
+
+When molq does not say whether it took a submission (a timeout, a broken
+connection), the job stays `submitting` and is handed over again under the same
+key, at the polling pace and then less often, until molq has an answer. It is
+`failed` only when molq refused it or was never reached, and `lost` when nobody
+could confirm it within a day. A job molq no longer has (another registry, a
+removed cluster, no record of it for an hour) is `lost` too; a scheduler that is
+out of reach for a while changes nothing.
