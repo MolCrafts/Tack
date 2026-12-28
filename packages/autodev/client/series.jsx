@@ -1,4 +1,5 @@
 import { Section, Step, Table, Log } from "../../../scripts/plugin-viewers/parts.jsx";
+import { SuperagentReviewCard } from "../../superagent/client/review-card.jsx";
 import css from "./series.css";
 
 function Link({ url, children }) {
@@ -154,19 +155,7 @@ export function Series({ run, pick }) {
           {measured && <Measurements verdict={measured.verdict} />}
           {value?.reviews?.length > 0 && (
             <Section label="Superagent reviews">
-              {value.reviews.map((r) => (
-                <div key={r.reviewId}>
-                  <Link url={r.url}>
-                    {r.author && `${r.author} · `}{short(r.headSha)} · {r.verdict.replaceAll("_", " ")}
-                  </Link>
-                  <div>{r.summary}</div>
-                  {r.findings?.map((f, i) => (
-                    <div key={i} className="tv-meta">
-                      {f.path}:{f.line} · {f.message}
-                    </div>
-                  ))}
-                </div>
-              ))}
+              <SuperagentReviewCard reviews={value.reviews} pull={value.pull} />
             </Section>
           )}
           {attempts.length > 0 && (
