@@ -1,5 +1,6 @@
 import { runState } from "../../../scripts/plugin-viewers/state.ts";
 import {
+  Field,
   TextArea,
   Select,
   Pane,
@@ -70,7 +71,7 @@ function Start({ data, sessionId, close, select, refresh }) {
             </label>
             <label>
               GPUs in use at the same time
-              <input name="gpus" type="number" min="0" step="1" />
+              <Field name="gpus" type="number" min="0" step="1" />
             </label>
             <label>
               Worker provider
