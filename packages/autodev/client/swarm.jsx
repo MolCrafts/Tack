@@ -13,7 +13,8 @@ import {
   TriageRail,
   ValveList,
 } from "../../../scripts/plugin-viewers/mission.jsx";
-import { SuperagentReviewCard, matchSuperagentTask } from "../../superagent/client/review-card.jsx";
+import { SuperagentReviewCard } from "../../../scripts/plugin-viewers/review-card.jsx";
+import { matchSuperagentTask } from "../../../scripts/plugin-viewers/superagent-task.ts";
 import { duration } from "../../../scripts/plugin-viewers/format.ts";
 import { speeds } from "./model.ts";
 import { clock, span, startOf } from "./pace.jsx";

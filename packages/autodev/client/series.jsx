@@ -1,5 +1,5 @@
 import { Section, Step, Table, Log } from "../../../scripts/plugin-viewers/parts.jsx";
-import { SuperagentReviewCard } from "../../superagent/client/review-card.jsx";
+import { SuperagentReviewCard } from "../../../scripts/plugin-viewers/review-card.jsx";
 import css from "./series.css";
 
 function Link({ url, children }) {

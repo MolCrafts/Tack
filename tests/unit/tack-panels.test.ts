@@ -7,7 +7,8 @@ import { expect, it } from "@rstest/core";
 import { autodevBoard } from "../autodev-board.ts";
 import { pace } from "../../packages/autodev/src/pace.ts";
 import { board, buildAutodevModel, grouped, speeds } from "../../packages/autodev/client/model.ts";
-import { buildSuperagentModel, isAutodevHandoff, matchSuperagentTask } from "../../packages/superagent/client/model.ts";
+import { buildSuperagentModel } from "../../packages/superagent/client/model.ts";
+import { isAutodevHandoff, matchSuperagentTask } from "../../scripts/plugin-viewers/superagent-task.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
   const source = readFileSync(join(import.meta.dirname, "../../packages", pkg, "lib/client.js"), "utf8");

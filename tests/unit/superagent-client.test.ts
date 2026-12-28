@@ -1,5 +1,6 @@
 import { expect, it } from "@rstest/core";
-import { steps, stage, stripAnsi } from "../../packages/superagent/client/model.ts";
+import { steps } from "../../packages/superagent/client/model.ts";
+import { stage, stripAnsi } from "../../scripts/plugin-viewers/superagent-task.ts";
 import { superagentSnapshot } from "../superagent-fakes.ts";
 const now = Date.now();
 const { tasks } = superagentSnapshot(now);
