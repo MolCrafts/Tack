@@ -1,15 +1,17 @@
 // Shared layered graph and grouped lanes. Build through scripts/plugin-viewers/build.mjs.
 import { ContextMenu, IconButton, Icon, State, TypeIcon, paint, Legend } from "./parts.jsx";
 import { lineage } from "./graph.ts";
-import { layered, lanes, pitch, ranks, routes } from "./layout.ts";
+import { layered, layeredHorizontal, lanes, pitch, ranks, ranksHorizontal, routes, bezierRoutes } from "./layout.ts";
 import css from "./canvas.css";
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
-function Edges({ links, positions, overview, line, flow, frames }) {
+function Edges({ links, positions, overview, line, flow, frames, horizontal }) {
   const arrow = React.useId();
   const context = document.createElement("canvas").getContext("2d");
   context.font = "12px " + getComputedStyle(document.body).getPropertyValue("--dsh-font-family-text-default");
-  const paths = routes([...positions.values()], links, (text) => context.measureText(text).width);
+  const paths = horizontal
+    ? bezierRoutes([...positions.values()], links, (text) => context.measureText(text).width)
+    : routes([...positions.values()], links, (text) => context.measureText(text).width);
   // The active lineage is drawn last so it stays on top of the faint edges.
   const ordered = line ? paths.toSorted((a, b) => line.edges.has(a.link) - line.edges.has(b.link)) : paths;
   // Paint labels after every path so a crossing edge never strikes through text.
@@ -178,9 +180,9 @@ export function connections(nodes, links) {
   return related;
 }
 
-export function CanvasRegion({ chat, children }) {
+export function CanvasRegion({ chat, chatOverlay = false, children }) {
   return (
-    <div className="tv-plane">
+    <div className="tv-plane" data-chat-overlay={chatOverlay || undefined}>
       <style>{css}</style>
       {children}
       {chat && <div className="tack-chat">{chat}</div>}
@@ -194,6 +196,8 @@ export function Canvas({
   groups,
   loops = [],
   flow = false,
+  horizontal = false,
+  showLegend = true,
   renderRow,
   preview,
   selected,
@@ -225,21 +229,18 @@ export function Canvas({
     if (groups) return { k: 1 };
     const context = document.createElement("canvas").getContext("2d");
     context.font = "500 13px " + getComputedStyle(stage.current ?? document.body).fontFamily;
-    const result = ranks(
-      nodes.map((n) => ({
-        ...n,
-        chipWidth:
-          Math.ceil(context.measureText(n.name).width + context.measureText(n.progress?.label ?? "").width) +
-          (n.cls || n.kind === "run" ? 50 : 32) +
-          (n.progress?.label ? 30 : 0),
-      })),
-      width,
-      height,
-    );
+    const mapped = nodes.map((n) => ({
+      ...n,
+      chipWidth:
+        Math.ceil(context.measureText(n.name).width + context.measureText(n.progress?.label ?? "").width) +
+        (n.cls || n.kind === "run" ? 50 : 32) +
+        (n.progress?.label ? 30 : 0),
+    }));
+    const result = horizontal ? ranksHorizontal(mapped, width, height) : ranks(mapped, width, height);
     if (loops.length && result.k >= 0.6 && layered(result.rows, result.k, width, new Map(), loops, flow).h + 100 > height)
       result.k = 0.55;
     return result;
-  }, [nodes, groups, width, height, loops, flow]);
+  }, [nodes, groups, width, height, loops, flow, horizontal]);
   const [frameAll, setFrameAll] = useState(false);
   const k = camera?.k ?? (selected && !groups && !flow && !frameAll ? 1 : Math.max(0.1, graph.k));
   const overview = k < 0.6,
@@ -257,13 +258,18 @@ export function Canvas({
     for (const button of buttons.current.values()) observer.observe(button);
     return () => observer.disconnect();
   }, [level, groups, nodes]);
-  const place = (zoom) => (groups ? lanes(groups, zoom, width) : layered(graph.rows, zoom, width, heights, loops, flow));
+  const place = (zoom) =>
+    groups
+      ? lanes(groups, zoom, width)
+      : horizontal
+        ? layeredHorizontal(graph.rows, zoom, width, heights)
+        : layered(graph.rows, zoom, width, heights, loops, flow);
   const scene = place(k);
   const frames = /** @type {any[] | undefined} */ ("frames" in scene ? scene.frames : undefined);
   const positions = new Map(scene.nodes.map((n) => [n.id, n]));
   const focus = positions.get(selected);
   const origin = focus && !frameAll && !groups && !overview ? center(focus) : { x: scene.w / 2, y: scene.h / 2 };
-  const reserve = groups || full ? 0 : 112;
+  const reserve = groups ? 0 : full ? (horizontal ? 112 : 0) : 112;
   const centered = (size.h - reserve - scene.h) / 2;
   const top = focus && scene.h + reserve <= size.h ? centered + (full ? 0 : 16) : (size.h - reserve) / 2 - origin.y;
   const laneTop = full ? 54 : 18;
@@ -358,7 +364,7 @@ export function Canvas({
   return (
     <>
       {menu && <ContextMenu anchor={menu} items={menuItems(menu.node)} close={closeMenu} />}
-      {!groups && <Legend />}
+      {!groups && showLegend && <Legend />}
       <div
         className="tv-stage"
         ref={stage}
@@ -380,7 +386,15 @@ export function Canvas({
             <LoopFrame key={f.until} frame={f} open={open} />
           ))}
           {!groups && (
-            <Edges links={links} positions={positions} overview={overview} line={line} flow={flow} frames={frames} />
+            <Edges
+              links={links}
+              positions={positions}
+              overview={overview}
+              line={line}
+              flow={flow}
+              frames={frames}
+              horizontal={horizontal}
+            />
           )}
           {scene.nodes
             .filter((n) => n.parallel)

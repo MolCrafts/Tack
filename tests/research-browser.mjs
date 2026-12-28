@@ -85,7 +85,7 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
     await pane.evaluate((root) =>
       [...root.querySelectorAll("path[data-from]")].every((e) => {
         const box = (id) => [...root.querySelectorAll(".tv-node")].find((n) => n.dataset.id === id).getBoundingClientRect();
-        return box(e.dataset.to).bottom < box(e.dataset.from).top;
+        return box(e.dataset.to).right < box(e.dataset.from).left && (e.getAttribute("d") || "").includes("C");
       }),
     ),
   );
@@ -232,6 +232,16 @@ async function research({ page, pane, button, node, capture, geometry, fake, wid
   await node("transport=onsager").dblclick();
   await checkFrame(wide, false);
   await page.locator(".tack-tab").getByText("Research",{exact:true}).first().click();
+  // Verify Fullscreen TriageRail, MolabRunCard, Chat overlay on Canvas, and Index Workbench
+  await pane.locator('.tv-plane[data-chat-overlay="true"] > .tack-chat').waitFor();
+  await pane.locator(".mc-plugin-tag", { hasText: "Molab" }).waitFor();
+  await capture("research-full-graph");
+  await pane.getByRole("tab", { name: "Index", exact: true }).click();
+  await pane.locator(".mc-metrics").waitFor();
+  await pane.locator(".mc-stream-table").waitFor();
+  await geometry("research-index");
+  await capture("research-index");
+  await pane.getByRole("tab", { name: "Graph", exact: true }).click();
   for (const w of [1200, 640]) {
     // The public fullscreen sidebar has a one-pixel divider.
     await page.setViewportSize({ width: w + 1, height: 900 });

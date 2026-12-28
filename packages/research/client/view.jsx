@@ -1,96 +1,49 @@
+// Research Knowledge & Molab Runs Workbench — Left-to-Right smooth Bézier Citation Canvas,
+// Liquid Glass Chat overlay, shared Mission-Control Index & TriageRail, and composable MolabRunCard.
 import { RunFrame, openRun, runPage } from "./run.jsx";
-import { quoteEdit, reference, runOfRef } from "./reference.ts";
+import { quoteEdit, reference } from "./reference.ts";
 import { TERMINAL } from "../src/session/statuses.ts";
 import { planSegments } from "./plan.ts";
-import { citations } from "../../../scripts/plugin-viewers/graph.ts";
-import { runState } from "../../../scripts/plugin-viewers/state.ts";
-// Research read models and inspectors, bundled by scripts/plugin-viewers/build.mjs.
+import { age, buildResearchModel, splitLineage } from "./model.ts";
+import { MolabRunCard } from "./run-card.jsx";
+import researchCss from "./research.css";
 import { useJson } from "../../../scripts/plugin-viewers/data.js";
 import { query as requestUrl } from "../../../scripts/plugin-viewers/format.ts";
 import { plainText } from "../../../scripts/plugin-viewers/markdown.js";
 import { marked } from "marked";
 import { Canvas, CanvasRegion, connections } from "../../../scripts/plugin-viewers/canvas.jsx";
 import {
-  Select,
-  Pane,
   ContextBar,
-  Inspector,
-  Section,
-  LinkRow,
-  relationLabel,
-  Table,
   EmptyState,
   ErrorBar,
   IconButton,
-  Reference,
+  Inspector,
+  LinkRow,
+  Pane,
   Pill,
+  Reference,
+  Section,
+  Select,
+  Table,
+  Tabs,
+  TypeIcon,
 } from "../../../scripts/plugin-viewers/parts.jsx";
+import {
+  MetricStrip,
+  MissionHeader,
+  MissionShell,
+  RailCard,
+  StreamTable,
+  TriageRail,
+  missionCss,
+} from "../../../scripts/plugin-viewers/mission.jsx";
 
 const { useState, useEffect, useMemo } = React;
 const ENDPOINT = "api/tack/research";
 const POLL_MS = 10000;
+const VIEWS = ["Graph", "Index"];
 const query = (params) => requestUrl(ENDPOINT, params);
-function age(at) {
-  const ms = Date.now() - Date.parse(at ?? "");
-  if (!Number.isFinite(ms)) return "";
-  const m = Math.round(ms / 60000);
-  return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
-}
 
-/**
- * The canvas graph: every document, every run a document cites, and every
- * run the session started or that is still going. A run node is the run's
- * latest attempt; its other attempts open inside it.
- */
-function buildGraph(notes, edges, executions, mine, showRuns) {
-  const byRun = new Map();
-  for (const row of executions) byRun.set(row.run, [...(byRun.get(row.run) ?? []), row]);
-  const runId = (run) => `run:${run}`;
-  const docs = new Set(notes.map((n) => n.relPath));
-  const links = [];
-  const cited = new Set();
-  for (const e of edges) {
-    if (!docs.has(e.source)) continue;
-    if (e.kind === "document" && docs.has(e.target)) links.push({ from: e.source, to: e.target, role: relationLabel(e.role) });
-    const run = e.kind === "ref" ? runOfRef(e.target) : undefined;
-    if (run !== undefined && byRun.has(run)) {
-      cited.add(run);
-      links.push({ from: e.source, to: runId(run), role: relationLabel(e.role) });
-    }
-  }
-  const nodes = notes.map((n) => ({
-    id: n.relPath,
-    kind: "doc",
-    verdict: n.verdict,
-    items: n.items,
-    name: n.name,
-    detail: n.title || n.relPath,
-    cls: n.cls || "Note",
-    status: n.status,
-    note: n,
-  }));
-  for (const [run, rows] of byRun) {
-    const attempts = rows.toSorted((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
-    const live = attempts.some((a) => !TERMINAL.has(a.status));
-    if (!showRuns && !cited.has(run) && !live && !mine.has(run)) continue;
-    const latest = attempts[0];
-    nodes.push({
-      id: runId(run),
-      kind: "run",
-
-      name: latest.runName || run,
-      status: latest.status,
-      latest,
-      mine: mine.has(run),
-    });
-  }
-  const seen = new Set();
-  const unique = links.filter((l) => {
-    const key = [l.from, l.to].join("\n") + l.role;
-    return seen.has(key) ? false : (seen.add(key), true);
-  });
-  return citations(nodes, unique);
-}
 // Render Markdown as elements. Raw HTML stays inert.
 function markdown(tokens, follow) {
   return tokens.map((t, i) => {
@@ -146,7 +99,6 @@ function markdown(tokens, follow) {
         return <Table key={i} columns={row(t.header)} rows={t.rows.map(row)} />;
       }
       case "html":
-        // A comment (such as a Plan's segment marker) renders as nothing; other raw HTML shows as its text.
         return /^\s*<!--[\s\S]*-->\s*$/u.test(t.text) ? null : t.text;
       default:
         return children;
@@ -164,7 +116,9 @@ function PlanBody({ narrative, follow }) {
     return (
       <details key={segment.n} className="tv-plan-segment" open={i === segments.length - 1}>
         <summary>
-          <span className="tv-strong">{segment.n}. {title}</span>
+          <span className="tv-strong">
+            {segment.n}. {title}
+          </span>
           {meta && <span className="tv-meta"> {meta}</span>}
         </summary>
         <article>{markdown(marked.lexer(segment.body), follow)}</article>
@@ -198,19 +152,104 @@ function Document({ node, revision, open, nodes, children, ...props }) {
       {...props}
       title={node.name}
       label={node.cls}
-
       status={node.note.verdict ?? node.status}
       meta={[node.id, age(node.note.updatedAt)].filter(Boolean).join(" · ")}
     >
       <Section>
-        {error ? (
-          <ErrorBar message={error} />
-        ) : (
-          data ? (node.cls === "Plan" ? <PlanBody narrative={data.narrative} follow={follow} /> : <article>{markdown(marked.lexer(data.narrative), follow)}</article>) : <article>Loading…</article>
-        )}
+        <div className="rs-prose-card">
+          {error ? (
+            <ErrorBar message={error} />
+          ) : data ? (
+            node.cls === "Plan" ? (
+              <PlanBody narrative={data.narrative} follow={follow} />
+            ) : (
+              <article>{markdown(marked.lexer(data.narrative), follow)}</article>
+            )
+          ) : (
+            <article>Loading…</article>
+          )}
+        </div>
       </Section>
       {children}
     </Inspector>
+  );
+}
+
+function ResearchTriage({ model, onOpenDoc, onOpenRunSide, onOpenRunTab, onQuote }) {
+  return (
+    <TriageRail ariaLabel="Research triage and active runs">
+      {model.needsYou.length > 0 && (
+        <RailCard label={`Needs Your Decision (${model.needsYou.length})`} meta="Open · Unsettled" tone="warning">
+          {model.needsYou.slice(0, 4).map((item) => (
+            <div key={item.id} className="mc-inset-box">
+              <div className="mc-rail-head">
+                <span className="tv-mono tv-strong tv-clip">{item.name}</span>
+                <Pill status={item.verdict ?? item.status ?? "open"}>{item.cls}</Pill>
+              </div>
+              <div className="tv-meta">{item.detail}</div>
+              <div className="tv-row" style={{ gap: 6 }}>
+                <button type="button" className="mc-toolbar-btn" data-tone="accent" onClick={() => onOpenDoc(item.id)}>
+                  Read &amp; Decide
+                </button>
+                <button type="button" className="mc-toolbar-btn" data-tone="neutral" onClick={() => onQuote(item)}>
+                  Quote
+                </button>
+              </div>
+            </div>
+          ))}
+        </RailCard>
+      )}
+
+      {model.activeRuns.slice(0, 2).map(({ node, citedBy }) => (
+        <MolabRunCard
+          key={node.id}
+          node={node}
+          citedBy={citedBy}
+          onOpenSide={onOpenRunSide}
+          onOpenTab={onOpenRunTab}
+          onQuote={onQuote}
+        />
+      ))}
+
+      <RailCard label="Study Progress">
+        {model.counts.milestones > 0 && (
+          <div className="mc-kv-row">
+            <span>Milestones</span>
+            <span className="tv-mono" data-tone={model.counts.missedMilestones > 0 ? "warning" : "success"}>
+              {model.counts.metMilestones} / {model.counts.milestones} met
+              {model.counts.missedMilestones > 0 ? ` · ${model.counts.missedMilestones} missed` : ""}
+            </span>
+          </div>
+        )}
+        {model.counts.hypotheses > 0 && (
+          <div className="mc-kv-row">
+            <span>Hypotheses</span>
+            <span className="tv-mono" data-tone="accent">
+              {model.counts.supportedHypotheses} supported · {model.counts.refutedHypotheses} refuted
+            </span>
+          </div>
+        )}
+        {model.counts.todoTotal > 0 && (
+          <div className="mc-kv-row">
+            <span>Todo checklist</span>
+            <span className="tv-mono">
+              {model.counts.todoDone} / {model.counts.todoTotal} done
+            </span>
+          </div>
+        )}
+        {model.recentFindings.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            className="mc-ticker-row"
+            onClick={() => onOpenDoc(f.id)}
+          >
+            <span className="tv-mono tv-strong tv-clip">{f.name}</span>
+            <span className="tv-meta mc-nowrap">Finding ›</span>
+          </button>
+        ))}
+      </RailCard>
+    </TriageRail>
   );
 }
 
@@ -226,32 +265,36 @@ export function Research({
   chat,
 }) {
   const [revision, refresh] = useState(0);
+  const [view, setView] = useState("Graph");
   const [highlight, highlightRun] = useState("");
   const [selected, select] = useState("");
   const [filter, setFilter] = useState("");
+  const [facet, setFacet] = useState("all");
   const [filtering, toggle] = useState(false);
+
   const documents = useJson(query({ graph: "1" }), revision);
   const runs = useJson(query({ runs: "1" }), revision);
   const session = useJson(
     sessionId ? query({ session: sessionId }) : null,
     useMemo(() => [revision, sessionRevision], [revision, sessionRevision]),
   );
-  const graph = useMemo(
+
+  const model = useMemo(
     () =>
-      buildGraph(
+      buildResearchModel(
         documents.data?.notes ?? [],
         documents.data?.edges ?? [],
         runs.data?.executions ?? [],
         new Set(session.data?.executions.map((e) => e.run)),
-        filter === "run",
+        filter === "run" || facet === "run",
       ),
-    [documents.data, runs.data, session.data, filter],
+    [documents.data, runs.data, session.data, filter, facet],
   );
-  const nodes = graph.nodes.map((n) => n.kind === "run" ? {
-    ...n, progress: runState(n.status, []), detail: [n.latest.experimentName, age(n.latest.startedAt)].filter(Boolean).join(" · "),
-  } : n);
+
+  const nodes = model.nodes;
   const live = nodes.filter((n) => n.kind === "run" && !TERMINAL.has(n.status));
-  const headline = live.find((n) => n.mine) ?? live[0];
+  const headlineRun = live.find((n) => n.mine) ?? live[0];
+
   useEffect(() => {
     if (!live.length) return;
     const timer = setInterval(() => {
@@ -259,28 +302,47 @@ export function Research({
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [live.length]);
-  const visible = nodes.filter((n) => !filter || (n.cls ?? n.kind) === filter);
-  const byId = new Map(visible.map((n) => [n.id, n]));
 
+  const matchesFacet = (n) => {
+    if (facet === "all") return true;
+    if (facet === "needs-you") {
+      return (n.cls === "Decision" && (n.status ?? "open") === "open") || (n.cls === "Hypothesis" && n.verdict === "unsettled");
+    }
+    if (facet === "run") return n.kind === "run";
+    return n.cls === facet;
+  };
+
+  const visible = nodes.filter((n) => (!filter || (n.cls ?? n.kind) === filter) && matchesFacet(n));
+  const byId = new Map(visible.map((n) => [n.id, n]));
   const node = byId.get(selected);
-  const references = connections(nodes, graph.links);
+  const references = useMemo(() => connections(nodes, model.links), [nodes, model.links]);
   const related = references.get(selected) ?? [];
-  // Place the selected document between its sources and the work it informs.
-  const links = node ? related.map((r) => r.link) : graph.links.filter((l) => byId.has(l.from) && byId.has(l.to));
+  const { upstream, downstream } = useMemo(
+    () => (node ? splitLineage(node.id, related) : { upstream: [], downstream: [] }),
+    [node, related],
+  );
+
+  // Place the selected document between its upstream sources (rank 0, left) and downstream dependents (rank 2, right).
+  const links = node ? related.map((r) => r.link) : model.links.filter((l) => byId.has(l.from) && byId.has(l.to));
   const neighbors = new Map(
     related.map(({ node: neighbor, link }) => [neighbor.id, { ...neighbor, rank: link.to === node.id ? 2 : 0 }]),
   );
   const displayed = node ? [{ ...node, rank: 1 }, ...neighbors.values()] : visible;
+
   const open = (id) => {
-    if (!byId.has(id)) setFilter("");
-    const target = nodes.find(n=>n.id===id);
+    if (!byId.has(id)) {
+      setFilter("");
+      setFacet("all");
+    }
+    const target = nodes.find((n) => n.id === id);
     highlightRun("");
-    if (full && target?.kind==="run") {
+    if (full && target?.kind === "run") {
       openRun(tabActions, runPage(target));
       return;
     }
     select(id);
   };
+
   const input = useInput((state) => state);
   function quoteInChat(target) {
     const span = inputActions.captureInsertion();
@@ -290,12 +352,16 @@ export function Research({
     else if (!inputActions.insertText(edit.text, span)) return;
     focusComposer();
   }
-  const close = () => { select(""); highlightRun(""); };
-  const docs = nodes.filter((n) => n.kind === "doc").length;
-  const count = nodes.length - docs;
+
+  const close = () => {
+    select("");
+    highlightRun("");
+  };
+
   const project = documents.data?.scope;
   const error = documents.error || runs.error || session.error;
   const run = node?.kind === "run";
+  const showTriage = Boolean(full && !error && !node && model.nodes.length > 0);
 
   const screenButton = (
     <IconButton
@@ -304,21 +370,43 @@ export function Research({
       onClick={toggleScreen}
     />
   );
+
+  const facetDefs = [
+    ["all", "All", model.counts.all, null],
+    ...(model.counts.needsYou > 0 ? [["needs-you", "Open Decisions", model.counts.needsYou, "needs-user"]] : []),
+    ...(model.counts.hypotheses > 0 ? [["Hypothesis", "Hypotheses", model.counts.hypotheses, "landed"]] : []),
+    ...(model.counts.milestones > 0 ? [["Milestone", "Milestones", model.counts.milestones, "working"]] : []),
+    ...(model.counts.findings > 0 ? [["Finding", "Findings", model.counts.findings, "landed"]] : []),
+    ...(model.counts.runs > 0 || (runs.data?.executions.length ?? 0) > 0
+      ? [["run", "Molab Runs", Math.max(model.counts.runs, runs.data?.executions.length ? 1 : 0), "working"]]
+      : []),
+  ];
+
+  const filterIds = useMemo(() => {
+    if (!filter && facet === "all") return null;
+    return new Set(visible.map((n) => n.id));
+  }, [filter, facet, visible]);
+
   return (
     <Pane full={full} close={(node || highlight) && close}>
+      <style>{missionCss + "\n" + researchCss}</style>
+
+      {/* Single 44px Liquid Glass Toolbar — aligned with Autodev & Superagent */}
       <ContextBar
-        name={project}
-        meta={`${docs} docs · ${count} ${count === 1 ? "run" : "runs"}`}
+        name={error ? undefined : project}
+        meta={!error && `${model.counts.docs} docs · ${model.counts.runs} ${model.counts.runs === 1 ? "run" : "runs"}`}
         status={
-          headline && (
-            <button className="tv-clip" onClick={() => open(headline.id)}>
-              <Pill status={headline.status}>
-                {headline.name} {headline.status}
+          !error &&
+          headlineRun && (
+            <button className="tv-clip" onClick={() => open(headlineRun.id)}>
+              <Pill status={headlineRun.status}>
+                {headlineRun.name} {headlineRun.status}
               </Pill>
             </button>
           )
         }
       >
+        {!error && model.nodes.length > 0 && <Tabs label="Research view" tabs={VIEWS} value={view} onChange={setView} />}
         {filtering && (
           <Select
             aria-label="Filter by class"
@@ -329,9 +417,11 @@ export function Research({
             }}
           >
             <option value="">All classes</option>
-            {[...new Set([...nodes.map((n) => n.cls ?? n.kind), ...(runs.data?.executions.length ? ["run"] : [])])].sort().map((cls) => (
-              <option key={cls}>{cls}</option>
-            ))}
+            {[...new Set([...nodes.map((n) => n.cls ?? n.kind), ...(runs.data?.executions.length ? ["run"] : [])])].sort().map(
+              (cls) => (
+                <option key={cls}>{cls}</option>
+              ),
+            )}
           </Select>
         )}
         <IconButton
@@ -346,46 +436,152 @@ export function Research({
         <IconButton icon="refresh" label="Refresh" onClick={() => refresh((n) => n + 1)} />
         {!node && full && screenButton}
       </ContextBar>
+
       {error && <ErrorBar message="Cannot read the Molab project." details={error} />}
+
       <div className="tv-body">
-        {!error && (
-          <CanvasRegion chat={chat}>
-            {visible.length ? (
-              <Canvas
-                references={references}
-                menuItems={(n) => [
-                  { label: "Quote in chat", icon: "text-quote", action: () => quoteInChat(n) },
-                  { label: "Open", icon: "document", action: () => open(n.id) },
-                  { label: "Copy reference", icon: "copy", action: () => navigator.clipboard.writeText(reference(n)) },
-                ]}
-                preview={(n) => (n.kind === "doc" ? <Preview node={n} revision={revision} /> : n.detail)}
-                nodes={displayed}
-                links={links}
-                highlight={highlight || node?.id}
-                selected={node?.id}
-                select={(id) => {
-                  if (nodes.find(n=>n.id===id)?.kind === "run") highlightRun(id);
-                  else open(id);
-                }}
-                open={open}
-                full={full}
+        {!error && view === "Graph" && (
+          <div className="rs-graph-stage">
+            {full && model.nodes.length > 0 && (
+              <div className="rs-graph-head">
+                <MissionHeader
+                  headline={node ? `Focused Lineage · ${node.name}` : model.headline}
+                  activeFilter={node && `${upstream.length} upstream → ${downstream.length} downstream`}
+                  onClearFilter={close}
+                  facets={node ? undefined : facetDefs}
+                  activeFacet={facet}
+                  onFacet={(next) => {
+                    close();
+                    setFacet(next);
+                  }}
+                />
+              </div>
+            )}
+            <div className="rs-graph-canvas">
+              <CanvasRegion chat={chat} chatOverlay={Boolean(chat)}>
+                {visible.length ? (
+                  <Canvas
+                    horizontal
+                    showLegend={false}
+                    references={references}
+                    menuItems={(n) => [
+                      { label: "Quote in chat", icon: "text-quote", action: () => quoteInChat(n) },
+                      { label: "Open", icon: "document", action: () => open(n.id) },
+                      { label: "Copy reference", icon: "copy", action: () => navigator.clipboard.writeText(reference(n)) },
+                    ]}
+                    preview={(n) => (n.kind === "doc" ? <Preview node={n} revision={revision} /> : n.detail)}
+                    nodes={displayed}
+                    links={links}
+                    highlight={highlight || node?.id}
+                    selected={node?.id}
+                    select={(id) => {
+                      if (nodes.find((n) => n.id === id)?.kind === "run") highlightRun(id);
+                      else open(id);
+                    }}
+                    open={open}
+                    full={full}
+                  />
+                ) : (
+                  <EmptyState>
+                    {!documents.data
+                      ? "Loading…"
+                      : filter || facet !== "all"
+                        ? "No matching documents or runs."
+                        : "No knowledge documents or runs in this project."}
+                  </EmptyState>
+                )}
+              </CanvasRegion>
+            </div>
+          </div>
+        )}
+
+        {!error && view === "Index" && (
+          <CanvasRegion chat={chat} chatOverlay={Boolean(chat)}>
+            {model.nodes.length > 0 ? (
+              <MissionShell
+                stage={
+                  <>
+                    <MissionHeader
+                      headline={`${project ? `${project} Study Index` : "Study Index"} · ${model.counts.docs} documents · ${model.counts.runs} Molab ${model.counts.runs === 1 ? "run" : "runs"}`}
+                      facets={facetDefs}
+                      activeFacet={facet}
+                      onFacet={(next) => {
+                        close();
+                        setFacet(next);
+                      }}
+                    />
+                    <MetricStrip items={model.metrics} />
+                    <StreamTable
+                      items={model.indexItems}
+                      columns={["Document / Run", "Class", "Status / Verdict", "Links", "Updated"]}
+                      searchLabel="Filter documents and runs"
+                      searchPlaceholder="Search title, class, verdict, or run…"
+                      filterIds={filterIds}
+                      matchesQuery={(item, q) =>
+                        item.node.name.toLowerCase().includes(q) ||
+                        (item.node.detail ?? "").toLowerCase().includes(q) ||
+                        item.kindLabel.toLowerCase().includes(q) ||
+                        String(item.statusLabel ?? "").toLowerCase().includes(q)
+                      }
+                      onSelect={(id) => open(id)}
+                      renderRow={(item) => (
+                        <>
+                          <td style={{ maxWidth: 320 }}>
+                            <div className="tv-row" style={{ gap: 6 }}>
+                              <TypeIcon type={item.node.kind === "run" ? "Run" : item.node.cls} />
+                              <span className={`tv-strong tv-clip${item.node.kind === "run" ? " tv-mono" : ""}`}>
+                                {item.node.name}
+                              </span>
+                            </div>
+                            <div className="tv-meta tv-clip">{item.node.detail}</div>
+                          </td>
+                          <td className="tv-meta">{item.kindLabel}</td>
+                          <td>
+                            <Pill status={item.statusLabel} />
+                          </td>
+                          <td className="tv-mono tv-meta">
+                            {item.links} {item.links === 1 ? "link" : "links"}
+                          </td>
+                          <td className="tv-mono tv-meta">{item.updated || "—"}</td>
+                        </>
+                      )}
+                    />
+                  </>
+                }
+                rail={null}
               />
             ) : (
               <EmptyState>
-                {!documents.data
-                  ? "Loading…"
-                  : filter
-                    ? "No matching documents or runs."
-                    : "No knowledge documents or runs in this project."}
+                {!documents.data ? "Loading…" : "No knowledge documents or runs in this project."}
               </EmptyState>
             )}
           </CanvasRegion>
         )}
-        {!error && run && <RunFrame page={runPage(node)} close={close} expand={(frame, search) => {
-          if (!full) toggleScreen({currentTarget: frame});
-          openRun(tabActions, runPage(node), search);
-          close();
-        }}/>}
+
+        {showTriage && (
+          <div className="rs-triage-slot">
+            <ResearchTriage
+              model={model}
+              onOpenDoc={(id) => select(id)}
+              onOpenRunSide={(runNode) => select(runNode.id)}
+              onOpenRunTab={(runNode) => openRun(tabActions, runPage(runNode))}
+              onQuote={quoteInChat}
+            />
+          </div>
+        )}
+
+        {!error && run && (
+          <RunFrame
+            page={runPage(node)}
+            close={close}
+            expand={(frame, search) => {
+              if (!full) toggleScreen({ currentTarget: frame });
+              openRun(tabActions, runPage(node), search);
+              close();
+            }}
+          />
+        )}
+
         {!error && node && !run && (
           <Document
             key={node.id}
@@ -401,10 +597,9 @@ export function Research({
               </>
             }
           >
-            <Section label="Linked">
-              {related.length === 0 && <span className="tv-meta">No links yet.</span>}
-              {related.map(({ node: target, role }) => {
-                return (
+            {upstream.length > 0 && (
+              <Section label={`Cites · Upstream (${upstream.length})`}>
+                {upstream.map(({ node: target, role }) => (
                   <LinkRow
                     key={target.id + role}
                     name={target.name}
@@ -412,9 +607,27 @@ export function Research({
                     icon={target.kind === "run" ? "Run" : target.cls}
                     onClick={() => open(target.id)}
                   />
-                );
-              })}
-            </Section>
+                ))}
+              </Section>
+            )}
+            {downstream.length > 0 && (
+              <Section label={`Informs · Downstream (${downstream.length})`}>
+                {downstream.map(({ node: target, role }) => (
+                  <LinkRow
+                    key={target.id + role}
+                    name={target.name}
+                    label={role}
+                    icon={target.kind === "run" ? "Run" : target.cls}
+                    onClick={() => open(target.id)}
+                  />
+                ))}
+              </Section>
+            )}
+            {upstream.length === 0 && downstream.length === 0 && (
+              <Section label="Linked">
+                <span className="tv-meta">No links yet.</span>
+              </Section>
+            )}
           </Document>
         )}
       </div>

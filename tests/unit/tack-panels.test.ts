@@ -8,6 +8,7 @@ import { autodevBoard } from "../autodev-board.ts";
 import { pace } from "../../packages/autodev/src/pace.ts";
 import { board, buildAutodevModel, grouped, speeds } from "../../packages/autodev/client/model.ts";
 import { buildSuperagentModel, isAutodevHandoff, matchSuperagentTask } from "../../packages/superagent/client/model.ts";
+import { buildResearchModel, splitLineage } from "../../packages/research/client/model.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
   const source = readFileSync(join(import.meta.dirname, "../../packages", pkg, "lib/client.js"), "utf8");
@@ -60,7 +61,7 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
 
 it("builds high-density Flow, Matrix, and Bottleneck Valves models including queued items and 500+ agent scale", () => {
   const run = autodevBoard().runs[0]!;
-  const runWithPace = { ...run, pace: pace([run]) };
+  const runWithPace = { ...run, pace: pace([run as never]) };
   const { items: rows } = board(runWithPace.progress, runWithPace.agents);
   const model = buildAutodevModel(runWithPace, rows);
   // Includes both the 6 progress items AND the 2 queued facts items (ri-mp2, casscf)
@@ -212,4 +213,36 @@ it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () 
   expect(isAutodevHandoff(snapshot.tasks[1] as never)).toBe(false);
   expect(matchSuperagentTask(snapshot.tasks as never, "eri_j_matrix")?.key).toBe("molcrafts/pyscf-gpu#419");
   expect(matchSuperagentTask(snapshot.tasks as never, "nonexistent")).toBeNull();
+});
+
+it("builds Research Graph, Index metrics, Triage, and upstream/downstream lineage split", () => {
+  const now = Date.UTC(2026, 11, 28, 14, 0, 0);
+  const notes = [
+    { relPath: "knowledges/goal.md", name: "goal", cls: "Goal", title: "Predict transport", updatedAt: new Date(now - 60_000).toISOString() },
+    { relPath: "knowledges/h-locality.md", name: "h-locality", cls: "Hypothesis", verdict: "supported", title: "Local shell", updatedAt: new Date(now - 60_000).toISOString() },
+    { relPath: "knowledges/d-frame.md", name: "d-frame", cls: "Decision", status: "open", title: "Choose frame", updatedAt: new Date(now - 60_000).toISOString() },
+    { relPath: "knowledges/m-1.md", name: "m-1", cls: "Milestone", status: "met", title: "Benchmark", updatedAt: new Date(now - 60_000).toISOString() },
+  ];
+  const edges = [
+    { source: "knowledges/h-locality.md", target: "knowledges/goal.md", kind: "document" as const, role: "derived_from" },
+    { source: "knowledges/d-frame.md", target: "knowledges/h-locality.md", kind: "document" as const, role: "derived_from" },
+    { source: "knowledges/h-locality.md", target: "molab:experiment/E1/run/R1", kind: "ref" as const, role: "derived_from" },
+  ];
+  const executions = [
+    { id: "e02", run: "R1", runName: "transport=onsager", experiment: "E1", experimentName: "Screen 1", status: "running", startedAt: new Date(now - 600_000).toISOString() },
+  ];
+  const model = buildResearchModel(notes, edges, executions, new Set(["R1"]), false, now);
+  expect(model.counts.docs).toBe(4);
+  expect(model.counts.runs).toBe(1);
+  expect(model.counts.openDecisions).toBe(1);
+  expect(model.counts.metMilestones).toBe(1);
+  expect(model.needsYou.map((n) => n.name)).toEqual(["d-frame"]);
+  expect(model.activeRuns[0]?.citedBy).toEqual(["h-locality"]);
+  expect(model.metrics).toHaveLength(4);
+  const split = splitLineage("knowledges/h-locality.md", [
+    { node: { id: "knowledges/goal.md" }, role: "Derived from", link: { from: "knowledges/h-locality.md", to: "knowledges/goal.md" } },
+    { node: { id: "knowledges/d-frame.md" }, role: "Derived from", link: { from: "knowledges/d-frame.md", to: "knowledges/h-locality.md" } },
+  ]);
+  expect(split.upstream.map((u) => u.node.id)).toEqual(["knowledges/goal.md"]);
+  expect(split.downstream.map((d) => d.node.id)).toEqual(["knowledges/d-frame.md"]);
 });
