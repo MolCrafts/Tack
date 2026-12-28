@@ -64,8 +64,14 @@
   gap: 6px;
   border-radius: var(--r3);
 }
-.tv .tv-node[data-level="overview"] :is(.tv-type, .tv-state) {
+.tv .tv-node[data-level="overview"] .tv-type {
   flex: none;
+}
+/* In a narrow pane the status gives way before the name does, down to its icon. */
+.tv .tv-node[data-level="overview"] .tv-state {
+  flex: 0 100 auto;
+  min-width: 13px;
+  overflow: hidden;
 }
 .tv .tv-node:is(:hover:not([aria-expanded="true"]), [aria-pressed="true"]) {
   border: 1.5px solid var(--tack-accent);

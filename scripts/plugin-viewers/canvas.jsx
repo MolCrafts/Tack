@@ -230,7 +230,7 @@ export function Canvas({
         ...n,
         chipWidth:
           Math.ceil(context.measureText(n.name).width + context.measureText(n.progress?.label ?? "").width) +
-          (n.cls || n.kind === "run" ? 46 : 28) +
+          (n.cls || n.kind === "run" ? 50 : 32) +
           (n.progress?.label ? 30 : 0),
       })),
       width,

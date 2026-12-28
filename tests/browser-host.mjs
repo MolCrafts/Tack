@@ -96,7 +96,20 @@ export async function browserTests(profile, run) {
         });
       if (await failed.isVisible()) throw new Error("No new session opened: " + (await failed.innerText()));
       const pane = page.locator(".tv[data-full]:visible");
+      /** The graph is laid out again after its pane changed size, and moves there: measured before that, a check says nothing. */
+      const settled = () =>
+        pane.evaluate(async (root) => {
+          const boxes = () => JSON.stringify([root, ...root.querySelectorAll(".tv-stage, .tv-node")].map((el) => el.getBoundingClientRect()));
+          const until = performance.now() + 5000;
+          for (let last = boxes(), same = 0; same < 6 && performance.now() < until; ) {
+            await new Promise((next) => requestAnimationFrame(next));
+            const now = boxes();
+            same = now === last ? same + 1 : 0;
+            last = now;
+          }
+        });
       async function geometry(label, expectedWidth) {
+        await settled();
         const issues = await pane.evaluate(
           (root, { expectedWidth, colorScheme }) => {
             const failures = [];
