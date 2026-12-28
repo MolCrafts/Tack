@@ -698,6 +698,7 @@
     padding: var(--s3);
   }
   .tv .mc-rail {
+    box-sizing: border-box;
     width: 100%;
     border-left: 0;
     border-top: var(--edge);

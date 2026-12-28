@@ -123,6 +123,12 @@ export async function browserTests(profile, run) {
               "horizontal overflow " +
                 [root.clientWidth, root.scrollWidth, ...Array.from(root.children, (e) => e.className + e.scrollWidth)],
             );
+            // A scrolling parent hides what sticks out of the pane.
+            for (const rail of root.querySelectorAll(".mc-rail"))
+              inspect(
+                rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1,
+                "rail wider than its pane " + rail.offsetWidth,
+              );
             const paper = getComputedStyle(root).getPropertyValue("--tack-paper").trim();
             const canvas = getComputedStyle(root).getPropertyValue("--tack-canvas").trim();
             const rgb = (hex) =>
