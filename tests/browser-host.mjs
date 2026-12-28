@@ -95,6 +95,8 @@ export async function browserTests(profile, run) {
           throw new Error(["No new session opened. The page shows:", shown.slice(0, 2000), "Its console:", ...warnings].join("\n"), { cause: error });
         });
       if (await failed.isVisible()) throw new Error("No new session opened: " + (await failed.innerText()));
+      // The notice that "Continue" closes takes its time on a slow machine; until it is gone the page behind it takes no input.
+      await page.locator("#root[inert]").waitFor({ state: "detached" });
       const pane = page.locator(".tv[data-full]:visible");
       /** The graph is laid out again after its pane changed size, and moves there: measured before that, a check says nothing. */
       const settled = () =>
