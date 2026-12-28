@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply, type Fact, noFacts } from "../../packages/autodev/src/facts.ts";
 import type { RunView } from "../../packages/autodev/src/runs.ts";
+import { chainOf, pace } from "../../packages/autodev/src/pace.ts";
 import { pulse } from "../../packages/autodev/src/pulse.ts";
 import { machineLoad, readLoad } from "../../packages/autodev/src/load.ts";
 import { renderReport, runReport, table } from "../../packages/autodev/src/report.ts";
@@ -32,6 +33,42 @@ describe("autodev run statistics", () => {
     expect(pulse(run, 64, 15, { running: 4, queued: 16 }, Date.parse(at(60)))).toBe(
       "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left for later (new_items is off); 1 blocked, 0 for a person; GPU jobs: 4 running, 16 waiting",
     );
+  });
+
+  it("counts a run that was carried on as one, and says what its open items wait for and since when", () => {
+    const call = (seq: number, label: string, from: number, to?: number) => ({ seq, label, ...itemOf(label), childId: `c${seq}`, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
+    const base = { name: "autodev", description: "", phases: [], lines: [], saved: { provider: "codex", sessionId: "s", cwd: "/", args: { agents: 4 } } };
+    const first: RunView = {
+      ...base, id: "first", status: "cancelled", startedAt: at(0), endedAt: at(60), resumedAs: "second",
+      agents: [call(1, "impl-a", 0, 60), call(2, "impl-b", 0, 30)],
+      facts: factsOf([[10, item("a", "merged")], [30, item("b", "merged")], [5, item("c", "queued")], [50, item("d", "writing")]]),
+    };
+    const second: RunView = {
+      ...base, id: "second", status: "running", startedAt: at(90),
+      agents: [call(1, "impl-e", 90)],
+      facts: factsOf([
+        [90, item("a", "merged", { earlier: true })], [90, item("b", "queued")], [90, item("c", "queued")], [91, { fact: "waiting", slug: "c", path: "src/mod.rs" }],
+        [90, item("d", "green")], [90, item("e", "writing")], [100, item("f", "merged")],
+      ]),
+    };
+    const other: RunView = { ...base, id: "other", status: "completed", startedAt: at(0), endedAt: at(9), agents: [] };
+    const chain = chainOf({ list: () => [second, other, first] }, second);
+    expect(chain.map((run) => run.id)).toEqual(["first", "second"]);
+    const now = pace(chain, Date.parse(at(120)));
+    // b was taken out again: a and f are left, over the hour and a half the run was going.
+    expect(now.merged).toEqual({ total: 2, lastHour: 1, perHour: 1.3, hours: 1.5 });
+    expect(now.agents).toEqual({ now: 1, places: 4, lastHour: 0.5 });
+    expect(now).toMatchObject({ restarts: 1, sliceMin: 5 });
+    expect(now.slices).toHaveLength(24);
+    expect([now.slices[0], now.slices[2], now.slices[6], now.slices[13], now.slices[20]]).toEqual([{ agents: 2, merged: 0 }, { agents: 2, merged: 1 }, { agents: 1, merged: 0 }, { agents: 0, merged: 0 }, { agents: 1, merged: 1 }]);
+    expect(now.waiting).toEqual([
+      { why: "A free agent", items: [{ slug: "b", since: at(90) }] },
+      // It has waited since the first part.
+      { why: "A file another item is changing", items: [{ slug: "c", since: at(5), for: "src/mod.rs" }] },
+      { why: "The merge", items: [{ slug: "d", since: at(90) }] },
+    ]);
+    // Once it is over nobody works on what was in work.
+    expect(pace([{ ...second, status: "cancelled", endedAt: at(120) }]).waiting.map((one) => one.why)).toContain("In work when it ended");
   });
 
   it("reports agents at once, time per step, and what items waited for", () => {

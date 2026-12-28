@@ -9,8 +9,9 @@
  * browser lists it and its conversation receives the return value.
  */
 import { findWorkspaceRoot, readRunView } from "@tack/lab";
+import { chainOf, pace } from "./pace.js";
 import { runProgress } from "./progress.js";
-import type { RunView } from "./runs.js";
+import { isPipeline, type RunView } from "./runs.js";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
 import { describeWorkflow, providers, type Workflows, type WorkflowsConfig } from "./host.js";
@@ -56,7 +57,7 @@ export async function autodevRequest(deps: WebDeps, request: Request): Promise<R
         const journal = root && await readRunView(root, "autodev", run.name, {
           workflowRun: run.id, execution: run.journalLocation?.execution,
         }).catch(() => undefined);
-        return Response.json({ run: { ...run, journal, progress: runProgress(run), cancellable: board.canCancel(run.id), resumable: canResume(run) } }, { headers: HEADERS });
+        return Response.json({ run: { ...run, journal, progress: runProgress(run), ...(!isPipeline(run) && { pace: pace(chainOf(board, run)) }), cancellable: board.canCancel(run.id), resumable: canResume(run) } }, { headers: HEADERS });
       }
       // Enough to pick a run from; `?run=` has all of it. Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool.
       const sessionId = url.searchParams.get("session");

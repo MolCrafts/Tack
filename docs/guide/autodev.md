@@ -31,7 +31,11 @@ Every run belongs to a session, wherever it starts:
 - **From the browser:** choose **Autodev** under the composer or in the pane's
   **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
-The classic Autodev panel groups items by the census round that found them. Pick a run, select a phase to see
+The top of the classic Autodev panel says how fast the run goes: agents at work and
+items merged, now and over time, and what the open items wait for (a file another
+item is changing, a free agent, the merge, your answer). A run that was carried on
+counts from its first start. Click a reason for the items and how long they wait.
+Below it are the items: at work first, landed ones last. Pick a run, select a phase to see
 its calls, or open an item for its speed gates, steps and outstanding needs.
 **Run logs** shows agent outcomes, timing, narration and the return value.
 **Cancel run** is available for a live run Tack can cancel.

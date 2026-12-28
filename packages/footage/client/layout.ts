@@ -88,6 +88,18 @@ export function wayBack(from: Cluster, to: Cluster, lift: number, at: Place): st
   return `M${at(from.along, y1)}C${at(from.along, top)} ${at(to.along + to.radius * 0.3, top)} ${at(to.along + to.radius * 0.3, y2)}`;
 }
 
+/** Calls that went on at the same time get rows of their own, `most` at the most: a long one does not hide the others. */
+export function stacked<T extends { start: number; end: number }>(pieces: readonly T[], most: number): { rows: number; at: number[] } {
+  const ends: number[] = [];
+  const at = pieces.map((piece) => {
+    let row = ends.findIndex((end) => end <= piece.start);
+    if (row < 0) row = ends.length < most ? ends.length : ends.indexOf(Math.min(...ends));
+    ends[row] = Math.max(ends[row] ?? 0, piece.end);
+    return row;
+  });
+  return { rows: Math.max(1, ends.length), at };
+}
+
 /** A few round clock times between two moments. */
 export function times(from: number, to: number, most: number): number[] {
   const steps = [1, 5, 10, 30, 60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400].map((s) => s * 1000);

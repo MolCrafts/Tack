@@ -24,7 +24,8 @@ import {
 import { Canvas, CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx";
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
-import { board, speeds } from "./model.ts";
+import { board, grouped, speeds } from "./model.ts";
+import { Pace, PaceDetail } from "./pace.jsx";
 import { Series } from "./series.jsx";
 
 const endpoint = "api/tack/autodev";
@@ -214,10 +215,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
     phases.findIndex((p) => p.phase === run.phase || p.status === "running"),
   );
   const { items, tallies } = progress ? board(progress, run.agents) : { items: [], tallies: [] };
-  const groups = Array.from(
-    Map.groupBy(items, (r) => r.item.round),
-    ([round, rows]) => ({ label: round ? "Found by census " + round : "From an earlier run", items: rows }),
-  );
+  const groups = grouped(items);
   const item = items.find((r) => r.id === focus);
   const phase = phases.find((p) => p.phase === focus);
   const close = () => show("");
@@ -283,6 +281,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
           </div>
         </Band>
       )}
+      {run?.pace && run.agents.length > 0 && <Pace pace={run.pace} live={run.status === "running"} open={() => show("pace")} />}
       {failure && <ErrorBar message={failure} />}
       <div className="tv-body">
         <CanvasRegion chat={chat}>
@@ -323,6 +322,7 @@ export default function Autodev({ sessionId, revision, full, chat, back, inputAc
           <Start data={list.data} sessionId={sessionId} close={close} select={select} refresh={list.refresh} />
         )}
         {(focus === "logs" || phase) && run && <Run run={run} phase={phase} close={close} pick={show} />}
+        {focus === "pace" && run?.pace && <PaceDetail pace={run.pace} live={run.status === "running"} close={close} />}
         {item && <Item row={item} inputActions={inputActions} close={close} />}
       </div>
     </Pane>

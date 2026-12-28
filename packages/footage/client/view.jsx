@@ -2,7 +2,7 @@ import { Band, ContextBar, EmptyState, ErrorBar, IconButton, Pane, Picker, Tabs 
 import { CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx";
 import { read, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
-import { clusters, ribbon, times, wayBack, wayWidth } from "./layout.ts";
+import { clusters, ribbon, stacked, times, wayBack, wayWidth } from "./layout.ts";
 import css from "./view.css";
 const { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } = React;
 
@@ -231,7 +231,8 @@ function Swarm({ swarm, width, height, open }) {
           const lines = over.length
             ? [[count(over.length)]]
             : [
-                [count(working.length) + " working"],
+                // Nobody works any more when the run is over.
+                ...(swarm.busy > 0 || working.length ? [[count(working.length) + " working"]] : []),
                 ...(waiting.length ? [[count(waiting.length) + " waiting", slow]] : []),
               ];
           return (
@@ -356,6 +357,8 @@ function One({ one, width, open }) {
     if (i && row.kind !== rows[i - 1].kind) y += 14;
     const top = y;
     y += tall + 8;
+    const { rows: lines, at } = stacked(row.pieces, row.kind === "lane" ? 4 : 1);
+    const thick = (tall - 2 * (lines - 1)) / lines;
     return (
       <g key={i} data-row={row.kind}>
         <text x={0} y={top + 14} className={row.kind === "caller" ? "fg-note" : "fg-name"}>
@@ -371,7 +374,7 @@ function One({ one, width, open }) {
           const a = x(piece.start),
             w = Math.max(1.4, x(piece.end) - a - 1);
           const known = piece.id !== undefined && (row.kind === "caller" || row.label === "Agents");
-          const fits = w > piece.name.length * 6.4 + 14;
+          const fits = lines === 1 && w > piece.name.length * 6.4 + 14;
           return (
             <g
               key={piece.id ?? n}
@@ -381,7 +384,7 @@ function One({ one, width, open }) {
               {...(known && { role: "button", tabIndex: 0, onClick: () => open(piece.id), onKeyDown: (e) => e.key === "Enter" && open(piece.id) })}
             >
               <title>{`${piece.name}, ${clock(piece.start)}, ${duration(piece.start, piece.end)}`}</title>
-              <rect x={a} y={top} width={w} height={tall} rx={Math.min(4, w / 3)} />
+              <rect x={a} y={top + at[n] * (thick + 2)} width={w} height={thick} rx={Math.min(4, w / 3, thick / 3)} />
               {(fits || row.kind === "caller") && (
                 <text x={a + 8} y={top + 20} clipPath={fits ? undefined : `url(#${clip})`}>
                   {piece.name}

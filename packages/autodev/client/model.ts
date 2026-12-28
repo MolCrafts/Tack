@@ -11,6 +11,16 @@ export function speeds(item: ItemProgress) {
     return { ...speed, target, met: target === undefined ? undefined : speed.ratio >= target };
   });
 }
+/** What one looks for first is on top; a long run has hundreds of items, most of them landed. */
+const GROUPS = [
+  ["At work", ["running"]],
+  ["Needs a person", ["needs-user"]],
+  ["Blocked", ["blocked"]],
+  ["Waiting", ["pending", "continuing", "unfinished"]],
+  ["Landed", ["landed"]],
+] as const;
+export const grouped = <T extends { status: string }>(items: readonly T[]) =>
+  GROUPS.map(([label, of]) => ({ label, items: items.filter((item) => (of as readonly string[]).includes(item.status)) })).filter((group) => group.items.length > 0);
 export function board(progress: RunProgress, agents: RunAgent[]) {
   const byItem = Map.groupBy(agents, (agent) => agent.item);
   const items = progress.items.map((item) => {
@@ -35,9 +45,11 @@ export function board(progress: RunProgress, agents: RunAgent[]) {
     const status = NAMES[state as keyof typeof NAMES] ?? (state === "green" || trail.some((s) => s.status === "running") ? "running" : "pending");
     const best = Math.max(...item.speeds.map((s) => s.ratio));
     const meta = [
+      item.round > 0 && "census " + item.round,
       item.continued ? "continued" : item.attempt + " attempt" + (item.attempt === 1 ? "" : "s"),
-      calls.length + " call" + (calls.length === 1 ? "" : "s"),
-    ].join(" · ");
+      // None: an earlier part of the run did the work.
+      calls.length > 0 && calls.length + " call" + (calls.length === 1 ? "" : "s"),
+    ].filter(Boolean).join(" · ");
     return {
       id: JSON.stringify([item.round, item.slug]),
       name: item.slug,

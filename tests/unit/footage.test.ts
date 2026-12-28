@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { type Activity, commandOf, follow, report, reportNative } from "../../packages/devkit/src/activity.ts";
 import { reportRuns } from "../../packages/autodev/src/footage.ts";
 import type { WorkflowEvents } from "../../packages/autodev/src/runs.ts";
-import { clusters, times } from "../../packages/footage/client/layout.ts";
+import { clusters, stacked, times } from "../../packages/footage/client/layout.ts";
 import { apply, pluginOf } from "../../packages/footage/src/index.ts";
 import { Footage } from "../../packages/footage/src/store.ts";
 import { calls, card, one, swarm, units } from "../../packages/footage/src/views.ts";
@@ -270,6 +270,13 @@ describe("what the panel shows", () => {
     const quiet = memory();
     quiet.record({ id: "s/1", kind: "command", name: "ls", agent: "s", outcome: "ok" });
     expect((await ask("session=s", quiet))[1].swarm.headline).toMatch(/^Only the conversation is at work here/);
+  });
+
+  it("gives calls that overlap rows of their own, and no more rows than there is room for", () => {
+    const [long, a, b, c] = [{ start: 0, end: 100 }, { start: 5, end: 10 }, { start: 10, end: 20 }, { start: 12, end: 15 }];
+    expect(stacked([long!, a!, b!], 4)).toEqual({ rows: 2, at: [0, 1, 1] });
+    expect(stacked([long!, b!, c!], 2)).toEqual({ rows: 2, at: [0, 1, 1] });
+    expect(stacked([], 4)).toEqual({ rows: 1, at: [] });
   });
 
   it("fits any number of dots: none outside, all of one size", () => {

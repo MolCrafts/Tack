@@ -21,7 +21,8 @@ session; the latest run comes first.
   A plugin whose tools could be called and were not says *nobody called it*.
 - **One agent**: what called it, up to the conversation; its steps, with the
   time it waited between them; and its commands, file changes, jobs and
-  subagents on the same time line.
+  subagents on the same time line. What went on at the same time lies in rows of
+  its own, so a command that hung does not hide the others.
 
 ## What is recorded
 

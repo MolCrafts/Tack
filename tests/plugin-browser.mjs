@@ -2,6 +2,7 @@ import { workflowFixture } from "./workflow-fixture.ts";
 // Exercise public DSH slots with intercepted plugin APIs. Run npm run test:browser.
 import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
+import { pace } from "../packages/autodev/lib/pace.js";
 import { autodevBoard } from "./autodev-board.ts";
 import { superagentSnapshot } from "./superagent-fakes.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +13,7 @@ const footage = swarmOf(400, 64, filmed, new Footage(new DatabaseSync(":memory:"
 await browserTests("web", async ({ page, pane, button, node, capture, geometry, width, height }) => {
   const board = autodevBoard(),
     snapshot = superagentSnapshot();
+  board.runs[0].pace = pace([board.runs[0]]);
   const jobs = [
     {
       id: "job-012",
@@ -189,6 +191,16 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Zoom to fit").click();
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
+  // How fast it goes, and what waits for what.
+  const figures = pane.locator(".ap");
+  await figures.getByText("2 of 8", { exact: true }).waitFor();
+  await figures.getByText(/^3 in \d/).waitFor();
+  await figures.getByRole("img", { name: /^Items merged/ }).hover();
+  await figures.getByText(/ merged$/).waitFor();
+  await figures.getByRole("button", { name: /A file another item is changing/ }).click();
+  await pane.locator("aside").getByText("src/scf/rhf.cpp").waitFor();
+  await check("08-pace");
+  await close();
   await node("grid-integrals").click();
   await pane.getByText("Below target").waitFor();
   await check("08-item");

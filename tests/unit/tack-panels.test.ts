@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it } from "@rstest/core";
 
 import { autodevBoard } from "../autodev-board.ts";
-import { board, speeds } from "../../packages/autodev/client/model.ts";
+import { board, grouped, speeds } from "../../packages/autodev/client/model.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
   const source = readFileSync(join(import.meta.dirname, "../../packages", pkg, "lib/client.js"), "utf8");
@@ -44,6 +44,7 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
   const run = autodevBoard().runs[0]!;
   const { items, tallies } = board(run.progress, run.agents);
   expect(tallies.map((t) => t.count)).toEqual([3, 2, 1]);
+  expect(grouped(items).map((group) => [group.label, group.items.length])).toEqual([["At work", 2], ["Blocked", 1], ["Landed", 3]]);
   const row = items.find((r) => r.item.continued)!;
   expect(row.trail.map((t) => t.status)).toEqual(["done", "done", "done", "skipped", "done", "running", "pending"]);
   expect(speeds(row.item).map((s) => s.met)).toEqual([true, false, undefined]);

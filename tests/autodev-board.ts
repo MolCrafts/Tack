@@ -1,4 +1,5 @@
 import type { ItemProgress, RunProgress } from "../packages/autodev/src/progress.ts";
+import type { RunFacts } from "../packages/autodev/src/facts.ts";
 import type { RunAgent } from "../packages/autodev/src/runs.ts";
 
 export function autodevBoard(now = Date.now()) {
@@ -94,13 +95,28 @@ export function autodevBoard(now = Date.now()) {
     status: "running",
     phase: "Optimize",
     startedAt: time(0),
-    saved: { provider: "codex" },
+    saved: { provider: "codex", args: { agents: 8 } },
     description: "Port the integral kernels.",
     lines: [{ text: "census w2: two more" }],
     phases: phases.map((title) => ({ title, detail: "Inspect the " + title + " calls." })),
     cancellable: true,
     agents,
     progress,
+    facts: {} as RunFacts,
+  };
+  // The same items as the loop reports them: three merged, two that wait.
+  const waiting = { state: "queued" as const, backends: ["cpu"], round: 2, attempt: 1, speeds: [], needs: {}, since: time(20) };
+  run.facts = {
+    backends: [],
+    areas: [],
+    round: 2,
+    retries: [],
+    items: {
+      ...Object.fromEntries(progress.items.map((one, i) => [one.slug, { ...one, state: one.state === "unfinished" ? "writing" : one.state, ...(one.state === "merged" && { mergedAt: time(15 + 12 * i) }) }])),
+      "ri-mp2": { ...waiting, slug: "ri-mp2" },
+      casscf: { ...waiting, slug: "casscf" },
+    },
+    waits: [{ kind: "file", slug: "ri-mp2", path: "src/scf/rhf.cpp", from: time(20) }],
   };
   return {
     runs: [run],
