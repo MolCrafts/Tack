@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "@rstest/core";
 
-import { autodevBoard } from "../autodev-board.ts";
-import { pace } from "../../packages/autodev/src/pace.ts";
-import { board, buildAutodevModel, grouped, speeds } from "../../packages/autodev/client/model.ts";
-import { buildSuperagentModel } from "../../packages/superagent/client/model.ts";
-import { isAutodevHandoff, matchSuperagentTask } from "../../scripts/plugin-viewers/superagent-task.ts";
+import { spurBoard } from "../spur-board.ts";
+import { pace } from "../../packages/spur/src/pace.ts";
+import { board, buildSpurModel, grouped, speeds } from "../../packages/spur/client/model.ts";
+import { buildReinModel } from "../../packages/rein/client/model.ts";
+import { isSpurHandoff, matchReinTask } from "../../scripts/plugin-viewers/rein-task.ts";
 import { buildResearchModel, splitLineage } from "../../packages/research/client/model.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
@@ -35,7 +35,7 @@ it("keeps Research and its embedded chat in the same session tab across fullscre
 });
 
 it("registers both the main slot and the session tab for every plugin", () => {
-  for (const name of ["autodev", "compute", "superagent", "taskforge"]) {
+  for (const name of ["spur", "compute", "rein", "taskforge"]) {
     const { slots } = panel(name);
     expect(slots.has("main")).toBe(true);
     expect(slots.has("sidebar.right.pane.tab")).toBe(true);
@@ -45,7 +45,7 @@ it("registers both the main slot and the session tab for every plugin", () => {
 });
 
 it("tallies each item once at its latest wave, marks met and missed speeds, and places items on their steps", () => {
-  const run = autodevBoard().runs[0]!;
+  const run = spurBoard().runs[0]!;
   const { items, tallies } = board(run.progress, run.agents);
   expect(tallies.map((t) => t.count)).toEqual([3, 2, 1]);
   expect(grouped(items).map((group) => [group.label, group.items.length])).toEqual([["At work", 2], ["Blocked", 1], ["Merged", 3]]);
@@ -61,10 +61,10 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
 });
 
 it("places every item in the flow, queued ones too, at the scale of 500 agents and more", () => {
-  const run = autodevBoard().runs[0]!;
+  const run = spurBoard().runs[0]!;
   const runWithPace = { ...run, pace: pace([run as never]) };
   const { items: rows } = board(runWithPace.progress, runWithPace.agents);
-  const model = buildAutodevModel(runWithPace, rows);
+  const model = buildSpurModel(runWithPace, rows);
   // Includes both the 6 progress items AND the 2 queued facts items (ri-mp2, casscf)
   expect(model.counts.all).toBe(8);
   expect(model.counts.merged).toBe(3);
@@ -107,21 +107,21 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
       }),
     ),
   };
-  const bigModel = buildAutodevModel({ ...runWithPace, facts: bigFacts, progress: { ...runWithPace.progress, items: [] } }, []);
+  const bigModel = buildSpurModel({ ...runWithPace, facts: bigFacts, progress: { ...runWithPace.progress, items: [] } }, []);
   expect(bigModel.counts.all).toBe(640);
   expect(bigModel.areas).toHaveLength(6);
   expect(bigModel.needsYou).toHaveLength(1);
   expect(bigModel.needsYou[0]?.slug).toBe("kernel-0300");
 });
 
-it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () => {
+it("builds Rein Daemon Monitor model and matches Spur PR handoffs", () => {
   const now = Date.UTC(2026, 11, 28, 12, 0, 0);
   const snapshot = {
     paused: false,
     config: {
       repos: ["molcrafts/tack", "molcrafts/pyscf-gpu"],
-      trigger: "@tack-bot",
-      botLogin: "tack-bot[bot]",
+      trigger: "@mokoton",
+      botLogin: "mokoton[bot]",
       defaultDriver: "codex" as const,
       reviewLabel: "tack",
     },
@@ -139,7 +139,7 @@ it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () 
         isPr: true,
         title: "Implement eri_j_matrix CUDA kernel",
         url: "https://github.com/molcrafts/pyscf-gpu/pull/419",
-        branch: "autodev/eri_j_matrix",
+        branch: "spur/eri_j_matrix",
         pushedSha: "a1b2c3d4e5f60000",
         stage: "waiting" as const,
         waitingOn: "ci" as const,
@@ -151,7 +151,7 @@ it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () 
         createdAt: now - 300_000,
         summary: "Awaiting CUDA regression suite on PR #419.",
         ci: { sha: "a1b2c3d4e5f60000", state: "running" as const },
-        notes: [{ triggerId: "t1", kind: "labeled" as const, actor: "autodev", at: now - 300_000, body: "tack label" }],
+        notes: [{ triggerId: "t1", kind: "labeled" as const, actor: "spur", at: now - 300_000, body: "tack label" }],
         pending: [],
         history: [{ n: 1, startedAt: now - 240_000, endedAt: now - 90_000, outcome: "ready" as const }],
       },
@@ -171,7 +171,7 @@ it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () 
         updatedAt: now - 120_000,
         createdAt: now - 600_000,
         summary: "Should dark mode use pure black or #1c1c1e elevated surfaces?",
-        notes: [{ triggerId: "t2", kind: "mention" as const, actor: "roykid", at: now - 600_000, body: "@tack-bot check" }],
+        notes: [{ triggerId: "t2", kind: "mention" as const, actor: "roykid", at: now - 600_000, body: "@mokoton check" }],
         pending: [],
         history: [{ n: 1, startedAt: now - 540_000, endedAt: now - 120_000, outcome: "waiting" as const }],
       },
@@ -196,7 +196,7 @@ it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () 
     ],
   };
 
-  const model = buildSuperagentModel(snapshot as never, "", now);
+  const model = buildReinModel(snapshot as never, "", now);
   expect(model.repoRows).toHaveLength(2);
   expect(model.counts.all).toBe(3);
   expect(model.counts.waitingCi).toBe(1);
@@ -207,11 +207,11 @@ it("builds Superagent Daemon Monitor model and matches Autodev PR handoffs", () 
   expect(model.valves.some((v) => v.id === "valve:handoffs")).toBe(true);
   expect(model.metrics.find((m) => m.key === "handoffs")?.value).toBe("1 active PR");
 
-  // Composable Autodev <-> Superagent matching helpers
-  expect(isAutodevHandoff(snapshot.tasks[0] as never)).toBe(true);
-  expect(isAutodevHandoff(snapshot.tasks[1] as never)).toBe(false);
-  expect(matchSuperagentTask(snapshot.tasks as never, "eri_j_matrix")?.key).toBe("molcrafts/pyscf-gpu#419");
-  expect(matchSuperagentTask(snapshot.tasks as never, "nonexistent")).toBeNull();
+  // Composable Spur <-> Rein matching helpers
+  expect(isSpurHandoff(snapshot.tasks[0] as never)).toBe(true);
+  expect(isSpurHandoff(snapshot.tasks[1] as never)).toBe(false);
+  expect(matchReinTask(snapshot.tasks as never, "eri_j_matrix")?.key).toBe("molcrafts/pyscf-gpu#419");
+  expect(matchReinTask(snapshot.tasks as never, "nonexistent")).toBeNull();
 });
 
 it("builds Research Graph, Index metrics, Triage, and upstream/downstream lineage split", () => {

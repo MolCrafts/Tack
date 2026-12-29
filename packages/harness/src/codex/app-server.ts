@@ -2,7 +2,7 @@
  * The one client of `codex app-server` in Tack: a connection carrying one
  * thread and its turns, the answers an unattended run gives to server
  * requests, and the child process it talks to. `CodexHarness`, `@tack/codex`
- * and the superagent's Codex driver build on it, so a protocol change or a fix
+ * and the rein's Codex driver build on it, so a protocol change or a fix
  * lands once. What a thread runs with (sandbox, approvals, environment) and
  * what a finished turn means to the caller stay with them.
  *

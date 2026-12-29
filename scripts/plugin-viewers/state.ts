@@ -72,7 +72,7 @@ export function runState(status: string, tasks: { status: string }[]) {
   if (status !== "running") return taskState(status);
   return state("partial", count || "running", n ? k / n : null);
 }
-export function autodevState(status: string, steps: Step[], speed?: number) {
+export function spurState(status: string, steps: Step[], speed?: number) {
   const done = steps.filter((s) => s.status === "done").length;
   const step =
     steps.find((s) => s.status === "failed" || s.status === "running") ?? steps.find((s) => s.status === "pending");
@@ -83,7 +83,7 @@ export function autodevState(status: string, steps: Step[], speed?: number) {
     ? state("partial", (step?.title ?? status) + " " + done + "/" + steps.length, done / steps.length)
     : taskState(status);
 }
-export function superagentState(
+export function reinState(
   task: { origin?: string; stage: string; waitingOn?: string; attempts: number },
   steps: Step[],
 ) {

@@ -32,7 +32,7 @@ const ConfigSchema = z
     providerName: z.string().min(1).default("codex"),
     /** Codex model; omitted, the account's Codex default applies. */
     model: z.string().min(1).optional(),
-    /** Reasoning effort; omitted, Codex's configured effort applies. An autodev run says its own (`args.effort`). */
+    /** Reasoning effort; omitted, Codex's configured effort applies. A spur run says its own (`args.effort`). */
     effort: z.enum(EFFORTS).optional(),
     /**
      * never: Codex's own sandbox, no approvals. approve-for-me: workspace
@@ -118,7 +118,7 @@ class CodexProvider implements SubagentProvider {
       onUnmet: (what) => this.ctx.logger.warn(`codex "${this.name}": ${what}`),
       retries: this.config.retries,
       onRetry: (attempt, delayMs, reason) => this.ctx.logger.warn(`codex "${this.name}": retry ${attempt}/${this.config.retries} in ${Math.round(delayMs / 1000)}s: ${reason}`),
-      // Whoever runs many workers at once (autodev) sees from this how many the service can take.
+      // Whoever runs many workers at once (spur) sees from this how many the service can take.
       onRequest: (served) => void (this.ctx as unknown as { emit(event: string, served: boolean): void }).emit("tack/model-request", served),
       spawn: (spec) => this.ctx.subprocess.spawn(spec),
       report: (summary) => {

@@ -6,8 +6,8 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { tmpdir } from "node:os";
 import { runProcess, sessionExists } from "../../packages/devkit/src/index.ts";
-import { exec, run } from "../../packages/superagent/src/util/exec.ts";
-import { command } from "../../packages/autodev/src/core/process.ts";
+import { exec, run } from "../../packages/rein/src/util/exec.ts";
+import { command } from "../../packages/spur/src/core/process.ts";
 
 const cwd = tmpdir();
 const daemons: number[] = [];
@@ -76,7 +76,7 @@ describe("runProcess", () => {
 });
 
 describe("its wrappers", () => {
-  it("superagent's exec ends a shell's children at the timeout, and rejects with the reason of an abort", async () => {
+  it("rein's exec ends a shell's children at the timeout, and rejects with the reason of an abort", async () => {
     const { value, ms } = await took(exec(["bash", "-c", "sleep 6; true"], { cwd, timeoutMs: 300 }));
     expect(value.timedOut).toBe(true);
     expect(ms).toBeLessThan(3000);
@@ -85,7 +85,7 @@ describe("its wrappers", () => {
     await expect(run(["bash", "-c", "sleep 6; true"], { cwd, signal: abort.signal })).rejects.toThrow("cancelled by the owner");
   });
 
-  it("autodev's command keeps its messages, with credentials redacted", async () => {
+  it("spur's command keeps its messages, with credentials redacted", async () => {
     const signal = new AbortController().signal;
     expect(await command("bash", ["-c", "cat"], { cwd, signal, input: "hello" })).toBe("hello");
     await expect(command("bash", ["-c", "echo https://user:key@host/x >&2; exit 3"], { cwd, signal })).rejects.toThrow("bash failed https://user:key@host/x".replace("https://user:key@", "[redacted]@"));

@@ -217,7 +217,7 @@ export interface AttachSessionList {
 
 export interface AttachJob {
   readonly id: string
-  /** The producer: `bash`, `compute`, `autodev`, `research`, … */
+  /** The producer: `bash`, `compute`, `spur`, `research`, … */
   readonly kind: string
   readonly label: string
   readonly status: string

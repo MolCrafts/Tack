@@ -1,7 +1,7 @@
 /**
  * `tack-footage`: who called what, when and for how long. It hears DSH's own
  * events (every tool call, every subagent) and what Tack's plugins report of
- * their insides (`report` in @tack/devkit: commands, file changes, autodev's
+ * their insides (`report` in @tack/devkit: commands, file changes, spur's
  * items), writes all of it to one SQLite file (./store.ts), and answers the
  * Footage panel (./views.ts). It only listens: a fault here never reaches the
  * work.
@@ -62,7 +62,7 @@ interface Context {
 export function pluginOf(tool: string): string {
   const mcp = /^mcp__(.+?)__/.exec(tool);
   if (mcp !== null) return mcp[1]!;
-  const own = /^(compute|lab|autodev|superagent|molplot|taskforge|molab)_/.exec(tool)?.[1];
+  const own = /^(compute|lab|spur|rein|molplot|taskforge|molab)_/.exec(tool)?.[1];
   return own === undefined ? "DSH" : own === "molab" ? "research" : own;
 }
 

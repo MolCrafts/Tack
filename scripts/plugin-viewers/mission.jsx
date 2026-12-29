@@ -1,5 +1,5 @@
 // Shared @tack/ui Mission-Control primitives for high-density multi-agent plugins
-// (Autodev, Superagent, and future plugins). Bundled by scripts/plugin-viewers/build.mjs.
+// (Spur, Rein, and future plugins). Bundled by scripts/plugin-viewers/build.mjs.
 import { Field, Icon } from "./parts.jsx";
 import css from "./mission.css";
 
@@ -264,7 +264,7 @@ export function SwarmFlow({ stages, backArc, filterIds, selectedId, onSelect, re
           </svg>
         )}
 
-        {/* Optional composable stage badges (e.g. "Superagent · 14 PRs" under Merge) */}
+        {/* Optional composable stage badges (e.g. "Rein · 14 PRs" under Merge) */}
         {stageBadges &&
           width > 0 &&
           layout.clusters.map(({ stage, x, r }) => {

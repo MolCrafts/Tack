@@ -1,4 +1,4 @@
-/** A swarm for the Footage tests: an autodev run of any size, told to a real record the way the plugins tell it. */
+/** A swarm for the Footage tests: a spur run of any size, told to a real record the way the plugins tell it. */
 import type { Activity } from "@tack/devkit";
 
 export const SESSION = "session-1";
@@ -22,8 +22,8 @@ export function swarmOf<F extends { record(said: Activity): void }>(items: numbe
   const began = now - 6 * 3600_000;
   const min = 60_000;
   const run = "run-1";
-  tell({ id: `${SESSION}/call-1`, kind: "tool", name: "autodev_run", plugin: "autodev", agent: SESSION, at: began - 2000 });
-  tell({ id: run, kind: "run", name: "autodev: solver", plugin: "autodev", session: SESSION, parent: `${SESSION}/call-1`, step: "Setup,Census,Research,Implement,Verify,Review,Optimize,Simplify,Merge,Wrap up", size: places, at: began });
+  tell({ id: `${SESSION}/call-1`, kind: "tool", name: "spur_run", plugin: "spur", agent: SESSION, at: began - 2000 });
+  tell({ id: run, kind: "run", name: "spur: solver", plugin: "spur", session: SESSION, parent: `${SESSION}/call-1`, step: "Setup,Census,Research,Implement,Verify,Review,Optimize,Simplify,Merge,Wrap up", size: places, at: began });
   tell({ id: `${SESSION}/call-1`, kind: "tool", outcome: "ok", at: began + 1000 });
   for (let n = 0; n < 4; n += 1) {
     tell({ id: `${SESSION}/c${n}`, kind: "tool", name: "compute_status", plugin: "compute", agent: SESSION, at: began + n * 70 * min });

@@ -1,15 +1,15 @@
 /**
  * Session binding (docs/specs/normalization.md, phase 2): the `tackTasks`
  * projection folds DSH's job events into the Tack tasks a session owns, and
- * the autodev board survives a restart.
+ * the spur board survives a restart.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyEvent, definition, view } from "../../packages/ui/src/index.ts";
-import { RunBoard, type WorkflowEvents } from "../../packages/autodev/src/runs.ts";
-import { fileBoardStore } from "../../packages/autodev/src/persist.ts";
+import { RunBoard, type WorkflowEvents } from "../../packages/spur/src/runs.ts";
+import { fileBoardStore } from "../../packages/spur/src/persist.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -27,11 +27,11 @@ describe("tackTasks projection", () => {
     state = applyEvent(state, registered("shell-1", "shell"));
     expect(state).toBe(before);
     state = applyEvent(state, registered("c-1", "compute", "gpu-smoke"));
-    state = applyEvent(state, registered("a-1", "autodev"));
+    state = applyEvent(state, registered("a-1", "spur"));
     expect(applyEvent(state, registered("c-1", "compute"))).toBe(state);
     state = applyEvent(state, settled("c-1", "compute", "completed"));
     const shown = view(state);
-    expect(shown.kinds).toEqual(["compute", "autodev"]);
+    expect(shown.kinds).toEqual(["compute", "spur"]);
     expect(shown.running).toBe(1);
     expect(shown.tasks[0]).toMatchObject({ jobId: "c-1", label: "gpu-smoke", status: "completed" });
     expect(applyEvent(state, settled("c-1", "compute", "completed"))).toBe(state);
@@ -50,7 +50,7 @@ class Engine implements WorkflowEvents {
   }
 }
 
-describe("autodev board persistence", () => {
+describe("spur board persistence", () => {
   it("keeps a board it cannot read beside the new one", () => {
     const dir = mkdtempSync(join(tmpdir(), "tack-board-"));
     dirs.push(dir);
@@ -71,7 +71,7 @@ describe("autodev board persistence", () => {
     const engine = new Engine();
     const board = new RunBoard(undefined, undefined, store);
     board.listen(engine);
-    const info = (id: string) => ({ id, meta: { name: "autodev", description: "d" } });
+    const info = (id: string) => ({ id, meta: { name: "spur", description: "d" } });
     engine.emit("workflow/start", info("w-1"));
     board.adopt("w-1", { provider: "codex", sessionId: "s-1", cwd: "/x" }, { cancel: () => {} });
     engine.emit("workflow/phase", info("w-1"), "Bootstrap");
@@ -91,10 +91,10 @@ describe("autodev board persistence", () => {
   });
 });
 
-import { recorders, SessionBinder, type JobHandle } from "../../packages/superagent/src/sessions.ts";
-import type { Task } from "../../packages/superagent/src/core/model.ts";
+import { recorders, SessionBinder, type JobHandle } from "../../packages/rein/src/sessions.ts";
+import type { Task } from "../../packages/rein/src/core/model.ts";
 
-describe("superagent tasks belong to sessions", () => {
+describe("rein tasks belong to sessions", () => {
   it("opens a session on the first attempt, reuses it, and carries each attempt as a job", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tack-sa-"));
     dirs.push(dir);
@@ -127,7 +127,7 @@ describe("superagent tasks belong to sessions", () => {
     log.step("checkout", "running");
     await new Promise((resolve) => setTimeout(resolve, 10));
     log.log("worker says hi");
-    expect(started[0]!.spec).toMatchObject({ kind: "superagent", owner: "session-1", label: "o/r#7 attempt 1 (codex)" });
+    expect(started[0]!.spec).toMatchObject({ kind: "rein", owner: "session-1", label: "o/r#7 attempt 1 (codex)" });
     expect(started[0]!.output.join("")).toContain("[checkout] running");
     expect(started[0]!.output.join("")).toContain("worker says hi");
     started[0]!.cancel!();

@@ -18,7 +18,7 @@ written over that file.
 
 | molab | what a plugin puts there |
 |---|---|
-| project | the plugin's area (`taskforge`, `superagent`, …) |
+| project | the plugin's area (`taskforge`, `rein`, …) |
 | experiment | one kind of work (a question flow, a repository) |
 | run | one unit of work, named by its parameters (`batch=…_item=…`) |
 | execution `eNN` | one attempt: `execution.json` (status, `executor.dsh_session_id`), `workflow.json` (one journal task per stage), `run.log`; its directory is touched while it goes on, which is molab's heartbeat |

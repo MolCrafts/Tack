@@ -55,8 +55,8 @@
 - id: tool-workflow
   disabled: true
 
-# Autodev (@tack/autodev) runs on the same engine.
-- id: tack-autodev
+# Spur (@tack/spur) runs on the same engine.
+- id: tack-spur
   disabled: true
 
 # ── Delegation ───────────────────────────────────────────────────────────────

@@ -391,7 +391,7 @@ export function Research({
     <Pane full={full} close={(node || highlight) && close}>
       <style>{missionCss + "\n" + researchCss}</style>
 
-      {/* Single 44px Liquid Glass Toolbar — aligned with Autodev & Superagent */}
+      {/* Single 44px Liquid Glass Toolbar — aligned with Spur & Rein */}
       <ContextBar
         name={error ? undefined : project}
         meta={!error && `${model.counts.docs} docs · ${model.counts.runs} ${model.counts.runs === 1 ? "run" : "runs"}`}

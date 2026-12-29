@@ -2,18 +2,18 @@ import { workflowFixture } from "./workflow-fixture.ts";
 // Exercise public DSH slots with intercepted plugin APIs. Run npm run test:browser.
 import assert from "node:assert/strict";
 import { browserTests } from "./browser-host.mjs";
-import { cost } from "../packages/autodev/lib/cost.js";
-import { pace } from "../packages/autodev/lib/pace.js";
-import { autodevBoard } from "./autodev-board.ts";
-import { superagentSnapshot } from "./superagent-fakes.ts";
+import { cost } from "../packages/spur/lib/cost.js";
+import { pace } from "../packages/spur/lib/pace.js";
+import { spurBoard } from "./spur-board.ts";
+import { reinSnapshot } from "./rein-fakes.ts";
 import { DatabaseSync } from "node:sqlite";
 import { Footage, footageRequest } from "@tack/footage";
 import { SESSION, swarmOf } from "./footage-fixture.ts";
 const filmed = Date.now();
 const footage = swarmOf(400, 64, filmed, new Footage(new DatabaseSync(":memory:"), undefined, () => filmed));
 await browserTests("web", async ({ page, pane, button, node, capture, geometry, width, height }) => {
-  const board = autodevBoard(),
-    snapshot = superagentSnapshot();
+  const board = spurBoard(),
+    snapshot = reinSnapshot();
   for (const [i, agent] of board.runs[0].agents.entries()) if (agent.endedAt) agent.tokens = { input: 1_200_000 + 90_000 * i, cached: 1_050_000, output: 14_000 };
   board.runs[0].agents.at(-1).redo = "slow";
   board.runs[0].pace = pace([board.runs[0]]);
@@ -58,7 +58,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   };
   let off = false;
   const actions = [];
-  await page.route(/\/api\/(superagent|tack\/(compute|taskforge|autodev))(\?|$)/, (route) => {
+  await page.route(/\/api\/(rein|tack\/(compute|taskforge|spur))(\?|$)/, (route) => {
     const req = route.request(),
       url = new URL(req.url());
     if (req.method() === "POST") {
@@ -71,13 +71,13 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     if (url.searchParams.has("waiting") && !off)
       return route.fulfill({
         json: {
-          sessions: url.pathname.endsWith("superagent")
+          sessions: url.pathname.endsWith("rein")
             ? snapshot.tasks.flatMap((t) => (t.stage === "waiting" && t.waitingOn === "human" && t.sessionId) || [])
             : batches.flatMap((b) => b.items.flatMap((i) => (i.status === "needs-user" && i.dshSessionId) || [])),
         },
       });
-    if (url.pathname.endsWith("superagent")) return route.fulfill(off ? { status: 404, json: {} } : { json: snapshot });
-    if (url.pathname.endsWith("autodev")) {
+    if (url.pathname.endsWith("rein")) return route.fulfill(off ? { status: 404, json: {} } : { json: snapshot });
+    if (url.pathname.endsWith("spur")) {
       if (url.searchParams.has("session")) {
         const waiting = snapshot.tasks.find((task) => task.waitingOn === "human");
         if (waiting) waiting.sessionId = url.searchParams.get("session");
@@ -159,10 +159,10 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Collapse sidebar").click();
   await button("Open sidebar").click();
   await button("Open right sidebar").click();
-  await page.getByRole("menuitem", { name: /Autodev/ }).waitFor();
-  await page.getByText("Autodev", { exact: true }).last().click();
+  await page.getByRole("menuitem", { name: /Spur/ }).waitFor();
+  await page.getByText("Spur", { exact: true }).last().click();
   await pane.locator(".mc-swarm-svg").waitFor();
-  await check("07-autodev");
+  await check("07-spur");
   const headers = await page.locator(".tack-header").evaluateAll((els) =>
     els.map((e) => {
       const b = e.getBoundingClientRect();
@@ -197,7 +197,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await cards.first().getByText(/of agent work per merged item/).waitFor();
   await cards.first().getByText(/tokens$/).waitFor();
   await pane.getByRole("button", { name: /^Blocked/ }).click();
-  await check("08-autodev-flow");
+  await check("08-spur-flow");
   await pane.getByRole("button", { name: /^All items/ }).click();
   await pane.getByRole("button", { name: /^Optimize:/ }).click();
   await pane.getByText("Below target").waitFor();
@@ -208,8 +208,8 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await check("08-pace");
   await close();
   for (const [name, file] of [
-    ["Run Logs", "autodev-logs"],
-    ["Start Run…", "autodev-start"],
+    ["Run Logs", "spur-logs"],
+    ["Start Run…", "spur-start"],
   ]) {
     await button(name).click();
     await pane.locator("aside").waitFor();
@@ -236,7 +236,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       attempts: [{ title: "Reuse workspace", stage: "opt-1", accepted: true, head: "c".repeat(40) }],
       pull: { repo: "team/example", number: 1, url: "https://github.com/team/example/pull/1" },
       reviews: [{
-        reviewId: "72", author: "tack-bot[bot]", headSha: "c".repeat(40), verdict: "clean",
+        reviewId: "72", author: "mokoton[bot]", headSha: "c".repeat(40), verdict: "clean",
         summary: "The implementation preserves the verified outputs.", findings: [],
         url: "https://github.com/team/example/pull/1#pullrequestreview-72",
       }],
@@ -252,17 +252,17 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   board.runs = [example];
   await pane.getByText("End-to-end wall time", { exact: true }).waitFor();
   await pane.getByText("12.00%", { exact: true }).waitFor();
-  await pane.getByRole("link", { name: "tack-bot[bot] · cccccccccccc · clean", exact: true }).waitFor();
-  await check("autodev-series");
+  await pane.getByRole("link", { name: "mokoton[bot] · cccccccccccc · clean", exact: true }).waitFor();
+  await check("spur-series");
   await button("Exit fullscreen").click();
   await pane.getByText("Molab evidence", { exact: true }).waitFor();
-  await check("autodev-series-sidebar");
+  await check("spur-series-sidebar");
   board.runs = [];
-  await pane.getByText("No Autodev run in this session yet.").waitFor();
+  await pane.getByText("No Spur run in this session yet.").waitFor();
   await page.locator('.tack-session i[data-tone="warning"]').waitFor();
-  await check("autodev-empty");
+  await check("spur-empty");
   await button("New tab").click();
-  const add = page.getByRole("menuitem", { name: /Superagent/ });
+  const add = page.getByRole("menuitem", { name: /Rein/ });
   await add.hover();
   await capture("02-add-view");
   await add.click();
@@ -284,12 +284,12 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       return tab.contains(hit) || hit?.contains(tab) ? tab.textContent : "covered " + tab.textContent;
     }),
   );
-  assert.deepEqual(labels, ["Autodev", "Superagent"]);
+  assert.deepEqual(labels, ["Spur", "Rein"]);
   console.log("PASS", width, "tab names fit and clear the close control");
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
   await pane.locator(".mc-river-svg").waitFor();
-  await check("09-superagent");
+  await check("09-rein");
   assert.equal(await pane.locator(".mc-swarm-svg").count(), 0);
   await pane.getByRole("tab", { name: "Tasks", exact: true }).click();
   await pane.locator(".mc-stream-table").waitFor();
@@ -297,19 +297,19 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await pane.getByText("Summary", { exact: true }).waitFor();
   await check("10-task");
   await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith("api/superagent") && r.request().method() === "POST"),
+    page.waitForResponse((r) => r.url().endsWith("api/rein") && r.request().method() === "POST"),
     button("Cancel Task").click(),
   ]);
   assert.equal(actions.at(-1).action, "cancel");
   await pane.locator(".mc-stream-row", { hasText: snapshot.tasks.find((t) => t.stage === "blocked").title }).click();
   await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith("api/superagent") && r.request().method() === "POST"),
+    page.waitForResponse((r) => r.url().endsWith("api/rein") && r.request().method() === "POST"),
     button("Run Again").click(),
   ]);
   assert.equal(actions.at(-1).action, "retry");
   await pane.locator(".mc-stream-row", { hasText: snapshot.tasks[1].title }).click();
   await pane.getByText(/Checking the new matrix/).waitFor();
-  await check("superagent-review");
+  await check("rein-review");
   await pane.getByRole("button", { name: /Back to Daemon Triage/ }).click();
   await pane.getByRole("tab", { name: "Monitor", exact: true }).click();
   await button("Exit fullscreen").click();
@@ -319,7 +319,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Ask on an issue").click();
   await pane.getByLabel("Issue / PR #").fill("91");
   await pane.getByLabel("What to do").fill("Check the tests");
-  await check("superagent-ask");
+  await check("rein-ask");
   await button("Queue Task").click();
   await pane.locator("aside").waitFor({ state: "detached" });
   assert.deepEqual(actions.at(-1), {
@@ -339,10 +339,10 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   snapshot.effects.failed = [];
   snapshot.tasks = [];
   await pane.getByText("No recent tasks.").waitFor();
-  await check("superagent-empty");
+  await check("rein-empty");
   off = true;
-  await pane.getByText("Superagent is switched off.").waitFor();
-  await check("superagent-off");
+  await pane.getByText("Rein is switched off.").waitFor();
+  await check("rein-off");
   await pane.locator("summary").click();
   await pane.getByText(/tack web --patch/).waitFor();
 

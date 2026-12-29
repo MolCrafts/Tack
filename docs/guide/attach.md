@@ -39,7 +39,7 @@ The server exposes one tool per Remote method:
 | `tack_read`, `tack_wait` | status, held interactions and condensed log after a cursor; `tack_wait` long-polls up to 60 s |
 | `tack_send`, `tack_stop` | follow up or steer; stop the turn |
 | `tack_plan_mode`, `tack_route`, `tack_answer` | plan mode; who answers (agent or browser); answer a plan review, question or approval |
-| `tack_jobs` | the background jobs a Session owns (shell, compute, autodev, research, …) |
+| `tack_jobs` | the background jobs a Session owns (shell, compute, spur, research, …) |
 | `tack_tools`, `tack_invoke` | the tools a Session's agent sees, and running one directly as that agent |
 | `lab_plan_list`, `lab_plan_read`, `lab_plan_create`, `lab_plan_append` | molab Plans (below) |
 

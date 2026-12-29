@@ -18,8 +18,8 @@ terminals use the molq client, plugins the same through `@tack/compute`.
 `/tmp` or in `$TACK_HOME`, and every kind of it has a limit in age or number that
 `tack-tidy` keeps ([Usage](usage.md#disk)).
 
-**Every task belongs to a session.** A compute job, an autodev run, a
-superagent task, a taskforge item or a research execution is a background job
+**Every task belongs to a session.** A compute job, a spur run, a
+rein task, a taskforge item or a research execution is a background job
 owned by one DSH session.
 - Started from a conversation: it belongs to that conversation.
 - Started from the panel or the command line: it opens a new session with a
@@ -34,12 +34,12 @@ DSH already logs.
 
 **Unfinished work resumes on start only when asked.** A plugin that does work
 itself takes `resumeOnStart` in its row config, a plain DSH loader key set in
-a patch like any other (`- id: tack-superagent` / `config: { resumeOnStart:
-true }`). It is off by default, except for autodev runs, which cost hours when
+a patch like any other (`- id: tack-rein` / `config: { resumeOnStart:
+true }`). It is off by default, except for spur runs, which cost hours when
 they stop unseen.
 - On: what was running or queued when `tack web` stopped carries on when it
-  starts again: superagent tasks, taskforge batches, autodev runs.
-- Off: that work is left stopped (a superagent task blocked, a batch stopped,
+  starts again: rein tasks, taskforge batches, spur runs.
+- Off: that work is left stopped (a rein task blocked, a batch stopped,
   a run interrupted) until someone runs it again.
 - Either way, new events are handled.
 - Compute jobs and research executions run outside Tack. They are always
@@ -56,7 +56,7 @@ workspace in molab's format (`@tack/lab`), so they can be browsed, rerun and
 traced outside Tack.
 
 **Plugin views use the recorded state.** Research places documents and runs
-on a layered canvas. Autodev groups items by wave and Superagent groups
+on a layered canvas. Spur groups items by wave and Rein groups
 tasks by repository. Compute shows the selected job. Taskforge displays the
 batch item's workflow, knowledge and assets. The workflow draws a tree of
 recorded links. Select a node to reveal its other connections or use

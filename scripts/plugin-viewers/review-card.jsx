@@ -1,12 +1,12 @@
-// Composable Superagent Review & PR widget — embeddable inside Autodev (Classic Item Inspector & Pipeline Series)
-// or standalone inside Superagent's own Monitor without duplicating UI code. Bundled by build.mjs.
+// Composable Rein Review & PR widget — embeddable inside Spur (Classic Item Inspector & Pipeline Series)
+// or standalone inside Rein's own Monitor without duplicating UI code. Bundled by build.mjs.
 import { Pill, Icon } from "./parts.jsx";
 import { RailCard } from "./mission.jsx";
 import { useAction } from "./data.js";
 import { duration } from "./format.ts";
-import { isActive, refOf, short, stage, stripAnsi } from "./superagent-task.ts";
+import { isActive, refOf, short, stage, stripAnsi } from "./rein-task.ts";
 
-const SUPERAGENT_API = "api/superagent";
+const REIN_API = "api/rein";
 
 function prHref(task) {
   try {
@@ -19,13 +19,13 @@ function prHref(task) {
 }
 
 /**
- * Composable Superagent Review & CI widget.
+ * Composable Rein Review & CI widget.
  * Supports two inputs:
- * - `task`: live Superagent task from `/api/superagent` (with Retry/Cancel/Open PR actions)
- * - `reviews` + `pull`: commit-pinned Superagent review receipts (e.g. from Autodev Pipeline `run.value`)
+ * - `task`: live Rein task from `/api/rein` (with Retry/Cancel/Open PR actions)
+ * - `reviews` + `pull`: commit-pinned Rein review receipts (e.g. from Spur Pipeline `run.value`)
  */
-export function SuperagentReviewCard({ task, reviews, pull, onRefresh, now = Date.now() }) {
-  const { act, busy, error } = useAction(SUPERAGENT_API, onRefresh);
+export function ReinReviewCard({ task, reviews, pull, onRefresh, now = Date.now() }) {
+  const { act, busy, error } = useAction(REIN_API, onRefresh);
 
   if (task) {
     const pr = task.isPr ? task.number : task.prNumber;
@@ -47,7 +47,7 @@ export function SuperagentReviewCard({ task, reviews, pull, onRefresh, now = Dat
       <RailCard accent>
         <div className="mc-rail-head">
           <span className="tv-row" style={{ gap: 6 }}>
-            <span className="mc-plugin-tag">Superagent</span>
+            <span className="mc-plugin-tag">Rein</span>
             <span className="tv-strong tv-mono">{label}</span>
           </span>
           <Pill status={statusText} />
@@ -118,7 +118,7 @@ export function SuperagentReviewCard({ task, reviews, pull, onRefresh, now = Dat
       <RailCard accent>
         <div className="mc-rail-head">
           <span className="tv-row" style={{ gap: 6 }}>
-            <span className="mc-plugin-tag">Superagent</span>
+            <span className="mc-plugin-tag">Rein</span>
             <span className="tv-strong">{pull ? `PR #${pull.number}` : "Independent Review"}</span>
           </span>
           <Pill status={clean ? "Done" : "Needs user"}>{latest.verdict.replaceAll("_", " ")}</Pill>

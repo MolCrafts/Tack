@@ -412,7 +412,7 @@ export class AttachService {
     return { version: 1, sessions, total: matched.length, nextOffset: offset + limit < matched.length ? offset + limit : null };
   }
 
-  /** The background jobs a Session owns (shell commands, compute, autodev, research, …). */
+  /** The background jobs a Session owns (shell commands, compute, spur, research, …). */
   async jobs(raw: unknown): Promise<AttachJobs> {
     const id = sessionIdOf(raw);
     const registry = this.ctx.get("jobs", false) as { list(caller?: string): readonly JobView[] } | undefined;

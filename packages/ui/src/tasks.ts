@@ -3,7 +3,7 @@
  * projection the browser receives pushed (docs/specs/normalization.md).
  *
  * Every Tack plugin task runs as a DSH job owned by its session (kind
- * `compute`, `autodev`, `superagent`, `taskforge`, `research`), and DSH logs
+ * `compute`, `spur`, `rein`, `taskforge`, `research`), and DSH logs
  * each job's `job/registered` and `job/settled` in that session. The fold
  * reads only those official events, so the binding needs no record of its
  * own and survives restarts with the log. The browser opens each kind's
@@ -12,7 +12,7 @@
 import { z } from "zod";
 
 /** Job kinds that are Tack plugin tasks; each names the right-sidebar tab kind that shows it. */
-export const TACK_TASK_KINDS: readonly string[] = ["compute", "autodev", "superagent", "taskforge", "research"];
+export const TACK_TASK_KINDS: readonly string[] = ["compute", "spur", "rein", "taskforge", "research"];
 
 export const KEY = "tackTasks";
 

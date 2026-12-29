@@ -1,0 +1,12 @@
+# Spur calls the review service directly. This starts no issue or PR watcher.
+#   tack web --patch packages/rein/examples/review.patch.yml
+- id: tack-rein
+  disabled: false
+  config:
+    reviewOnly: true
+    repos: ["MolCrafts/Atomiverse"]
+    auth: app
+    botLogin: "mokoton[bot]"
+    github:
+      appId: 6200989
+      privateKeyFile: ~/.config/tack/rein/mokoton.pem

@@ -24,7 +24,7 @@ return [
   { name: "routeAgentInteractions", summary: "Hand the Session's questions, plan reviews and approvals to the caller (agent) or the browser.", request: session.extend({ route: z.enum(["agent", "browser"]) }) },
   { name: "answerAgentInteraction", summary: "Answer a held question or plan review (answers, or selected/custom), or decide an approval (decision).", request: session.extend({ interactionId: z.string() }).extend(answerSchema.shape) },
   { name: "stopAgentSession", summary: "Cancel the Session's running turn.", request: session },
-  { name: "readAgentJobs", summary: "The background jobs a Session owns: shell commands, compute, autodev, research executions, …", request: session },
+  { name: "readAgentJobs", summary: "The background jobs a Session owns: shell commands, compute, spur, research executions, …", request: session },
   { name: "listAgentTools", summary: "The tools the Session's agent sees, with their argument schemas: plugin tools such as lab_plan_*, compute_*, molab_*.", request: session },
   { name: "invokeAgentTool", summary: "Run one of the Session's tools directly, as its agent, under the same policy and approvals; nothing is added to the conversation. A tool that fails answers with isError.", request: session.extend(invokeSchema.shape) },
 ];

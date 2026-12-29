@@ -2,7 +2,7 @@
 /**
  * Regenerate `src/codex/protocol/` from the installed Codex's own app-server
  * types: the one copy in Tack, used by the harness, `@tack/codex` and the
- * superagent.
+ * rein.
  *
  * `codex app-server generate-ts` emits the whole protocol (hundreds of files);
  * only the transitive closure of the types Tack uses is kept, with import

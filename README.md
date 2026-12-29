@@ -115,8 +115,8 @@ Tack reads `.env` from the working directory or `$TACK_HOME`. See
 
 - [CLI and runtime composition](packages/tack), [main agent](packages/main),
   and [browser UI](packages/ui)
-- [Research](packages/research), [Autodev](packages/autodev),
-  [Superagent](packages/superagent), [Compute](packages/compute),
+- [Research](packages/research), [Spur](packages/spur),
+  [Rein](packages/rein), [Compute](packages/compute),
   and [Taskforge](packages/taskforge)
 - [Profile bundles](bundles), [reference plugin](examples/plugin-echo),
   [user guides](docs/guide), and [design specs](docs/specs)
@@ -148,8 +148,8 @@ Tack is under active development and distributed under the
 | Plugin | What it does |
 | --- | --- |
 | [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
-| [Autodev](docs/guide/autodev.md) | Develops or optimizes from shared discovery. [Pipelines](docs/guide/autodev-pipelines.md) verify evidence and request PR review. |
-| [Superagent](docs/guide/superagent.md) | Watches GitHub repositories and posts replies and PR reviews as the installed GitHub App. |
+| [Spur](docs/guide/spur.md) | Develops or optimizes from shared discovery. [Pipelines](docs/guide/spur-pipelines.md) verify evidence and request PR review. |
+| [Rein](docs/guide/rein.md) | Watches GitHub repositories and posts replies and PR reviews as the installed GitHub App. |
 | [Footage](docs/guide/footage.md) | Records every agent, tool call and command, and shows the whole swarm, every call, and one agent's story. |
 | [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
 | [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |

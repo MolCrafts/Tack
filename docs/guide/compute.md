@@ -6,13 +6,13 @@ profiles): molq submits every job, and one ledger in `tack web` records it. Ever
 Opening a session opens its Tack tasks: every Tack plugin task is a
 background job its session owns, the `tackTasks` session projection
 (@tack/ui) lists them from the session's own log, and the browser opens the
-matching right-sidebar tab (Compute, Autodev) when the session comes on
+matching right-sidebar tab (Compute, Spur) when the session comes on
 screen. Pick a job and open its inspector for resource requests, scheduler
 details, staged results and output. You can cancel a live job or delete a
 finished ledger entry while keeping its results.
-The tabs, Autodev panel and `tack` commands all read the
-same backend in `tack web`; the autodev board is kept in
-`$TACK_HOME/autodev/board.json` across restarts.
+The tabs, Spur panel and `tack` commands all read the
+same backend in `tack web`; the spur board is kept in
+`$TACK_HOME/spur/board.json` across restarts.
 
 ## Clusters, budgets and accounts are molq's
 
@@ -53,7 +53,7 @@ A longer script goes inside a spec, on stdin: `--spec @- <<'EOF' … EOF`. There
 no script file and no job directory to make. A cluster can be a machine that molq
 opens for the first job and closes when it has been idle (`lifecycle` in its
 definition); jobs are submitted to it like to any other. Agents read the exact commands,
-and what the machine's owner set in molq, from the `compute_guide` tool; autodev's workers have
+and what the machine's owner set in molq, from the `compute_guide` tool; spur's workers have
 them in their instructions. These jobs are molq's: see them with `molq job list
 <cluster> --project-root <project>/.tack`.
 
@@ -65,7 +65,7 @@ a change.
 
 **The ledger** (DSH storage domain `compute`, one file,
 `$TACK_HOME/storages/compute.json`) has the jobs Tack's own plugins submit
-through molq (taskforge, autodev's independent checks): every unfinished one and
+through molq (taskforge, spur's independent checks): every unfinished one and
 the last 2,000 finished ones, each carried in its session as a background job.
 The Compute tab, `compute_status`, `compute_cancel`, `compute_logs` and `tack
 compute list | status | cancel | delete | logs` read it. After a restart

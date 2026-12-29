@@ -9,7 +9,7 @@ web
 ## Users
 
 The developer who owns a code base and lets Tack develop it. They start an
-autodev run against a reference implementation (an oracle such as PySCF),
+spur run against a reference implementation (an oracle such as PySCF),
 leave it running unattended for hours across several waves, and come back to
 see where it is, what landed, what is stuck and why. When something looks
 wrong they drill into a single agent call; later they compare runs and the
@@ -19,7 +19,7 @@ the main panel.
 ## Product Purpose
 
 Tack is an agent harness over DeepSeek Harness (DSH). Its browser UI is DSH's
-web shell with Tack's plugins mounted into its slots. The Autodev plugin runs
+web shell with Tack's plugins mounted into its slots. The Spur plugin runs
 an autonomous development loop: per wave it takes a census of gaps against
 the oracle, then for each item runs Research, Implement, Port (one per
 backend), Verify, Optimize rounds and Simplify, gates the item on accuracy
@@ -37,18 +37,18 @@ blocked, unfinished, the ledger). The panel invents no state of its own.
 
 ## Operating Context
 
-- The panel lives in DSH's browser shell: the Autodev entry in the sidebar
-  (main panel, wide) and an Autodev tab in a session's right sidebar.
+- The panel lives in DSH's browser shell: the Spur entry in the sidebar
+  (main panel, wide) and a Spur tab in a session's right sidebar.
 - Every run belongs to a session; it can be started from the panel, from a
-  conversation (`autodev_run`) or from a terminal (`tack autodev run`).
+  conversation (`spur_run`) or from a terminal (`tack spur run`).
 - Compute runs on the one registered cluster (Lavas) through molq; a backend
   is `remote`, `local` or `build-only`.
 - The board keeps up to 50 runs across restarts
-  (`$TACK_HOME/autodev/board.json`).
+  (`$TACK_HOME/spur/board.json`).
 
 ## Capabilities and Constraints
 
-- Autodev groups items by wave on the shared canvas. A phase trail follows
+- Spur groups items by wave on the shared canvas. A phase trail follows
   the run. Select an item to inspect its steps, speed gates and needs.
 - The build bundles the client with the shared viewer. DSH loads the module
   through its module table and supplies React.

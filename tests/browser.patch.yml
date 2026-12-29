@@ -1,4 +1,4 @@
-- id: tack-superagent
+- id: tack-rein
   disabled: false
   config:
     auth: app

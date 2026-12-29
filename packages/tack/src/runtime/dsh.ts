@@ -57,8 +57,8 @@ const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 /** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
-/** Autodev on DSH's workflow engine, run on those providers, with the Autodev panel and `tack autodev`. */
-const TACK_BUNDLE_AUTODEV = "@tack/autodev";
+/** Spur on DSH's workflow engine, run on those providers, with the Spur panel and `tack spur`. */
+const TACK_BUNDLE_SPUR = "@tack/spur";
 /** MCP servers from $TACK_HOME/mcp.json, each through DSH's own MCP client; every profile. */
 const TACK_BUNDLE_MCP = "@tack/mcp";
 /** The one writer of molab Plans (`lab_plan_*`); every profile. */
@@ -68,12 +68,12 @@ const TACK_BUNDLE_FOOTAGE = "@tack/footage";
 /** Tack's one route to compute (molq to the registered cluster), its ledger and `tack compute`; long-lived (web) profiles only. */
 const TACK_BUNDLE_COMPUTE = "@tack/compute";
 /** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
-const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
+const TACK_BUNDLE_REIN = "@tack/rein";
 const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
-/** One-shot subagent providers, after the app bundles and before Tack policy; then autodev, which runs on them. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_AUTODEV];
+/** One-shot subagent providers, after the app bundles and before Tack policy; then spur, which runs on them. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_SPUR];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -83,7 +83,7 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_SUPERAGENT, TACK_BUNDLE_TASKFORGE],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_REIN, TACK_BUNDLE_TASKFORGE],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
   supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_SUPERVISE],
   /**
@@ -114,11 +114,11 @@ export const HOST_PLANE: Readonly<Record<string, "host" | "app" | "tools">> = {
   [TACK_BUNDLE_UI]: "app",
   [TACK_BUNDLE_ATTACH]: "app",
   [TACK_BUNDLE_FOOTAGE]: "app",
-  [TACK_BUNDLE_SUPERAGENT]: "app",
+  [TACK_BUNDLE_REIN]: "app",
   [TACK_BUNDLE_TASKFORGE]: "app",
   [TACK_BUNDLE_RESEARCH]: "app",
   [TACK_BUNDLE_RESEARCH_RUN]: "app",
-  [TACK_BUNDLE_AUTODEV]: "tools",
+  [TACK_BUNDLE_SPUR]: "tools",
   [TACK_BUNDLE_COMPUTE]: "tools",
   [TACK_BUNDLE_LAB]: "tools",
   [TACK_BUNDLE_MCP]: "tools",

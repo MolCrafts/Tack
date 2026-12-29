@@ -1,5 +1,5 @@
 /* Shared @tack/ui Mission-Control primitives (SwarmFlow, ClusterMatrix, ActivityRiver,
- * MetricStrip, StreamTable, TriageRail). Consumed by Autodev, Superagent, and future high-scale plugins.
+ * MetricStrip, StreamTable, TriageRail). Consumed by Spur, Rein, and future high-scale plugins.
  * Zero literal colors: every color resolves through @tack/ui semantic tokens. All text uses rem. */
 .tv .mc-shell {
   display: flex;
@@ -657,7 +657,7 @@
   opacity: 0.88;
 }
 
-/* Embedded composable plugin widget styling (e.g. SuperagentReviewCard inside Autodev) */
+/* Embedded composable plugin widget styling (e.g. ReinReviewCard inside Spur) */
 .tv .mc-plugin-tag {
   display: inline-flex;
   align-items: center;

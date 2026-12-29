@@ -9,9 +9,9 @@
  *   <project>/.tack/worktrees/        7 days idle, and only when nothing in it
  *                                     is held nowhere else: uncommitted or
  *                                     ignored files, commits of no branch
- *   <project>/.tack/autodev/evidence/ one archive per item after 2 idle days,
+ *   <project>/.tack/spur/evidence/ one archive per item after 2 idle days,
  *                                     removed after 30
- *   <project>/.tack/autodev/backlog.git  kept: one small repository with who has
+ *   <project>/.tack/spur/backlog.git  kept: one small repository with who has
  *                                     which item of a shared backlog, which
  *                                     every run brings up to date
  *   <project>/.tack/tmp/, /tmp/tack-work/  2 days; tack-work 100 GiB in all,
@@ -21,7 +21,7 @@
  *                                     inputs and trajectories.zip; an
  *                                     undelivered task keeps everything
  *   Tack's own temporary directories  1 day
- *   $TACK_HOME/autodev/journals/, load/  7 days
+ *   $TACK_HOME/spur/journals/, load/  7 days
  *   $TACK_HOME/question/jobs/, notices/  90 days, once the job is settled or
  *                                     the notice delivered and the task is
  *                                     delivered or gone
@@ -228,7 +228,7 @@ async function onlyThere(tree: string): Promise<string | undefined> {
   const ignored = status.filter((line) => line.startsWith("!! ")).map((line) => line.slice(3));
   if (ignored.length < status.length) return "it has uncommitted work";
   // Jobs started in a worktree leave their output in a `.tack` of its own, which ages like any other; an evidence directory is not that.
-  const kept = ignored.find((path) => !path.replace(/\/$/, "").split("/").some((part) => REMADE.test(part)) && !(path === ".tack/" && !existsSync(join(tree, ".tack", "autodev"))));
+  const kept = ignored.find((path) => !path.replace(/\/$/, "").split("/").some((part) => REMADE.test(part)) && !(path === ".tack/" && !existsSync(join(tree, ".tack", "spur"))));
   if (kept !== undefined) return `it has files git ignores that no build makes again: ${kept}`;
   const branch = await git("symbolic-ref", "-q", "HEAD").catch(() => "");
   if (branch === "" && (await git("for-each-ref", "--count=1", "--contains", "HEAD")).trim() === "") return "its commits are on no branch";
@@ -239,8 +239,8 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
   const report: TidyReport = { removed: [], packed: [], kept: [] };
   const due: Due[] = [
     ...older(tmp, now - DAY, (name) => OWN_TMP.test(name) && ownDirectory(join(tmp, name))),
-    ...older(join(home, "autodev", "journals"), now - 7 * DAY),
-    ...older(join(home, "autodev", "load"), now - 7 * DAY, (name) => name.endsWith(".jsonl")),
+    ...older(join(home, "spur", "journals"), now - 7 * DAY),
+    ...older(join(home, "spur", "load"), now - 7 * DAY, (name) => name.endsWith(".jsonl")),
     ...closedRecords(home, now - 90 * DAY),
   ];
   for (const root of new Set(work)) due.push(...(await dueWork(root, now, workLimit)));
@@ -253,8 +253,8 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
       ...older(join(root, "tmp"), now - 2 * DAY),
       ...deliveredLeftovers(project, now - 30 * DAY).map((path) => ({ path, before: Number.POSITIVE_INFINITY })),
     );
-    for (const target of entries(join(root, "autodev", "evidence"))) {
-      for (const { path: item } of older(join(root, "autodev", "evidence", target.name), now)) {
+    for (const target of entries(join(root, "spur", "evidence"))) {
+      for (const { path: item } of older(join(root, "spur", "evidence", target.name), now)) {
         const at = await lastChange(item, now - 2 * DAY);
         if (at < now - 30 * DAY) due.push({ path: item, before: now - 30 * DAY });
         if (at < now - 30 * DAY || at >= now - 2 * DAY || !lstatSync(item).isDirectory()) continue;

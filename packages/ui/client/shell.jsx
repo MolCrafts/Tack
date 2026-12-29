@@ -6,7 +6,7 @@ import { useJson } from "../../../scripts/plugin-viewers/data.js";
 import parts from "../../../scripts/plugin-viewers/parts.css";
 import styles from "./shell.css";
 
-const presets = ["research", "autodev", "superagent"];
+const presets = ["research", "spur", "rein"];
 const titleOf = (s) => (s?.blank ? "New session" : s?.displayTitle || s?.title || "Untitled session");
 function useViews(tabs) {
   return React.useSyncExternalStore(
@@ -16,7 +16,7 @@ function useViews(tabs) {
 }
 function useWaiting(views) {
   const enabled = (kind) => views.some((v) => v.kind === kind);
-  const agent = useJson(enabled("superagent") ? "api/superagent?waiting=1" : null, null, 5000);
+  const agent = useJson(enabled("rein") ? "api/rein?waiting=1" : null, null, 5000);
   const forge = useJson(enabled("taskforge") ? "api/tack/taskforge?waiting=1" : null, null, 5000);
   return new Set([...(agent.data?.sessions ?? []), ...(forge.data?.sessions ?? [])]);
 }

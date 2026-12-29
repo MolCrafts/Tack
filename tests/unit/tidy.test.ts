@@ -31,13 +31,13 @@ describe("tack-tidy", () => {
     const jobs = ".tack/.molq/jobs";
     const gone = [
       put(project, `${jobs}/done/results.json`, 8),
-      put(project, ".tack/autodev/evidence/t/old/a.txt", 31), put(project, ".tack/tmp/old/x", 3), put(tmp, "tack-work/run/old/x", 3),
-      put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "autodev/journals/old.jsonl", 8), put(home, "autodev/load/gpu.jsonl", 8),
+      put(project, ".tack/spur/evidence/t/old/a.txt", 31), put(project, ".tack/tmp/old/x", 3), put(tmp, "tack-work/run/old/x", 3),
+      put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "spur/journals/old.jsonl", 8), put(home, "spur/load/gpu.jsonl", 8),
     ];
     const stay = [
-      put(project, `${jobs}/fresh/results.json`, 6), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/autodev/ledgers/t.md", 400),
-      put(project, ".tack/autodev/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
-      put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "autodev/journals/new.jsonl", 3),
+      put(project, `${jobs}/fresh/results.json`, 6), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/spur/ledgers/t.md", 400),
+      put(project, ".tack/spur/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
+      put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "spur/journals/new.jsonl", 3),
     ];
     const dry = await tidy({ home, projects: [project], tmp, work, now, dryRun: true });
     for (const path of gone) expect(existsSync(path)).toBe(true);
@@ -69,8 +69,8 @@ describe("tack-tidy", () => {
 
   it("makes one archive of an item's evidence once it is idle, and that goes after 30 days", async () => {
     const { home, project, tmp, work } = scene();
-    for (const name of ["a.log", "b.log", "c.log"]) put(project, `.tack/autodev/evidence/t/mp2/${name}`, 5);
-    const dir = join(project, ".tack/autodev/evidence/t");
+    for (const name of ["a.log", "b.log", "c.log"]) put(project, `.tack/spur/evidence/t/mp2/${name}`, 5);
+    const dir = join(project, ".tack/spur/evidence/t");
     const { removed, packed } = await tidy({ home, projects: [project], tmp, work, now });
     expect([removed, packed]).toEqual([[], [join(dir, "mp2")]]);
     expect(readdirSync(dir)).toEqual(["mp2.tar.gz"]);

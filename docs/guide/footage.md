@@ -50,7 +50,7 @@ over.
 What it cannot see: the commands of DSH's own Claude Code subagent, of which DSH
 tells only the start and the end. A job a worker submits with molq shows as the
 moment of its submission; jobs of Tack's own plugins show with their whole
-duration. Commands the superagent's workers ran have no duration.
+duration. Commands the rein's workers ran have no duration.
 
 ## For plugins
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import { settleTurn } from "../../packages/codex/src/run.js";
 import { dropOptionalNulls, strictSchema } from "../../packages/codex/src/strict-schema.js";
 
-// The shape autodev's stage schema has: required status/summary, optional fields, an enum, nested arrays of objects.
+// The shape spur's stage schema has: required status/summary, optional fields, an enum, nested arrays of objects.
 const schema = {
   type: "object",
   required: ["status", "backends"],

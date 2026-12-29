@@ -1,11 +1,11 @@
 import { expect, it, rs } from "@rstest/core";
 import { citations, workflowGraph } from "../../scripts/plugin-viewers/graph.ts";
 import {
-  autodevState,
+  spurState,
   documentState,
   parallelState,
   runState,
-  superagentState,
+  reinState,
   taskState,
 } from "../../scripts/plugin-viewers/state.ts";
 import { workflowFixture } from "../workflow-fixture.ts";
@@ -86,10 +86,10 @@ it("renders task, run and lane progress from the source counts", () => {
     title: "Step " + i,
     status: i === 0 ? "done" : i === 1 ? "running" : "pending",
   }));
-  expect(autodevState("running", steps)).toMatchObject({ fraction: 1 / 6, label: "Step 1 1/6", repeats: 0 });
-  expect(autodevState("blocked", steps).label).toBe("blocked at Step 1");
-  expect(autodevState("merged", steps, 2).label).toBe("merged 2.00×");
-  expect(autodevState("needs-user", steps).tone).toBe("you");
+  expect(spurState("running", steps)).toMatchObject({ fraction: 1 / 6, label: "Step 1 1/6", repeats: 0 });
+  expect(spurState("blocked", steps).label).toBe("blocked at Step 1");
+  expect(spurState("merged", steps, 2).label).toBe("merged 2.00×");
+  expect(spurState("needs-user", steps).tone).toBe("you");
   for (const [stage, waitingOn, tone, label] of [
     ["waiting", "human", "you", "waiting for you 1/2"],
     ["waiting", "ci", "partial", "waiting for CI 1/2"],
@@ -97,7 +97,7 @@ it("renders task, run and lane progress from the source counts", () => {
     ["failed", "", "failed", "blocked at Check"],
     ["blocked", "", "failed", "blocked at Check"],
   ] as const)
-    expect(superagentState({ origin: "ci", stage, waitingOn, attempts: 3 }, tasks)).toMatchObject({
+    expect(reinState({ origin: "ci", stage, waitingOn, attempts: 3 }, tasks)).toMatchObject({
       tone,
       label,
       repeats: 3,

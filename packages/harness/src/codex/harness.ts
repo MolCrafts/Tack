@@ -45,7 +45,7 @@ export function threadSettings(spec: SessionSpec): Pick<ThreadStartParams, "cwd"
     developerInstructions: codexInstructions(spec),
     // The bridge's tools run under the host's own policy; Codex's `never` would otherwise refuse every call.
     // They include foreground workflows and subagents that run for hours: Codex's default MCP call timeout
-    // (300 s) cancelled autodev's first agent mid-run, so the bridge gets BRIDGE_TOOL_TIMEOUT_SEC instead.
+    // (300 s) cancelled spur's first agent mid-run, so the bridge gets BRIDGE_TOOL_TIMEOUT_SEC instead.
     ...(spec.toolsUrl !== undefined && {
       config: { mcp_servers: { [BRIDGE_SERVER_NAME]: { url: spec.toolsUrl, default_tools_approval_mode: "approve", tool_timeout_sec: BRIDGE_TOOL_TIMEOUT_SEC } } },
     }),

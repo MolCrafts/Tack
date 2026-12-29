@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { type Activity, commandOf, follow, report, reportNative } from "../../packages/devkit/src/activity.ts";
-import { reportRuns } from "../../packages/autodev/src/footage.ts";
-import type { WorkflowEvents } from "../../packages/autodev/src/runs.ts";
+import { reportRuns } from "../../packages/spur/src/footage.ts";
+import type { WorkflowEvents } from "../../packages/spur/src/runs.ts";
 import { clusters, stacked, times } from "../../packages/footage/client/layout.ts";
 import { apply, pluginOf } from "../../packages/footage/src/index.ts";
 import { Footage } from "../../packages/footage/src/store.ts";
@@ -186,14 +186,14 @@ describe("the plugin", () => {
   });
 });
 
-describe("an autodev run", () => {
+describe("a spur run", () => {
   it("is told as a run, agents with step and item, and items that wait, land or are given up", () => {
     const listeners = new Map<string, (...args: never[]) => void>();
     const emit = (event: string, ...args: unknown[]): void => listeners.get(event)?.(...(args as never[]));
     const footage = memory();
     const leave = follow((said) => footage.record({ at: T, ...said }));
     reportRuns({ on: (event: string, listener: never) => listeners.set(event, listener) } as unknown as WorkflowEvents, () => ({ saved: { sessionId: "s", args: { target: "/work/solver", agents: 8 } } }) as never);
-    const info = { id: "r", meta: { name: "autodev", phases: ["Census", "Research", "Implement", "Port", "Verify", "Deliver"].map((title) => ({ title })) } };
+    const info = { id: "r", meta: { name: "spur", phases: ["Census", "Research", "Implement", "Port", "Verify", "Deliver"].map((title) => ({ title })) } };
     emit("workflow/start", info);
     for (const slug of ["a", "b", "c", "d"]) emit("workflow/fact", info, { fact: "item", slug, state: "queued" });
     emit("workflow/agent-start", info, { seq: 1, label: "port-a-cuda", phase: "Port", item: "a", childId: "x" });
@@ -207,7 +207,7 @@ describe("an autodev run", () => {
     emit("workflow/end", info, { stopReason: "cancelled" });
     leave();
     expect(headline(footage)).toBe("The run is over: 1 landed, 1 given up, 2 unfinished");
-    expect(footage.all("SELECT * FROM calls WHERE kind = 'run'")[0]).toMatchObject({ name: "autodev: solver", outcome: "cancelled", step: "Census,Research,Implement,Verify,Merge" });
+    expect(footage.all("SELECT * FROM calls WHERE kind = 'run'")[0]).toMatchObject({ name: "spur: solver", outcome: "cancelled", step: "Census,Research,Implement,Verify,Merge" });
     expect(JSON.stringify(footage.all("SELECT * FROM calls"))).not.toContain("licence");
   });
 });
@@ -231,20 +231,20 @@ describe("what the panel shows", () => {
 
   it("counts every call, whatever the slices", () => {
     const run = footage.find("run-1")!.id;
-    const seen = calls(footage, { since: 0, run }, T, ["lab", "autodev"]);
+    const seen = calls(footage, { since: 0, run }, T, ["lab", "spur"]);
     const [{ size: commands } = { size: 0 }] = footage.all("SELECT count(*) AS size FROM calls WHERE kind = 'command'");
     const track = seen.tracks.find((one) => one.id === "command")!;
     expect(track.calls).toBe(commands);
     expect(track.ticks.reduce((sum, [, n]) => sum + n, 0)).toBe(commands);
     expect(track.ticks.every(([slice]) => slice >= 0 && slice < seen.slices)).toBe(true);
-    expect(seen.tracks.filter((one) => one.where === "plugin").map((one) => [one.label, one.calls])).toEqual([["compute", 4], ["autodev", 1], ["lab", 0]]);
+    expect(seen.tracks.filter((one) => one.where === "plugin").map((one) => [one.label, one.calls])).toEqual([["compute", 4], ["spur", 1], ["lab", 0]]);
     expect(seen.headline).toMatch(/1 plugin was never used$/);
   });
 
   it("tells one agent's story from the conversation down to its commands", () => {
     const waiting = swarm(footage, scope, T).groups.find((group) => group.name === "Merge")!.waiting[0]!;
     const story = one(footage, waiting, T)!;
-    expect(story.callers.map((piece) => piece.name)).toEqual(["Conversation", "autodev_run, plugin autodev", "Run autodev: solver"]);
+    expect(story.callers.map((piece) => piece.name)).toEqual(["Conversation", "spur_run, plugin spur", "Run spur: solver"]);
     expect(story.steps.at(-1)).toMatchObject({ tone: "waiting", end: T });
     expect(story.steps.at(-1)!.name).toMatch(/^waiting for merge, /);
     expect(story.lanes.map((lane) => lane.name)).toEqual(["Commands", "File changes", "molq jobs"]);
