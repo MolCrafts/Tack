@@ -1,6 +1,6 @@
 /** What the writer of molab's format must not lose or mix up: other people's files, names, assets, history. */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
@@ -98,15 +98,11 @@ describe("assets", () => {
 
   it("a write that fails leaves the old asset whole, and one cut short between the two renames is taken up again", () => {
     const host = openWorkspace(temp()).project("p");
-    const add = (from: string) => host.importAsset({ title: "t", source: from, createdBy: software });
+    const add = (from: string, tags = {}) => host.importAsset({ title: "t", source: from, createdBy: software, tags });
     const kept = add(source("old"));
-    const dir = temp();
-    writeFileSync(join(dir, "x"), "new");
-    writeFileSync(join(dir, "y"), "new");
-    chmodSync(join(dir, "y"), 0o000);
-    expect(() => add(dir)).toThrow();
-    chmodSync(join(dir, "y"), 0o600);
-    expect(() => add(join(dir, "none"))).toThrow();
+    // It fails when the new bytes are there already: no JSON holds a bigint.
+    expect(() => add(source("new"), { size: 1n })).toThrow(/BigInt/);
+    expect(() => add(join(temp(), "none"))).toThrow();
     expect(readFileSync(kept.path, "utf8")).toBe("old");
     expect(readdirSync(join(host.dir, "assets"))).toEqual(["t"]);
     execFileSync("mv", [kept.dir, join(host.dir, "assets", ".t.old")]);

@@ -173,8 +173,9 @@ describe("at scale", () => {
 
   it("lets several runs claim hundreds of items in a few pushes and without a request to the tracker for each", async () => {
     const hub = fakePlane({ size: 500 });
-    for (let i = 0; i < 600; i++) hub.write(`Gap ${i}`, "x");
-    const runs = await Promise.all(["ann", "bo", "cy"].map((login, i) => hub.join(login, `m${i}`)));
+    // More than one push takes, and each claim is a git process of its own: no more than that needs.
+    for (let i = 0; i < 420; i++) hub.write(`Gap ${i}`, "x");
+    const runs = await Promise.all(["ann", "bo"].map((login, i) => hub.join(login, `m${i}`)));
     const items = (await Promise.all(runs.map((run) => run.list())))[0]!.map((entry) => entry.item);
     const [asked, pushed] = [hub.calls.length, hub.pushes.count];
     const won = await Promise.all(runs.map((run) => Promise.all(items.map((one) => run.claim(one)))));
