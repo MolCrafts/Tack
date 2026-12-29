@@ -61,7 +61,8 @@ interface Page<T> {
   next_page_results?: boolean;
 }
 
-const SOURCE = "spur";
+/** The mark on the board, not a name: WiSE's AutoDev reads and writes the same one, so that no item is done twice. */
+const SOURCE = "autodev";
 /** The state for each column; those Plane does not start a project with are created. */
 const STATES: Record<Exclude<Column, "idea">, { name: string; group: string; color: string }> = {
   open: { name: "Todo", group: "unstarted", color: "#60646C" },

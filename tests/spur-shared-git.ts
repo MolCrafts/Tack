@@ -32,7 +32,7 @@ export function sharedGit() {
     /** A commit nobody has yet. */
     commit: () => (git(own, "commit", "-q", "--allow-empty", "-m", "work"), git(own, "rev-parse", "HEAD")),
     /** All that the refs say to who can read the repository. */
-    said: () => git(remote, "for-each-ref", "--format=%(authorname) %(authoremail) %(contents)", "refs/spur"),
+    said: () => git(remote, "for-each-ref", "--format=%(authorname) %(authoremail) %(contents)", "refs/autodev"),
     push: (commit: string, branch: string) => void git(own, "push", "-q", remote, `${commit}:refs/heads/${branch}`),
   };
 }

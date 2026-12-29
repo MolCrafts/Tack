@@ -29,7 +29,7 @@ export function fakeGitHub() {
 
   const write = (title: string, body: string, more: Partial<FakeIssue> = {}): FakeIssue => {
     const number = issues.length + 1;
-    const issue: FakeIssue = { number, html_url: `https://github.com/o/r/issues/${number}`, title, body, state: "open", labels: [{ name: "spur" }], assignees: [], updated_at: at(), author_association: "MEMBER", user: { login: "person" }, ...more };
+    const issue: FakeIssue = { number, html_url: `https://github.com/o/r/issues/${number}`, title, body, state: "open", labels: [{ name: "autodev" }], assignees: [], updated_at: at(), author_association: "MEMBER", user: { login: "person" }, ...more };
     issues.push(issue);
     return issue;
   };
@@ -76,7 +76,7 @@ export function fakeGitHub() {
     return github({ repo: "o/r", ...options }, { owner, dir, target: "dev", signal: new AbortController().signal }, world);
   };
 
-  const STATES = { claimed: "spur:working", merged: "spur:merged", blocked: "spur:blocked", handed_over: "spur:person" };
+  const STATES = { claimed: "autodev:working", merged: "autodev:merged", blocked: "autodev:blocked", handed_over: "autodev:person" };
   /** What people see. */
   const seen = () =>
     issues.map(({ title, state, labels, assignees }) => ({
@@ -85,6 +85,6 @@ export function fakeGitHub() {
       names: assignees.map((one) => one.login),
     }));
   /** What a person does to a card. */
-  const put = (index: number, column: "open" | "done") => void Object.assign(issues[index]!, { updated_at: at() }, column === "done" ? { state: "closed" } : { labels: [{ name: "spur" }] });
+  const put = (index: number, column: "open" | "done") => void Object.assign(issues[index]!, { updated_at: at() }, column === "done" ? { state: "closed" } : { labels: [{ name: "autodev" }] });
   return { ...git, join, write, put, seen, issues, comments: () => comments.map(({ body }) => body), board, calls, clock, down };
 }

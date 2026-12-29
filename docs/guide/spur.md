@@ -437,7 +437,7 @@ no item goes to two of them.
 { "backlog": { "kind": "github", "repo": "owner/name", "project": 7 } }
 ```
 
-Each item is an issue with the label `spur`. `repo` needs push access, and where it is
+Each item is an issue with the label `autodev`. `repo` needs push access, and where it is
 public so are the items. `project` (with `project_owner`) also shows them on a GitHub Project,
 for which `gh auth refresh -s project` is needed once.
 
@@ -453,7 +453,9 @@ The key itself never goes in the args. Cards in the column `Backlog` are ideas a
 
 On both:
 
-- A run claims an item before it works on it. Claims are git refs under `refs/spur/` in
+- Boards and claims carry the mark `autodev`, the same as WiSE's AutoDev: runs of the two share a
+  board and do nothing twice.
+- A run claims an item before it works on it. Claims are git refs under `refs/autodev/` in
   `repo` (no branches), many in one push, so the tracker's rate limit holds up nobody. A run not
   heard of for two hours loses its items to others.
 - What waits on the board is taken first. A census runs only when it is empty: one agent for
@@ -464,7 +466,7 @@ On both:
 - A merged item shows as merged, and as done once `target_branch` in `repo` has the commit.
 - People take part on the board: an item assigned to a person is left alone; one that was
   blocked or handed over is open again when it is put back to `Todo` (on GitHub: when that label is
-  removed); an item a person wrote is taken too (on GitHub with the label `spur`, and only from
+  removed); an item a person wrote is taken too (on GitHub with the label `autodev`, and only from
   people who may push).
 - While the board cannot be reached, items at hand go on, none is taken, and the results are written
   once it is back.

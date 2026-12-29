@@ -4,7 +4,7 @@
  * the ref at is taken or refused, so of several runs exactly one gets a name. (Issues, labels and assignees have no such write: there the
  * last one wins and nobody is told.)
  *
- * The refs are under refs/spur/: no branches, and nothing is built for them.
+ * The refs are under refs/autodev/: no branches, and nothing is built for them.
  * Each points to an empty commit whose message is the lease.
  */
 import { existsSync } from "node:fs";
@@ -29,7 +29,8 @@ export interface Lease {
 
 export type Git = (args: string[], input?: string) => Promise<string>;
 
-const ROOT = "refs/spur/";
+/** Shared with WiSE's AutoDev, as the marks on the boards are. */
+const ROOT = "refs/autodev/";
 const TRIES = 8;
 /** Refs in one push. */
 const BATCH = 400;
@@ -169,7 +170,7 @@ export class Leases {
     await this.git(["fetch", "-q", "--prune", "--no-tags", "--no-write-fetch-head", this.url, `+${ROOT}*:${ROOT}*`]);
     const known: typeof this.known = new Map();
     for (const line of (await this.git(["for-each-ref", "--format=%(objectname) %(refname) %(contents:subject)", ROOT])).split("\n")) {
-      const [, oid, name, text] = /^(\S+) refs\/spur\/(\S+) (.*)$/.exec(line) ?? [];
+      const [, oid, name, text] = /^(\S+) refs\/autodev\/(\S+) (.*)$/.exec(line) ?? [];
       if (oid === undefined) continue;
       known.set(name!, { oid, lease: leaseOf(text!) });
     }

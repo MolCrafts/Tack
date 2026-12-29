@@ -1,5 +1,5 @@
 /**
- * Items as issues of a GitHub repository, with the label `spur` and one for
+ * Items as issues of a GitHub repository, with the label `autodev` and one for
  * where they are; a project board shows the same when one is named.
  */
 import { command, readRemote } from "../core/process.js";
@@ -44,12 +44,13 @@ interface Issue {
 
 type IssueCard = Card & { issue: Issue };
 
-const LABEL = "spur";
-const LABELS = { claimed: "spur:working", merged: "spur:merged", blocked: "spur:blocked", handed_over: "spur:person" } as const;
+/** Shared with WiSE's AutoDev: marks on the board, not a name. */
+const LABEL = "autodev";
+const LABELS = { claimed: "autodev:working", merged: "autodev:merged", blocked: "autodev:blocked", handed_over: "autodev:person" } as const;
 const SHOWN: Record<Column, string> = { idea: "Todo", open: "Todo", claimed: "In Progress", merged: "Done", done: "Done", blocked: "Todo", handed_over: "Todo" };
 /** On a public repository anybody can write an issue, and what an item says is work for an agent. */
 const TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"];
-const OPEN = "<!-- spur-item ";
+const OPEN = "<!-- autodev-item ";
 const CLOSE = " -->";
 
 export async function github(options: GitHubOptions, place: Place, world: World = real(options, place)): Promise<Backlog> {
