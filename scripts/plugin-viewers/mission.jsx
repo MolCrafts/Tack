@@ -88,7 +88,7 @@ export function MetricStrip({ items }) {
 }
 
 /** Generic Vogel-spiral dot-cluster pipeline flow (O(1) SVG paths for 10–2,000+ items). */
-export function SwarmFlow({ stages, backArc, filterIds, selectedId, onSelect, renderHover, stageBadges }) {
+export function SwarmFlow({ stages, backArc, filterIds, selectedId, onSelect, renderHover }) {
   const [ref, { width, height }] = useSize();
   const [hovered, setHovered] = useState(null);
 
@@ -263,20 +263,6 @@ export function SwarmFlow({ stages, backArc, filterIds, selectedId, onSelect, re
             })}
           </svg>
         )}
-
-        {/* Optional composable stage badges (e.g. "Rein · 14 PRs" under Merge) */}
-        {stageBadges &&
-          width > 0 &&
-          layout.clusters.map(({ stage, x, r }) => {
-            const badge = stageBadges[stage.name];
-            if (!badge) return null;
-            const top = Math.min(H - 22, cy + r + 45);
-            return (
-              <span key={stage.name} className="mc-stage-badge" style={{ left: x, top }}>
-                {badge}
-              </span>
-            );
-          })}
 
         {hovered && renderHover && (
           <div

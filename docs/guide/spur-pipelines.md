@@ -33,31 +33,30 @@ Select the pipeline in the Spur panel, pass JSON to `spur_run`, or use
 ```
 
 The same DSH session owns the job and each provider call. The panel shows
-candidate history, paired timings, checks, review links and Molab references.
+candidate history, paired timings, checks, reviews and Molab references.
 Use `tack spur status RUN_ID --follow` or `tack spur cancel RUN_ID`.
 With `--follow`, a blocked series or unresolved review exits 2. A cancelled
 or failed job exits 1. Read the result's `status` for the outcome.
 
 - `verified` retains `refs/tack/spur/RUN_ID` locally.
-- `pr_open` reports the open PR when no review was requested.
-- `reviewed` means the reviewer found no required changes for the final head.
-- `needs_human` preserves the PR for human follow-up.
+- `pr_open` reports the open PR. With a review, its head passed it.
+- `needs_human` means the review was not settled: the commit is retained
+  locally, and no PR is opened.
 - `blocked` means a required verification or attempt budget stopped delivery.
 
 For a PR, the operator must enable `publish: true` and the caller must specify
-`"deliver": "pr"`. Add `"review": "rein"` to request a review after
-the PR exists. The [review-only service](rein.md#review-only-service-for-spur)
-must be installed for that repository. The PR goes to the configured branch.
-Before pushing, Tack checks the remote URL, target SHA and current feature
-branch. Only Spur writes commits. The review service uses its own GitHub
-App installation to post a `COMMENT` on the measured head. The PR publisher's
-GitHub CLI login cannot substitute for the App. The run panel and evidence
-record show the author confirmed by GitHub. A request for changes returns findings to
-Spur. A verified revision updates the same branch and PR and gets its own
-review. Three revision rounds are allowed. Stale or duplicate feedback, failed
-revisions or an inconclusive assessment stop automatic updates. The workflow
-leaves merging to the maintainer. Labels and automatic merge are disabled
-for pipelines.
+`"deliver": "pr"`. The PR goes to the configured branch, once, with the
+commit that passed everything before it. Before pushing, Tack checks the
+remote URL, target SHA and that the feature branch does not exist yet. The
+workflow leaves merging to the maintainer.
+
+Add `"review": "rein"` to have [Rein](rein.md) read the verified commit before
+it is delivered, with `"deliver": "local"` as well. This is a local call; it
+needs neither a PR nor a GitHub App. When Rein asks for changes, Spur revises
+the commit, verifies and measures it again, and shows it to Rein again, at most
+three times. A review that does not name the commit it read, that is still not
+clean after three rounds, or that needs a person's decision ends the run with
+`needs_human`. The panel and the evidence record hold every review.
 
 ## Install an adapter
 
@@ -148,7 +147,7 @@ checks in [evaluate](../../packages/spur/examples/atomiverse-rhf/evaluate).
 Look under `projects/spur/experiments/performance-series/runs/` in the
 configured workspace. Each execution has JSON under `out/`, a journal and
 registered Molab assets with SHA-256 digests. The panel also links the PR
-and reviews. Recompute a timing decision offline using the published head
+and shows the reviews. Recompute a timing decision offline using the published head
 and evidence digest from a trusted source.
 
 ```sh

@@ -1,5 +1,5 @@
 /**
- * The host's own git. It works in checkouts a worker has written to, next to
+ * The host's own git. It works in checkouts a reader has written to, next to
  * the App's token, so a repository's configuration may not decide what runs:
  * no hooks, no fsmonitor, no signing program, no credential helper, no user or
  * system configuration, and an environment of a few names (./env.ts). Before
@@ -8,7 +8,7 @@
  * rewrites, a proxy.
  *
  * A token goes to git in its environment, as a header for one URL: never on
- * the command line, in a file, or in a repository a worker can write to.
+ * the command line, in a file, or in a repository a reader can write to.
  */
 import { lstatSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,7 +16,7 @@ import { writeAtomic } from "@tack/lab";
 import { gitEnv } from "./env.js";
 import { exec, type ExecResult, run } from "./exec.js";
 
-/** Where a repository is fetched from and pushed to; `token` is short-lived and never stored. */
+/** Where a repository is fetched from; `token` is short-lived and never stored. */
 export interface GitRemote {
   url: string;
   token?: string;
@@ -75,8 +75,8 @@ export function ownsGitDir(path: string): boolean {
   return lstatSync(join(path, ".git"), { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
-/** Write a checkout's git configuration anew: its storage format, the mirror as `origin`, the bot's name, and nothing else. */
-export async function sealCheckout(path: string, mirror: string, identity: { name: string; email: string }): Promise<void> {
+/** Write a checkout's git configuration anew: its storage format, the mirror as `origin`, and nothing else. */
+export async function sealCheckout(path: string, mirror: string): Promise<void> {
   if (!ownsGitDir(path)) throw new Error(`the checkout's .git is no longer its own directory: ${path}`);
   const dir = join(path, ".git");
   rmSync(join(dir, "commondir"), { force: true }); // would make git read another directory's configuration
@@ -86,7 +86,6 @@ export async function sealCheckout(path: string, mirror: string, identity: { nam
     ...kept.flatMap(([key, value]) => [`[${key.split(".")[0]}]`, `\t${key.split(".")[1]} = ${value}`]),
     "[core]", "\tbare = false", "\tlogallrefupdates = true",
     '[remote "origin"]', `\turl = ${quoted(mirror)}`, "\tfetch = +refs/heads/*:refs/remotes/origin/*",
-    "[user]", `\tname = ${quoted(identity.name)}`, `\temail = ${quoted(identity.email)}`,
   ];
   writeAtomic(join(dir, "config"), `${lines.join("\n")}\n`);
 }

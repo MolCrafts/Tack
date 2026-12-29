@@ -1,5 +1,4 @@
-// Thin Spur domain adapter composing shared @tack/ui Mission-Control primitives
-// + embeddable ReinReviewCard widget (zero duplicated visualization code).
+// Thin Spur domain adapter composing shared Mission-Control primitives.
 import { Field, Icon, Pill, Reference, Steps, Table, insertInChat } from "../../../scripts/plugin-viewers/parts.jsx";
 import {
   ActivityRiver,
@@ -8,8 +7,6 @@ import {
   SwarmFlow,
   TriageRail,
 } from "../../../scripts/plugin-viewers/mission.jsx";
-import { ReinReviewCard } from "../../../scripts/plugin-viewers/review-card.jsx";
-import { matchReinTask } from "../../../scripts/plugin-viewers/rein-task.ts";
 import { duration } from "../../../scripts/plugin-viewers/format.ts";
 import { speeds } from "./model.ts";
 import { clock, span, startOf } from "./pace.jsx";
@@ -39,7 +36,7 @@ function AnswerForm({ slug, busy, onAnswer }) {
   );
 }
 
-export function SpurFlow({ model, filterIds, selectedSlug, onSelect, reinHandoffCount }) {
+export function SpurFlow({ model, filterIds, selectedSlug, onSelect }) {
   const stages = useMemo(
     () =>
       model.stages.map((s) => ({
@@ -68,7 +65,6 @@ export function SpurFlow({ model, filterIds, selectedSlug, onSelect, reinHandoff
             }
           : null
       }
-      stageBadges={reinHandoffCount > 0 ? { "To merge": `Rein · ${reinHandoffCount} PRs` } : null}
       filterIds={filterIds}
       selectedId={selectedSlug}
       onSelect={onSelect}
@@ -124,12 +120,9 @@ export function SpurTriageRail({
   onAnswer,
   busy,
   inputActions,
-  reinTasks,
-  onRefreshRein,
 }) {
   if (selectedItem) {
     const row = selectedItem.row;
-    const matchedTask = matchReinTask(reinTasks, selectedItem.slug);
     return (
       <TriageRail ariaLabel={`Item ${selectedItem.slug}`}>
         <RailBack label="Close" onClick={onClearSelect} />
@@ -167,9 +160,6 @@ export function SpurTriageRail({
             />
           </RailCard>
         )}
-
-        {/* Composable Rein PR / Review Widget slotted right into Spur when matched! */}
-        {matchedTask && <ReinReviewCard task={matchedTask} onRefresh={onRefreshRein} />}
 
         {row && (
           <RailCard>

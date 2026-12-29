@@ -17,7 +17,7 @@ import { realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { loadConfig, Molq, molqClient } from "@tack/compute";
-import { agentOf, projectDir, REVIEW_SERVICE, type Reviewer, sessionCwd } from "@tack/devkit";
+import { agentOf, projectDir, sessionCwd } from "@tack/devkit";
 import { openBacklog } from "./backlog/backlog.js";
 import { local } from "./backlog/local.js";
 import { checkoutOf, clash, type Place, placeOf } from "./checkout.js";
@@ -28,7 +28,7 @@ import { SeriesEvents } from "./core/engine.js";
 import { runSeries } from "./core/series.js";
 import type { Compute } from "./benchmark/execute.js";
 import { ASK_GPUS, gpuBudget, withGpus } from "./gpus.js";
-import { parseConfig, providers, type Workflows } from "./host.js";
+import { needRein, parseConfig, providers, type Workflows } from "./host.js";
 import { every, pulse } from "./pulse.js";
 import { Followers, type Jobs, launch, type LaunchDeps, renderResult, type Taps, type WorkflowEngine } from "./launch.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
@@ -119,6 +119,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       const adapter =
         request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === cwd || d.checkout === realpathSync(workspace));
       const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
+      if (plan?.review ?? request.args?.review !== false) needRein((service) => ctx.get(service));
       const meta = plan
         ? {
             ...LOOP,
@@ -149,7 +150,6 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               sessionId: String(request.parent.session.id),
               ...extensions.resolve(adapter?.extensions),
               compute: ctx.get("tackCompute") as Compute | undefined,
-              reviewer: ctx.get(REVIEW_SERVICE) as Reviewer | undefined,
             }),
             mostCalls(plan, adapter),
           )
@@ -238,7 +238,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const run = defineTool({
     name: "spur_run",
     description:
-      "For independently verified runs set args.pipeline to [dev], [opt] or [dev,opt], target, target_branch, goal, compute and deliver (local or pr). Optional review=rein requests a separate read-only review. Unconfigured projects return a researched gap only. Without pipeline, run the classic loop on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/rein, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Spur panel. Pass spur's documented `args` (target, goal, oracle, compute, ...).",
+      "For independently verified runs set args.pipeline to [dev], [opt] or [dev,opt], target, target_branch, goal, compute and deliver (local or pr). Optional review=rein has Rein review the verified commit before it is delivered. Unconfigured projects return a researched gap only. Without pipeline, run the classic loop on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/rein, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Spur panel. Pass spur's documented `args` (target, goal, oracle, compute, ...).",
     parameters: {
       args: { type: "object", additionalProperties: true, description: "spur's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
       agents: { type: "integer", description: "How many agents work at the same time. Set it when the user names a number or a scale, to that number (\"about a hundred agents\": 100). Leave it out when they say nothing: the default is 16." },

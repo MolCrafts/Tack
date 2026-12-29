@@ -83,26 +83,6 @@ export function spurState(status: string, steps: Step[], speed?: number) {
     ? state("partial", (step?.title ?? status) + " " + done + "/" + steps.length, done / steps.length)
     : taskState(status);
 }
-export function reinState(
-  task: { origin?: string; stage: string; waitingOn?: string; attempts: number },
-  steps: Step[],
-) {
-  const { stage, waitingOn } = task;
-  const current = steps.find((s) => s.status === "failed") ?? steps.find((s) => s.status !== "completed");
-  const n = steps.length,
-    k = steps.filter((s) => s.status === "completed").length;
-  const repeat = task.origin === "ci" ? task.attempts : 0;
-  if (stage === "done") return state("done", "done", 1, repeat);
-  if (stage === "failed" || stage === "blocked")
-    return state("failed", current ? "blocked at " + current.title : "blocked", 1, repeat);
-  if (stage === "cancelled") return taskState(stage);
-  const human = stage === "waiting" && (waitingOn === "human" || !waitingOn);
-  const label =
-    stage === "waiting"
-      ? "waiting for " + (human ? "you" : waitingOn === "ci" ? "CI" : "review")
-      : (current?.title ?? stage);
-  return state(stage === "queued" ? null : human ? "you" : "partial", label + " " + k + "/" + n, n ? k / n : null, repeat);
-}
 export function parallelState(p: { width: number | null; elements: { completed: number; failed: number } }) {
   const {
     width,

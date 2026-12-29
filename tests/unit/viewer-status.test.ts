@@ -5,7 +5,6 @@ import {
   documentState,
   parallelState,
   runState,
-  reinState,
   taskState,
 } from "../../scripts/plugin-viewers/state.ts";
 import { workflowFixture } from "../workflow-fixture.ts";
@@ -90,18 +89,6 @@ it("renders task, run and lane progress from the source counts", () => {
   expect(spurState("blocked", steps).label).toBe("blocked at Step 1");
   expect(spurState("merged", steps, 2).label).toBe("merged 2.00×");
   expect(spurState("needs-user", steps).tone).toBe("you");
-  for (const [stage, waitingOn, tone, label] of [
-    ["waiting", "human", "you", "waiting for you 1/2"],
-    ["waiting", "ci", "partial", "waiting for CI 1/2"],
-    ["done", "", "done", "done"],
-    ["failed", "", "failed", "blocked at Check"],
-    ["blocked", "", "failed", "blocked at Check"],
-  ] as const)
-    expect(reinState({ origin: "ci", stage, waitingOn, attempts: 3 }, tasks)).toMatchObject({
-      tone,
-      label,
-      repeats: 3,
-    });
 });
 it("ranks the workflow once per task, excluding the repeat and retaining parallel outcomes", () => {
   const { loops, links, task_configs, parallels } = workflowFixture();

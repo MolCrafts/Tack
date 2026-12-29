@@ -1,5 +1,5 @@
 /**
- * The owner's management API, mounted on DSH Connection's authenticated
+ * The bot's management API for its owner, mounted on DSH Connection's authenticated
  * routes (owner only; everyone else gets 403 from the host).
  *
  *   GET  /api/rein            status, tasks, health
@@ -34,12 +34,11 @@ export async function control(engine: Engine, body: Record<string, unknown>): Pr
       return { task: task.key, stage: task.stage };
     }
     case "enqueue": {
-      const { repo, number, instruction, driver } = body;
+      const { repo, number, instruction } = body;
       if (typeof repo !== "string" || typeof number !== "number" || typeof instruction !== "string" || instruction.trim() === "") {
         throw Object.assign(new Error("enqueue needs repo, number and instruction"), { status: 400 });
       }
-      if (driver !== undefined && driver !== "codex" && driver !== "claude") throw Object.assign(new Error("driver must be codex or claude"), { status: 400 });
-      const disposition = await engine.enqueue({ repo, number, body: instruction, ...(driver !== undefined && { driver }) });
+      const disposition = await engine.enqueue({ repo, number, body: instruction });
       if (disposition === "filtered") throw Object.assign(new Error(`${repo} is not one of the configured repositories`), { status: 422 });
       return { queued: `${repo}#${number}` };
     }

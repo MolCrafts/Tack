@@ -47,6 +47,14 @@ export function providers(get: (name: string) => unknown): string[] {
   }
 }
 
+/** Rein's name on `ctx.subagents` (the row `subagent-rein` of @tack/rein). */
+export const REVIEWER = "rein";
+
+/** A run that has its work reviewed needs Rein mounted beside Spur: said at the start, and not hours later at the first review. */
+export function needRein(get: (name: string) => unknown): void {
+  if (!providers(get).includes(REVIEWER)) throw new Error("spur: Rein, who reviews the work, is not there: mount @tack/rein (its row subagent-rein), or run with args.review false");
+}
+
 export interface Workflows {
   board: RunBoard;
   /** `resume` names a run that ended: the new one starts with everything it finished, and `gpus` is the budget somebody named for that. */

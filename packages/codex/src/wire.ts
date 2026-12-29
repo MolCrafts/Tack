@@ -5,7 +5,7 @@
  * answers) is the one Tack shares, `@tack/harness/codex`.
  */
 import type { Readable, Writable } from "node:stream";
-import { commandOf, report } from "@tack/devkit";
+import { type AgentOrder, commandOf, report } from "@tack/devkit";
 import { CodexConnection, turnErrorCode, type HooksListParams, type HooksListResponse, type JsonValue, type ThreadItem, type ThreadStartParams, type TurnError, type TurnOutcome, type TurnStartParams } from "@tack/harness/codex";
 
 export type { TurnOutcome } from "@tack/harness/codex";
@@ -22,6 +22,9 @@ export const PERMISSION_MODES = {
 
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 
+/** An agent that may only read: Codex's own sandbox holds it to that, and nobody lets it out. */
+const READ_ONLY = { approvalPolicy: "never", sandbox: "read-only" } as const satisfies Pick<ThreadStartParams, "approvalPolicy" | "sandbox">;
+
 /** What the thread runs with: Codex settings fill whatever is omitted. */
 export interface ThreadOptions {
   cwd: string;
@@ -30,7 +33,18 @@ export interface ThreadOptions {
   model?: string;
   effort?: TurnStartParams["effort"];
   permissionMode: PermissionMode;
+  /** Reads only, whatever `permissionMode` says. */
+  readOnly?: boolean;
+  /** Who the agent is, before every task (Codex's developer instructions). */
+  instructions?: string;
 }
+
+const settingsOf = ({ cwd, model, permissionMode, readOnly, instructions }: ThreadOptions) => ({
+  cwd,
+  ...(model !== undefined && { model }),
+  ...(instructions !== undefined && { developerInstructions: instructions }),
+  ...(readOnly === true ? READ_ONLY : PERMISSION_MODES[permissionMode]),
+});
 
 /** One thing Codex did in the workspace, for the run's activity log. */
 export type Activity =
@@ -82,16 +96,22 @@ export class CodexAppServer {
     private readonly agent?: string,
     /** Told of every model request: whether it was served, or failed and is perhaps tried again. */
     requested?: (served: boolean) => void,
+    /** Told that the agent is at work. */
+    heard?: AgentOrder["heard"],
   ) {
     this.connection = new CodexConnection(stdout, stdin, {
       activity: (method) => {
         if (method === "thread/tokenUsage/updated") requested?.(true);
         else if (method === "error") requested?.(false);
+        heard?.({ type: "alive" });
       },
       declined: (what) => void this.declined.push(what),
       item: (event, item) => {
         this.reportItem(item, event === "completed");
-        if (event === "completed") this.recordItem(item);
+        if (event !== "completed") return;
+        this.recordItem(item);
+        if (item.type === "commandExecution") heard?.({ type: "command", text: item.command });
+        else if (item.type === "agentMessage") heard?.({ type: "message", text: item.text.slice(0, 500) });
       },
     });
   }
@@ -118,7 +138,7 @@ export class CodexAppServer {
 
   /** Go on in a thread that Codex kept from an earlier run. */
   async resumeThread(threadId: string, options: ThreadOptions): Promise<void> {
-    const { thread, model } = await this.connection.resumeThread({ threadId, cwd: options.cwd, ...(options.model !== undefined && { model: options.model }), ...PERMISSION_MODES[options.permissionMode] });
+    const { thread, model } = await this.connection.resumeThread({ threadId, ...settingsOf(options) });
     this.threadId = thread.id;
     this.model = model;
   }
@@ -130,12 +150,7 @@ export class CodexAppServer {
 
   /** Create the run's thread. */
   async startThread(options: ThreadOptions, signal: AbortSignal): Promise<void> {
-    const params: ThreadStartParams = {
-      cwd: options.cwd,
-      ephemeral: options.ephemeral,
-      ...(options.model !== undefined && { model: options.model }),
-      ...PERMISSION_MODES[options.permissionMode],
-    };
+    const params: ThreadStartParams = { ephemeral: options.ephemeral, ...settingsOf(options) };
     const { thread, model } = await this.connection.startThread(params, signal);
     if (thread.ephemeral !== options.ephemeral) {
       throw new Error(`codex: app-server created a ${thread.ephemeral ? "ephemeral" : "persisted"} thread; asked for the other`);

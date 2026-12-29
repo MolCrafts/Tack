@@ -1,9 +1,9 @@
 /**
- * Every rein task belongs to a DSH session (docs/specs/normalization.md):
+ * Every task of the bot belongs to a DSH session, the parent of its readers:
  * its first attempt opens a session titled after the issue in the
  * repository's workspace, later attempts reuse it, and each attempt is a
  * background job of kind `rein` in that session. The Jobs control
- * lists it, its output is the worker's event stream, and the `tackTasks`
+ * lists it, its output is the reader's event stream, and the `tackTasks`
  * projection makes opening the session open the Rein tab.
  */
 import { report, TEARDOWN } from "@tack/devkit";
@@ -33,9 +33,7 @@ export interface SessionBinderDeps {
 }
 
 const OUTCOME: Record<NonNullable<AttemptRecord["outcome"]>, "completed" | "killed" | "failed"> = {
-  ready: "completed",
-  waiting: "completed",
-  blocked: "failed",
+  done: "completed",
   failed: "failed",
   stalled: "failed",
   interrupted: "killed",
@@ -44,18 +42,29 @@ const OUTCOME: Record<NonNullable<AttemptRecord["outcome"]>, "completed" | "kill
 export class SessionBinder implements Recorder {
   /** The file's content, written through: this is its only writer, and the panel asks for every task's session. */
   private readonly sessions: Map<string, string>;
+  /** Sessions being looked up or opened, by task key. */
+  private readonly opening = new Map<string, Promise<string | undefined>>();
 
   constructor(private readonly deps: SessionBinderDeps) {
     const known = readState<Record<string, string>>(deps.path, deps.warn, (value) => typeof value === "object" && value !== null && !Array.isArray(value));
     this.sessions = new Map(Object.entries(known ?? {}));
   }
 
-  /** The task's session, opened on first use. */
+  /** The task's session, once it has one. */
   sessionOf(key: string): string | undefined {
     return this.sessions.get(key);
   }
 
-  async ensure(task: Task): Promise<string | undefined> {
+  /** The same, opened again where it is gone: one session, however many ask at once. */
+  ensure(task: Task): Promise<string | undefined> {
+    const under = this.opening.get(task.key);
+    if (under !== undefined) return under;
+    const opening = this.look(task).finally(() => this.opening.delete(task.key));
+    this.opening.set(task.key, opening);
+    return opening;
+  }
+
+  private async look(task: Task): Promise<string | undefined> {
     const known = this.sessions.get(task.key);
     if (known !== undefined && (await this.deps.exists(known))) return known;
     const opened = await this.deps.open(task);
@@ -80,7 +89,7 @@ export class SessionBinder implements Recorder {
       report({ id: attemptId(task, attempt.n), kind: "agent", session: sessionId, rough: true });
       jobs.start({
         kind: "rein",
-        label: `${task.repo}#${task.number} attempt ${attempt.n} (${attempt.driver})`,
+        label: `${task.repo}#${task.number} attempt ${attempt.n}`,
         owner: sessionId,
         run: (h) => {
           handle = h;

@@ -30,6 +30,8 @@ const ConfigSchema = z
   .object({
     /** Provider name on `ctx.subagents`. */
     providerName: z.string().min(1).default("codex"),
+    /** Who this provider's agents are, told to them before every task: a row of its own with instructions is a specialist (@tack/rein). */
+    instructions: z.string().min(1).optional(),
     /** Codex model; omitted, the account's Codex default applies. */
     model: z.string().min(1).optional(),
     /** Reasoning effort; omitted, Codex's configured effort applies. A spur run says its own (`args.effort`). */
@@ -110,7 +112,9 @@ class CodexProvider implements SubagentProvider {
       ephemeral: target.kind === "directory" && order?.started === undefined,
       ...(this.config.model !== undefined && { model: this.config.model }),
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
+      ...(this.config.instructions !== undefined && { instructions: this.config.instructions }),
       permissionMode: this.config.permissionMode,
+      ...(order?.readOnly === true && { readOnly: true }),
       // The session the work belongs to: shell-only workers name it to Tack commands.
       env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,

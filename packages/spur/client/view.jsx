@@ -33,7 +33,6 @@ import {
 } from "./swarm.jsx";
 import { SpurCost } from "./cost.jsx";
 import { MissionHeader, MissionShell, missionCss } from "../../../scripts/plugin-viewers/mission.jsx";
-import { isSpurHandoff } from "../../../scripts/plugin-viewers/rein-task.ts";
 import swarmCss from "./swarm.css";
 
 const endpoint = "api/tack/spur";
@@ -205,13 +204,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
     current && query(endpoint, { run: current.id }),
     current?.status,
     current?.status === "running" ? 3000 : 0,
-  );
-  // Silently observe Rein when enabled so Spur composes live PR/Review status without duplicating logic.
-  const rein = useJson("api/rein", revision, current?.status === "running" ? 6000 : 0);
-  const reinTasks = rein.data?.tasks ?? [];
-  const reinHandoffs = React.useMemo(
-    () => reinTasks.filter((t) => isSpurHandoff(t) && t.stage !== "done" && t.stage !== "cancelled").length,
-    [reinTasks],
   );
   const run = detail.data?.run;
   const { act, error, busy } = useAction(endpoint, () => {
@@ -431,7 +423,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                     filterIds={filterSlugs}
                     selectedSlug={selectedSlug}
                     onSelect={setSelectedSlug}
-                    reinHandoffCount={reinHandoffs}
                   />
                   {run?.pace && <SpurRiver pace={run.pace} live={live} openDetail={() => show("pace")} />}
                   {run?.cost && <SpurCost cost={run.cost} />}
@@ -446,8 +437,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                   onAnswer={handleAnswer}
                   busy={busy}
                   inputActions={inputActions}
-                  reinTasks={reinTasks}
-                  onRefreshRein={rein.refresh}
                 />
               }
             />

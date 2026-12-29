@@ -1,5 +1,4 @@
-// Rein Standalone Daemon Monitor — built from shared @tack/ui Mission-Control primitives
-// (Monitor: Daemon Health + Repo Matrix + Activity River + TriageRail; Tasks: Searchable StreamTable).
+// The monitor of Rein's GitHub bot: health, repositories and activity, and a searchable table of tasks.
 import {
   ContextBar,
   EmptyState,
@@ -40,52 +39,30 @@ import {
   ago,
   buildReinModel,
   clock,
-  originOf,
+  isActive,
+  stage,
   steps,
+  stripAnsi,
 } from "./model.ts";
-import { isActive, refOf, short, stage, stripAnsi } from "../../../scripts/plugin-viewers/rein-task.ts";
 
 const endpoint = "api/rein";
 const VIEWS = ["Monitor", "Tasks"];
 
-function webOrigin(task) {
-  try {
-    return new URL(task.url).origin;
-  } catch {
-    return "https://github.com";
-  }
-}
-const prUrl = (task) => `${webOrigin(task)}/${task.repo}/pull/${task.isPr ? task.number : task.prNumber}`;
-const commitUrl = (task, sha) => `${webOrigin(task)}/${task.repo}/commit/${sha}`;
-
 const NOTE = {
   mention: "mention",
-  labeled: "label",
-  review: "review",
-  checks_failed: "CI failed",
-  enqueue: "from Tack",
+  enqueue: "by hand",
   opened: "new issue",
   pushed: "new commits",
-  branch_failed: "branch red",
-};
-const OUTCOME = {
-  ready: "done",
-  waiting: "asked a person",
-  blocked: "blocked",
-  failed: "failed",
-  interrupted: "interrupted",
-  stalled: "stalled",
 };
 
 function Ask({ config, repo, close, refresh, open }) {
   const { act, busy, error, fail } = useAction(endpoint, refresh);
-  const [driver, setDriver] = React.useState(config.defaultDriver || "codex");
 
   function submit(event) {
     event.preventDefault();
     const form = Object.fromEntries(new FormData(event.currentTarget));
-    if (!String(form.instruction || "").trim()) return fail("Say what to do.");
-    act({ ...form, driver, number: Number(form.number), action: "enqueue" }, () => open(form.repo + "#" + form.number));
+    if (!String(form.instruction || "").trim()) return fail("Say what to answer or review.");
+    act({ ...form, number: Number(form.number), action: "enqueue" }, () => open(form.repo + "#" + form.number));
   }
 
   return (
@@ -105,22 +82,13 @@ function Ask({ config, repo, close, refresh, open }) {
             <Field name="number" type="number" min="1" placeholder="419" required />
           </label>
           <label>
-            What to do
-            <TextArea name="instruction" placeholder="Describe the fix, check, or question…" required />
-          </label>
-          <label>
-            Worker
-            <Tabs
-              label="Worker driver"
-              tabs={["Codex", "Claude Code"]}
-              value={driver === "claude" ? "Claude Code" : "Codex"}
-              onChange={(v) => setDriver(v === "Claude Code" ? "claude" : "codex")}
-            />
+            Question
+            <TextArea name="instruction" placeholder="A question, or “review” and what to look at…" required />
           </label>
           <span className="tv-meta">Same as commenting {config.trigger} on it.</span>
           {error && <ErrorBar message={error} />}
           <button type="submit" disabled={busy} className="tv-primary">
-            Queue Task
+            Ask
           </button>
         </form>
       </Section>
@@ -132,54 +100,35 @@ function Ask({ config, repo, close, refresh, open }) {
 function TaskDetail({ task, onBack, refresh, now }) {
   const { act, busy, error } = useAction(endpoint, refresh);
   const run = (action) => act({ action, task: task.key });
-  const pr = task.isPr ? task.number : task.prNumber;
 
   return (
     <TriageRail ariaLabel={`Task ${task.title || task.key}`}>
-      <RailBack label="Back to Daemon Triage" onClick={onBack} />
+      <RailBack label="Back to Overview" onClick={onBack} />
 
       <RailCard>
         <div className="mc-rail-head">
           <span className="tv-label">
-            {KIND[originOf(task)]} · {refOf(task)}
+            {KIND[task.mode]} · #{task.number}
           </span>
           <Pill status={stage(task, now)} />
         </div>
         <div className="tv-strong">{task.title || task.key}</div>
-        <div className="tv-meta">
-          {[task.repo, task.branch].filter(Boolean).join(" · ")}
-          {task.pushedSha && (
-            <>
-              {" · "}
-              <a target="_blank" rel="noreferrer" href={commitUrl(task, task.pushedSha)}>
-                {short(task.pushedSha)}
-              </a>
-            </>
-          )}
-          {pr !== undefined && (
-            <>
-              {" → "}
-              <a target="_blank" rel="noreferrer" href={prUrl(task)}>
-                PR #{pr}
-              </a>
-            </>
-          )}
-        </div>
+        <div className="tv-meta">{task.repo}</div>
         <div className="tv-row" style={{ flexWrap: "wrap", gap: 6, marginTop: 4 }}>
           {task.url && (
             <a
               className="mc-toolbar-btn"
               data-tone="accent"
-              href={pr !== undefined ? prUrl(task) : task.url}
+              href={task.url}
               target="_blank"
               rel="noreferrer"
               style={{ textDecoration: "none" }}
             >
-              {pr !== undefined ? `GitHub PR #${pr}` : "Open on GitHub"}
+              Open on GitHub
               <Icon name="external" size={12} />
             </a>
           )}
-          {task.stage !== "running" && task.stage !== "done" && (
+          {task.stage !== "running" && (
             <button type="button" className="mc-toolbar-btn" data-tone="neutral" disabled={busy} onClick={() => run("retry")}>
               Run Again
             </button>
@@ -198,11 +147,11 @@ function TaskDetail({ task, onBack, refresh, now }) {
       </RailCard>
 
       {task.live && (
-        <RailCard label={`Live · ${task.live.driver} · ${duration(task.live.startedAt)}`}>
+        <RailCard label={`Live · ${duration(task.live.startedAt)}`}>
           <Log live>
             {task.live.events
               .map((e) => clock(e.at) + " " + (e.type === "message" ? "" : e.type + " ") + stripAnsi(e.text))
-              .join("\n") || "Starting the worker…"}
+              .join("\n") || "Starting the reader…"}
           </Log>
         </RailCard>
       )}
@@ -216,7 +165,6 @@ function TaskDetail({ task, onBack, refresh, now }) {
       <RailCard label="Attempts">
         <div className="tv-meta">
           {[
-            task.driver,
             task.attempts + " attempt" + (task.attempts === 1 ? "" : "s"),
             task.failures > 0 && task.failures + " failed in a row",
             task.transientFailures > 0 && task.transientFailures + " GitHub/network retries",
@@ -228,7 +176,7 @@ function TaskDetail({ task, onBack, refresh, now }) {
           <div key={a.n} className="mc-inset-box">
             <div className="mc-kv-row">
               <span className="tv-strong">
-                #{a.n} · {OUTCOME[a.outcome] ?? a.outcome ?? "running"}
+                #{a.n} · {a.outcome ?? "running"}
               </span>
               <span className="tv-meta">{duration(a.startedAt, a.endedAt)}</span>
             </div>
@@ -263,20 +211,20 @@ function TaskDetail({ task, onBack, refresh, now }) {
 function Off() {
   return (
     <EmptyState>
-      Rein is switched off.
+      The GitHub bot is off. Rein itself works without it: Spur has it review, and a conversation asks it through subagent_rein.
       <details>
-        <summary>Details</summary>
-        Enable it with a deployment patch and restart.
+        <summary>Switch the bot on</summary>
+        It answers mentions and reviews pull requests on GitHub, through a GitHub App of yours. Add a deployment patch and restart.
         <Log>{`- id: tack-rein
-  disabled: false
   config:
-    auth: app
-    botLogin: your-app[bot]
-    trigger: "@your-app"
-    github:
-      appId: <app-id>
-      privateKeyFile: <key-file>
-    webhookPath: ""
+    bot:
+      enabled: true
+      botLogin: your-app[bot]
+      trigger: "@your-app"
+      github:
+        appId: <app-id>
+        privateKeyFile: <key-file>
+      webhookPath: ""
 
 tack web --patch rein.patch.yml`}</Log>
       </details>
@@ -304,10 +252,9 @@ export default function Rein({ full, chat, back, revision }) {
     const set = new Set();
     for (const item of model.items) {
       if (facet !== "all") {
-        if (facet === "waiting-ci" && item.column !== "Waiting CI") continue;
-        if (facet === "waiting-review" && !(item.column === "Review" && item.tone === "waiting")) continue;
+        if (facet === "queued" && item.column !== "Queued") continue;
         if (facet === "done-today" && !item.isToday) continue;
-        if (["working", "needs-user", "blocked"].includes(facet) && item.tone !== facet) continue;
+        if (["working", "blocked"].includes(facet) && item.tone !== facet) continue;
       }
       if (activeValve && !activeValve.slugs.has(item.id)) continue;
       set.add(item.id);
@@ -355,7 +302,6 @@ export default function Rein({ full, chat, back, revision }) {
   return (
     <Pane full={full} close={(showAsk || selectedKey) && closeOverlay}>
       <style>{missionCss}</style>
-      {/* Single 44px Liquid Glass Toolbar — Twin of Spur (Monitor | Tasks, no SwarmFlow!) */}
       <ContextBar
         back={back}
         picker={
@@ -415,9 +361,7 @@ export default function Rein({ full, chat, back, revision }) {
                     facets={[
                       ["all", "All tasks", model.counts.all, null],
                       ["working", "Working", model.counts.working, "working"],
-                      ["waiting-ci", "Waiting CI", model.counts.waitingCi, "waiting"],
-                      ...(model.counts.waitingReview > 0 ? [["waiting-review", "Review", model.counts.waitingReview, "waiting"]] : []),
-                      ...(model.counts.needsUser > 0 ? [["needs-user", "Needs you", model.counts.needsUser, "needs-user"]] : []),
+                      ["queued", "Queued", model.counts.queued, "waiting"],
                       ...(model.counts.blocked > 0 ? [["blocked", "Blocked", model.counts.blocked, "blocked"]] : []),
                       ["done-today", "Done today", model.counts.doneToday, "merged"],
                     ]}
@@ -473,7 +417,7 @@ export default function Rein({ full, chat, back, revision }) {
                       items={model.items}
                       columns={["Task", "Repository", "Kind", "Status", "Attempts"]}
                       searchLabel="Filter tasks"
-                      searchPlaceholder="Search #PR, title, repo, kind, or branch…"
+                      searchPlaceholder="Search #number, title, repo or kind…"
                       filterIds={filterIds}
                       matchesQuery={(item, q) =>
                         item.id.toLowerCase().includes(q) ||
@@ -506,50 +450,14 @@ export default function Rein({ full, chat, back, revision }) {
                 selectedTask ? (
                   <TaskDetail task={selectedTask} onBack={() => setSelectedKey("")} refresh={refresh} now={now} />
                 ) : (
-                  <TriageRail ariaLabel="Daemon triage and valves">
-                    {model.needsYou.length > 0 && (
-                      <RailCard label={`Needs You (${model.needsYou.length})`} meta="Human decision" tone="warning">
-                        {model.needsYou.map((item) => (
-                          <div key={item.id} className="mc-inset-box">
-                            <div className="mc-rail-head">
-                              <button
-                                type="button"
-                                className="tv-plain"
-                                style={{ padding: 0, minHeight: 22 }}
-                                onClick={() => setSelectedKey(item.id)}
-                              >
-                                <span className="tv-mono tv-strong">
-                                  {item.task.repo.split("/").pop()} {item.ref}
-                                </span>
-                              </button>
-                              <span className="tv-meta">{ago(item.task.updatedAt, now)}</span>
-                            </div>
-                            <div className="tv-meta">{item.task.summary || item.task.title}</div>
-                            {item.task.url && (
-                              <a
-                                className="mc-toolbar-btn"
-                                data-tone="accent"
-                                href={item.task.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                style={{ textDecoration: "none", alignSelf: "flex-start" }}
-                              >
-                                Reply on GitHub
-                                <Icon name="external" size={12} />
-                              </a>
-                            )}
-                          </div>
-                        ))}
-                      </RailCard>
-                    )}
-
+                  <TriageRail ariaLabel="Overview">
                     <ValveList
                       label="Active Valves"
                       hint="Click to filter matrix"
                       valves={model.valves}
                       activeId={activeValveId}
                       onToggle={(id) => setActiveValveId((cur) => (cur === id ? "" : id))}
-                      emptyText={paused ? "Rein is paused." : "All queues clear."}
+                      emptyText={paused ? "The bot is paused." : "Nothing blocked."}
                     />
 
                     <TickerList

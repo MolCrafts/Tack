@@ -87,10 +87,10 @@ The checked-in example keeps delivery local. To enable upstream delivery
 on a project you maintain, authenticate Git and `gh`, verify that `origin`
 points to the configured repository and that HEAD equals `origin/dev`, and
 set `publish` to `true` in the operator's adapter. Regenerate the patch.
-Append the [dedicated review service](../../../../docs/guide/rein.md#review-only-service-for-spur)
-to that patch before starting the server. For the user request, change
-`deliver` to `"pr"` and add `"review": "rein"`. These settings create
-a real PR and commit-specific reviews. Leave them off for reproduction.
+For the user request, change `deliver` to `"pr"`, which creates a real PR.
+Leave it off for reproduction. `"review": "rein"` has
+[Rein](../../../../docs/guide/rein.md#spurs-review) read the commit first, on
+this machine, for either way of delivery.
 
 ## 3. Reproduce an existing comparison
 

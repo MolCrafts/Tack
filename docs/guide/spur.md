@@ -10,8 +10,8 @@ the `tack-spur` row config), or another one that can answer in a schema.
 
 For independent evaluation, see [Spur pipelines](spur-pipelines.md).
 Use `["dev"]`, `["opt"]` or `["dev","opt"]` in `args.pipeline`.
-They share discovery, preserve external evidence and can request
-[read-only PR review](rein.md#review-only-service-for-spur).
+They share discovery, preserve external evidence and can have
+[Rein review](rein.md#spurs-review) the verified commit before it is delivered.
 The [Atomiverse example](../../packages/spur/examples/atomiverse-rhf/README.md)
 uses the optimization path. Omitting `pipeline` selects the classic workflow.
 
@@ -135,8 +135,9 @@ and a free place takes the next one at once (see
    against the CPU path.
    Where `merge` is set, Tack then runs the project's quick check in the worktree
    itself; what it finds is repaired before anybody reads the code.
-7. **Review**, by another agent with a fresh context: it gets the task and the
-   diff, documentation included, not the author's plan. Problems it can
+7. **Review**, by [Rein](rein.md): a local call to the subagent `rein`, a fresh
+   agent that reads and does not write. It gets the task and the diff,
+   documentation included, not the author's plan. Problems it can
    show hold the merge up (see [Repair rounds](#repair-rounds)).
    It also proposes architecture and speed improvements, which hold nothing up:
    what fits this branch goes to the next two steps; larger ideas and those turned
@@ -246,7 +247,7 @@ item also has to work the way a user reaches it.
 - *Who may merge.* Work lands unattended only if it can be verified and undone.
   A green item without public evidence or a negative control, or with effects a
   revert would not undo, is returned in `handed_over` with the reason: a kept
-  branch, or a draft PR without the handoff label under `"deliver": "pr"`.
+  branch, or a draft PR under `"deliver": "pr"`.
 - *Afterwards.* The return value's `audit` lists a few merged items with their
   evidence, those that needed most repair first, for a person to read.
   `regressions` lists mapped behaviour the product no longer shows.
@@ -561,27 +562,20 @@ Other arguments:
 - `benchmark_rule`: what a representative speed benchmark is for this target.
 - `max_agents`: agent calls in the whole run, no limit unless set. A run that nears
   it takes fewer and fewer items.
-- `deliver`, `handoff_label`, `require_perf`, `ledger`,
+- `deliver`, `require_perf`, `ledger`,
   `branch_prefix`.
 
-**spur and the rein** share the shape of the work (a worktree per
-task, Codex or Claude Code workers, an exact failure report) but not its
-source or its end:
+**Spur writes and Rein reads.** Spur does the work and everything that
+changes a repository: it repairs, merges and opens pull requests.
+[Rein](rein.md) reviews what Spur wrote, inside the loop and on this machine,
+and hands its findings back. The two meet by name only, through DSH's subagents
+(provider `rein`), and never through GitHub. Rein's GitHub bot is separate, and
+no run needs it. Under `"deliver": "pr"` CI and people's comments on the pull
+request are for the person who owns it.
 
-| | spur | rein |
-|---|---|---|
-| Work comes from | a census against a reference | GitHub (@mention or label) |
-| Gate | accuracy against the oracle and timings, per backend | CI and review |
-| Delivers | a local merge, or a PR | a PR it keeps green |
-
-They stay two plugins and connect through a PR. The code both need for
-development work lives in `@tack/devkit`, a library: their terminal commands
-reach `tack web` through it, and it opens the session a terminal-started run
-belongs to. It also carries [Judicious](https://github.com/Roy-Kid/judicious):
-every `agent()` prompt a loop sends ends with its rules and the path of each
-of its skills (`reuse`, `critique`, `polish` and the rest), read-only steps
-included.
-`"deliver": "pr", "handoff_label": "tack"` opens a PR per merged item with the
-rein's label. The rein then treats the labeled PR as a handoff: it
-checks out the PR's own branch, makes CI pass, answers review and resolves
-conflicts, without widening the scope.
+`@tack/devkit` holds what Tack's development plugins share: their terminal
+commands reach `tack web` through it, and it opens the session a
+terminal-started run belongs to. It also carries
+[Judicious](https://github.com/Roy-Kid/judicious): every `agent()` prompt a
+loop sends ends with its rules and the path of each of its skills (`reuse`,
+`critique`, `polish` and the rest), read-only steps included.

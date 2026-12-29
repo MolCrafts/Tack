@@ -12,6 +12,11 @@ and supports an output schema. Tack puts both on every profile and loads each
 package's own `cordis.patch.yml`; existing profiles move from the DSH plugin
 to `@tack/codex` when they next load.
 
+A second row of `@tack/codex`, with a `providerName` and `instructions` of its
+own, is a specialist: the same engine that is told who it is before every task.
+[Rein](rein.md), the read-only reviewer, is one (provider `rein`, tool
+`subagent_rein`).
+
 The plugins register `subagent_claude_code` (provider `claude-code`) and
 `subagent_codex` (provider `codex`). A call starts the child and returns its
 id; the runtime delivers the result back to the parent. Tack's

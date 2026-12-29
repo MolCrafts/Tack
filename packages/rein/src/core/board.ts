@@ -4,13 +4,13 @@
  * share (configuration, clock, log, whether the host is stopping) comes with it.
  */
 import { randomUUID } from "node:crypto";
-import type { ReinConfig } from "../config.js";
-import { ACTIVE_STAGES, taskKey, type Effect, type EffectKind, type Task, type TaskStage } from "./model.js";
+import type { BotConfig } from "../config.js";
+import { type Effect, type EffectKind, type Task, type TaskStage } from "./model.js";
 import type { Store } from "./store.js";
 
 export type Log = (level: "info" | "warn" | "error", message: string) => void;
 
-export const FINISHED_STAGES: readonly TaskStage[] = ["done", "failed", "cancelled"];
+export const FINISHED_STAGES: readonly TaskStage[] = ["done", "cancelled"];
 const MAX_NOTES = 30;
 
 export class Board {
@@ -19,7 +19,7 @@ export class Board {
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(
-    readonly config: ReinConfig,
+    readonly config: BotConfig,
     readonly store: Store,
     readonly log: Log,
     readonly now: () => number,
@@ -80,19 +80,5 @@ export class Board {
 
   all(): Task[] {
     return [...this.store.tasks.entries()].map(([, task]) => task);
-  }
-
-  /**
-   * The task an event on `number` belongs to: the task of that number, unless
-   * it only reviews a pull request that an active fix owns (the fix opened it),
-   * where the fix hears of its checks and requests.
-   */
-  findTask(repo: string, number: number): Task | undefined {
-    const direct = this.store.tasks.get(taskKey(repo, number));
-    if (direct !== undefined && direct.origin !== "review") return direct;
-    for (const [, task] of this.store.tasks.entries()) {
-      if (task.repo === repo && task.prNumber === number && task.number !== number && ACTIVE_STAGES.includes(task.stage)) return task;
-    }
-    return direct;
   }
 }

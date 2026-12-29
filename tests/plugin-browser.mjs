@@ -72,14 +72,14 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       return route.fulfill({
         json: {
           sessions: url.pathname.endsWith("rein")
-            ? snapshot.tasks.flatMap((t) => (t.stage === "waiting" && t.waitingOn === "human" && t.sessionId) || [])
+            ? snapshot.tasks.flatMap((t) => (t.stage === "blocked" && t.sessionId) || [])
             : batches.flatMap((b) => b.items.flatMap((i) => (i.status === "needs-user" && i.dshSessionId) || [])),
         },
       });
     if (url.pathname.endsWith("rein")) return route.fulfill(off ? { status: 404, json: {} } : { json: snapshot });
     if (url.pathname.endsWith("spur")) {
       if (url.searchParams.has("session")) {
-        const waiting = snapshot.tasks.find((task) => task.waitingOn === "human");
+        const waiting = snapshot.tasks.find((task) => task.stage === "blocked");
         if (waiting) waiting.sessionId = url.searchParams.get("session");
       }
       if (url.searchParams.has("run")) assert.equal(url.searchParams.get("run"), board.runs[0].id);
@@ -231,14 +231,13 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       phases: pipeline.map((phase) => ({ phase, wave: 0, status: "completed", current: 1, total: 1, unit: "steps" })),
     },
     value: {
-      status: "reviewed", pipeline: ["opt"], base: "b".repeat(40), head: "c".repeat(40),
+      status: "pr_open", pipeline: ["opt"], base: "b".repeat(40), head: "c".repeat(40),
       gap: { title: "Reduce time spent on matrix evaluation" },
       attempts: [{ title: "Reuse workspace", stage: "opt-1", accepted: true, head: "c".repeat(40) }],
       pull: { repo: "team/example", number: 1, url: "https://github.com/team/example/pull/1" },
       reviews: [{
-        reviewId: "72", author: "mokoton[bot]", headSha: "c".repeat(40), verdict: "clean",
+        head_sha: "c".repeat(40), verdict: "clean",
         summary: "The implementation preserves the verified outputs.", findings: [],
-        url: "https://github.com/team/example/pull/1#pullrequestreview-72",
       }],
       measured: { verdict: {
         baseline: "b".repeat(40),
@@ -252,7 +251,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   board.runs = [example];
   await pane.getByText("End-to-end wall time", { exact: true }).waitFor();
   await pane.getByText("12.00%", { exact: true }).waitFor();
-  await pane.getByRole("link", { name: "mokoton[bot] · cccccccccccc · clean", exact: true }).waitFor();
+  await pane.getByText("The implementation preserves the verified outputs.", { exact: true }).waitFor();
   await check("spur-series");
   await button("Exit fullscreen").click();
   await pane.getByText("Molab evidence", { exact: true }).waitFor();
@@ -266,7 +265,8 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await add.hover();
   await capture("02-add-view");
   await add.click();
-  const ci = snapshot.tasks[0].title;
+  const reviewing = snapshot.tasks.find((t) => t.live).title;
+  const answered = snapshot.tasks.find((t) => t.summary).title;
   await pane.locator(".mc-metrics").waitFor();
   await pane.locator(".mc-matrix-table").waitFor();
   const labels = await page.locator(".tack-tab:visible").evaluateAll((tabs) =>
@@ -293,24 +293,24 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   assert.equal(await pane.locator(".mc-swarm-svg").count(), 0);
   await pane.getByRole("tab", { name: "Tasks", exact: true }).click();
   await pane.locator(".mc-stream-table").waitFor();
-  await pane.locator(".mc-stream-row", { hasText: ci }).click();
+  await pane.locator(".mc-stream-row", { hasText: answered }).click();
   await pane.getByText("Summary", { exact: true }).waitFor();
   await check("10-task");
-  await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith("api/rein") && r.request().method() === "POST"),
-    button("Cancel Task").click(),
-  ]);
-  assert.equal(actions.at(-1).action, "cancel");
   await pane.locator(".mc-stream-row", { hasText: snapshot.tasks.find((t) => t.stage === "blocked").title }).click();
   await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("api/rein") && r.request().method() === "POST"),
     button("Run Again").click(),
   ]);
   assert.equal(actions.at(-1).action, "retry");
-  await pane.locator(".mc-stream-row", { hasText: snapshot.tasks[1].title }).click();
+  await pane.locator(".mc-stream-row", { hasText: reviewing }).click();
   await pane.getByText(/Checking the new matrix/).waitFor();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("api/rein") && r.request().method() === "POST"),
+    button("Cancel Task").click(),
+  ]);
+  assert.equal(actions.at(-1).action, "cancel");
   await check("rein-review");
-  await pane.getByRole("button", { name: /Back to Daemon Triage/ }).click();
+  await pane.getByRole("button", { name: /Back to Overview/ }).click();
   await pane.getByRole("tab", { name: "Monitor", exact: true }).click();
   await button("Exit fullscreen").click();
   await button("Pause").click();
@@ -318,16 +318,15 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Pause").waitFor();
   await button("Ask on an issue").click();
   await pane.getByLabel("Issue / PR #").fill("91");
-  await pane.getByLabel("What to do").fill("Check the tests");
+  await pane.getByLabel("Question").fill("Check the tests");
   await check("rein-ask");
-  await button("Queue Task").click();
+  await pane.getByRole("button", { name: "Ask", exact: true }).click();
   await pane.locator("aside").waitFor({ state: "detached" });
   assert.deepEqual(actions.at(-1), {
     action: "enqueue",
     repo: "lab/solver",
     number: 91,
     instruction: "Check the tests",
-    driver: "codex",
   });
   snapshot.health.pollFailures = 2;
   snapshot.health.pollError = "Polling failed";
@@ -341,7 +340,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await pane.getByText("No recent tasks.").waitFor();
   await check("rein-empty");
   off = true;
-  await pane.getByText("Rein is switched off.").waitFor();
+  await pane.getByText("The GitHub bot is off.").waitFor();
   await check("rein-off");
   await pane.locator("summary").click();
   await pane.getByText(/tack web --patch/).waitFor();

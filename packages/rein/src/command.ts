@@ -1,5 +1,5 @@
 /**
- * `tack rein`: drive the rein that runs inside `tack web` from a
+ * `tack rein`: steer Rein's GitHub bot, which runs inside `tack web` from a
  * terminal: its state and tasks, enqueue an instruction on an issue or pull
  * request, pause, resume, retry and cancel. Every call goes to the owner API
  * (`/api/rein`) of a logged-in `tack web`, reached (and started when
@@ -16,7 +16,7 @@ const API = "/api/rein";
 
 const USAGE = `Usage: tack rein <command> [options]
 
-The rein: a long-running GitHub coding agent inside \`tack web\` (started
+Rein's GitHub bot: it reviews and answers, and runs inside \`tack web\` (started
 in the background when none is running). Its tasks are also in the browser's
 Rein panel.
 
@@ -28,7 +28,6 @@ Commands:
   cancel <owner/repo#number>                      stop a task
 
 Options:
-  --driver <codex|claude>      with enqueue: the worker (default: the deployment's)
   --url <origin>               the \`tack web\` origin (default: the last login, or TACK_WEB_URL)
   --no-start                   fail instead of starting \`tack web\` when none answers
   --json                       print JSON
@@ -38,10 +37,7 @@ interface TaskView {
   key: string;
   title: string;
   stage: string;
-  driver: string;
   attempts: number;
-  prNumber?: number;
-  waitingOn?: unknown;
   live?: { attempt: number };
 }
 
@@ -52,8 +48,7 @@ function parseKey(value: string | undefined): { repo: string; number: number } {
 }
 
 function taskLine(task: TaskView): string {
-  const extra = [task.live === undefined ? "" : `running attempt ${task.live.attempt}`, task.prNumber === undefined ? "" : `PR #${task.prNumber}`, task.waitingOn === undefined ? "" : `waiting on ${JSON.stringify(task.waitingOn)}`].filter(Boolean).join(", ");
-  return `${task.key.padEnd(32)} ${task.stage.padEnd(10)} ${task.driver.padEnd(7)} ${task.title}${extra === "" ? "" : `  (${extra})`}`;
+  return `${task.key.padEnd(32)} ${task.stage.padEnd(10)} ${task.title}${task.live === undefined ? "" : `  (running attempt ${task.live.attempt})`}`;
 }
 
 export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> = {}): Promise<number> {
@@ -64,7 +59,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       args: argv,
       allowPositionals: true,
       options: {
-        driver: { type: "string" },
         url: { type: "string" },
         "no-start": { type: "boolean" },
         json: { type: "boolean" },
@@ -94,8 +88,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       const { repo, number } = parseKey(rest[0]);
       const instruction = rest.slice(1).join(" ").trim();
       if (instruction === "") throw new CommandError("enqueue needs an instruction after the task");
-      if (values.driver !== undefined && values.driver !== "codex" && values.driver !== "claude") throw new CommandError("--driver must be codex or claude");
-      body = { action: "enqueue", repo, number, instruction, ...(values.driver !== undefined && { driver: values.driver }) };
+      body = { action: "enqueue", repo, number, instruction };
     } else if (command === "retry" || command === "cancel") {
       parseKey(rest[0]);
       body = { action: command, task: rest[0] };
@@ -114,7 +107,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     }
     const snapshot = (await webApi(deps, connection, API)) as { paused: boolean; running: number; maxWorkers: number; config: { repos: string[] }; tasks: TaskView[] };
     print(snapshot, [
-      `rein at ${connection.origin}: ${snapshot.paused ? "paused" : "active"}, ${snapshot.running}/${snapshot.maxWorkers} workers busy; repos ${snapshot.config.repos.join(", ") || "none"}`,
+      `rein at ${connection.origin}: ${snapshot.paused ? "paused" : "active"}, ${snapshot.running}/${snapshot.maxWorkers} readers busy; repos ${snapshot.config.repos.join(", ") || "none"}`,
       ...(snapshot.tasks.length === 0 ? ["no tasks"] : snapshot.tasks.map(taskLine)),
     ].join("\n"));
     return 0;

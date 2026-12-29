@@ -1,6 +1,6 @@
 /** The repositories the rein serves, and what each asks to be watched in its WORKFLOW.md. */
 import type { Tracker } from "../tracker/types.js";
-import { NO_WATCH, parseWorkflow, type Watch } from "../workflow.js";
+import { NO_WATCH, parseWatch, type Watch } from "../workflow.js";
 import type { Board } from "./board.js";
 
 /** How often the App's installed repositories are listed again. */
@@ -11,7 +11,7 @@ const WATCH_MS = 5 * 60_000;
 
 /** What a repository watches that only polling reports, when nothing polls. */
 function unpolled(watch: Watch): string | undefined {
-  const asked = [...(watch.issues ? ["issues"] : []), ...(watch.pullRequests ? ["pull_requests"] : []), ...(watch.ci.length > 0 ? ["ci"] : [])];
+  const asked = [...(watch.issues ? ["issues"] : []), ...(watch.pullRequests ? ["pull_requests"] : [])];
   return asked.length === 0 ? undefined : `WORKFLOW.md watches ${asked.join(", ")}, which only polling reports, and pollIntervalMs is 0`;
 }
 
@@ -51,7 +51,7 @@ export class Repositories {
     const known = this.watches.get(repo);
     if (known !== undefined && this.board.now() - known.at < WATCH_MS) return known.watch;
     try {
-      const watch = parseWorkflow(await this.tracker.workflow(repo)).watch;
+      const watch = parseWatch(await this.tracker.workflow(repo));
       this.watches.set(repo, { watch, at: this.board.now() });
       return watch;
     } catch (error) {

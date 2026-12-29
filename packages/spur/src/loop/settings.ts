@@ -61,7 +61,6 @@ export interface Args {
   backends?: string[];
   allow_build_only?: boolean;
   deliver?: string;
-  handoff_label?: string;
   ledger?: string;
   forbidden_commands?: string[];
   branch_prefix?: string;
@@ -180,7 +179,6 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const requestedBackends = Array.isArray(a.backends) && a.backends.length > 0 ? a.backends.map(String) : ["cpu", "cuda", "hip", "metal", "sycl"];
   const allowBuildOnly = a.allow_build_only ?? true;
   const deliver = a.deliver === "pr" ? "pr" : "merge";
-  const handoffLabel = a.handoff_label ?? "";
   const targetSlug = String(target)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-");
@@ -346,7 +344,6 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     requestedBackends,
     allowBuildOnly,
     deliver,
-    handoffLabel,
     ledger,
     forbidden,
     branchPrefix,

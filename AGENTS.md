@@ -28,8 +28,8 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/compute/` | `@tack/compute`: Tack's side of compute: it keeps molq's shared service up and names no cluster (clusters, budgets, accounts and presets are molq's; `compute_guide` shows agents what molq has), and keeps the ledger of the jobs Tack's own plugins submit, each carried in its session as a DSH job; `tack compute` |
 | `packages/footage/` | `@tack/footage`: who called what, when and for how long, in one SQLite file (`$TACK_HOME/footage.db`), and the Footage panel (swarm, calls, one agent). It hears DSH's events and `report()` of `@tack/devkit` (`src/activity.ts`), which a plugin calls for what happens inside its agents; names and times only, never arguments, prompts, paths or contents; in every profile |
 | `packages/taskforge/` | `@tack/taskforge`: authors research questions as Harbor tasks (Stage01–08), blind-solves and grades them as molq jobs; batches run in `tack web`. A validation plan's next step is decided in `src/solve/plan.ts` and carried out in `src/solve/pipeline.ts`; the job watcher is `src/watch.ts`. A person's stop is `<task>/stopped.json` (`src/shared/stop.ts`), a package has one digest (`src/flow/digest.ts`), and task records are written under `src/shared/lock.ts` |
-| `packages/rein/` | `@tack/rein`: the long-running GitHub coding agent: mentions, labels, CI results and reviews become durable tasks, each worked on by Codex or Claude Code in a clone of its own; in the `web` profile, its row off until a deployment configures it |
-| `packages/devkit/` | `@tack/devkit`: library shared by spur and rein: terminal commands reach `tack web` (starting it when needed; `src/web-client.ts` is the one place that keeps logins), and every run opens or joins a session there; `src/agent-order.ts` is how a plugin tells the provider of an agent its effort and the conversation to go on in, which DSH's workflow engine cannot pass on; ships the Judicious skills every worker prompt ends with (`skills/judicious`, a verbatim copy) |
+| `packages/rein/` | `@tack/rein`: Rein reads (reviews, answers) and changes nothing. It is a second row of `@tack/codex` (provider `rein`, its role in `cordis.patch.yml`), in every profile before spur, whose review step names it; `src/` is only its GitHub bot, off until `bot.enabled`, which asks the same provider through `ctx.subagents` (`src/delegate.ts`) |
+| `packages/devkit/` | `@tack/devkit`: library shared by spur and rein: terminal commands reach `tack web` (starting it when needed; `src/web-client.ts` is the one place that keeps logins), and every run opens or joins a session there; `src/agent-order.ts` is how a plugin tells the provider of an agent its effort, the conversation to go on in and that it may only read, which DSH's workflow engine cannot pass on; ships the Judicious skills every worker prompt ends with (`skills/judicious`, a verbatim copy) |
 | `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace. As the `tack-lab` plugin (every profile) it is the one writer of molab Plans: `lab_plan_*`, `tack lab plan`; a Plan grows by appended segments. It never writes over a project's own `index.md`, and `knowledge()` refuses a Plan |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`); every execution a session starts kept in a ledger and carried as a `research` job there (`src/session/`); the Research canvas (`client/`) |
 | `packages/molplot/` | viewer capability (`molplot_*`) |
@@ -103,13 +103,7 @@ are specified in `docs/specs/taskforge.md`.
   itself and wraps no SDK outside the harness layer. `@tack/harness` is the one place that
   runs agents for Tack's own plugins (Codex by spawning the CLI's app-server,
   Claude Code through `@anthropic-ai/claude-agent-sdk`); plugins never import
-  a harness SDK (docs/specs/taskforge.md §3). One exception: the Claude Code
-  worker of `packages/rein` (`src/worker/claude.ts`) runs the installed
-  CLI in print mode, one process per turn, because a worker needs neither the
-  SDK's long session nor the host's tools; its Codex worker goes through
-  `@tack/harness`. It enforces the access it is asked for: read-only through the
-  CLI's restricted mode; it has no sandbox, so a fix runs on it only when
-  someone chose Claude.
+  a harness SDK (docs/specs/taskforge.md §3).
 - **The main agent's access** is the narrower of `permissions` on the
   `tack-main` row and the session's DSH sandbox mode; every engine enforces it
   or refuses to run.

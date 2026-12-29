@@ -18,11 +18,10 @@ export interface Publication {
   manifest: Manifest;
   policy: Policy;
   runId: string;
-  response?: string;
   compatibility?: string;
 }
 export interface Delivery {
-  publish(data: Publication, prior?: Pull): Promise<Pull>;
+  publish(data: Publication): Promise<Pull>;
 }
 const pct = (n: number) => (n * 100).toFixed(2) + "%";
 export const prose = (s: string) =>
@@ -105,7 +104,6 @@ export function pullBody(data: Publication): string {
     }
     rows.push("", "</details>");
   }
-  if (data.response) rows.push("", "## Review follow-up", "", prose(data.response));
   rows.push(
     "",
     "## AI assistance",
@@ -138,30 +136,18 @@ export class GitHub implements Delivery {
       );
     return JSON.parse(await (method === "GET" ? readRemote(fetch, this.repo.signal) : fetch()));
   }
-  async publish(data: Publication, prior?: Pull): Promise<Pull> {
+  async publish(data: Publication): Promise<Pull> {
     const { target, branch: base, publish } = this.repo.config;
     const branch = "spur/" + data.runId;
-    if (!publish || (prior && (prior.repo !== target || prior.branch !== branch)))
-      throw new Error("Unexpected PR target");
+    if (!publish) throw new Error("Unexpected PR target");
     const title = prose(data.patches[0]!.title).slice(0, 110);
     const body = pullBody(data);
     await this.repo.checkBranch(data.base);
-    if (prior) {
-      const current = await this.api("GET", "/pulls/" + prior.number);
-      if (
-        current.head.sha !== prior.headSha ||
-        current.head.ref !== branch ||
-        current.state !== "open" ||
-        current.base.ref !== base
-      )
-        throw new Error("Stale PR. Review the new head first.");
-      await this.repo.git(["merge-base", "--is-ancestor", prior.headSha, data.head]);
-    }
     const ref = "refs/heads/" + branch;
     const remoteHead = async () =>
       (await readRemote(() => this.repo.git(["ls-remote", "origin", ref]), this.repo.signal)).trim().split(/\s/)[0];
     const remote = await remoteHead();
-    if (remote !== (prior?.headSha ?? "")) throw new Error("Remote branch changed before delivery");
+    if (remote) throw new Error("Remote branch changed before delivery");
     try {
       await this.repo.git(["push", "origin", data.head + ":" + ref]);
     } catch (error) {
@@ -169,9 +155,7 @@ export class GitHub implements Delivery {
     }
     let pr;
     try {
-      pr = prior
-        ? await this.api("PATCH", "/pulls/" + prior.number, { body })
-        : await this.api("POST", "/pulls", { title, body, head: branch, base });
+      pr = await this.api("POST", "/pulls", { title, body, head: branch, base });
     } catch (error) {
       // A lost response may still have created the PR. Reconcile by its
       // unique branch and evidence, without repeating a write.
@@ -185,8 +169,7 @@ export class GitHub implements Delivery {
       pr.head.sha !== data.head ||
       pr.head.ref !== branch ||
       pr.base.ref !== base ||
-      pr.state !== "open" ||
-      (prior && prior.number !== pr.number)
+      pr.state !== "open"
     ) {
       throw new Error("GitHub did not confirm the verified PR head");
     }

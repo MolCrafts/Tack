@@ -184,7 +184,7 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   });
   child.stderr?.on("error", () => {});
   const runId = brandString<SessionId>(randomUUID());
-  const server = new CodexAppServer(stdout, stdin, runId, spec.onRequest);
+  const server = new CodexAppServer(stdout, stdin, runId, spec.onRequest, spec.order?.heard);
   const exited = child.done.then((outcome) => {
     throw new Error(`codex: app-server exited (code ${outcome.exitCode ?? "none"}, signal ${outcome.signal ?? "none"})`);
   });

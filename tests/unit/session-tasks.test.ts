@@ -123,19 +123,19 @@ describe("rein tasks belong to sessions", () => {
       warn: () => {},
     });
     const task = { key: "o/r#7", repo: "o/r", number: 7, title: "fix it" } as Task;
-    const log = binder.begin(task, { n: 1, driver: "codex", startedAt: 0, turns: 0 } as never);
+    const log = binder.begin(task, { n: 1, startedAt: 0 } as never);
     log.step("checkout", "running");
     await new Promise((resolve) => setTimeout(resolve, 10));
-    log.log("worker says hi");
-    expect(started[0]!.spec).toMatchObject({ kind: "rein", owner: "session-1", label: "o/r#7 attempt 1 (codex)" });
+    log.log("reader says hi");
+    expect(started[0]!.spec).toMatchObject({ kind: "rein", owner: "session-1", label: "o/r#7 attempt 1" });
     expect(started[0]!.output.join("")).toContain("[checkout] running");
-    expect(started[0]!.output.join("")).toContain("worker says hi");
+    expect(started[0]!.output.join("")).toContain("reader says hi");
     started[0]!.cancel!();
     expect(cancelled).toEqual(["o/r#7"]);
-    log.end("ready", "pushed");
-    await expect(started[0]!.done).resolves.toMatchObject({ status: "completed", result: "pushed" });
+    log.end("done", "answered");
+    await expect(started[0]!.done).resolves.toMatchObject({ status: "completed", result: "answered" });
 
-    const second = binder.begin(task, { n: 2, driver: "codex", startedAt: 0, turns: 0 } as never);
+    const second = binder.begin(task, { n: 2, startedAt: 0 } as never);
     second.end("failed", undefined, "boom");
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(opened).toEqual(["session-1"]);
@@ -151,7 +151,7 @@ describe("rein tasks belong to sessions", () => {
     const both = recorders(one, undefined, two)!;
     const log = both.begin({} as Task, {} as never)!;
     log.step("x", "running");
-    log.end("ready");
+    log.end("done");
     expect(seen).toEqual(["a-step", "b-step", "a-end", "b-end"]);
     expect(recorders(undefined, one)).toBe(one);
   });

@@ -22,8 +22,8 @@ export function stages(pipeline: Pipeline, review: boolean, restore = false) {
           ...(pipeline.at(-1) === "opt" ? ["Baseline", "Profile", "Opt"] : []),
         ]),
     "Verify",
-    "Delivery",
     ...(review ? ["Review", "Revise"] : []),
+    "Delivery",
     "Summary",
   ].map((title) => ({ title }));
 }
@@ -32,6 +32,8 @@ export interface Decision {
   phase: string;
   prompt: string;
   schema: Record<string, unknown>;
+  /** Rein decides, and not an agent of Spur. */
+  by?: "rein";
 }
 export type Decide = (request: Decision) => Promise<unknown>;
 

@@ -1,11 +1,11 @@
-/** Test doubles: a scripted tracker over a local bare "remote", and a scripted worker. */
+/** Test doubles: a scripted tracker over a local bare "remote", and a scripted reader. */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Trigger } from "../packages/rein/src/core/model.ts";
-import type { ChecksState, CiFailure, IssueSnapshot, Tracker } from "../packages/rein/src/tracker/types.ts";
-import type { OpenSpec, TurnResult, WorkerDriver, WorkerSession } from "../packages/rein/src/worker/types.ts";
+import type { Reading, ReadSpec, Review } from "../packages/rein/src/reading.ts";
+import type { IssueSnapshot, Tracker } from "../packages/rein/src/tracker/types.ts";
 import type { Watch } from "../packages/rein/src/workflow.ts";
 
 export function git(cwd: string, ...args: string[]): string {
@@ -30,14 +30,10 @@ export function upstream(files: Record<string, string> = {}): string {
 export class FakeTracker implements Tracker {
   issues = new Map<string, IssueSnapshot>();
   queue: Trigger[] = [];
-  checksState = new Map<string, ChecksState>();
-  ciFailuresBySha = new Map<string, CiFailure[]>();
   /** Errors `issue()` throws next, one per call (simulates GitHub outages). */
   issueErrors: Error[] = [];
-  calls: { kind: string; args: unknown[]; number?: number }[] = [];
+  calls: { kind: string; args: unknown[] }[] = [];
   denied = new Set<string>(["stranger"]);
-  nextPr = 100;
-  nextIssue = 500;
   failComments = false;
   /** Every write to GitHub fails while true. */
   down = false;
@@ -45,10 +41,6 @@ export class FakeTracker implements Tracker {
   lostReceipts = 0;
   /** What `canDirect()` throws next, one per call. */
   permissionErrors: Error[] = [];
-  /** The latest time an issue got the bot's label. */
-  labelEvents = new Map<number, { id: number; actor: string; at: number }>();
-  /** Commits `checks()` was asked about. */
-  checksAsked: string[] = [];
   /** WORKFLOW.md on the default branch, per repository. */
   workflows = new Map<string, string>();
   /** The `watch` each poll was given. */
@@ -60,25 +52,14 @@ export class FakeTracker implements Tracker {
   constructor(remote: string) { this.remote = remote; }
 
   addIssue(repo: string, number: number, patch: Partial<IssueSnapshot> = {}): IssueSnapshot {
-    const issue: IssueSnapshot = { repo, number, isPr: false, title: `Issue ${number}`, body: "Please add hello.txt", url: `https://github.test/${repo}/issues/${number}`, state: "open", merged: false, labels: [], author: "alice", comments: [], ...patch };
+    const issue: IssueSnapshot = { repo, number, isPr: false, title: `Issue ${number}`, body: "What does it print?", url: `https://github.test/${repo}/issues/${number}`, state: "open", merged: false, author: "alice", comments: [], ...patch };
     this.issues.set(`${repo}#${number}`, issue);
     return issue;
   }
 
-  /** Watched shas seen by each poll (as the GitHub tracker would check them). */
-  polledShas: string[][] = [];
-
-  async poll(repo: string, _since: string | undefined, watched: { number: number; prNumber?: number; headSha?: string }[] = [], watch?: Watch) {
-    if (watch !== undefined) this.polledWatch.push(watch);
-    const triggers = this.queue.splice(0);
-    this.polledShas.push(watched.flatMap((w) => (w.headSha !== undefined ? [w.headSha] : [])));
-    for (const w of watched) {
-      if (w.prNumber === undefined || w.headSha === undefined) continue;
-      const state = this.checksState.get(w.headSha) ?? "pending";
-      if (state === "pending" || state === "none") continue;
-      triggers.push({ id: `checks:${w.prNumber}:${w.headSha}:${state}`, source: "poll", kind: state === "failure" ? "checks_failed" : "checks_passed", repo, number: w.number, isPr: false, actor: "", sha: w.headSha, receivedAt: 0 });
-    }
-    return { triggers, cursor: new Date().toISOString() };
+  async poll(_repo: string, _since: string | undefined, watch: Watch) {
+    this.polledWatch.push(watch);
+    return { triggers: this.queue.splice(0), cursor: new Date().toISOString() };
   }
   async workflow(repo: string) {
     return this.workflows.get(repo);
@@ -87,17 +68,10 @@ export class FakeTracker implements Tracker {
     const installed = this.installed;
     return installed === undefined ? undefined : async () => installed;
   }
-  async ciFailures(_repo: string, sha: string) {
-    return this.ciFailuresBySha.get(sha) ?? [];
-  }
   async issue(repo: string, number: number) {
     const error = this.issueErrors.shift();
     if (error !== undefined) throw error;
     return this.issues.get(`${repo}#${number}`);
-  }
-  async checks(_repo: string, sha: string) {
-    this.checksAsked.push(sha);
-    return this.checksState.get(sha) ?? "pending";
   }
   async defaultBranch() {
     return "main";
@@ -107,24 +81,16 @@ export class FakeTracker implements Tracker {
     if (error !== undefined) throw error;
     return !this.denied.has(login);
   }
-  async labelEvent(_repo: string, number: number) {
-    return this.labelEvents.get(number);
-  }
   async posted(_repo: string, _what: unknown, marker: string) {
-    const found = this.calls.find((c) => JSON.stringify(c.args).includes(marker));
-    return found === undefined ? undefined : found.number ?? 1;
+    return this.calls.some((c) => JSON.stringify(c.args).includes(marker));
   }
   async gitRemote(): Promise<{ url: string; token?: string }> {
     return { url: this.remote };
   }
-  publicUrl(repo: string) {
-    return `https://github.test/${repo}.git`;
-  }
-  readonly identity = { name: "tack[bot]", email: "tack[bot]@users.noreply.github.com" };
   /** A write: refused while GitHub is down; kept, but unanswered, when its receipt is lost. */
-  private write(kind: string, args: unknown[], number?: number): void {
+  private write(kind: string, args: unknown[]): void {
     if (this.down || (kind === "comment" && this.failComments)) throw new Error("GitHub is down");
-    this.calls.push({ kind, args, ...(number !== undefined && { number }) });
+    this.calls.push({ kind, args });
     if (this.lostReceipts > 0) {
       this.lostReceipts -= 1;
       throw new Error("socket hang up");
@@ -133,18 +99,7 @@ export class FakeTracker implements Tracker {
   readonly writer = {
     react: async (...args: unknown[]) => this.write("react", args),
     comment: async (...args: unknown[]) => this.write("comment", args),
-    pullRequest: async (...args: unknown[]) => {
-      this.write("pr", args);
-      return this.nextPr++;
-    },
-    openIssue: async (repo: string, spec: { title: string; body: string }) => {
-      const number = this.nextIssue++;
-      this.addIssue(repo, number, { title: spec.title, body: spec.body, author: "tack[bot]" });
-      this.write("issue", [repo, spec], number);
-      return number;
-    },
     review: async (...args: unknown[]) => this.write("review", args),
-    merge: async (...args: unknown[]) => this.write("merge", args),
   };
 
   kinds(): string[] {
@@ -156,127 +111,69 @@ export class FakeTracker implements Tracker {
   }
 }
 
-export type Script = (turn: { cwd: string; text: string; n: number; spec: OpenSpec }) => Promise<TurnResult> | TurnResult;
+export type Script = (spec: ReadSpec) => Promise<Reading> | Reading;
 
-export class FakeDriver implements WorkerDriver {
-  readonly name: "codex" | "claude";
-  opened: OpenSpec[] = [];
-  prompts: string[] = [];
-  private sessions = 0;
+/** A review that names the checkout's head, as a reader has to. */
+export const reviewed = (cwd: string, more: Partial<Review> = {}): Reading => ({ answer: "", structured: { head_sha: git(cwd, "rev-parse", "HEAD"), summary: "Clean.", problems: [], suggestions: [], ...more } });
 
-  private readonly script: Script;
-  constructor(
-    script: Script,
-    name: "codex" | "claude" = "codex",
-  ) {
-    this.script = script;
-    this.name = name;
-  }
+/** Answers, and finds nothing in a review. */
+export const reads: Script = ({ cwd, schema }) => (schema === undefined ? { answer: "It prints hello." } : reviewed(cwd));
 
-  async open(spec: OpenSpec): Promise<WorkerSession> {
-    this.opened.push(spec);
-    const ref = spec.resume ?? `sess-${++this.sessions}`;
-    let n = 0;
-    const script = this.script;
-    const prompts = this.prompts;
-    return {
-      ref,
-      resumed: spec.resume !== undefined,
-      async turn(text: string) {
-        prompts.push(text);
-        spec.onEvent({ type: "turn" });
-        return script({ cwd: spec.cwd, text, n: ++n, spec });
-      },
-      async close() {},
-    };
-  }
+/** A reader that says nothing until it is interrupted; `started` settles once it reads. */
+export function hangs(): { script: Script; started: Promise<void> } {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const script: Script = ({ signal }) => {
+    resolve();
+    return new Promise((_done, reject) => signal.addEventListener("abort", () => reject(signal.reason as Error)));
+  };
+  return { script, started: promise };
 }
 
-export function result(status: "ready" | "waiting" | "blocked", summary: string, extra = ""): string {
-  return `${extra}\n<tack-result>${JSON.stringify({ status, summary, title: "Add hello" })}</tack-result>`;
-}
-
-/** A worker turn that writes a file and commits it. */
-export function commitFile(cwd: string, name: string, text: string): void {
-  writeFileSync(join(cwd, name), text);
-  git(cwd, "add", name);
-  git(cwd, "commit", "-q", "-m", `add ${name}`);
-}
-
-export function mention(repo: string, number: number, id: number, body = "@tack please add hello.txt", actor = "alice"): Trigger {
+export function mention(repo: string, number: number, id: number, body = "@mokoton what does it print?", actor = "alice"): Trigger {
   return { id: `comment:${id}`, source: "webhook", kind: "mention", repo, number, isPr: false, actor, body, commentId: id, commentType: "issue", receivedAt: Date.now() };
 }
 
 type BrowserTask = ReturnType<import("../packages/rein/src/core/engine.ts").Engine["snapshot"]>["tasks"][number];
 export function reinSnapshot(now = Date.now()) {
   const repos = ["lab/solver", "lab/analysis"];
-  function task(
-    number: number,
-    title: string,
-    origin: BrowserTask["origin"],
-    stage: BrowserTask["stage"],
-    extra: Partial<BrowserTask> = {},
-  ): BrowserTask {
+  function task(number: number, title: string, mode: BrowserTask["mode"], stage: BrowserTask["stage"], extra: Partial<BrowserTask> = {}): BrowserTask {
     const repo = repos[Number(number > 100)]!;
     return {
-      key: repo + "#" + number,
+      key: `${repo}#${number}`,
       repo,
       number,
       title,
-      origin,
+      mode,
       stage,
-      driver: "codex",
-      isPr: origin === "review",
-      base: "main",
-      url: "https://github.com/" + repo + "/issues/" + number,
+      isPr: mode === "review",
+      url: `https://github.com/${repo}/issues/${number}`,
       attempts: 1,
       failures: 0,
       pending: [],
-      notes: [{ triggerId: "note", kind: "mention", actor: "maintainer", at: now - 600000, body: title }],
-      createdAt: now - 600000,
+      notes: [{ triggerId: "note", kind: mode === "review" ? "pushed" : "mention", actor: "maintainer", at: now - 600_000, body: title }],
+      createdAt: now - 600_000,
       updatedAt: now,
-      history: [{ n: 1, driver: "codex", startedAt: now - 580000, endedAt: now - 5000, turns: 4, outcome: "ready" }],
+      history: [{ n: 1, startedAt: now - 580_000, endedAt: now - 5000, outcome: "done" }],
       ...extra,
     };
   }
-  const tasks = [
-    task(41, "Restore the build after the compiler update", "ci", "waiting", {
-      attempts: 3,
-      brokenSha: "a6e981241",
-      pushedSha: "57a7301bb",
-      prNumber: 63,
-      waitingOn: "ci",
-      summary: "Updated compiler flags and pushed the fix. Waiting for the checks on PR #63.",
-    }),
-    task(53, "Review the sparse matrix changes", "review", "running", {
-      history: [],
-      live: {
-        attempt: 1,
-        driver: "codex",
-        startedAt: now - 65000,
-        lastEventAt: now,
-        events: [{ at: now, type: "message", text: "Checking the new matrix fixtures." }],
-      },
-    }),
-    task(56, "Confirm the target platform", "request", "waiting", {
-      waitingOn: "human",
-      summary: "Which architecture should the release support?",
-    }),
-    task(61, "How do I enable GPU support?", "reply", "done", { summary: "Linked the installation instructions." }),
-    ...[62, 67, 68].map((n) => task(n, "Build question " + n, "reply", "done")),
-    task(121, "Refresh the benchmark data", "request", "blocked", {
-      lastError: "The reference dataset is unavailable.",
-      history: [],
-      failures: 1,
-    }),
-    task(123, "Document the results directory", "reply", "running", { history: [] }),
-  ];
   return {
-    config: { repos, defaultDriver: "codex", botLogin: "lab[bot]", trigger: "@lab" },
+    config: { repos, botLogin: "lab[bot]", trigger: "@lab", maxAttempts: 3, pollIntervalMs: 30_000, webhook: false },
     paused: false,
-    health: { lastPollAt: now - 12000, pollFailures: 0 },
-    effects: { failed: [] },
-    tasks,
-    watch: Object.fromEntries(repos.map((r) => [r, { ci: ["main"], issues: true, pullRequests: true }])),
+    running: 1,
+    maxWorkers: 2,
+    health: { lastPollAt: now - 12_000, pollFailures: 0, pollError: undefined, tickError: undefined },
+    effects: { pending: 0, failed: [] },
+    tasks: [
+      task(53, "Sparse matrix changes", "review", "running", {
+        history: [{ n: 1, startedAt: now - 65_000 }],
+        live: { attempt: 1, startedAt: now - 65_000, lastEventAt: now, events: [{ at: now, type: "message", text: "Checking the new matrix fixtures." }] },
+      }),
+      task(61, "How do I enable GPU support?", "answer", "done", { summary: "Linked the installation instructions." }),
+      task(62, "Rename the solver", "review", "done", { reviewedSha: "111111122222", updatedAt: now - 2 * 86_400_000 }),
+      task(121, "Where is the reference data?", "answer", "blocked", { lastError: "The reader said nothing.", failures: 3 }),
+      task(123, "What is in the results directory?", "answer", "queued", { history: [], nextRunAt: now + 60_000, failures: 1 }),
+    ],
+    watch: Object.fromEntries(repos.map((r) => [r, { issues: false, pullRequests: r === repos[0] }])),
   };
 }

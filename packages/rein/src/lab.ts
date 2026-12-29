@@ -76,7 +76,7 @@ export function repoWorkspace(repo: string, workspaces: readonly string[], held?
 
 function project(root: string): Project {
   hideRecords(root);
-  return openWorkspace(root).project("rein", { description: "GitHub issues and pull requests worked by the coding agent" });
+  return openWorkspace(root).project("rein", { description: "GitHub issues and pull requests Rein read" });
 }
 
 /** A repository's home directory in a workspace: `<project>/work/<owner>__<name>`. */
@@ -102,9 +102,7 @@ export interface Recorder {
 }
 
 const SEAL: Record<NonNullable<AttemptRecord["outcome"]>, TerminalStatus> = {
-  ready: "succeeded",
-  waiting: "succeeded",
-  blocked: "failed",
+  done: "succeeded",
   failed: "failed",
   stalled: "failed",
   interrupted: "interrupted",
@@ -125,8 +123,8 @@ export class LabRecorder implements Recorder {
       mode: previous === undefined ? "initial" : "resume",
       ...(previous !== undefined && { basedOn: previous.id }),
       workflowName: `${task.repo}#${task.number}`,
-      executor: { plugin: "@tack/rein", task: task.key, attempt: attempt.n, driver: attempt.driver, ...(task.url !== undefined && { url: task.url }) },
-      tasks: [{ id: "checkout" }, { id: "worker" }, { id: "result" }],
+      executor: { plugin: "@tack/rein", task: task.key, attempt: attempt.n, ...(task.url !== undefined && { url: task.url }) },
+      tasks: [{ id: "checkout" }, { id: "read" }],
     });
     const stop = execution.keepAlive();
     const guard = (work: () => void): void => {
@@ -142,11 +140,11 @@ export class LabRecorder implements Recorder {
       end: (outcome, summary, error) => {
         guard(() => {
           const open = execution.journal().task_configs.filter((entry) => entry.status === "running" || entry.status === "pending");
-          for (const entry of open) execution.task(String(entry.task_id), { status: entry.status === "running" && outcome !== "ready" && outcome !== "waiting" ? "failed" : "skipped" });
+          for (const entry of open) execution.task(String(entry.task_id), { status: entry.status === "running" && outcome !== "done" ? "failed" : "skipped" });
           if (summary !== undefined && summary !== "") {
             run.knowledge({ cls: "Note", name: "summary", slug: "summary", createdBy: AUTHOR.name, body: `# ${task.title || task.key}\n\nAttempt ${attempt.n} (${outcome}):\n\n${summary}\n`, links: [{ role: "derived_from", label: `attempt ${attempt.n}`, target: execution.ref }] });
           }
-          execution.seal(SEAL[outcome], error ?? (outcome === "blocked" ? summary : undefined));
+          execution.seal(SEAL[outcome], error);
         });
         stop();
       },

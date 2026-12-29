@@ -165,7 +165,7 @@ export function itemSteps(deps: StepsDeps) {
         `PERFORMANCE: algorithm and complexity, data layout, allocation, vectorisation and threading, host-device transfers; where it matters, profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) instead of guessing. ` +
         "Suggest only what a maintainer would accept: at most 6, the most valuable first, each with the place, the problem, the concrete change and what it gains. None is a good answer when the code is right. Never suggest a wider tolerance, a dropped check or a public API removal. Edit nothing in the repository. Report the commit you read in head_sha." +
         remoteNote,
-      { label: `review-${s.item.slug}${suffix}`, phase: "Review", schema: schemas.review },
+      { label: `review-${s.item.slug}${suffix}`, phase: "Review", schema: schemas.review, by: "rein" },
     );
     if (r === null) throw new Error("no answer at review");
     const now = r.suggestions.filter((x) => x.when === "now").length;

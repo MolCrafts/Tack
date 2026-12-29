@@ -1,6 +1,6 @@
 /**
  * Tools for the host's own agent (the DSH main session): read the board,
- * steer it, and hand it work. Plain tool objects, no runtime imports.
+ * steer it, and ask it something. There while the bot is on. Plain tool objects, no runtime imports.
  */
 import type { Engine } from "../core/engine.js";
 import { control } from "./http.js";
@@ -25,7 +25,7 @@ export function reinTools(engine: Engine): ToolLike[] {
   return [
     {
       name: "rein_status",
-      description: "Show the Rein board: paused or not, health, and each task (repo#number, stage, waiting on, attempts, last summary or error). Pass task to see one task in full, with its attempt history.",
+      description: "Show the board of Rein's GitHub bot: paused or not, health, and each task (repo#number, stage, attempts, last summary or error). Pass task to see one task in full, with its attempt history.",
       parameters: obj({ task: { type: "string", description: "owner/repo#number" } }),
       output,
       async execute(args) {
@@ -37,13 +37,13 @@ export function reinTools(engine: Engine): ToolLike[] {
           running: `${snapshot.running}/${snapshot.maxWorkers}`,
           health: snapshot.health,
           pendingEffects: snapshot.effects.pending,
-          tasks: snapshot.tasks.slice(0, 50).map((t) => ({ task: t.key, title: t.title, stage: t.stage, waitingOn: t.waitingOn, driver: t.driver, attempts: t.attempts, pr: t.prNumber, summary: t.summary, error: t.lastError })),
+          tasks: snapshot.tasks.slice(0, 50).map((t) => ({ task: t.key, title: t.title, stage: t.stage, mode: t.mode, attempts: t.attempts, summary: t.summary, error: t.lastError })),
         };
       },
     },
     {
       name: "rein_control",
-      description: "Steer the Rein: pause (no dispatch, no GitHub writes) or resume it, retry a blocked or waiting task now, or cancel a task (stops its worker and removes its workspace).",
+      description: "Steer Rein's GitHub bot: pause (nothing read, no GitHub writes) or resume it, retry a blocked or finished task now, or cancel a task (stops its reader and removes its checkout).",
       parameters: obj({ action: { type: "string", enum: ["pause", "resume", "retry", "cancel"] }, task: { type: "string", description: "owner/repo#number, for retry and cancel" } }, ["action"]),
       output,
       async execute(args) {
@@ -52,13 +52,12 @@ export function reinTools(engine: Engine): ToolLike[] {
     },
     {
       name: "rein_enqueue",
-      description: "Give the Rein a task on a GitHub issue or pull request of a configured repository, as if the owner had mentioned the bot there. It works in its own checkout, then pushes, opens a pull request and comments on the issue.",
+      description: "Have Rein's GitHub bot review a pull request or answer on an issue or pull request of a repository it serves, as if the owner had mentioned it there. What it finds is posted on GitHub. For code on this machine, delegate to the specialist rein instead.",
       parameters: obj(
         {
           repo: { type: "string", description: "owner/name" },
           number: { type: "integer", description: "issue or pull request number" },
-          instruction: { type: "string", description: "what to do" },
-          driver: { type: "string", enum: ["codex", "claude"], description: "worker; defaults to the repository's WORKFLOW.md or the plugin default" },
+          instruction: { type: "string", description: "the question, or what to review" },
         },
         ["repo", "number", "instruction"],
       ),

@@ -250,20 +250,6 @@
   fill: var(--tack-failed-text);
   font: 500 0.6875rem / 0.9375rem var(--text);
 }
-.tv .mc-stage-badge {
-  position: absolute;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--pill);
-  background: var(--tack-selection);
-  border: 1px solid var(--tack-accent);
-  color: var(--tack-accent);
-  font: 600 0.6875rem / 0.9375rem var(--text);
-  white-space: nowrap;
-}
 
 /* Floating Voronoi Hover Card */
 .tv .mc-hover-card {
@@ -657,18 +643,6 @@
   opacity: 0.88;
 }
 
-/* Embedded composable plugin widget styling (e.g. ReinReviewCard inside Spur) */
-.tv .mc-plugin-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--tack-selection);
-  color: var(--tack-accent);
-  font: 600 0.625rem / 0.875rem var(--text);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
 .tv .mc-inset-box {
   background: var(--tack-canvas);
   border: var(--edge);

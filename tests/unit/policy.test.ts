@@ -47,6 +47,7 @@ function row(profile: string, id: string): DumpRow {
 const SUBAGENTS = [
   { providerId: "subagent-claude-code", provider: "@deepseek-ai/dsh-subagent-claude-code", toolId: "tool-subagent-claude-code", providerName: "claude-code", toolName: "subagent_claude_code" },
   { providerId: "subagent-codex", provider: "@tack/codex", toolId: "tool-subagent-codex", providerName: "codex", toolName: "subagent_codex" },
+  { providerId: "subagent-rein", provider: "@tack/codex", toolId: "tool-subagent-rein", providerName: "rein", toolName: "subagent_rein" },
 ] as const;
 
 describe("closure review", () => {

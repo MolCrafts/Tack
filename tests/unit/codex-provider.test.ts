@@ -280,7 +280,7 @@ describe("@tack/codex wire", () => {
 
 describe("@tack/codex, what whoever starts an agent asks for", () => {
   /** One run against the scripted server; `threads` are the ones it can open again. */
-  async function run(order: AgentOrder | undefined, { threads = [] as string[], model = "gpt-a", effort = "low" } = {}) {
+  async function run(order: AgentOrder | undefined, { threads = [] as string[], model = "gpt-a", effort = "low", ...more }: { threads?: string[]; model?: string; effort?: string; instructions?: string; readOnly?: true } = {}) {
     const server = fakeServer();
     handshake(server, model);
     server.on("thread/start", (params, id) => server.reply(id, { thread: { id: THREAD, ephemeral: params.ephemeral }, model }));
@@ -290,6 +290,7 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     server.on("turn/start", (_params, id) => {
       server.reply(id, { turn: { id: TURN, status: "inProgress", error: null, items: [] } });
       server.notify("thread/tokenUsage/updated", { threadId: THREAD, turnId: TURN, tokenUsage: { ...usage, last: usage.total, modelContextWindow: null } });
+      server.notify("item/completed", { threadId: THREAD, turnId: TURN, completedAtMs: 0, item: { type: "commandExecution", id: "c1", command: "git show", status: "completed", exitCode: 0 } });
       server.notify("item/completed", agentMessage("done", "final_answer"));
       server.notify("turn/completed", completed("completed"));
     });
@@ -298,13 +299,13 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     const started = await startCodexRun(
       { prompt: [{ type: "text", text: "the task" }], signal: signal(), cwd: "/work", parent: {} } as never,
       {
-        cwd: "/work", ephemeral: false, effort, permissionMode: "never", env: {}, disposeGraceMs: 1, retries: 0, report: () => {}, onUnmet: (what) => unmet.push(what), ...(order && { order }),
+        cwd: "/work", ephemeral: false, effort, permissionMode: "never", env: {}, disposeGraceMs: 1, retries: 0, ...more, report: () => {}, onUnmet: (what) => unmet.push(what), ...(order && { order }),
         spawn: () => ({ stdout: server.stdout, stdin: server.stdin, stderr: null, done: never, terminate() {}, waitForExit: async () => {} }) as never,
       },
     );
     expect((await started.result).stopReason).toBe("completed");
     const turn = server.received.find((message) => message.method === "turn/start")!.params as { effort?: string; input: { text: string }[] };
-    return { said: turn.input[0]!.text, effort: turn.effort, unmet, methods: server.received.map(({ method }) => method) };
+    return { said: turn.input[0]!.text, effort: turn.effort, unmet, methods: server.received.map(({ method }) => method), thread: server.received.find(({ method }) => method === "thread/start")?.params, resumed: server.received.find(({ method }) => method === "thread/resume")?.params };
   }
 
   it("goes on in the conversation it is given, and starts anew where that does not open", async () => {
@@ -317,6 +318,23 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     const anew = await run(order);
     expect(anew.said).toBe("the task");
     expect(anew.unmet).toEqual([expect.stringMatching(/old.*no rollout found.*a new agent takes over/)]);
+  });
+
+  it("is who the row says and may only read where that is asked, also in a conversation that goes on", async () => {
+    const reader = { developerInstructions: "You are Rein.", sandbox: "read-only", approvalPolicy: "never" };
+    const { thread, resumed } = await run({ resume: { conversation: "gone", say: "go on" } }, { instructions: "You are Rein.", readOnly: true });
+    expect(resumed).toMatchObject(reader);
+    expect(thread).toMatchObject(reader);
+    const plain = (await run(undefined)).thread;
+    expect(plain).not.toHaveProperty("developerInstructions");
+    expect(plain?.sandbox).not.toBe("read-only");
+  });
+
+  it("says that it is at work: its commands, its words and any other sign", async () => {
+    const events: unknown[] = [];
+    await run({ heard: (event) => events.push(event) });
+    expect(events).toContainEqual({ type: "alive" });
+    expect(events.filter((event) => (event as { type: string }).type !== "alive")).toEqual([{ type: "command", text: "git show" }, { type: "message", text: "done" }]);
   });
 
   it("thinks as hard as asked where the model can, else as configured, and says so once", async () => {

@@ -1,37 +1,29 @@
 /**
- * The Rein engine: the only writer of tasks, triggers and effects.
+ * The bot's engine: the only writer of tasks, triggers and effects.
  *
- *   intake(triggers)  dedupe → permission → attach to (or create) a task → queue work
+ *   intake(triggers)  dedupe → permission → attach to (or create) a task → queue it
  *   tick()            outbox → deferred events → poll (when due) → reconcile (when due) → stall check → dispatch
- *   attempt(task)     workspace → WORKFLOW.md of the base branch → hooks → worker turns → outcome → effects
+ *   attempt(task)     checkout → Rein reads → effects
  *
- * What it serves is told by the repositories, not configured here: with no
- * `repos` it serves every repository the GitHub App is installed on, and each
- * repository's WORKFLOW.md (`watch:`, on its default branch) says which events
- * it wants handled unasked. An attempt then works in one of three ways:
- * `work` (a request or a red branch: change, then the orchestrator commits, pushes and opens a pull request), `reply` (a
- * new issue: answer in a comment) or `review` (new commits on a pull request:
- * submit a review). The last two run read-only and run no repository hook,
- * since a fork's pull request may have changed them.
+ * It only reads: a pull request's new commits, or a request for a review, end
+ * in a review; everything else in a comment. With no `repos` it serves every
+ * repository the GitHub App is installed on, and each repository's WORKFLOW.md
+ * (`watch:`, on its default branch) says which events it wants handled unasked.
  *
  * Scheduling follows Symphony (bounded slots, failure backoff
- * `min(10 s·2^(n-1), cap)`, continuation turns on one session, stall
- * detection, reconcile against the tracker); state is durable, as in the DSH
- * superagent prototype, so a restart re-queues interrupted work with a note
- * and resumes its worker session.
+ * `min(10 s·2^(n-1), cap)`, stall detection, reconcile against the tracker);
+ * state is durable, so a restart can go on with interrupted work.
  */
-import type { ReinConfig } from "../config.js";
+import type { BotConfig } from "../config.js";
 import type { Recorder } from "../lab.js";
 import type { IssueSnapshot, Tracker } from "../tracker/types.js";
-import type { WorkerDriver } from "../worker/types.js";
 import type { Watch } from "../workflow.js";
 import type { Workspaces } from "../workspace/workspaces.js";
-import { Attempts, Cancelled, type Live } from "./attempts.js";
+import { Attempts, Cancelled, type Live, type Read } from "./attempts.js";
 import { Board, FINISHED_STAGES, type Log } from "./board.js";
 import { Checkouts } from "./checkouts.js";
 import { type Disposition, Intake } from "./intake.js";
-import { Merges } from "./merges.js";
-import { ACTIVE_STAGES, type Driver, type EffectKind, type Task, type TaskStage, type Trigger } from "./model.js";
+import { ACTIVE_STAGES, type EffectKind, type Task, type TaskStage, type Trigger } from "./model.js";
 import { Outbox } from "./outbox.js";
 import { Repositories } from "./repositories.js";
 import type { Store } from "./store.js";
@@ -39,23 +31,19 @@ import type { Store } from "./store.js";
 export type { Disposition, Log };
 
 export interface EngineDeps {
-  config: ReinConfig;
+  config: BotConfig;
   store: Store;
   tracker: Tracker;
   workspaces: Workspaces;
-  drivers: Partial<Record<Driver, WorkerDriver>>;
+  read: Read;
   /** Writes each attempt as a run execution in the repository's workspace (../lab.ts). */
   recorder?: Recorder;
   log?: Log;
   now?: () => number;
 }
 
-/** Without any CI result this long after a push, stop waiting on CI. */
-const CI_GRACE_MS = 30 * 60_000;
-/** How long after a push CI results are still awaited; slow CI may finish after the grace period. */
-const CI_WATCH_MS = 6 * 60 * 60_000;
 const DAY_MS = 24 * 3600_000;
-/** Counted from when GitHub last reported the event, so a branch that stays red is not news again. */
+/** Counted from when GitHub last reported the event. */
 const TRIGGER_RETENTION_MS = 30 * DAY_MS;
 /** How long a finished task is kept, and how many a pass asks GitHub about (is its pull request still open?). */
 const TASK_RETENTION_MS = 90 * DAY_MS;
@@ -67,7 +55,6 @@ export class Engine {
   private readonly tracker: Tracker;
   private readonly board: Board;
   private readonly repositories: Repositories;
-  private readonly merges: Merges;
   private readonly intakes: Intake;
   private readonly checkouts: Checkouts;
   private readonly attempts: Attempts;
@@ -89,14 +76,13 @@ export class Engine {
     const board = new Board(deps.config, deps.store, deps.log ?? (() => {}), deps.now ?? Date.now);
     this.board = board;
     this.repositories = new Repositories(board, tracker);
-    this.merges = new Merges(board, tracker);
-    this.intakes = new Intake(board, tracker, this.repositories, this.merges, (task, stage, reason) => this.finish(task, stage, reason));
+    this.intakes = new Intake(board, tracker, this.repositories, (task, stage, reason) => this.finish(task, stage, reason));
     this.checkouts = new Checkouts(board, workspaces, (key) => this.attempts.live.has(key));
-    this.attempts = new Attempts({ board, tracker, workspaces, checkouts: this.checkouts, intake: this.intakes, merges: this.merges, drivers: deps.drivers, ...(deps.recorder !== undefined && { recorder: deps.recorder }) });
-    this.outbox = new Outbox(board, tracker, workspaces, this.intakes);
+    this.attempts = new Attempts({ board, tracker, workspaces, checkouts: this.checkouts, read: deps.read, ...(deps.recorder !== undefined && { recorder: deps.recorder }) });
+    this.outbox = new Outbox(board, tracker);
   }
 
-  get config(): ReinConfig {
+  get config(): BotConfig {
     return this.board.config;
   }
 
@@ -121,17 +107,14 @@ export class Engine {
       for (const [, task] of this.board.store.tasks.entries()) {
         if (task.stage !== "running" && task.stage !== "queued") continue;
         const copy = structuredClone(task);
-        // What a crashed host had given its worker is asked for again.
+        // What a crashed host had given its reader is asked for again.
         copy.pending = [...(copy.consumed ?? []), ...copy.pending];
         delete copy.consumed;
         const last = copy.history.at(-1);
         if (last && last.endedAt === undefined) Object.assign(last, { endedAt: this.board.now(), outcome: "interrupted", error: "host restarted" });
         if (this.board.config.resumeOnStart) {
-          if (task.stage === "running") {
-            copy.stage = "queued";
-            copy.nextRunAt = this.board.now();
-            copy.recoveryNote = "The orchestrator restarted while your previous attempt was running. Check the checkout (git status, git log) and continue from where it stands.";
-          }
+          copy.stage = "queued";
+          copy.nextRunAt ??= this.board.now();
           this.board.log("info", `resumed ${copy.key} after restart`);
         } else {
           copy.stage = "blocked";
@@ -144,7 +127,7 @@ export class Engine {
     });
   }
 
-  /** Stop dispatching and interrupt running workers; waits for them, and for the pass under way, to wind down. */
+  /** Stop dispatching and interrupt running readers; waits for them, and for the pass under way, to wind down. */
   async stop(): Promise<void> {
     const reason = new Error("host stopping");
     this.board.stopping.abort(reason);
@@ -160,7 +143,7 @@ export class Engine {
     return this.intakes.intake(triggers);
   }
 
-  enqueue(spec: { repo: string; number: number; body: string; driver?: Driver }): Promise<Disposition> {
+  enqueue(spec: { repo: string; number: number; body: string }): Promise<Disposition> {
     return this.intakes.enqueue(spec);
   }
 
@@ -168,7 +151,7 @@ export class Engine {
     await this.board.serial(async () => this.board.store.global.set({ ...this.board.store.global.get(), paused }));
   }
 
-  /** Run again: with nothing pending, the latest request is handled again (so a fix is redone as a fix, not answered as the issue). */
+  /** Run again: with nothing pending, the latest request is handled again. */
   async retry(key: string): Promise<Task | undefined> {
     return this.board.update(key, (task) => {
       if (task.stage === "running") return;
@@ -176,7 +159,6 @@ export class Engine {
       if (task.pending.length === 0 && latest !== undefined) task.pending = [latest.triggerId];
       task.stage = "queued";
       task.failures = 0;
-      delete task.waitingOn;
       task.nextRunAt = this.board.now();
     });
   }
@@ -191,12 +173,11 @@ export class Engine {
     });
   }
 
-  /** Close out a task: stop its worker, drop what it still wanted to write and its workspace. Caller holds the lock. */
+  /** Close out a task: stop its reader, drop what it still wanted to write and its workspace. Caller holds the lock. */
   private async finish(task: Task, stage: TaskStage, reason: string): Promise<Task> {
     const copy = structuredClone(task);
     this.attempts.live.get(copy.key)?.abort.abort(new Cancelled(reason));
     copy.stage = stage;
-    delete copy.waitingOn;
     copy.pending = [];
     delete copy.consumed;
     copy.summary = reason;
@@ -246,23 +227,14 @@ export class Engine {
     }
   }
 
-  /** Still polling CI for the pushed sha: through the grace period and, for slow CI, after it. */
-  private awaitsCi(task: Task): boolean {
-    if (task.stage !== "waiting" || task.pushedSha === undefined || task.ci?.sha === task.pushedSha) return false;
-    return task.waitingOn === "ci" || (task.waitingOn === "review" && this.board.now() - (task.history.at(-1)?.endedAt ?? task.updatedAt) < CI_WATCH_MS);
-  }
-
   private async poll(): Promise<void> {
     await this.repositories.discover();
     for (const repo of this.repositories.repos()) {
       if (this.board.stopped) return;
       try {
-        const watched = this.board.all()
-          .filter((t) => t.repo === repo && ACTIVE_STAGES.includes(t.stage) && t.prNumber !== undefined)
-          .map((t) => ({ number: t.number, prNumber: t.prNumber!, ...(this.awaitsCi(t) && { headSha: t.pushedSha! }) }));
         const known = this.cursors.get(repo);
         const since = known?.value ?? this.board.store.global.get().cursors[repo];
-        const { triggers, cursor } = await this.tracker.poll(repo, since, watched, await this.repositories.watchOf(repo));
+        const { triggers, cursor } = await this.tracker.poll(repo, since, await this.repositories.watchOf(repo));
         let news = known === undefined;
         for (const trigger of triggers) if ((await this.intakes.receive(trigger)) === "stored") news = true;
         const save = news || this.board.now() - known!.savedAt >= CURSOR_SAVE_MS;
@@ -296,34 +268,19 @@ export class Engine {
     for (const task of open) {
       if (this.board.stopped) return;
       let issue: IssueSnapshot | undefined;
-      let pr: IssueSnapshot | undefined;
       try {
         issue = await this.tracker.issue(task.repo, task.number);
-        if (issue !== undefined && task.prNumber !== undefined && task.prNumber !== task.number) pr = await this.tracker.issue(task.repo, task.prNumber);
       } catch (error) {
-        this.board.log("warn", `reconcile ${task.key}: ${String(error)}`); // keep workers running on refresh failure
+        this.board.log("warn", `reconcile ${task.key}: ${String(error)}`); // keep readers running on refresh failure
         continue;
       }
       await this.board.serial(async () => {
         const current = this.board.store.tasks.get(task.key);
         if (current === undefined || FINISHED_STAGES.includes(current.stage)) return;
         if (issue === undefined) return void (await this.finish(current, "cancelled", "issue no longer exists"));
-        if (issue.state === "closed") return void (await this.finish(current, issue.merged || pr?.merged ? "done" : issue.isPr ? "cancelled" : "done", issue.merged ? "merged" : "closed"));
-        if (pr?.merged) return void (await this.finish(current, "done", `pull request #${pr.number} merged`));
-        if (current.stage === "blocked") return;
-        const copy = structuredClone(current);
-        copy.title = issue.title;
-        copy.url = issue.url;
-        if (pr?.state === "closed") {
-          // Closed without merge: the next ready attempt opens a fresh pull request.
-          delete copy.prNumber;
-          if (copy.stage === "waiting") copy.waitingOn = "human";
-        }
-        if (copy.stage === "waiting" && copy.waitingOn === "ci" && this.board.now() - (copy.history.at(-1)?.endedAt ?? copy.updatedAt) > CI_GRACE_MS) copy.waitingOn = "review";
-        await this.board.save(copy);
+        if (issue.state === "closed") return void (await this.finish(current, "cancelled", issue.merged ? "merged" : "closed"));
+        if (current.stage !== "blocked" && (current.title !== issue.title || current.url !== issue.url)) await this.board.save({ ...structuredClone(current), title: issue.title, url: issue.url });
       });
-      // An approved fix in a repository without CI has no checks event to wait for.
-      await this.merges.mergeIfReady(task.key);
     }
   }
 
@@ -336,7 +293,7 @@ export class Engine {
     await this.pruneTasks();
   }
 
-  /** Drop tasks finished long ago. One with a checkout, an unfinished effect or an open pull request stays (a review's `reviewedSha` is what keeps that head from being reviewed again). */
+  /** Drop tasks finished long ago. One with a checkout, an unfinished effect or an open pull request stays (its `reviewedSha` is what keeps that head from being reviewed again). */
   private async pruneTasks(): Promise<void> {
     const now = this.board.now();
     const unfinished = new Set([...this.board.store.effects.entries()].flatMap(([, e]) => (e.doneAt === undefined ? [e.taskKey] : [])));
@@ -344,12 +301,12 @@ export class Engine {
       t !== undefined && FINISHED_STAGES.includes(t.stage) && t.updatedAt < now - TASK_RETENTION_MS && t.workspace === undefined && !unfinished.has(t.key) && !this.attempts.live.has(t.key);
     let asks = 0;
     for (const task of this.board.all().filter(old)) {
-      if (task.isPr || task.prNumber !== undefined) {
+      if (task.isPr) {
         // Still open a day ago or less: likely still so.
         if (now - (this.openPulls.get(task.key) ?? -Infinity) < DAY_MS || asks >= PRUNE_ASKS) continue;
         asks += 1;
         try {
-          if ((await this.tracker.issue(task.repo, task.prNumber ?? task.number))?.state === "open") {
+          if ((await this.tracker.issue(task.repo, task.number))?.state === "open") {
             this.openPulls.set(task.key, now);
             continue;
           }
@@ -373,9 +330,9 @@ export class Engine {
 
   // ── Views ────────────────────────────────────────────────────────────────
 
-  /** Tasks that wait for a person's answer. */
+  /** Tasks that go on only when a person runs them again. */
   waitingForPerson(): string[] {
-    return this.board.all().flatMap((t) => (t.stage === "waiting" && t.waitingOn === "human" ? [t.key] : []));
+    return this.board.all().flatMap((t) => (t.stage === "blocked" ? [t.key] : []));
   }
 
   snapshot(): {
@@ -383,11 +340,11 @@ export class Engine {
     running: number;
     maxWorkers: number;
     /** What the panel shows about this deployment (no secrets). */
-    config: { repos: string[]; trigger: string; label: string; botLogin: string; defaultDriver: Driver; maxAttempts: number; pollIntervalMs: number; webhook: boolean };
+    config: { repos: string[]; trigger: string; botLogin: string; maxAttempts: number; pollIntervalMs: number; webhook: boolean };
     /** What each served repository asks to be watched, as its WORKFLOW.md last said (error: why it could not be read). */
     watch: Record<string, Watch & { error?: string }>;
     health: Engine["health"];
-    tasks: (Task & { live?: { attempt: number; driver: Driver; startedAt: number; lastEventAt: number; events: Live["events"] } })[];
+    tasks: (Task & { live?: { attempt: number; startedAt: number; lastEventAt: number; events: Live["events"] } })[];
     effects: { pending: number; failed: { id: string; taskKey: string; kind: EffectKind; error?: string }[] };
   } {
     const effects = [...this.board.store.effects.entries()].map(([, e]) => e);
@@ -398,9 +355,7 @@ export class Engine {
       config: {
         repos: this.repositories.repos(),
         trigger: this.board.config.trigger,
-        label: this.board.config.label,
         botLogin: this.board.config.botLogin,
-        defaultDriver: this.board.config.defaultDriver,
         maxAttempts: this.board.config.maxAttempts,
         pollIntervalMs: this.board.config.pollIntervalMs,
         webhook: this.board.config.webhookPath !== "",
@@ -411,7 +366,7 @@ export class Engine {
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map((t) => {
           const live = this.attempts.live.get(t.key);
-          return live === undefined ? t : { ...t, live: { attempt: live.attempt, driver: live.driver, startedAt: live.startedAt, lastEventAt: live.lastEventAt, events: live.events.slice(-40) } };
+          return live === undefined ? t : { ...t, live: { attempt: live.attempt, startedAt: live.startedAt, lastEventAt: live.lastEventAt, events: live.events.slice(-40) } };
         }),
       effects: {
         pending: effects.filter((e) => e.doneAt === undefined).length,

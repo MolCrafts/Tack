@@ -50,6 +50,8 @@ export interface AgentCall {
   schema: Record<string, unknown>;
   /** It inspects and changes nothing. */
   readOnly?: boolean;
+  /** Rein, who reviews, does it (the subagent provider of that name), and not an agent of Spur. */
+  by?: "rein";
   /** It works in a git worktree of its own. */
   worktree?: boolean;
   /** The agent a stop of Tack cut off on this step: its conversation goes on, where it still opens. */
@@ -141,7 +143,8 @@ export class SeriesEvents {
           if (count >= allowed) throw new BudgetSpent(allowed);
           const seq = ++count;
           const name = "spur-" + id + "-" + seq;
-          const engine = request.subagentProvider ?? "";
+          const provider = step.by ?? request.subagentProvider;
+          const engine = provider ?? "";
           const member: Member = {
             parent: info,
             seq,
@@ -158,7 +161,7 @@ export class SeriesEvents {
           try {
             const child = native.start({
               parent: request.parent,
-              ...(request.subagentProvider !== undefined && { subagentProvider: request.subagentProvider }),
+              ...(provider !== undefined && { subagentProvider: provider }),
               signal,
               maxTotalAgents: 1,
               meta: { name, description: step.phase, phases: [{ title: step.phase }] },
@@ -184,8 +187,8 @@ export class SeriesEvents {
             this.members.delete(name);
           }
         };
-        const decide: Decide = async ({ phase, prompt, schema }) => {
-          const value = await call({ label: phase, phase, prompt, schema, readOnly: true });
+        const decide: Decide = async ({ phase, prompt, schema, by }) => {
+          const value = await call({ label: phase, phase, prompt, schema, readOnly: true, ...(by !== undefined && { by }) });
           if (value === null) throw new Error("No structured result from " + phase);
           return value;
         };

@@ -15,7 +15,7 @@ import { SeriesEvents } from "../../packages/spur/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/spur/src/launch.ts";
 import { labRecorder, type RunRecorder } from "../../packages/spur/src/record.ts";
 import { spurRequest } from "../../packages/spur/src/web.ts";
-import { parseConfig, type Workflows } from "../../packages/spur/src/host.ts";
+import { needRein, parseConfig, type Workflows } from "../../packages/spur/src/host.ts";
 import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { resumeInterrupted, resumeRun } from "../../packages/spur/src/resume.ts";
 import type { BoardStore, RunView } from "../../packages/spur/src/runs.ts";
@@ -52,6 +52,15 @@ describe("a worker's prompt", () => {
     const files = [...JUDICIOUS_NOTE.matchAll(/^- \w+: (\/\S+SKILL\.md)$/gm)].map((m) => m[1]!);
     expect(files).not.toEqual([]);
     for (const path of files) expect(readFileSync(path, "utf8")).toMatch(/^---\nname: /);
+  });
+});
+
+describe("Rein", () => {
+  const host = (...names: string[]) => (service: string) => (service === "subagents" ? { list: () => names } : undefined);
+
+  it("has to be there where work is reviewed", () => {
+    expect(() => needRein(host("codex", "claude-code"))).toThrow(/mount @tack\/rein.*review false/);
+    expect(() => needRein(host("codex", "rein"))).not.toThrow();
   });
 });
 
@@ -568,8 +577,10 @@ describe("Spur pipeline execution on DSH", () => {
     board.listen(series.taps);
     const orders: (AgentOrder | undefined)[] = [];
     const heard: unknown[] = [];
+    const asked: unknown[] = [];
     const engine = series.engine({
       start(request) {
+        asked.push(request.subagentProvider);
         const info = { id: request.meta.name, meta: request.meta };
         const order = asks(`${request.meta.name} child 1`);
         orders.push(order);
@@ -586,12 +597,15 @@ describe("Spur pipeline execution on DSH", () => {
       await call({ ...step, phase: "Census" });
       await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "codex" } });
       await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "other" } });
+      // Rein's step, and the conversation of another provider is not for it either.
+      await call({ ...step, phase: "Review", by: "rein", resume: { child: "thread-3", engine: "codex" } });
     });
     const run = engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex", args: { effort: { code: "xhigh" } } });
     expect((await run.result).stopReason).toBe("completed");
-    expect(orders.map((order) => [order?.effort, order?.resume?.conversation])).toEqual([["medium", undefined], ["xhigh", "thread-3"], ["xhigh", undefined]]);
-    expect(heard).toEqual(Array(3).fill({ child: "thread-7", engine: "codex" }));
-    expect(board.get(String(run.id))!.agents.map(({ tokens }) => tokens)).toEqual(Array(3).fill({ input: 10, cached: 8, output: 2 }));
+    expect(orders.map((order) => [order?.effort, order?.resume?.conversation])).toEqual([["medium", undefined], ["xhigh", "thread-3"], ["xhigh", undefined], ["xhigh", undefined]]);
+    expect(asked).toEqual(["codex", "codex", "codex", "rein"]);
+    expect(heard).toEqual(["codex", "codex", "codex", "rein"].map((engine) => ({ child: "thread-7", engine })));
+    expect(board.get(String(run.id))!.agents.map(({ tokens }) => tokens)).toEqual(Array(4).fill({ input: 10, cached: 8, output: 2 }));
     expect(asks("somebody else's child 1")).toBeUndefined();
     // The label is DSH's, so a new version of it has to be looked at.
     expect(readFileSync(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-workflow-ptc"), "utf8")).toContain("label: `${this.meta.name} child ${callId}`");
@@ -599,8 +613,8 @@ describe("Spur pipeline execution on DSH", () => {
 
   it("has a budget of agent calls that its own attempts cannot use up, and names it when one is set lower", async () => {
     const plan = { pipeline: ["dev", "opt"], review: true, publish: true } as never;
-    // Discovery and Research; three calls per attempt of both stages; the pull request; three rounds of review.
-    expect(mostCalls(plan, { attempts: 10 } as never)).toBe(2 + 2 * 10 * 3 + 1 + 3 * (10 * 3 + 1));
+    // Discovery and Research; three calls per attempt of both stages; the pull request; three rounds of review and the last look.
+    expect(mostCalls(plan, { attempts: 10 } as never)).toBe(2 + 2 * 10 * 3 + 1 + 3 * (10 * 3 + 1) + 1);
     const series = new SeriesEvents(bus() as never);
     const engine = series.engine({ start: (request: { meta: object }) => ({ id: "c", meta: request.meta, result: Promise.resolve({ stopReason: "completed", value: 1, agentsStarted: 1 }), cancel: () => undefined, dispose: async () => undefined }) } as never, async ({ decide }) => {
       for (;;) await decide({ phase: "Opt", prompt: "x", schema: {} });

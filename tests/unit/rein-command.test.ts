@@ -12,7 +12,7 @@ function setup() {
   const home = mkdtempSync(join(tmpdir(), "tack-rein-cmd-"));
   writeFileSync(join(home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));
   const posts: unknown[] = [], gets: string[] = [], out: string[] = [], err: string[] = [];
-  const task = { key: "o/r#7", title: "Fix it", stage: "running", driver: "codex", attempts: 1, prNumber: 9 };
+  const task = { key: "o/r#7", title: "Fix it", stage: "running", attempts: 1 };
   const fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.pathname !== "/api/rein") return Response.json({ error: "no" }, { status: 404 });
@@ -32,7 +32,7 @@ describe("tack rein", () => {
   it("prints the deployment and one task", async () => {
     const t = setup();
     expect(await run(["status"], t.ctx, t.deps)).toBe(0);
-    expect(t.out.join("")).toMatch(/active, 1\/2 workers busy; repos o\/r\n.*o\/r#7 .*running .*Fix it {2}\(PR #9\)/su);
+    expect(t.out.join("")).toMatch(/active, 1\/2 readers busy; repos o\/r\n.*o\/r#7 .*running .*Fix it/su);
     expect(t.gets).toEqual(["?waiting=1", ""]); // finding tack web asks for as little as there is
     expect(await run(["status", "o/r#7", "--json"], t.ctx, t.deps)).toBe(0);
     expect(t.gets.at(-1)).toBe("?task=o%2Fr%237");
@@ -40,13 +40,13 @@ describe("tack rein", () => {
 
   it("posts enqueue and the control actions, and refuses malformed ones before connecting", async () => {
     const t = setup();
-    expect(await run(["enqueue", "o/r#7", "add", "tests", "--driver", "claude"], t.ctx, t.deps)).toBe(0);
+    expect(await run(["enqueue", "o/r#7", "add", "tests"], t.ctx, t.deps)).toBe(0);
     expect(await run(["retry", "o/r#7"], t.ctx, t.deps)).toBe(0);
     expect(await run(["pause"], t.ctx, t.deps)).toBe(0);
-    expect(t.posts).toEqual([{ action: "enqueue", repo: "o/r", number: 7, instruction: "add tests", driver: "claude" }, { action: "retry", task: "o/r#7" }, { action: "pause" }]);
+    expect(t.posts).toEqual([{ action: "enqueue", repo: "o/r", number: 7, instruction: "add tests" }, { action: "retry", task: "o/r#7" }, { action: "pause" }]);
     expect(await run(["enqueue", "o/r#7"], t.ctx, t.deps)).toBe(1);
     expect(await run(["cancel", "nope"], t.ctx, t.deps)).toBe(1);
-    expect(await run(["enqueue", "o/r#7", "x", "--driver", "gpt"], t.ctx, t.deps)).toBe(1);
+    expect(await run(["enqueue", "o/r#7", "x", "--driver", "gpt"], t.ctx, t.deps)).toBe(2);
     expect(t.posts).toHaveLength(3);
   });
 

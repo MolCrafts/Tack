@@ -10,9 +10,8 @@ import { runSeries } from "../../packages/spur/src/core/series.ts";
 import { stages, type Pipeline } from "../../packages/spur/src/core/pipeline.ts";
 import { DEFAULT_POLICY, digest } from "../../packages/spur/src/benchmark/gates.ts";
 import { openStudy } from "../../packages/spur/src/benchmark/study.ts";
-import { reviewLoop } from "../../packages/spur/src/delivery/review.ts";
-import { type Pull, pullBody } from "../../packages/spur/src/delivery/github.ts";
-import type { Feedback, ReviewRequest } from "../../packages/devkit/src/review.ts";
+import { type Review, reviewLoop } from "../../packages/spur/src/core/review.ts";
+import { type Publication, pullBody } from "../../packages/spur/src/delivery/github.ts";
 import type { Deployment } from "../../packages/spur/src/core/config.ts";
 
 const clean: string[] = [];
@@ -417,26 +416,22 @@ describe("shared discovery and strategy order", () => {
   });
 });
 
-const pull: Pull = { repo: "team/repo", number: 7, url: "pr", headSha: "head", branch: "branch" };
-const reply = (req: ReviewRequest): Feedback => ({
-  ...req,
-  url: "link",
-  summary: "issue",
-  reviewId: req.headSha,
-  author: "mokoton[bot]",
-  verdict: "changes_requested",
-  findings: [{ path: "f", line: 1, severity: "blocking", message: "address this" }],
-});
-describe("post-PR review", () => {
-  it("publishes a verified head first, fixes review feedback in Spur and sends only the verified update", async () => {
+const problem = { path: "f", line: 1, severity: "blocking" as const, message: "address this" };
+const review = (head_sha: string, more: Partial<Review> = {}): Review => ({ head_sha, summary: "issue", verdict: "changes_requested", findings: [problem], ...more });
+const nothing = { verdict: "clean" as const, findings: [] };
+
+describe("Rein's review of a verified commit", () => {
+  /** A run of the opt pipeline whose reviewer answers with `reviewer`; what happened, in order. */
+  async function run(deliver: "local" | "pr", reviewer: (head: string, round: number) => Review) {
     const f = fixture();
     f.d.publish = true;
     install(f);
     const events: string[] = [];
-    const heads: string[] = [];
-    const evidence: string[] = [];
+    const prompts: string[] = [];
     const pin = rs.spyOn(Repository.prototype, "pin").mockResolvedValue(snapshot(f.d.checkout));
+    const published: Publication[] = [];
     let drafts = 0;
+    let rounds = 0;
     try {
       const result = await runSeries(
         {
@@ -446,19 +441,17 @@ describe("post-PR review", () => {
           log: (msg) => {
             if (msg.startsWith("Independent measure")) events.push("measure");
           },
-          decide: async ({ phase, prompt }) => {
-            if (phase === "Discovery")
-              return {
-                title: "gap",
-                workload: "public",
-                source: "src/main.cpp",
-                quote: "int run()",
-                oracle: "external",
-                evidence: "public",
-                risk: "limited",
-              };
-            if (phase === "Research")
-              return { files: ["src/main.cpp"], approach: "minimal", checks: "unit", risks: "low" };
+          decide: async ({ phase, prompt, by }) => {
+            expect(by).toBe(phase === "Review" ? "rein" : undefined);
+            if (phase === "Discovery") return { title: "gap", workload: "public", source: "src/main.cpp", quote: "int run()", oracle: "external", evidence: "public", risk: "limited" };
+            if (phase === "Research") return { files: ["src/main.cpp"], approach: "minimal", checks: "unit", risks: "low" };
+            if (phase === "Review") {
+              events.push("review");
+              prompts.push(prompt);
+              const head = /^REVIEW commit (\w+) of the repository (\S+), compared with (\w+)\./.exec(prompt)!;
+              expect(head.slice(2)).toEqual([f.d.checkout, f.base]);
+              return reviewer(head[1]!, ++rounds);
+            }
             if (prompt.includes("specific compatibility")) return { compatibility: "No changes to callers." };
             if (prompt.includes("Audit this proposed")) return { decision: "inspect", reason: "ok" };
             if (prompt.includes("Select the most relevant")) return { files: ["src/main.cpp"] };
@@ -466,114 +459,69 @@ describe("post-PR review", () => {
               events.push("revise");
               expect(prompt).toContain("address this");
               expect(prompt).toContain("int run() { return 1 + 0; }");
-              return {
-                title: "address feedback",
-                mechanism: "use the constant",
-                risks: "none",
-                edits: [
-                  { path: "src/main.cpp", before: ++drafts === 1 ? "missing" : "return 1 + 0;", after: "return (1);" },
-                ],
-              };
+              return { title: "address feedback", mechanism: "use the constant", risks: "none", edits: [{ path: "src/main.cpp", before: ++drafts === 1 ? "missing" : "return 1 + 0;", after: "return (1);" }] };
             }
-            return {
-              title: "opt",
-              mechanism: "constant expression",
-              risks: "unmeasured",
-              edits: [{ path: "src/main.cpp", before: "return 1;", after: "return 1 + 0;" }],
-            };
+            return { title: "opt", mechanism: "constant expression", risks: "unmeasured", edits: [{ path: "src/main.cpp", before: "return 1;", after: "return 1 + 0;" }] };
           },
         },
         f.d.checkout,
-        { goal: "improve run", pipeline: ["opt"], target: f.d.target, publish: true, review: true, local: true },
+        { goal: "improve run", pipeline: ["opt"], target: f.d.target, publish: deliver === "pr", review: true, local: true },
         f.d,
         {
           sessionId: "s",
           delivery: {
-            publish: async (data, prior) => {
-              events.push(prior ? "update" : "open");
-              expect(pullBody(data)).not.toContain("unmeasured");
-              expect(data.measured.verdict.baseline).toBe(f.base);
-              if (prior) {
-                expect(prior).toEqual({ ...pull, headSha: heads[0] });
-                expect(f.git("rev-parse", data.head + "^")).toBe(prior.headSha);
-                expect(data.response).toBe("use the constant");
-              }
-              heads.push(data.head);
-              evidence.push(data.measured.evidence.sha256);
-              return { ...pull, headSha: data.head };
-            },
-          },
-          reviewer: {
-            review: async (req) => {
-              events.push("review");
-              expect(req.headSha).toBe(heads.at(-1));
-              expect(req.evidence).toBe(evidence.at(-1));
-              return heads.length === 1 ? reply(req) : { ...reply(req), verdict: "clean", findings: [] };
+            publish: async (data) => {
+              events.push("open");
+              published.push(data);
+              return { repo: "team/repo", number: 7, url: "pr", headSha: data.head, branch: "branch" };
             },
           },
         },
       );
-      expect(result.status).toBe("reviewed");
-      expect(new Set(heads).size).toBe(2);
-      expect(new Set(evidence).size).toBe(2);
-      expect(events).toEqual([
-        "measure",
-        "measure",
-        "open",
-        "review",
-        "revise",
-        "revise",
-        "measure",
-        "update",
-        "review",
-      ]);
+      return { result: result as typeof result & { head: string; reviews: Review[]; ref: string }, events, prompts, published, f };
     } finally {
       pin.mockRestore();
     }
+  }
+
+  it("comes before the delivery, and only the verified change that answers it is delivered", async () => {
+    const { result, events, prompts, published, f } = await run("pr", (head, round) => review(head, round === 1 ? {} : nothing));
+    expect(result).toMatchObject({ status: "pr_open", pull: { number: 7, headSha: result.head } });
+    expect(events).toEqual(["measure", "measure", "review", "revise", "revise", "measure", "review", "open"]);
+    expect(result.reviews.map((r) => r.verdict)).toEqual(["changes_requested", "clean"]);
+    expect(f.git("rev-parse", result.head + "^")).toBe(result.reviews[0]!.head_sha);
+    expect(f.git("rev-parse", "refs/tack/spur/pipeline")).toBe(result.head);
+    expect(prompts[0]).toContain("+int run() { return 1 + 0; }");
+    expect(prompts[0]).not.toContain("EARLIER REVIEWS");
+    expect(prompts[1]).toContain("EARLIER REVIEWS");
+    expect(published).toHaveLength(1);
+    expect(published[0]!.measured.verdict).toMatchObject({ head: result.head, baseline: f.base });
+    expect(pullBody(published[0]!)).not.toContain("unmeasured");
   });
-  it("revises the same PR and re-reviews the verified head until clean", async () => {
-    const results: Feedback[] = [];
-    const done = await reviewLoop(
-      pull,
-      "e",
-      {
-        review: async (req) =>
-          req.headSha === "head" ? reply(req) : { ...reply(req), verdict: "clean", findings: [] },
-      },
-      new AbortController().signal,
-      (result) => results.push(result),
-      async (p) => ({ pull: { ...p, headSha: "new" }, evidence: "f" }),
-    );
-    expect(done.status).toBe("reviewed");
-    expect(results.map((r) => [r.number, r.headSha])).toEqual([
-      [7, "head"],
-      [7, "new"],
-    ]);
+
+  it("needs no pull request, and holds back what a person has to decide", async () => {
+    const local = await run("local", (head) => review(head, nothing));
+    expect(local.result).toMatchObject({ status: "verified", ref: "refs/tack/spur/pipeline", reviews: [{ verdict: "clean" }] });
+    const held = await run("pr", (head) => review(head, { verdict: "needs_human", summary: "Which convention?", findings: [] }));
+    expect(held.result).toMatchObject({ status: "needs_human", reason: "Which convention?", ref: "refs/tack/spur/pipeline" });
+    expect(held.events).not.toContain("open");
   });
-  it("never acts on personal, stale or duplicate feedback, and caps revisions at three", async () => {
-    for (const kind of ["personal", "stale", "repeat", "always"]) {
+
+  it("counts only for the commit it names and when it agrees with itself, and changes the commit three times at most", async () => {
+    const loop = async (ask: (head: string) => Review, next = (round: number): string | undefined => "head" + round) => {
       let rounds = 0;
-      const done = await reviewLoop(
-        pull,
-        "e",
-        {
-          review: async (req) => {
-            if (kind === "personal") return { ...reply(req), author: "user" };
-            if (kind === "stale") return { ...reply(req), headSha: "previous" };
-            if (kind === "repeat") return { ...reply(req), reviewId: "same" };
-            return reply(req);
-          },
-        },
-        new AbortController().signal,
-        () => {},
-        async (p, _reply, round) => {
-          rounds++;
-          return { pull: { ...p, headSha: "next" + round }, evidence: "new" + round };
-        },
-      );
-      expect(done.status).toBe("needs_human");
-      expect(rounds).toBe(kind === "always" ? 3 : kind === "repeat" ? 1 : 0);
-    }
+      const done = await reviewLoop("head", async (head) => ask(head), async (_review, round) => (rounds++, next(round)));
+      return { ...done, rounds };
+    };
+    expect(await loop(() => review("another"))).toMatchObject({ clean: false, rounds: 0, reviews: [] });
+    expect(await loop((head) => review(head, { verdict: "clean" }))).toMatchObject({ clean: false, rounds: 0 });
+    expect(await loop((head) => review(head, { findings: [] }))).toMatchObject({ clean: false, rounds: 0 });
+    expect(await loop((head) => review(head, { verdict: "clean", findings: [{ ...problem, severity: "suggestion" }] }))).toMatchObject({ clean: true, rounds: 0 });
+    expect(await loop((head) => review(head, head === "head" ? {} : nothing))).toMatchObject({ clean: true, rounds: 1 });
+    expect(await loop((head) => review(head), () => undefined)).toMatchObject({ clean: false, rounds: 1 });
+    const always = await loop((head) => review(head));
+    expect(always).toMatchObject({ clean: false, rounds: 3, reason: expect.stringContaining("3 rounds") });
+    expect(always.reviews).toHaveLength(4);
   });
 });
 

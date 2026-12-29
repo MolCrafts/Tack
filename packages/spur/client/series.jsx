@@ -1,5 +1,4 @@
 import { Section, Step, Table, Log } from "../../../scripts/plugin-viewers/parts.jsx";
-import { ReinReviewCard } from "../../../scripts/plugin-viewers/review-card.jsx";
 import css from "./series.css";
 
 function Link({ url, children }) {
@@ -17,7 +16,6 @@ const labels = {
   needs_evaluator: "Install an independent evaluator",
   verified: "Verified",
   pr_open: "PR opened",
-  reviewed: "Reviewed",
   needs_human: "Needs human review",
   blocked: "Blocked",
 };
@@ -155,7 +153,23 @@ export function Series({ run, pick }) {
           {measured && <Measurements verdict={measured.verdict} />}
           {value?.reviews?.length > 0 && (
             <Section label="Rein reviews">
-              <ReinReviewCard reviews={value.reviews} pull={value.pull} />
+              {value.reviews.map((review, i) => (
+                <div key={i} className="tv-series-entry">
+                  <div className="tv-series-row">
+                    <Step status={review.verdict === "clean" ? "completed" : "failed"} />
+                    <span className="tv-mono">{short(review.head_sha)}</span> {review.verdict.replaceAll("_", " ")}
+                  </div>
+                  <div className="tv-meta">{review.summary}</div>
+                  {review.findings.map((f, n) => (
+                    <div key={n} className="tv-meta">
+                      <span className="tv-mono">
+                        {f.path}:{f.line}
+                      </span>{" "}
+                      {f.severity} · {f.message}
+                    </div>
+                  ))}
+                </div>
+              ))}
             </Section>
           )}
           {attempts.length > 0 && (

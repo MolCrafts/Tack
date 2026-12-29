@@ -68,9 +68,9 @@ describe("independent evaluation", () => {
       "Profile",
       "Opt",
       "Verify",
-      "Delivery",
       "Review",
       "Revise",
+      "Delivery",
       "Summary",
     ]);
     expect(stages(parsePipeline(["dev"]), false).map((s) => s.title)).not.toContain("Profile");
@@ -97,11 +97,11 @@ describe("independent evaluation", () => {
     };
     const [adapter] = deployments([d]);
     expect(planFor(args, adapter).publish).toBe(false);
+    // A review needs no pull request.
+    expect(planFor({ ...args, review: "rein" }, adapter)).toMatchObject({ review: true, publish: false });
     for (const overrides of [
       { deliver: "pr", publish: true },
-      { review: "rein" },
       { deliver: "merge" },
-      { handoff_label: "tack" },
       { evaluation: { trust_repository_benchmarks: true } },
       { compute: {} },
       { target: "a/c" },

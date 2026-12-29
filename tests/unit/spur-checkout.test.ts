@@ -57,7 +57,7 @@ function plugin(home: string, config: object = {}) {
   let last = agent(home);
   const ctx = {
     on: (event: string, listener: (...args: unknown[]) => void) => (listeners.set(event, [...(listeners.get(event) ?? []), listener]), () => undefined),
-    get: (name: string) => (name === "sessionController" ? { resolveAgent: async () => ({ agent: last }) } : undefined),
+    get: (name: string) => (name === "sessionController" ? { resolveAgent: async () => ({ agent: last }) } : name === "subagents" ? { list: () => ["codex", "rein"] } : undefined),
     inject: (names: string[], callback: (web: unknown) => void) => {
       if (names.join() === "connection") callback({ effect: (work: () => unknown) => void work(), connection: { fetch: { register: (route: { fetch: typeof handler }) => ((handler = route.fetch), () => undefined) } } });
     },

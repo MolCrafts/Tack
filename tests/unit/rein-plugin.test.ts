@@ -2,9 +2,9 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
-import { parseConfig } from "../../packages/rein/src/config.ts";
 import { FileStore } from "../../packages/rein/src/core/store.ts";
 import { apply, CREDENTIAL_NAMES, domainSpec, secretResolver } from "../../packages/rein/src/index.ts";
+import { botConfig } from "../rein-harness.ts";
 
 // DSH storage (rc.2 and rc.5): units and tables must match this.
 const UNIT_NAME_RE = /^[a-z][a-z0-9_]*$/;
@@ -23,7 +23,7 @@ describe("GitHub secrets", () => {
     const dir = mkdtempSync(join(tmpdir(), "rein-secrets-"));
     writeFileSync(join(dir, "token"), "ghp_from_file\n");
     chmodSync(join(dir, "token"), 0o600);
-    const config = parseConfig({ stateDir: dir, github: { tokenFile: join(dir, "token"), appId: 42 } });
+    const config = botConfig(dir, { github: { tokenFile: join(dir, "token"), appId: 42 } });
     expect(config.github).toEqual({ tokenFile: join(dir, "token"), appId: "42" });
 
     const asked: string[] = [];
@@ -45,47 +45,62 @@ describe("GitHub secrets", () => {
   });
 
   it("takes only file paths for secrets, absolute or under ~", () => {
-    expect(parseConfig({ stateDir: "/s", github: { tokenFile: "~/.config/tack/gh-token" } }).github.tokenFile).toBe(join(homedir(), ".config/tack/gh-token"));
-    expect(() => parseConfig({ stateDir: "/s", github: { tokenFile: "gh-token" } })).toThrow(/absolute path/);
-    expect(() => parseConfig({ stateDir: "/s", github: { token: "ghp_inline" } })).toThrow(/secrets go in files/);
-    expect(() => parseConfig({ stateDir: "/s", github: { appId: "abc" } })).toThrow(/appId must be a number/);
+    expect(botConfig("/s", { github: { tokenFile: "~/.config/rein/gh-token" } }).github.tokenFile).toBe(join(homedir(), ".config/rein/gh-token"));
+    expect(() => botConfig("/s", { github: { tokenFile: "gh-token" } })).toThrow(/absolute path/);
+    expect(() => botConfig("/s", { github: { token: "ghp_inline" } })).toThrow(/secrets go in files/);
+    expect(() => botConfig("/s", { github: { appId: "abc" } })).toThrow(/appId must be a number/);
   });
 });
 
 describe("plugin apply (fake DSH host)", () => {
-  it("opens its domain, registers tools, the owner API and the webhook route, and stops cleanly", async () => {
-    const disposers: (() => unknown)[] = [];
-    const tools: { name: string; output: unknown }[] = [];
-    const routes: Record<string, unknown>[] = [];
-    const web: Record<string, unknown>[] = [];
-    const opened: unknown[] = [];
+  function host() {
+    const seen = { disposers: [] as (() => unknown)[], tools: [] as { name: string; output: unknown }[], routes: [] as Record<string, unknown>[], web: [] as Record<string, unknown>[], opened: [] as unknown[], warned: [] as string[] };
     const services: Record<string, unknown> = {
-      tools: { register: (t: { name: string; output: unknown }) => (tools.push(t), () => {}) },
-      connection: { fetch: { register: (r: Record<string, unknown>) => (routes.push(r), async () => {}) } },
-      webServer: { register: (r: Record<string, unknown>) => (web.push(r), () => {}) },
-    };
-    const ctx = {
-      ...services,
+      tools: { register: (t: { name: string; output: unknown }) => (seen.tools.push(t), () => {}) },
+      connection: { fetch: { register: (r: Record<string, unknown>) => (seen.routes.push(r), async () => {}) } },
+      webServer: { register: (r: Record<string, unknown>) => (seen.web.push(r), () => {}) },
       storageDomain: {
         open: async (spec: unknown) => {
-          opened.push(spec);
+          seen.opened.push(spec);
           const store = new FileStore();
           return { global: store.global, table: (n: "tasks") => store[n], close: () => store.close() };
         },
       },
-      effect: (execute: () => () => unknown) => void disposers.push(execute()),
+    };
+    const started: Promise<unknown>[] = [];
+    const ctx = {
+      effect: (execute: () => unknown) => {
+        const made = Promise.resolve(execute()).then((dispose) => void seen.disposers.push(dispose as () => unknown));
+        started.push(made);
+      },
       inject: (names: string[], callback: (c: unknown) => void) => callback({ ...ctx, ...Object.fromEntries(names.map((n) => [n, services[n]])) }),
       get: (n: string) => services[n],
-      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      on: () => {},
+      logger: { info: () => {}, warn: (message: string) => void seen.warned.push(message), error: () => {} },
     };
-    await apply(ctx as never, { stateDir: mkdtempSync(join(tmpdir(), "rein-plugin-")), repos: ["acme/demo"], pollIntervalMs: 0, tickMs: 60_000 });
-    expect((opened[0] as { name: string }).name).toBe("rein");
-    expect(tools.map((t) => t.name)).toEqual(["rein_status", "rein_control", "rein_enqueue"]);
-    expect(tools.every((t) => t.output !== undefined)).toBe(true);
-    expect(routes[0]).toMatchObject({ path: "/api/rein", methods: ["GET", "POST"], requestBody: "buffered" });
-    expect(web[0]).toMatchObject({ kind: "exact", path: "/rein/github" });
-    const response = await (routes[0]!.fetch as (r: Request) => Promise<Response>)(new Request("http://h/api/rein"));
+    return { ctx, seen, ready: async () => { for (let i = 0; i < started.length; i++) await started[i]; } };
+  }
+
+  it("does nothing on GitHub until the bot is switched on, and says where its settings go", async () => {
+    const { ctx, seen, ready } = host();
+    apply(ctx as never, undefined);
+    apply(ctx as never, { repos: ["acme/demo"], auth: "app" });
+    await ready();
+    expect(seen).toMatchObject({ tools: [], routes: [], web: [], opened: [], disposers: [] });
+    expect(seen.warned).toEqual([expect.stringMatching(/repos, auth are settings of the GitHub bot.*`bot:`.*the bot is off/)]);
+  });
+
+  it("opens its domain, registers tools, the owner API and the webhook route, and stops cleanly", async () => {
+    const { ctx, seen, ready } = host();
+    apply(ctx as never, { bot: { enabled: true, stateDir: mkdtempSync(join(tmpdir(), "rein-plugin-")), repos: ["acme/demo"], pollIntervalMs: 0, tickMs: 60_000 } });
+    await ready();
+    expect((seen.opened[0] as { name: string }).name).toBe("rein_bot");
+    expect(seen.tools.map((t) => t.name)).toEqual(["rein_status", "rein_control", "rein_enqueue"]);
+    expect(seen.tools.every((t) => t.output !== undefined)).toBe(true);
+    expect(seen.routes[0]).toMatchObject({ path: "/api/rein", methods: ["GET", "POST"], requestBody: "buffered" });
+    expect(seen.web[0]).toMatchObject({ kind: "exact", path: "/rein/github" });
+    const response = await (seen.routes[0]!.fetch as (r: Request) => Promise<Response>)(new Request("http://h/api/rein"));
     expect(await response.json()).toMatchObject({ paused: false, tasks: [] });
-    for (const dispose of disposers.reverse()) await dispose();
+    for (const dispose of seen.disposers.reverse()) await dispose();
   });
 });

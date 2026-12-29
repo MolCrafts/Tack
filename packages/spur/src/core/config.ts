@@ -3,6 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import { DEFAULT_POLICY, type Policy } from "../benchmark/gates.js";
 import type { Selection } from "./extensions.js";
 import { parsePipeline, type Pipeline } from "./pipeline.js";
+import { REVIEW_ROUNDS } from "./review.js";
 
 /** Trusted installation data. None of these paths, programs or permissions
  * can be supplied through spur_run, the panel or a generated patch. */
@@ -93,14 +94,12 @@ export function deployments(value: unknown): Deployment[] {
 const FEWEST_CALLS = 48;
 /** What one attempt asks: which files, the patch, and its inspection (../strategies/patch.ts, ./series.ts). */
 const CALLS_PER_ATTEMPT = 3;
-/** Rounds of review that change the pull request (../delivery/review.ts). */
-const REVIEW_ROUNDS = 3;
 
 /** The agent calls a pipeline can make when every attempt it may take is taken: its cap, which it so never meets by itself. */
 export function mostCalls({ pipeline, publish, review }: Pick<Plan, "pipeline" | "publish" | "review">, adapter?: Pick<Deployment, "attempts">): number {
   const attempts = (adapter?.attempts ?? 0) * CALLS_PER_ATTEMPT;
   const discovery = 2;
-  return Math.max(discovery + pipeline.length * attempts + (publish ? 1 : 0) + (review ? REVIEW_ROUNDS * (attempts + 1) : 0), FEWEST_CALLS);
+  return Math.max(discovery + pipeline.length * attempts + (publish ? 1 : 0) + (review ? REVIEW_ROUNDS * (attempts + 1) + 1 : 0), FEWEST_CALLS);
 }
 
 export interface ResumeFrom {
@@ -127,11 +126,9 @@ export function planFor(args: Record<string, unknown>, adapter?: Deployment): Pl
   if (!goal || goal.length > 4096) throw new Error("A concise goal is required");
   if (
     (args.deliver !== undefined && !["pr", "local"].includes(String(args.deliver))) ||
-    args.handoff_label !== undefined ||
-    (args.review !== undefined && !review && args.review !== false) ||
-    (review && !publish)
+    (args.review !== undefined && !review && args.review !== false)
   )
-    throw new Error("Use deliver=local or pr and optional review=rein on a PR");
+    throw new Error("Use deliver=local or pr, and optional review=rein");
   if (
     (args.evaluation as { trust_repository_benchmarks?: unknown } | undefined)?.trust_repository_benchmarks === true
   ) {

@@ -384,9 +384,9 @@ describe("spur workflow", () => {
     expect(run.value).toMatchObject({ landed: ["df-mp2"] });
   });
 
-  it("keeps a backend with no device anywhere as build-only, and delivers as a PR labeled for the rein", async () => {
+  it("keeps a backend with no device anywhere as build-only, and delivers as a PR", async () => {
     const run = await runSpur(
-      { compute: { enabled: false }, deliver: "pr", handoff_label: "tack", optimize_rounds: 0, max_waves: 1 },
+      { compute: { enabled: false }, deliver: "pr", optimize_rounds: 0, max_waves: 1 },
       happy({
         bootstrap: () => ({ status: "ok", summary: "", branch: "dev", backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }] }),
         verify: () => ({
@@ -399,7 +399,6 @@ describe("spur workflow", () => {
     expect(run.calls.find((c) => c.label === "port-df-mp2-cuda")!.prompt).not.toContain("job submit");
     const deliver = run.calls.find((c) => c.label === "deliver-w1")!.prompt;
     expect(deliver).toContain("OPEN PULL REQUESTS");
-    expect(deliver).toContain("label tack");
   });
 
   it("stops on a stalled census and on a blocked bootstrap", async () => {
@@ -465,7 +464,7 @@ describe("spur workflow", () => {
     expect((await held({ negative_control: { command: "t", broke: "x", failed: false } })).value.handed_over[0]!.why).toBe("no negative control");
     const pr = await held({ irreversible: "rewrites the checkpoint format" }, { deliver: "pr" });
     expect(pr.value).toMatchObject({ landed: [], handed_over: [{ why: "irreversible: rewrites the checkpoint format" }] });
-    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR with no label");
+    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR");
     expect(JSON.parse(JSON.stringify(pr.value))).toEqual(pr.value);
   });
 
@@ -524,6 +523,8 @@ describe("spur workflow", () => {
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.indexOf("review-df-mp2")).toBeLessThan(run.labels.indexOf("verify-df-mp2"));
     const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
+    // Rein reviews, Spur does all the rest.
+    expect(run.calls.filter((c) => c.opts.by === "rein").map((c) => c.label)).toEqual(["review-df-mp2"]);
     // It judges the code, not the author's account of it.
     expect(prompt("review-df-mp2")).toContain("without its author's plan");
     expect(prompt("optimize-df-mp2-1")).toContain("tile the loop");
@@ -613,7 +614,7 @@ describe("spur workflow", () => {
     expect(two.value.handed_over).toHaveLength(1);
     // As a PR it is a draft for that person.
     const pr = await rounds(1, { deliver: "pr" }, verified);
-    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR with no label");
+    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR");
     expect(pr.value).toMatchObject({ landed: [], handed_over: [{ slug: "df-mp2" }] });
   });
 

@@ -7,7 +7,7 @@ import { ASK_GPUS, gpuBudget, withGpus } from "../../packages/spur/src/gpus.ts";
 /** The `spur_run` tool as a session has it. */
 function tool() {
   let run: { execute(args: unknown, exec: unknown): Promise<unknown> } | undefined;
-  const services: Record<string, unknown> = {};
+  const services: Record<string, unknown> = { subagents: { list: () => ["codex", "rein"] } };
   const ctx = {
     on: () => () => undefined,
     get: (name: string) => services[name],

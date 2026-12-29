@@ -1,7 +1,7 @@
 {
   "name": "@tack/rein",
   "version": "0.1.0",
-  "description": "A GitHub coding agent on DSH. Mentions, labels, CI results and reviews become durable tasks run by Codex or Claude Code. Rein posts replies and reviews as the installed GitHub App.",
+  "description": "Rein reads: a read-only subagent that reviews changes and answers questions about code, for Spur and for conversations. Its GitHub bot is off by default.",
   "license": "BSD-3-Clause",
   "type": "module",
   "exports": {
@@ -32,7 +32,7 @@
     "compat": ">=0.9.0 <1.0.0",
     "commands": {
       "rein": {
-        "description": "the rein's state and tasks; enqueue, pause, resume, retry, cancel",
+        "description": "the state and tasks of Rein's GitHub bot; enqueue, pause, resume, retry, cancel",
         "module": "./lib/command.js"
       }
     }
@@ -59,10 +59,9 @@
     }
   },
   "dependencies": {
+    "@tack/codex": "0.1.0",
     "@tack/devkit": "0.1.0",
-    "@tack/harness": "0.1.0",
     "@tack/lab": "0.1.0",
-    "liquidjs": "10.31.0",
     "yaml": "2.9.1",
     "zod": "4.6.5"
   }

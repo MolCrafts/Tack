@@ -152,8 +152,8 @@ what Tack cannot read, a link, and another user's directory stay.
 | `$TACK_HOME/tack-main/sessions.json` | one entry per session; the main harness drops entries unused for 60 days itself |
 | `$TACK_HOME/footage.db` ([Footage](footage.md)) | 7 days, and 50 MB in all; a session, run or agent stays while a kept call belongs to it |
 | `$TACK_HOME/storages/research_executions/` ([Research](research.md)) | every unfinished execution and the last 2,000 finished ones |
-| Rein's checkouts, `projects/rein/work/<owner>__<name>/<number>/` ([Rein](rein.md)) | gone when the task ends; a blocked task keeps its checkout until the issue is closed |
+| Rein's checkouts, `projects/rein/work/<owner>__<name>/<number>/` ([Rein](rein.md)) | the bot's; gone when the task ends |
 | `projects/rein/work/<owner>__<name>/mirror.git`, `projects/rein/experiments/` | kept: one mirror per repository served, and the run records |
-| `$TACK_HOME/rein/sessions.json`, `review-only/*.json` | kept: one line per task; a receipt stops a second review of the same commit |
+| `$TACK_HOME/rein/sessions.json` | kept: one line per task of the bot |
 
 `tack tidy [<project>...]` does it at once; `--dry-run` makes the same checks and only lists.

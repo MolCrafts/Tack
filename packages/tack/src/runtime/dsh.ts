@@ -67,13 +67,13 @@ const TACK_BUNDLE_LAB = "@tack/lab";
 const TACK_BUNDLE_FOOTAGE = "@tack/footage";
 /** Tack's one route to compute (molq to the registered cluster), its ledger and `tack compute`; long-lived (web) profiles only. */
 const TACK_BUNDLE_COMPUTE = "@tack/compute";
-/** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
+/** The read-only reviewer: a subagent provider Spur's review step and conversations ask; its GitHub bot is off until a deployment patch enables it. */
 const TACK_BUNDLE_REIN = "@tack/rein";
 const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
-/** One-shot subagent providers, after the app bundles and before Tack policy; then spur, which runs on them. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_SPUR];
+/** One-shot subagent providers, after the app bundles and before Tack policy; then rein, which reviews, and spur, which runs on them all. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_REIN, TACK_BUNDLE_SPUR];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -83,7 +83,7 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_REIN, TACK_BUNDLE_TASKFORGE],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_TASKFORGE],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
   supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_SUPERVISE],
   /**

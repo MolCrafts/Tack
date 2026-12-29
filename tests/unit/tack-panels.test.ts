@@ -7,8 +7,6 @@ import { expect, it } from "@rstest/core";
 import { spurBoard } from "../spur-board.ts";
 import { pace } from "../../packages/spur/src/pace.ts";
 import { board, buildSpurModel, grouped, speeds } from "../../packages/spur/client/model.ts";
-import { buildReinModel } from "../../packages/rein/client/model.ts";
-import { isSpurHandoff, matchReinTask } from "../../scripts/plugin-viewers/rein-task.ts";
 import { buildResearchModel, splitLineage } from "../../packages/research/client/model.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
@@ -112,106 +110,6 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
   expect(bigModel.areas).toHaveLength(6);
   expect(bigModel.needsYou).toHaveLength(1);
   expect(bigModel.needsYou[0]?.slug).toBe("kernel-0300");
-});
-
-it("builds Rein Daemon Monitor model and matches Spur PR handoffs", () => {
-  const now = Date.UTC(2026, 11, 28, 12, 0, 0);
-  const snapshot = {
-    paused: false,
-    config: {
-      repos: ["molcrafts/tack", "molcrafts/pyscf-gpu"],
-      trigger: "@mokoton",
-      botLogin: "mokoton[bot]",
-      defaultDriver: "codex" as const,
-      reviewLabel: "tack",
-    },
-    watch: {
-      "molcrafts/tack": { issues: { labels: ["tack"] }, prs: { onOpen: true, ci: true }, branches: ["dev"] },
-      "molcrafts/pyscf-gpu": { issues: { labels: ["tack"] }, prs: { onOpen: true, ci: true }, branches: ["main"] },
-    },
-    health: { lastPollAt: now - 15_000, pollFailures: 0 },
-    effects: { failed: [] },
-    tasks: [
-      {
-        key: "molcrafts/pyscf-gpu#419",
-        repo: "molcrafts/pyscf-gpu",
-        number: 419,
-        isPr: true,
-        title: "Implement eri_j_matrix CUDA kernel",
-        url: "https://github.com/molcrafts/pyscf-gpu/pull/419",
-        branch: "spur/eri_j_matrix",
-        pushedSha: "a1b2c3d4e5f60000",
-        stage: "waiting" as const,
-        waitingOn: "ci" as const,
-        driver: "codex" as const,
-        attempts: 1,
-        failures: 0,
-        transientFailures: 0,
-        updatedAt: now - 60_000,
-        createdAt: now - 300_000,
-        summary: "Awaiting CUDA regression suite on PR #419.",
-        ci: { sha: "a1b2c3d4e5f60000", state: "running" as const },
-        notes: [{ triggerId: "t1", kind: "labeled" as const, actor: "spur", at: now - 300_000, body: "tack label" }],
-        pending: [],
-        history: [{ n: 1, startedAt: now - 240_000, endedAt: now - 90_000, outcome: "ready" as const }],
-      },
-      {
-        key: "molcrafts/tack#312",
-        repo: "molcrafts/tack",
-        number: 312,
-        isPr: false,
-        title: "Add Apple HIG liquid glass toolbar",
-        url: "https://github.com/molcrafts/tack/issues/312",
-        stage: "waiting" as const,
-        waitingOn: "human" as const,
-        driver: "claude" as const,
-        attempts: 1,
-        failures: 0,
-        transientFailures: 0,
-        updatedAt: now - 120_000,
-        createdAt: now - 600_000,
-        summary: "Should dark mode use pure black or #1c1c1e elevated surfaces?",
-        notes: [{ triggerId: "t2", kind: "mention" as const, actor: "roykid", at: now - 600_000, body: "@mokoton check" }],
-        pending: [],
-        history: [{ n: 1, startedAt: now - 540_000, endedAt: now - 120_000, outcome: "waiting" as const }],
-      },
-      {
-        key: "molcrafts/tack#310",
-        repo: "molcrafts/tack",
-        number: 310,
-        isPr: true,
-        title: "Fix SSE reconnect backoff",
-        url: "https://github.com/molcrafts/tack/pull/310",
-        stage: "done" as const,
-        driver: "codex" as const,
-        attempts: 1,
-        failures: 0,
-        transientFailures: 0,
-        updatedAt: now - 900_000,
-        createdAt: now - 1_800_000,
-        notes: [{ triggerId: "t3", kind: "review" as const, actor: "roykid", at: now - 1_800_000, body: "review" }],
-        pending: [],
-        history: [{ n: 1, startedAt: now - 1_700_000, endedAt: now - 900_000, outcome: "ready" as const }],
-      },
-    ],
-  };
-
-  const model = buildReinModel(snapshot as never, "", now);
-  expect(model.repoRows).toHaveLength(2);
-  expect(model.counts.all).toBe(3);
-  expect(model.counts.waitingCi).toBe(1);
-  expect(model.counts.needsUser).toBe(1);
-  expect(model.counts.doneToday).toBe(1);
-  expect(model.needsYou.map((i) => i.id)).toEqual(["molcrafts/tack#312"]);
-  expect(model.valves.some((v) => v.id === "valve:ci")).toBe(true);
-  expect(model.valves.some((v) => v.id === "valve:handoffs")).toBe(true);
-  expect(model.metrics.find((m) => m.key === "handoffs")?.value).toBe("1 active PR");
-
-  // Composable Spur <-> Rein matching helpers
-  expect(isSpurHandoff(snapshot.tasks[0] as never)).toBe(true);
-  expect(isSpurHandoff(snapshot.tasks[1] as never)).toBe(false);
-  expect(matchReinTask(snapshot.tasks as never, "eri_j_matrix")?.key).toBe("molcrafts/pyscf-gpu#419");
-  expect(matchReinTask(snapshot.tasks as never, "nonexistent")).toBeNull();
 });
 
 it("builds Research Graph, Index metrics, Triage, and upstream/downstream lineage split", () => {
