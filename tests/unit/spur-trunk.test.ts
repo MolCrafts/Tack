@@ -693,6 +693,10 @@ describe("how many agents work at once", () => {
     expect([40, 50, 54, 63, 64].map((size) => nextSize({ ...at, size, crowded: 64 }))).toEqual([44, 54, 55, 64, 64]);
     expect(nextSize({ ...at, size: 40, lost: 35 })).toBe(40);
     expect(nextSize({ ...at, served: 1, lost: 9 })).toBe(64);
+    // Five agents at long steps ask seldom: all of a few requests answered is enough to let another begin, none asked says nothing.
+    expect(nextSize({ ...at, size: 5, limit: 10, served: 4, lost: 0 })).toBe(7);
+    expect(nextSize({ ...at, size: 5, limit: 10, served: 4, lost: 1 })).toBe(5);
+    expect(nextSize({ ...at, size: 5, limit: 10, served: 0, lost: 0 })).toBe(5);
   });
 
   it("goes on with as many as before when it is carried on, and never with more than it may", async () => {

@@ -489,7 +489,7 @@ What usually limits a run is something else, and each has its own valve:
   which reports how its model requests went, a run
   starts with half of it, and every five minutes it looks at how many model requests
   got no answer. Over a fifth, with no more steps finished than before, it goes on
-  with that much fewer agents (15 to 50 %); under a tenth it goes up again, slowly
+  with that much fewer agents (15 to 50 %); under a tenth, or when all of a few were answered, it goes up again, slowly
   near the number that was too much. On any other provider all of them start at once.
 
 `tack spur report` prints the run in short as tables: agents online, features

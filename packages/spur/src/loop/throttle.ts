@@ -59,6 +59,13 @@ export function nextSize({ size, limit, served, lost, finished, finishedBefore, 
   if (burstLost !== undefined && burstLost >= 3 && lost >= 3 && total > 0 && lost / total >= 0.5) {
     return Math.max(Math.floor(size * 0.7), Math.min(2, limit));
   }
+  // Quickly up to where it was never crowded, and one at a time near the size at which it was.
+  const more = () => {
+    const up = Math.ceil(size * (crowded === undefined ? 1.25 : 1.1));
+    return Math.min(crowded !== undefined && up > crowded * 0.85 ? Math.max(size + 1, Math.floor(crowded * 0.85)) : up, limit);
+  };
+  // Long steps ask seldom: a window in which all of a few requests were answered speaks for more, not for waiting.
+  if (served > 0 && lost === 0) return more();
   const enough = Math.min(ENOUGH, Math.max(6, size * 2));
   if (total < enough) return size;
   const rate = lost / total;
@@ -66,9 +73,7 @@ export function nextSize({ size, limit, served, lost, finished, finishedBefore, 
   // What is lost is asked again, which crowds the service further: go down by as much as was lost, at once.
   if (rate > 0.2 && finished <= finishedBefore) return Math.max(Math.floor(size * Math.max(0.5, Math.min(0.85, 1 - rate))), Math.min(limit <= 4 ? 2 : 4, limit));
   if (rate >= 0.1) return size;
-  // Quickly up to where it was never crowded, and one at a time near the size at which it was.
-  const up = Math.ceil(size * (crowded === undefined ? 1.25 : 1.1));
-  return Math.min(crowded !== undefined && up > crowded * 0.85 ? Math.max(size + 1, Math.floor(crowded * 0.85)) : up, limit);
+  return more();
 }
 
 /**
