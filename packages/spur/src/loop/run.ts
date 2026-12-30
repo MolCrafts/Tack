@@ -402,7 +402,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const inFlight = () => researching.size + writing.size + approving.size;
   const budgetLeft = () => maxCalls - calls.used;
   // What one item may still cost; a new one starts only when it and everything in flight can be paid for.
-  const perItem = 10 + (reviewOn ? 1 : 0) + verifiers + optimizeRounds + usableNames.length;
+  // Its lead takes about one turn an item: one turn answers for several.
+  const perItem = 7 + (reviewOn ? 1 : 0) + verifiers + optimizeRounds + usableNames.length;
   const affordable = () => budgetLeft() - inFlight() * perItem >= perItem + 5;
 
   // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.

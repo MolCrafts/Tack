@@ -52,6 +52,15 @@ describe("the order of an item", () => {
   });
 });
 
+describe("the budget of calls", () => {
+  it("lets three items of 45 calls be written at once: a lead costs about one turn an item", async () => {
+    const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug, theory: false }));
+    const run = await runSpur({ ...ARGS, agents: 6, max_agents: 45 }, led(() => undefined, { deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items));
+    expect(run.value.landed).toHaveLength(3);
+    expect(run.labels.indexOf("impl-c")).toBeLessThan(run.labels.indexOf("review-a"));
+  });
+});
+
 describe("the plan", () => {
   it("is thought through again once when the lead sends it back, and its word goes to the writer", async () => {
     let seen = 0;
