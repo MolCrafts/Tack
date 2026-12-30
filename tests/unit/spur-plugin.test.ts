@@ -629,7 +629,9 @@ describe("Spur pipeline execution on DSH", () => {
       ["xhigh", undefined, true],
       ["xhigh", undefined, true],
     ]);
-    expect(parseConfig({}).sandboxReaders).toBe(true);
+    expect(parseConfig({}, {}).sandboxReaders).toBe(true);
+    expect(parseConfig({}, { DSH_PERMISSION_MODE: "danger-full-access" }).sandboxReaders).toBe(false);
+    expect(parseConfig({ sandboxReaders: true }, { DSH_PERMISSION_MODE: "danger-full-access" }).sandboxReaders).toBe(true);
     expect(parseConfig({ sandboxReaders: false }).sandboxReaders).toBe(false);
     expect(asked).toEqual(["codex", "codex", "codex", "rein", "codex"]);
     expect(heard).toEqual(["codex", "codex", "codex", "rein", "codex"].map((engine) => ({ child: "thread-7", engine })));

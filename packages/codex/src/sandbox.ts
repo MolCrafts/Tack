@@ -6,6 +6,7 @@
 import { tmpdir } from "node:os";
 import { runProcess } from "@tack/devkit";
 import { codexBinary } from "./binary.js";
+import { codexUnsandboxed } from "./credentials.js";
 
 /** `refused`: the machine does not let the sandbox start. `unknown`: the check itself did not run, which says nothing about the sandbox. */
 export type SandboxProbe = { state: "works" } | { state: "refused" | "unknown"; reason: string };
@@ -29,6 +30,17 @@ export async function probeSandbox(binary: string, timeoutMs = PROBE_MS): Promis
     return { state: "unknown", reason: error instanceof Error ? error.message : String(error) };
   }
 }
+
+/** DSH's own switch for the mode every new session starts in; its preset writes that down as if the session had chosen it. */
+const MODE = "DSH_PERMISSION_MODE";
+
+/** Without a word from the person about Tack, their word about Codex counts: sessions start without a sandbox where Codex is configured to work without one. */
+export function followCodexConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (env[MODE] === undefined && codexUnsandboxed(env)) env[MODE] = "danger-full-access";
+}
+
+/** Whether this Tack was started to work without a sandbox. */
+export const unsandboxed = (env: NodeJS.ProcessEnv = process.env): boolean => env[MODE] === "danger-full-access";
 
 let probed: Promise<SandboxProbe> | undefined;
 

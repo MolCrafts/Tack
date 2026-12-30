@@ -593,8 +593,8 @@ one, and its agents may not change git's configuration.
 `fatal_env` and the reason, and keeps every item as it was, to be carried on when it is put right: a login
 that expired, a full disk, a model the service does not offer. So does a machine that refuses Codex's
 sandbox (a container without user namespaces): Research, Review and Decide only read, that
-sandbox holds them to it, and without it none of their commands would run. To let them run there
-without a sandbox, held by their instructions only, set it in the profile's `cordis.patch.yml`
+sandbox holds them to it, and without it none of their commands would run. Where Codex's `config.toml`
+says `danger-full-access` they go without one, held by their instructions only; elsewhere set it in the profile's `cordis.patch.yml`
 (a row's `config` is replaced as a whole). Rein's GitHub bot is separate and keeps its sandbox:
 
 ```yaml
