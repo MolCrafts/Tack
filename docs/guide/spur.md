@@ -157,6 +157,8 @@ and a free place takes the next one at once (see
    what fits this branch goes to the next two steps; larger ideas and those turned
    down with a reason go to the ledger as items a later census may pick.
    `"review": false` leaves the whole step out.
+   An item that nothing holds to a speed takes [the short way](#short-way) from here: it is
+   reviewed and verified at the same time, and steps 8 and 9 are left out.
 8. **Simplify**: repair what the review showed to be wrong, apply its design
    suggestions that are right and fit this diff, say why for the others, and
    shrink the diff. Repaired code is looked at by another agent at once. It ends
@@ -193,6 +195,18 @@ and a free place takes the next one at once (see
     argument), which git ignores, so no branch or PR carries it. Only the rounds of the loop
     write it, one at a time: workers return what belongs in it. Workers also never
     commit run logs, job ids or timing tables; those go in their summaries.
+
+<a id="short-way"></a>
+**The short way.** Simplify, Optimize and the timings are there for speed. Where nothing asks for speed,
+an item goes from its author straight to two agents at once: Rein reads the code while a verifier
+runs it, breaks it on purpose and drives the public entry point. They find different things, so neither replaces the
+other. When both find nothing the item is finished. Otherwise the lead gets both reports at once, the author repairs in
+its own conversation, the project's quick check runs again, and whoever found a problem looks at it again. Suggestions
+cause no round of their own: the author gets them with a repair, else they go to the ledger. The verifier does not run
+again what the author and the quick check ran on the same commit.
+
+This way take tooling, refactors, and with `"require_perf": false` every item except performance work, as long as
+`optimize_rounds` is 0 and no GPU has to beat the CPU (`gpu_min_speedup`).
 
 <a id="leads"></a>
 **Leads.** Each of the `areas` has a lead (without `areas`, one for the whole target): an
@@ -238,7 +252,9 @@ what the chief did since the last report, as it was carried out and with the rea
 session, and the last one is `report` in the result.
 
 <a id="what-an-agent-knows"></a>
-**What an agent knows.** Every step is a new agent. So that it need not read again what
+**What an agent knows.** Every step is a new agent, except that a repair goes on in the conversation of the code's
+author and a second look in that of the agent that found the problem (on `codex`; elsewhere, or where the conversation
+does not open, a new agent). So that it need not read again what
 others have read, its prompt carries three things besides the rules of the run:
 
 - *The item*, as the census described it: why, acceptance, reference, files, entry point.
@@ -341,17 +357,19 @@ for a problem it can show:
 | Problem | Evidence it needs |
 |---|---|
 | A wrong result, or a failure a user would meet | the command and its output |
-| A test, tolerance or other check was loosened | what was loosened |
+| A test, tolerance or other check was loosened, or a new one does not notice what it is there for | what was loosened, or the broken code it lets through |
 | A rule the project wrote down is broken | the rule and its file |
 | Documentation is wrong, or does not mention what changed for users | the text, and what running it shows |
 
+Only what is in the branch is judged. How it is published (pull requests, commits that repositories pin of one another,
+approvals, releases) holds no item up, also where the project has rules for it; the summary says what publishing will need.
 A problem without evidence is dropped. One the target branch already has goes to
-the ledger. One round is one repair and one check by another agent. After a repair
-of review problems that check is small: the evidence of those problems, the tests
+the ledger. One round is one repair by the author and one check by the agent that found the problem. After a repair
+of review problems that check is small: the evidence of those problems
 and the repair's own diff. The whole branch is checked again when a
 test was red or the repair changed more than the problems. Where only rules or words are
 wrong the correction uses up no round. A problem that is still
-there after two repairs is attacked at its premise: the next worker first tests the
+there after two repairs is attacked at its premise: a new agent first tests the
 assumption the two shared.
 
 Rounds are counted per problem, so one found late has all of its own. The census
@@ -656,7 +674,7 @@ Other arguments:
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
-- `optimize_rounds`: default 2; `max_optimize_rounds`: default 8 (rounds while
+- `optimize_rounds`: default 2, and 0 with `"require_perf": false`; `max_optimize_rounds`: default 8 (rounds while
   below the oracle target or while a GPU path misses its target against CPU).
 - `min_oracle_speedup`: a number, or numbers per backend. Default 1.2.
 - `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0, or no floor

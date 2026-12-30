@@ -313,7 +313,8 @@ export function lifecycle(run: Run) {
     if (work.fault !== undefined) return `${work.fault}${rounded(work)}`;
     const held = objection(work);
     if (held !== undefined) return held;
-    if (!earlier && (!simplify || simplify.status !== "green" || gates.usedForbidden(simplify.test_commands))) return `simplify: ${simplify?.summary ?? "failed"}`;
+    // An item nobody holds to a speed has no such step.
+    if (simplify !== undefined && (!green(simplify) || gates.usedForbidden(simplify.test_commands))) return `simplify: ${simplify?.summary ?? "failed"}`;
     if (!verify) return "verify: failed";
     if (speed?.unfair) return `timing: ${speed.note}`;
     if (!speed?.ok) return `speed gate: ${speed?.note ?? "untimed"}`;

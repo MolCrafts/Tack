@@ -57,10 +57,12 @@ function world(slugs: string[]) {
 }
 
 describe("carrying a run on", () => {
-  const ARGS = { optimize_rounds: 1, max_waves: 2, agents: 3 };
   const slugs = ["a", "b", "c"];
 
-  it("loses nothing and repeats nothing, wherever the run was cut off", async () => {
+  it.each([
+    ["with rounds for speed", { optimize_rounds: 1, max_waves: 2, agents: 3 }],
+    ["with nothing held to a speed", { require_perf: false, max_waves: 2, agents: 3 }],
+  ])("loses nothing and repeats nothing, wherever the run was cut off, %s", async (_name, ARGS) => {
     const whole = world(slugs);
     const total = (await runSpur(ARGS, whole.reply, { repository: whole.git })).calls.length;
     expect(total).toBeGreaterThan(20);
@@ -100,6 +102,8 @@ describe("carrying a run on", () => {
       }
     }
   });
+
+  const ARGS = { optimize_rounds: 1, max_waves: 2, agents: 3 };
 
   it("ends after the steps under way: every answer is kept, and the run that carries on takes over no half-done step", async () => {
     const whole = world(slugs);

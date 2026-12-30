@@ -130,6 +130,16 @@ export function itemSteps(deps: StepsDeps) {
   /** A wrong text costs a small check; wrong code costs a repair round. */
   const inCode = (problem: Problem): boolean => problem.kind === "bug" || problem.kind === "gate";
   const testsOf = (s: Work): string => s.verify?.test_commands || s.simplify?.test_commands || s.impl?.test_commands || "the tests this branch added or changed, and those of what it touches";
+  /**
+   * Nothing holds this item to a speed: no step shapes its code for that, so it is read and verified at once as soon as it is
+   * written, and changed again only for a problem somebody showed.
+   */
+  const plain = (s: Pick<Work, "item" | "required" | "retry">): boolean =>
+    s.retry?.tune === undefined &&
+    (s.item.kind === "tooling" || (s.item.kind !== "perf" && !againstOracle(s.item) && (s.item.kind === "refactor" || optimizeRounds === 0) && !(gpuMinSpeedup > 0 && s.required.some((n) => n !== "cpu"))));
+  const keyOf = (s: Work, label: string): string => stepKey(s.item.slug, s.retry, label);
+  /** Goes on in the conversation of an agent that knows the matter; where it cannot be opened, a new one gets the whole prompt. */
+  const goingOn = (who: Worker | undefined, say: string): Pick<AgentCall, "resume"> => (who === undefined ? {} : { resume: { ...who, say } });
   /** An earlier step ended this attempt. */
   const over = (s: Work): boolean => !green(s.impl) || (s.ports ?? []).some((port) => !green(port.result)) || s.fault !== undefined || s.unresolved !== undefined || s.simplify === null || (s.simplify !== undefined && (!green(s.simplify) || usedForbidden(s.simplify.test_commands) !== undefined));
 
@@ -138,27 +148,29 @@ export function itemSteps(deps: StepsDeps) {
 
   const PROBLEMS =
     "PROBLEMS are what must be fixed before this branch may merge, and only these four. bug: a wrong result, or a failure a user would meet; its evidence is the exact command you ran and the output it printed. " +
-    "gate: a test, tolerance, pin, benchmark or check that was loosened, skipped or removed; its evidence is what was loosened. rule: a rule the project wrote down is broken; its evidence is the rule's own words and its file. " +
+    "gate: a test, tolerance, pin, benchmark or check that was loosened, skipped or removed, or a new one that passes also where the rule it is there for is broken; its evidence is what was loosened, or the broken code it lets through. rule: the code, a test or a text breaks a rule the project wrote down about how these must be; its evidence is the rule's own words and its file. Rules about how work is published are not among them. " +
     "docs: something users read (a page, docstring, example, help text) says what the software does not do, or this branch adds or changes what users see and nothing they read says so; its evidence is the text and what running it shows. " +
     `Leave out what you could not show: without evidence it does not count. Set pre_existing where ${branch} has the same fault and this branch neither copied it nor made it reachable. An empty list is a good answer. Write a reproduction outside the worktree and change nothing in it. `;
   const asFault = (problem: Problem): Suggestion => ({ title: problem.title, area: "fault", when: "later", where: problem.where, problem: problem.evidence, change: problem.expected, benefit: `${branch} has this fault already` });
 
-  /** One round of repair, by an agent that is told what was found and by whom. */
-  const repair = async (s: Work, round: string, phase: string, found: string, titles: readonly string[]): Promise<Stage> => {
+  /** One round of repair, by the author of the code; by somebody else where the author's repairs did not help. */
+  const repair = async (s: Work, round: string, phase: string, found: string, titles: readonly string[]): Promise<Stage & Pick<Work, "author">> => {
     const stubborn = titles.filter((title) => (s.tried?.[title] ?? 0) >= DOUBTFUL);
-    const fixed = await run<Stage>(
-      s,
-      law +
-        given(s.item) +
-        `REPAIR ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. ${found} ${s.guidance ? `THE LEAD SAYS: ${s.guidance} ` : ""}${scopeOf(s.item)}` +
-        (stubborn.length > 0
-          ? `ATTACK THE PREMISE: ${stubborn.join("; ")} ${stubborn.length === 1 ? "is" : "are"} still there after ${DOUBTFUL} repairs. Read those commits, write down the one assumption they share, and make the observation that would come out differently if it were false, before you change anything. State both in the summary. `
-          : "") +
-        `Reproduce it first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass. Where the software is right and the documentation is wrong, correct the documentation; a repair that changes what a user sees updates it too. Fix only what was found.${remoteNote}${clusterNote(s.item.slug, "test")} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; a fresh agent checks it after you.`,
-      { label: `repair-${s.item.slug}-${round}`, phase, schema: schemas.stage },
-    );
+    const step =
+      `REPAIR ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. ${found} ${s.guidance ? `THE LEAD SAYS: ${s.guidance} ` : ""}${scopeOf(s.item)}` +
+      (stubborn.length > 0
+        ? `ATTACK THE PREMISE: ${stubborn.join("; ")} ${stubborn.length === 1 ? "is" : "are"} still there after ${DOUBTFUL} repairs. Read those commits, write down the one assumption they share, and make the observation that would come out differently if it were false, before you change anything. State both in the summary. `
+        : "") +
+      `Reproduce it first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass. Where the software is right and the documentation is wrong, correct the documentation; a repair that changes what a user sees updates it too. Fix only what was found.${remoteNote}${clusterNote(s.item.slug, "test")} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; whoever found it looks again after you.`;
+    const label = `repair-${s.item.slug}-${round}`;
+    const fixed = await run<Stage>(s, law + given(s.item) + step, {
+      label,
+      phase,
+      schema: schemas.stage,
+      ...goingOn(stubborn.length > 0 ? undefined : s.author, `Agents who do not know your reasons looked at the branch. You know this code: read again only what changed since (git log) and what you need.\n\n${step}\n\nAnswer in the form this step asks for.`),
+    });
     if (fixed === null) throw new Error("no answer at repair");
-    return fixed;
+    return { ...fixed, author: worker(keyOf(s, label)) ?? s.author };
   };
   const counted = (s: Work, titles: readonly string[]): Record<string, number> => ({ ...s.tried, ...Object.fromEntries(titles.map((title) => [title, (s.tried?.[title] ?? 0) + 1])) });
   const asked = (problems: readonly Problem[]): string => `An independent review found what must be fixed before this branch may merge: ${JSON.stringify(problems)}.`;
@@ -199,9 +211,11 @@ export function itemSteps(deps: StepsDeps) {
         "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
         "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
         `Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. Another agent carries it out and has seen nothing of what you read: put into handover the places it will need, with what is there, so that it need not search again. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. Look in ${branch} as it is now for everything the item builds on: what is missing there and belongs to another item is a prerequisite, and nobody begins this one before it is merged. Name the slugs of those items in waits_for (otherwise []). Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle or it cannot proceed until waits_for is merged.`,
-      { label: `research-${item.slug}${again === "" ? "" : "-2"}`, phase: "Research", schema: schemas.research, readOnly: true },
-      // What it could not settle was decided since.
-      ({ status }) => item.decision === undefined || status === "ok",
+      { label: `research-${item.slug}${again === "" ? "" : "-2"}`, phase: "Research", schema: schemas.research, readOnly: true,
+        // It answered before, and that answer no longer holds.
+        ...(again === "" && begun(mark(`research-${item.slug}`)) && goingOn(worker(mark(`research-${item.slug}`)), `Since your answer ${item.decision ? `this was DECIDED: ${item.decision}` : "what you waited for was merged"}. Look at ${branch} as it is now, and give the complete answer again, with the whole plan.`)) },
+      // What it could not settle was decided since, or what it waited for is there now.
+      ({ status, waits_for = [] }) => status === "ok" || (item.decision === undefined && (waits_for.length === 0 || missing(waits_for).length > 0)),
     );
     let found = await theory();
     let checked: Ruling | null = null;
@@ -234,48 +248,57 @@ export function itemSteps(deps: StepsDeps) {
   };
 
   /** Independent verifiers, one after another in the same worktree; the first fault ends the round. */
-  const verified = async (s: Work, suffix: string, repaired: readonly Problem[]): Promise<{ verify: Verify | null; fault?: string }> => {
+  const verified = async (s: Work, suffix: string, repaired: readonly Problem[], { beside = false, again }: { beside?: boolean; again?: Worker } = {}): Promise<{ verify: Verify | null; fault?: string; by?: Worker }> => {
     const label = `verify-${s.item.slug}`;
-    const verifyOnce = (suffix: string) =>
-      run<Verify>(
-        s,
-        law +
-          factsOf(s.item) +
-          `VERIFY ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You did not write this code: judge what it does, not what its author says. Backends: ${s.required.join(", ")} (devices: ${runnable.join(", ") || "cpu only"}). ${scopeOf(s.item)}` +
-          "1) Run the unit tests the change can reach (TESTS OF A STEP), and the one regression case it owns, on every backend that has a device. " +
-          (s.item.kind === "tooling"
-            ? `2) Check the acceptance (${s.item.acceptance}): the tool or check catches the finding it is for and passes on the clean tree; report that as accuracy_ok on cpu. 3) Do not time it. `
-            : `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
-              `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} in one job, by turns, with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `) +
-          `4) Drive it as a user would, on every backend that runs, through the public entry point (${s.item.entry_point || "find it: the public API, command or input file"}), not an internal setter, a test hook or the unit test${s.item.kind === "refactor" ? "; where the change is only to files of tests, benchmarks or tools, the command that runs those files is their public entry point" : ""}. For each backend save the command, its output and the resulting state under ${evidenceRoot}/${s.item.slug}/ (copy a remote job's results there) and report it in evidence with the path, checked to exist. If no public entry point reaches it, report no evidence and say so. Run the examples of the documentation this branch added or changed exactly as written: one that does not do what the text says makes the head red. ` +
-          "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
-          "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
-          (repaired.length > 0 ? `7) These problems were found before and are said to be repaired: ${JSON.stringify(repaired)}. Return in problems each one that is still there, under the same title. ` : "") +
-          (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it. ${PROBLEMS}` : "") +
-          remoteNote +
-          clusterNote(s.item.slug, "verify", s.required.find((n) => n !== "cpu") ?? "cpu") +
-          " A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (the workflow judges speed). This is the last step before the merge: its timings, on every backend that runs and the oracle, decide the speed gate. Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.",
-        { label: `${label}${suffix}`, phase: "Verify", schema: schemas.verify },
-      );
+    // Run on this very commit by the author, and by Tack where the project has a quick check: a third time shows nothing new.
+    const ran = beside && check !== undefined ? s.impl?.test_commands : undefined;
+    const verifyOnce = (suffix: string, again?: Worker) => {
+      const step =
+        `VERIFY ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You did not write this code: judge what it does, not what its author says. Backends: ${s.required.join(", ")} (devices: ${runnable.join(", ") || "cpu only"}). ${scopeOf(s.item)}` +
+        (ran
+          ? `1) Tack ran the project's quick check on this commit and it passed; its author ran ${JSON.stringify(ran)}. Do not run those again: run the tests the change can reach that they leave out, and the one regression case it owns, once. tests_ok says whether all of these pass. `
+          : "1) Run the unit tests the change can reach (TESTS OF A STEP), and the one regression case it owns, on every backend that has a device. ") +
+        (s.item.kind === "tooling"
+          ? `2) Check the acceptance (${s.item.acceptance}): the tool or check catches the finding it is for and passes on the clean tree; report that as accuracy_ok on cpu. 3) Do not time it. `
+          : `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
+            (plain(s) ? "3) Nothing holds this item to a speed: do not time it. " : `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} in one job, by turns, with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `)) +
+        `4) Drive it as a user would, on every backend that runs, through the public entry point (${s.item.entry_point || "find it: the public API, command or input file"}), not an internal setter, a test hook or the unit test${s.item.kind === "refactor" ? "; where the change is only to files of tests, benchmarks or tools, the command that runs those files is their public entry point" : ""}. For each backend save the command, its output and the resulting state under ${evidenceRoot}/${s.item.slug}/ (copy a remote job's results there) and report it in evidence with the path, checked to exist. If no public entry point reaches it, report no evidence and say so. Run the examples of the documentation this branch added or changed exactly as written: one that does not do what the text says makes the head red. ` +
+        "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
+        "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
+        (repaired.length > 0 ? `7) These problems were found before and are said to be repaired: ${JSON.stringify(repaired)}. Return in problems each one that is still there, under the same title. ` : "") +
+        (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) ${beside ? "Another agent reads the diff at this moment: leave that to it, and return in problems what running the software shows." : `Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it.`} ${PROBLEMS}` : "") +
+        remoteNote +
+        clusterNote(s.item.slug, "verify", s.required.find((n) => n !== "cpu") ?? "cpu") +
+        ` A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (the workflow judges speed). ${plain(s) ? "" : "This is the last step before the merge: its timings, on every backend that runs and the oracle, decide the speed gate. "}Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.`;
+      return run<Verify>(s, law + factsOf(s.item) + step, {
+        label: `${label}${suffix}`,
+        phase: "Verify",
+        schema: schemas.verify,
+        ...goingOn(again, `The branch was repaired after your report. Verify its new head. What the repair cannot have changed you need not do again: take it over from your first report, and give the complete answer.\n\n${step}`),
+      });
+    };
     const seen: Verify[] = [];
+    let by: Worker | undefined;
     for (let n = 1; n <= verifiers; n += 1) {
-      const v = await verifyOnce(`${suffix}${n > 1 ? `-v${n}` : ""}`);
+      const its = `${suffix}${n > 1 ? `-v${n}` : ""}`;
+      const v = await verifyOnce(its, n === 1 ? again : undefined);
       const fault = verifyFault(s.required, v);
-      if (fault !== undefined) return { verify: v, fault };
+      by = worker(keyOf(s, `${label}${its}`));
+      if (fault !== undefined) return { verify: v, fault, by };
       seen.push(v!);
     }
     // Every verifier needs its own evidence: the weakest one decides.
-    return { verify: seen.find((one) => !evidenceVerdict(s.required, one, one.evidence).ok) ?? seen[0]! };
+    return { verify: seen.find((one) => !evidenceVerdict(s.required, one, one.evidence).ok) ?? seen[0]!, by };
   };
 
   /** A second pair of eyes: what must be fixed holds the merge up, what could be better goes to Optimize, Simplify and the ledger. */
-  const reviewed = async (s: Work, suffix: string, earlier: readonly Problem[]): Promise<Review> => {
+  const reviewed = async (s: Work, suffix: string, earlier: readonly Problem[], beside = false): Promise<Review> => {
     const r = await run<Review>(
       s,
       law +
         itemOf(s.item) +
         factsOf(s.item) +
-        `REVIEW ${s.item.slug} (${s.item.kind}): ${s.item.title}. Worktree ${s.impl!.worktree_path}; read the diff of ${s.impl!.branch} against ${branch} and the code around it; cd there for every command. You wrote none of this and start without its author's plan or reasons: form your own view of how it should be built first, then compare. It builds and its own tests pass; accuracy, speed and the public entry points are verified in full after this, so do not repeat its tests and do not look for style. ${scopeOf(s.item)}` +
+        `REVIEW ${s.item.slug} (${s.item.kind}): ${s.item.title}. Worktree ${s.impl!.worktree_path}; read the diff of ${s.impl!.branch} against ${branch} and the code around it; cd there for every command. You wrote none of this and start without its author's plan or reasons: form your own view of how it should be built first, then compare. It builds and its own tests pass; accuracy, speed and the public entry points are verified in full ${beside ? "by another agent at this moment" : "after this"}, so do not repeat its tests and do not look for style. ${scopeOf(s.item)}` +
         PROBLEMS +
         "Read the documentation as part of the diff: does it say what the software does now, is every new or changed behaviour in it, do its examples run as written? " +
         "Look for what its tests do not try. The acceptance gives examples of a rule, not the whole of it: put the rule into one sentence, follow the data it is about through every function this diff touches, from the public entry point to the result, and ask of each value used there what happens when it breaks the rule in a way no test tries (of a wrong type, changed without a word by a conversion or cast, missing, null, out of range, very large, very deep, together with another option). Try the likeliest ones. " +
@@ -294,23 +317,27 @@ export function itemSteps(deps: StepsDeps) {
     return r;
   };
 
-  /** A small repair needs a small check: what it was for, and what it changed. `replay`: the branch was verified before, and the repair may have changed what that said. `tuned`: only its speed was worked on since. */
-  const rechecked = async (s: Work, suffix: string, problems: readonly Problem[], fault: string | undefined, replay: boolean, tuned = false): Promise<Recheck> => {
+  /** A small repair needs a small check: what it was for, and what it changed. `replay`: the branch was verified before, and the repair may have changed what that said. `tuned`: only its speed was worked on since. `finder` found the problems and looks again in its own conversation. */
+  const rechecked = async (s: Work, suffix: string, problems: readonly Problem[], fault: string | undefined, replay: boolean, { tuned = false, finder, mark = "", by }: { tuned?: boolean; finder?: Worker; mark?: string; by?: "rein" } = {}): Promise<Recheck> => {
     const timing = `time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) again on every backend that runs and ${oracle}, in one job, by turns, same threads and input, best of 3 warm, and report backends and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}; slow timings never make it red`;
-    const r = await run<Recheck>(
-      s,
-      law +
-        factsOf(s.item) +
-        `RECHECK ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You wrote none of this code. ${tuned ? `It was verified and only too slow (${s.retry!.why}); since then nothing but its speed was worked on` : `${fault !== undefined ? `A check failed (${fault})` : `An independent check found these problems: ${JSON.stringify(problems)}`}, and a repair followed`}. ` +
-        `1) ${tuned ? `${timing[0]!.toUpperCase()}${timing.slice(1)}. ` : `Repeat ${fault !== undefined ? "that check" : "the evidence of each one"} at the branch head: is it gone? `}${tuned || fault !== undefined || problems.some(inCode) ? `2) Run ${testsOf(s)}. ` : ""}3) Read what changed since ${s.checked ?? "that check"} (git log and git diff there): did ${tuned ? "that work" : "the repair"} bring a new problem? ${PROBLEMS}` +
-        (replay
-          ? `4) Replay this evidence through the same public entry points and report it in evidence, saved under ${evidenceRoot}/${s.item.slug}/final/: ${JSON.stringify(s.verify?.evidence ?? [])}${tuned ? "" : `; where the repair could change the speed, ${timing}`}. `
-          : "") +
-        (tuned && s.retry!.why.includes(DECIDED) ? "Set perf_exempt when it was DECIDED above that this speed is accepted as it is, else never. " : "") +
-        "Return in problems those still there, under the same title, and any new one. Set full_check when the repair changed behaviour beyond these problems, or so much code that the earlier check no longer describes the branch: then the whole branch is checked again and you need not go on. " +
-        `status=red only if a test or that check fails. Fix nothing.${remoteNote} Report the commit you checked in head_sha.`,
-      { label: `recheck-${s.item.slug}${suffix}`, phase: replay ? "Verify" : "Review", schema: schemas.recheck },
-    );
+    // A reviewer only reads: the tests of a repair are its author's, and Tack's quick check.
+    const tests = by === undefined || check === undefined;
+    const step =
+      `RECHECK ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You wrote none of this code. ${tuned ? `It was verified and only too slow (${s.retry!.why}); since then nothing but its speed was worked on` : `${fault !== undefined ? `A check failed (${fault})` : `An independent check found these problems: ${JSON.stringify(problems)}`}, and a repair followed`}. ` +
+      `1) ${tuned ? `${timing[0]!.toUpperCase()}${timing.slice(1)}. ` : `Repeat ${fault !== undefined ? "that check" : "the evidence of each one"} at the branch head: is it gone? `}${tests && (tuned || fault !== undefined || problems.some(inCode)) ? `2) Run ${testsOf(s)}. ` : ""}3) Read what changed since ${s.checked ?? "that check"} (git log and git diff there): did ${tuned ? "that work" : "the repair"} bring a new problem? ${PROBLEMS}` +
+      (replay
+        ? `4) Replay this evidence through the same public entry points and report it in evidence, saved under ${evidenceRoot}/${s.item.slug}/final/: ${JSON.stringify(s.verify?.evidence ?? [])}${tuned ? "" : `; where the repair could change the speed, ${timing}`}. `
+        : "") +
+      (tuned && s.retry!.why.includes(DECIDED) ? "Set perf_exempt when it was DECIDED above that this speed is accepted as it is, else never. " : "") +
+      "Return in problems those still there, under the same title, and any new one. Set full_check when the repair changed behaviour beyond these problems, or so much code that the earlier check no longer describes the branch: then the whole branch is checked again and you need not go on. " +
+      `status=red only if a test or that check fails. Fix nothing.${remoteNote} Report the commit you checked in head_sha.`;
+    const r = await run<Recheck>(s, law + factsOf(s.item) + step, {
+      label: `recheck-${s.item.slug}${mark}${suffix}`,
+      phase: replay ? "Verify" : "Review",
+      schema: schemas.recheck,
+      ...(by !== undefined && { by }),
+      ...goingOn(finder, `The branch was repaired after your report; you know it already, so read only what is new.\n\n${step}\n\nAnswer in the form this step asks for.`),
+    });
     if (r === null) throw new Error("no answer at recheck");
     return r;
   };
@@ -334,10 +361,12 @@ export function itemSteps(deps: StepsDeps) {
     let work: Work = s;
     let open: Problem[] = s.carried ?? [];
     let whole = !tuned;
+    let finder: Worker | undefined;
     for (let turn = 0; ; turn += 1) {
       const suffix = `${mark}${turn > 0 ? `-r${turn}` : ""}`;
       if (whole) {
-        const { verify, fault } = await verified(work, suffix, open);
+        const { verify, fault, by } = await verified(work, suffix, open);
+        finder = by;
         work = { ...work, verify, fault };
         // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
         if (verify === null || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
@@ -349,7 +378,7 @@ export function itemSteps(deps: StepsDeps) {
       } else {
         const first = tuned && turn === 0;
         const replay = first || work.fault !== undefined || open.some(inCode);
-        const again = await rechecked(work, suffix, open, work.fault, replay, first);
+        const again = await rechecked(work, suffix, open, work.fault, replay, { tuned: first, finder });
         if (again.full_check) {
           log(`${work.item.slug}: the repair changed more than the problems: checked as a whole again`);
           whole = true;
@@ -377,6 +406,11 @@ export function itemSteps(deps: StepsDeps) {
     }
   };
 
+  /** What the author of a plain item may take along when something has to be repaired anyway. */
+  const offered = (s: Work): string => {
+    const now = plain(s) && s.mended === undefined ? (s.suggestions ?? []).filter((x) => x.when === "now") : [];
+    return now.length === 0 ? "" : ` The review also suggests, and holds nothing up for it: ${JSON.stringify(now)}. Take what is right and small and stays inside this diff, and say in the summary why not the others.`;
+  };
   /** Repairs what a check found, or says that this attempt is over. */
   const mended = async (s: Work, open: readonly Problem[], phase: string, turn: number, mark = ""): Promise<{ work: Work; stop: boolean }> => {
     const red = s.fault !== undefined;
@@ -387,15 +421,102 @@ export function itemSteps(deps: StepsDeps) {
     // Words alone use up no repair round.
     const counts = red || open.some(inCode);
     log(`${s.item.slug}: ${red ? s.fault : `${counts ? "to repair" : "to correct"}: ${titles.join("; ")}`}`);
-    const report = s.verify && red ? ` Its report: ${s.verify.summary || "none"}. Its commands: ${s.verify.test_commands || "none"}.` : "";
-    const fixed = await repair(s, `${phase === "Verify" ? "" : "review-"}${turn + 1}${mark}`, phase, `${red ? `A check failed: ${s.fault}.${report} ` : ""}${open.length > 0 ? asked(open) : ""}`, titles);
-    const work = { ...s, repairs: (s.repairs ?? 0) + (counts ? 1 : 0), tried: counted(s, titles) };
+    const report = s.verify && red && !s.fault!.startsWith("quick check") ? ` Its report: ${s.verify.summary || "none"}. Its commands: ${s.verify.test_commands || "none"}.` : "";
+    const fixed = await repair(s, `${phase === "Verify" ? "" : "review-"}${turn + 1}${mark}`, phase, `${red ? `A check failed: ${s.fault}.${report} ` : ""}${open.length > 0 ? asked(open) : ""}${offered(s)}`, titles);
+    const work = { ...s, repairs: (s.repairs ?? 0) + (counts ? 1 : 0), tried: counted(s, titles), author: fixed.author, mended: fixed.summary };
     return green(fixed) ? { work, stop: false } : { work: { ...work, ...held }, stop: true };
+  };
+
+  /** The project's own quick check, by program: what a machine finds in minutes takes no agent's reading. What it finds is repaired. */
+  const quick = async (s: Work, mark = ""): Promise<{ work: Work; stop: boolean }> => {
+    let work = s;
+    for (let turn = 0; check !== undefined; turn += 1) {
+      const ran = await check(work.impl!.worktree_path!);
+      work = { ...work, fault: ran.ok ? undefined : `quick check: ${ran.output}` };
+      if (ran.ok) break;
+      const fixed = await mended(work, [], "Implement", turn, mark);
+      work = fixed.work;
+      if (fixed.stop) return { work, stop: true };
+    }
+    return { work, stop: false };
+  };
+
+  /** Several answers asked for at once: none is older than the others. When one breaks, the others are still waited for. */
+  const atOnce = async <A, B>(s: Work, one: (s: Work) => Promise<A>, other: (s: Work) => Promise<B>): Promise<[A, B]> => {
+    const passes = [s, s].map(({ pass }) => ({ at: pass?.at ?? -1 }));
+    const [a, b] = await Promise.allSettled([one({ ...s, pass: passes[0]! }), other({ ...s, pass: passes[1]! })]);
+    if (s.pass !== undefined) s.pass.at = Math.max(...passes.map(({ at }) => at));
+    if (a.status === "rejected") throw a.reason;
+    if (b.status === "rejected") throw b.reason;
+    return [a.value, b.value];
+  };
+
+  /**
+   * The whole way of a plain item behind its code: one agent reads it while another one runs it. Its author repairs what they
+   * found, and each of the two looks again at its own findings.
+   */
+  const bothChecked = async (s: Work): Promise<Work> => {
+    const reads = `review-${s.item.slug}`;
+    const [review, ran] = await atOnce(s, async (its) => (reviewOn ? reviewed(its, "", [], true) : undefined), (its) => verified(its, "", [], { beside: true }));
+    let verifier = ran.by;
+    let work: Work = { ...s, verify: ran.verify, fault: ran.fault, reviewed: review?.summary, suggestions: review?.suggestions.slice(0, 6) ?? [], checked: ran.verify?.head_sha ?? review?.head_sha ?? s.impl!.head_sha };
+    let [read, seen] = [sift(work, "review", review?.problems), sift(work, "verification", reviewOn ? ran.verify?.problems : [])];
+    for (let turn = 0; ; turn += 1) {
+      const { verify } = work;
+      // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
+      if (!verify || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
+      work = { ...work, evidence: work.evidence ?? verify.evidence ?? [], ...judged(work, verify), faults: [...(work.faults ?? []), ...[...read.elsewhere, ...seen.elsewhere].map(asFault)] };
+      const rule = await ruled(work, `checks${turn > 0 ? `-r${turn}` : ""}`, [...read.open, ...seen.open], [...read.elsewhere, ...seen.elsewhere]);
+      work = rule.work;
+      if (rule.stop || (work.fault === undefined && rule.open.length === 0)) return work;
+      const fixed = await mended(work, rule.open, "Verify", turn);
+      work = fixed.work;
+      if (fixed.stop) return work;
+      const suffix = `-r${turn + 1}`;
+      const red = work.fault;
+      const looked = ["-review", "-verify"].some((mark) => begun(keyOf(work, `recheck-${s.item.slug}${mark}${suffix}`))) || begun(keyOf(work, `verify-${s.item.slug}${suffix}`));
+      // Carried on behind this check, the worktree holds what a later step was doing.
+      if (!looked) {
+        const passed = await quick(work, suffix);
+        work = { ...passed.work, ...(!passed.stop && { fault: undefined }) };
+        if (passed.stop) return work;
+      }
+      work = { ...work, fault: undefined };
+      const its = (from: typeof read) => rule.open.filter(({ title }) => [...from.open, ...from.elsewhere].some((one) => one.title === title));
+      const [toRead, toRun] = [its(read), its(seen)];
+      const [reader, runner] = await atOnce(
+        work,
+        async (now) => {
+          if (toRead.length === 0) return undefined;
+          const again = await rechecked(now, suffix, toRead, undefined, false, { finder: worker(keyOf(s, reads)), mark: "-review", by: "rein" });
+          return again.full_check ? { ...again, status: "green", problems: (await reviewed(now, suffix, toRead)).problems ?? [] } : again;
+        },
+        async (now): Promise<{ again?: Recheck; whole?: Awaited<ReturnType<typeof verified>> }> => {
+          // Red tests outdate the verification: after their repair its report is made anew.
+          if (red !== undefined) return { whole: await verified(now, suffix, toRun, { again: verifier }) };
+          if (toRun.length === 0) return {};
+          const again = await rechecked(now, suffix, toRun, undefined, toRun.some(inCode), { finder: verifier, mark: "-verify" });
+          return again.full_check ? { whole: await verified(now, suffix, toRun) } : { again };
+        },
+      );
+      const { again, whole } = runner;
+      if (whole !== undefined) {
+        verifier = whole.by;
+        work = { ...work, verify: whole.verify, fault: whole.fault, evidence: whole.verify?.evidence ?? [] };
+      } else if (again?.evidence?.length) work = { ...work, evidence: again.evidence };
+      read = sift(work, "review", reader?.problems);
+      seen = sift(work, "verification", reviewOn ? (whole?.verify?.problems ?? again?.problems) : []);
+      const failed = [reader, again].find((one) => one !== undefined && one.status !== "green");
+      if (failed !== undefined && work.fault === undefined && read.open.length + seen.open.length === 0) work = { ...work, fault: `recheck: ${failed.summary}` };
+      work = { ...work, checked: whole?.verify?.head_sha ?? again?.head_sha ?? reader?.head_sha ?? work.checked };
+      if (failed?.status === "blocked") return { ...work, fault: `recheck: ${failed.summary}` };
+    }
   };
 
   /** Where the worktree of an item is made. */
   const treeOf = (item: Item): string => `<repo>/.tack/worktrees/${item.slug}`;
 
+  const unlessPlain = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (plain(s) ? s : step(s));
   /** A step that an attempt at the speed alone leaves out: what it would do was done and checked. */
   const unlessTuned = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (s.retry?.tune === undefined ? step(s) : s);
 
@@ -421,14 +542,16 @@ export function itemSteps(deps: StepsDeps) {
           (["perf", "refactor"].includes(s.item.kind) ? "" : "MEND THE MISTAKE, NOT THE ONE PLACE: the item names where it was seen. Look for the same mistake in the functions you change and mend it there too, with a test each; where it is made elsewhere, name the place in your summary and leave it. ") +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${["perf", "refactor"].includes(s.item.kind) ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research!.pin_command ?? "offline"}) and its regression case, `}` +
           "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. " +
-          (s.item.kind === "refactor"
+          (s.item.kind === "refactor" || plain(s)
             ? ""
             : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (or a smaller case of the same kind; a few minutes at most, no repeats). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; small shortfalls are left to Optimize. `) +
-          "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. Return worktree_path, branch and head_sha." +
+          "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. " +
+          (plain(s) ? "Report in test_commands the exact commands of the tests you ran at the final head. " : "If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. ") +
+          "Return worktree_path, branch and head_sha." +
           clusterNote(s.item.slug, "build", "cpu"),
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: schemas.stage, worktree: !cont?.worktree },
       );
-      return { ...s, impl };
+      return { ...s, impl, author: worker(keyOf(s, `impl-${s.item.slug}`)) };
     },
     unlessTuned(async (s) => {
       let work: Work = { ...s, repairs: 0, suggestions: [] };
@@ -442,14 +565,9 @@ export function itemSteps(deps: StepsDeps) {
             : begun(stepKey(work.item.slug, work.retry, `${step}-${work.item.slug}`)),
         );
         if (!behindCpu) {
-          for (let turn = 0; ; turn += 1) {
-            const ran = await check(work.impl!.worktree_path!);
-            work = { ...work, fault: ran.ok ? undefined : `quick check: ${ran.output}` };
-            if (ran.ok) break;
-            const fixed = await mended(work, [], "Implement", turn, "-cpu");
-            work = fixed.work;
-            if (fixed.stop) return { ...work, ports: [] };
-          }
+          const passed = await quick(work, "-cpu");
+          work = passed.work;
+          if (passed.stop) return { ...work, ports: [] };
         }
       }
       const ports: NonNullable<Work["ports"]> = [];
@@ -480,30 +598,27 @@ export function itemSteps(deps: StepsDeps) {
       }
       return { ...work, ports };
     }),
-    // The project's own quick check, by program: what a machine finds in minutes takes no agent's reading.
     unlessTuned(async (s) => {
-      let work: Work = { ...s, repairs: s.repairs ?? 0, suggestions: s.suggestions ?? [] };
+      const work: Work = { ...s, repairs: s.repairs ?? 0, suggestions: s.suggestions ?? [] };
       // Carried on behind this check, the worktree holds what a later step was doing.
       const behind = ["review", "simplify", "optimize", "verify"].some((step) => begun(stepKey(s.item.slug, s.retry, `${step}-${s.item.slug}`)));
-      if (over(s) || check === undefined || behind) return work;
-      for (let turn = 0; ; turn += 1) {
-        const ran = await check(s.impl!.worktree_path!);
-        work = { ...work, fault: ran.ok ? undefined : `quick check: ${ran.output}` };
-        if (ran.ok) return work;
-        const fixed = await mended(work, [], "Implement", turn);
-        if (fixed.stop) return fixed.work;
-        work = fixed.work;
-      }
+      return over(s) || behind ? work : (await quick(work)).work;
     }),
     // A second pair of eyes, before anything is made fast or verified: it may still change how the item is built.
     unlessTuned(async (s) => {
-      if (over(s) || !reviewOn) return s;
+      if (over(s)) return s;
+      if (plain(s)) {
+        const work = await bothChecked(s);
+        const now = work.suggestions!.filter((x) => x.when === "now").map((x) => ({ ...x, not_taken: work.mended === undefined ? "nothing had to be repaired, so the branch stayed as it was" : `offered with the repair, whose author says: ${work.mended}` }));
+        return { ...work, followUps: [...(work.faults ?? []), ...work.suggestions!.filter((x) => x.when === "later"), ...now] };
+      }
+      if (!reviewOn) return s;
       const review = await reviewed(s, "", []);
       const { open, elsewhere, faults } = sift(s, "review", review.problems);
       const rule = await ruled({ ...s, faults, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha, reviewed: review.summary }, "review", open, elsewhere);
       return { ...rule.work, carried: rule.open };
     }),
-    unlessTuned(async (s) => {
+    unlessPlain(unlessTuned(async (s) => {
       if (over(s)) return s;
       const design = s.suggestions!.filter((x) => x.area === "architecture" && x.when === "now");
       const found = s.carried ?? [];
@@ -536,13 +651,13 @@ export function itemSteps(deps: StepsDeps) {
       const answers = simp?.review ?? [];
       const left = design.filter((x) => answers.find((one) => one.title === x.title)?.taken !== true).map((x) => ({ ...x, not_taken: answers.find((one) => one.title === x.title)?.why ?? "not answered" }));
       const wrong = found.filter(inCode);
-      let work: Work = { ...s, simplify: simp, left, ...(wrong.length > 0 && { repairs: s.repairs! + 1, tried: counted(s, wrong.map((problem) => problem.title)) }) };
+      let work: Work = { ...s, simplify: simp, left, author: worker(keyOf(s, `simplify-${s.item.slug}`)) ?? s.author, ...(wrong.length > 0 && { repairs: s.repairs! + 1, tried: counted(s, wrong.map((problem) => problem.title)) }) };
       if (over(work)) return work;
       // Wrong code is looked at again at once, by somebody else; a corrected text waits for the verification.
       const words = found.filter((problem) => !inCode(problem));
       let open = wrong;
       for (let turn = 0; open.length > 0; turn += 1) {
-        const again = await rechecked(work, turn > 0 ? `-${turn + 1}` : "", open, undefined, false);
+        const again = await rechecked(work, turn > 0 ? `-${turn + 1}` : "", open, undefined, false, { finder: worker(keyOf(s, `review-${s.item.slug}`)), by: "rein" });
         let next = again.problems;
         if (again.full_check) {
           log(`${s.item.slug}: the repair changed more than the problems: reviewed as a whole again`);
@@ -560,8 +675,8 @@ export function itemSteps(deps: StepsDeps) {
         if (fixed.stop) return work;
       }
       return { ...work, carried: words };
-    }),
-    async (s) => {
+    })),
+    unlessPlain(async (s) => {
       if (over(s)) return { ...s, rounds: [] };
       const rounds: NonNullable<Work["rounds"]> = [];
       const ideas = s.suggestions!.filter((x) => x.area === "performance" && x.when === "now");
@@ -637,8 +752,8 @@ export function itemSteps(deps: StepsDeps) {
       }
       if (s.retry?.tune !== undefined && rounds.length > 0 && !answered) throw new Error("no answer at optimize");
       return { ...s, rounds, waits, untried: ideas.slice(rounds.length) };
-    },
-    async (s) => {
+    }),
+    unlessPlain(async (s) => {
       if (over(s)) return s;
       let work: Work;
       if (s.retry?.tune === undefined) work = await checked(s);
@@ -646,7 +761,7 @@ export function itemSteps(deps: StepsDeps) {
       else if (!s.rounds!.some((round) => round.kept) && !s.retry.why.includes(DECIDED)) work = s.speed!.unfair && !low() ? await timedAlike(s, "") : s;
       else work = await checked(s, "", true);
       return { ...work, followUps: [...(work.faults ?? []), ...s.suggestions!.filter((x) => x.when === "later"), ...(s.untried ?? []), ...(s.left ?? [])] };
-    },
+    }),
   ];
 
   /**

@@ -3,6 +3,7 @@
  * keeps about an item. An answer is checked against its schema by the engine,
  * and only `required` fields are sure to be there.
  */
+import type { Worker } from "../core/engine.js";
 import type { Speed } from "../facts.js";
 import type { BriefChange } from "./briefs.js";
 import type { Pass } from "./calls.js";
@@ -420,6 +421,10 @@ export interface Work {
   ports?: { backend: string; result: Stage | null }[];
   verify?: Verify | null;
   fault?: string;
+  /** Who wrote the code last: a repair goes on in that conversation. */
+  author?: Worker;
+  /** What the author said of the last repair. */
+  mended?: string;
   /** Repair rounds used on code, by whatever check asked for them. */
   repairs?: number;
   /** A problem was worked on as often as it may be in one attempt. */

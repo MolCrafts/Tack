@@ -177,7 +177,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const minSpeedup = a.min_speedup ?? 1.05;
   // Without the speed gate a GPU timing is recorded, not judged, unless the caller names a floor.
   const gpuMinSpeedup = a.gpu_min_speedup ?? (requirePerf ? 2.0 : 0);
-  const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? 2, 0), 6);
+  const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? (requirePerf ? 2 : 0), 0), 6);
   const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 8, optimizeRounds), 12);
   const minRoundGain = a.min_round_gain ?? 1.03;
   const stallWaves = a.stall_waves ?? 2;
@@ -273,6 +273,9 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. ";
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
   law += "THE HARNESS IS NOT YOURS: never add, change or delete AGENTS.md, CLAUDE.md, or anything under .agents, .claude, .codex or .cursor, and never write a skill, unless the item itself asks for that. When one of them is wrong, say so in your summary. ";
+  law +=
+    "PUBLISHING IS NOT PART OF AN ITEM: pull requests, commits that repositories pin of one another, approvals, releases and CI that runs elsewhere are for whoever publishes the branch later, also where the repository's own rules speak of them. " +
+    "They are never a reason to block, to call a head red, to hold a merge up, or a problem to report. What publishing will need, say once in your summary. ";
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
   law +=
 `DISK: every build directory, environment (venv, node_modules) and scratch file of an item goes in ${workRoot}/<slug>/ and nowhere else, or in ${jobRoot}/tmp/<slug>/ when another machine must see it; never in the repository, beside it or in a home directory. Tack deletes both, the worktree and everything uncommitted in it the moment the item ends: what must stay is committed or is evidence. Keep them small: one build directory per configuration, named after the configuration and never after a step, commit or attempt. Every step of the item, verification too, builds on in it, and none cleans or removes it: a new directory compiles everything again; no debug info and no incremental state unless you are debugging (CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0; CMake: no -g). ` +

@@ -80,7 +80,10 @@ export class Calls {
     for (let tried = 1; ; tried += 1) {
       const text = journal.cutOff(key) ? CUT_OFF + prompt : prompt;
       const resume = journal.cutOffWorker(key);
-      const answer = await this.once<T>(text, resume === undefined ? call : { ...call, resume }, key).catch((error: unknown) => {
+      // A conversation that gave no answer is not opened again: the prompt says all that a new agent needs.
+      const { resume: known, ...rest } = call;
+      const goOn = resume ?? (tried === 1 ? known : undefined);
+      const answer = await this.once<T>(text, { ...rest, ...(goOn !== undefined && { resume: goOn }) }, key).catch((error: unknown) => {
         this.deps.signal.throwIfAborted();
         if (classifyError(error) === "fatal") {
           const fatal = error instanceof FatalRunError ? error : new FatalRunError(errorText(error), { cause: error });

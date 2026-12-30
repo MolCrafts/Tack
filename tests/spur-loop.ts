@@ -26,7 +26,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runSpur(args: Args, reply: Reply, { backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -45,6 +45,8 @@ export async function runSpur(args: Args, reply: Reply, { backlog, journal = Jou
       decide: () => Promise.reject(new Error("the loop asks through call")),
       call: async (request) => {
         calls.push({ label: request.label, prompt: request.prompt, opts: request });
+        // An agent that goes on in a conversation stays in it.
+        if (conversations) request.started?.({ child: request.resume?.child ?? request.label, engine: request.by ?? "" });
         // The engine refuses a schema outside its subset, and the item is lost.
         assertObjectJsonSchema(request.schema);
         return reply(request.prompt, request.label);

@@ -1,0 +1,167 @@
+/** Items nobody holds to a speed: read and verified at once, repaired by their author, looked at again by whoever found it. */
+import { afterEach, describe, expect, it } from "@rstest/core";
+import { drive, happy, ITEM, type Reply, runSpur as runLoop } from "../spur-loop.ts";
+import { clearWorlds, world } from "../spur-world.ts";
+
+afterEach(clearWorlds);
+
+const runSpur = (args: Parameters<typeof runLoop>[0], reply: Reply) => runLoop(args, reply, { conversations: true });
+const PLAIN = { max_waves: 1, require_perf: false, backends: ["cpu"] };
+const problem = (title: string, more: object = {}) => ({ title, kind: "bug", where: "src/a.py:10", evidence: "$ a\nnan", expected: "E", pre_existing: false, ...more });
+const good = (more: object = {}) => ({ status: "green", summary: "", problems: [], full_check: false, ...more });
+const verdict = (more: object = {}) => ({ status: "green", summary: "", test_commands: "pytest", backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true }], evidence: [drive("cpu")], negative_control: { command: "c", broke: "b", failed: true }, ...more });
+const steps = (labels: string[]) => labels.filter((label) => /^(impl|review|simplify|optimize|verify|repair|recheck)-/.test(label));
+/** Answers in turn; the last one stays. */
+const inTurn = (...answers: unknown[]) => () => (answers.length > 1 ? answers.shift() : answers[0]);
+
+describe("an item nobody holds to a speed", () => {
+  it("is read and verified at the same moment, and nothing more when both find nothing", async () => {
+    let working = 0;
+    let most = 0;
+    const base = happy();
+    const reply: Reply = async (prompt, label) => {
+      if (!/^(review|verify)-/.test(label)) return base(prompt, label);
+      most = Math.max(most, (working += 1));
+      await new Promise((next) => setTimeout(next, 20));
+      working -= 1;
+      return base(prompt, label);
+    };
+    const run = await runSpur(PLAIN, reply);
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2"]);
+    expect(most).toBe(2);
+    const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
+    expect(prompt("verify-df-mp2")).toContain("do not time it");
+    expect(prompt("verify-df-mp2")).not.toContain("decide the speed gate");
+    expect(prompt("impl-df-mp2")).not.toContain("TIME IT EARLY");
+  });
+
+  it("keeps the steps for speed where the run or the item asks for speed", async () => {
+    const asked = await runSpur({ ...PLAIN, require_perf: true }, happy());
+    expect(asked.labels).toContain("simplify-df-mp2");
+    const rounds = await runSpur({ ...PLAIN, optimize_rounds: 1 }, happy());
+    expect(rounds.labels).toContain("optimize-df-mp2-1");
+    const perf = await runSpur(PLAIN, happy({}, [{ ...ITEM, kind: "perf" }]));
+    expect(perf.labels).toContain("simplify-df-mp2");
+  });
+
+  it("lets its lead have a fault repaired that the target branch has too", async () => {
+    const old = problem("null entries", { pre_existing: true });
+    const fresh = () => happy({ review: () => ({ summary: "", problems: [old], suggestions: [] }), recheck: () => good() });
+    const base = fresh();
+    const taking: Reply = (prompt, label) => {
+      const answer = base(prompt, label) as { rulings?: { kind?: string }[] };
+      return label.startsWith("lead-") && prompt.includes("HAS THESE TOO") ? { ...answer, rulings: answer.rulings!.map((one) => ({ ...one, take: ["null entries"] })) } : answer;
+    };
+    const taken = await runSpur(PLAIN, taking);
+    expect(taken.value.landed).toEqual(["df-mp2"]);
+    expect(steps(taken.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-review-r1"]);
+    // Left where it is, it goes to the ledger and costs this item nothing.
+    const left = await runSpur(PLAIN, fresh());
+    expect(steps(left.labels)).toHaveLength(3);
+    expect(left.calls.find((call) => call.label.startsWith("ledger-"))!.prompt).toContain("null entries");
+  });
+
+  it("tells every agent, its lead too, that publishing holds nothing up", async () => {
+    const run = await runSpur(PLAIN, happy());
+    for (const start of ["impl-", "review-", "verify-", "lead-"]) expect(run.calls.find((call) => call.label.startsWith(start))!.prompt).toContain("PUBLISHING IS NOT PART OF AN ITEM");
+  });
+
+  it("is repaired by its author, and only who found the problem looks again, each in the conversation it was in", async () => {
+    const idea = { title: "one table", area: "architecture", when: "now", where: "a", problem: "p", change: "c", benefit: "b" };
+    const run = await runSpur(PLAIN, happy({ review: () => ({ summary: "", problems: [problem("null entries")], suggestions: [idea] }), recheck: () => good() }));
+    expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 1 }] });
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-review-r1"]);
+    const [repair, recheck] = ["repair-", "recheck-"].map((start) => run.calls.find((call) => call.label.startsWith(start))!.opts);
+    expect(repair!.resume).toMatchObject({ child: "impl-df-mp2" });
+    expect(repair!.resume!.say).toContain("null entries");
+    expect(repair!.resume!.say).toContain("one table");
+    expect(recheck).toMatchObject({ by: "rein", resume: { child: "review-df-mp2" } });
+    // Where the conversation does not open, a new agent has all it needs.
+    expect(repair!.prompt).toContain("THE ITEM");
+    expect(repair!.prompt).toContain("null entries");
+  });
+
+  it("brings what both found to its lead at once, and each looks again at its own", async () => {
+    const run = await runSpur(PLAIN, happy({ review: () => ({ summary: "", problems: [problem("read")], suggestions: [] }), verify: () => verdict({ problems: [problem("seen")] }), recheck: () => good() }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(run.labels.filter((label) => label.startsWith("repair"))).toHaveLength(1);
+    const of = (mark: string) => run.calls.find((call) => call.label.startsWith(`recheck-df-mp2-${mark}`))!.opts.resume!;
+    expect(of("review").say).toContain('"read"');
+    expect(of("review").say).not.toContain('"seen"');
+    expect(of("verify")).toMatchObject({ child: "verify-df-mp2" });
+    expect(run.calls.filter((call) => call.label.startsWith("lead-") && call.prompt.includes('"seen"') && call.prompt.includes('"read"')).length).toBeGreaterThan(0);
+  });
+
+  it("is verified anew, by the same agent, when the verification was red", async () => {
+    const run = await runSpur(PLAIN, happy({ verify: inTurn(verdict({ status: "red", summary: "1 failed" }), verdict()) }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "verify-df-mp2-r1"]);
+    expect(run.calls.find((call) => call.label === "verify-df-mp2-r1")!.opts.resume).toMatchObject({ child: "verify-df-mp2" });
+  });
+
+  it("is not merged while a problem is still there, and somebody else repairs what its author could not", async () => {
+    const still = () => good({ problems: [problem("stays")] });
+    const run = await runSpur({ ...PLAIN, max_repair_rounds: 3, max_item_attempts: 1 }, happy({ review: () => ({ summary: "", problems: [problem("stays")], suggestions: [] }), recheck: still }, [{ ...ITEM, rounds: 3 } as typeof ITEM]));
+    expect(run.value.landed).toEqual([]);
+    const repairs = run.calls.filter((call) => call.label.startsWith("repair-"));
+    expect(repairs.map((call) => call.opts.resume?.child)).toEqual(["impl-df-mp2", "impl-df-mp2", undefined]);
+    expect(repairs[2]!.prompt).toContain("ATTACK THE PREMISE");
+  });
+
+  it("does not merge what one of the two did not answer", async () => {
+    for (const dead of ["review", "verify"]) expect((await runSpur(PLAIN, happy({ [dead]: () => null }))).value.landed).toEqual([]);
+  });
+
+  it("asks a new agent when the conversation gives no answer", async () => {
+    const run = await runSpur(PLAIN, happy({ review: () => ({ summary: "", problems: [problem("x")], suggestions: [] }), repair: inTurn(null, { status: "green", summary: "" }), recheck: () => good() }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(run.calls.filter((call) => call.label.startsWith("repair-")).map((call) => call.opts.resume?.child)).toEqual(["impl-df-mp2", undefined]);
+  });
+
+  it("is planned anew, by the same agent, once what its research waited for is merged", async () => {
+    const w = world({ a: { a: "1" }, b: { b: "1" } }, {
+      "research-b": inTurn({ status: "blocked", algorithm: "", oracle_files: "", plan: "after a", waits_for: ["a"] }, { status: "ok", algorithm: "x", oracle_files: "f", plan: "p", touches: ["b"] }),
+    });
+    const run = await w.run(PLAIN, { conversations: true });
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
+    const asked = run.calls.filter((call) => call.label === "research-b");
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.opts.resume).toMatchObject({ child: "research-b" });
+    expect(run.labels.indexOf("impl-b")).toBeGreaterThan(run.labels.indexOf("verify-a"));
+  });
+
+  it("has every test run again where the first verification was red", async () => {
+    const w = world({ a: { a: "1" } }, { "verify-": inTurn(verdict({ status: "red", summary: "1 failed" }), verdict()) });
+    const run = await w.run(PLAIN);
+    expect(run.value.landed).toEqual(["a"]);
+    expect(run.calls.find((call) => call.label === "verify-a-r1")!.prompt).toContain("1) Run the unit tests the change can reach");
+  });
+
+  it("runs no test twice that its author and the quick check ran, and is checked by program again after a repair", async () => {
+    const w = world({ a: { a: "1" } }, {
+      "impl-": (tree) => {
+        w.git("worktree", "add", "-q", "-b", "spur/a", tree, "dev");
+        w.commit("a", { a: "1" });
+        return { status: "green", summary: "", worktree_path: tree, branch: "spur/a", test_commands: "pytest tests/test_a.py" };
+      },
+      "review-": () => ({ summary: "", problems: [problem("x")], suggestions: [] }),
+      // The first repair breaks what the quick check looks at.
+      "repair-": (tree) => {
+        w.commit("a", w.at(tree, "ls-files").includes("left") ? { right: "", left: "2" } : { left: "", right: "" });
+        if (w.at(tree, "log", "--format=%s").split("\n").length > 3) {
+          w.at(tree, "rm", "-q", "right");
+          w.at(tree, "commit", "-qm", "mended");
+        }
+        return { status: "green", summary: "" };
+      },
+      "recheck-": () => good(),
+    });
+    const run = await w.run(PLAIN);
+    expect(run.value.landed).toEqual(["a"]);
+    const verify = run.calls.find((call) => call.label === "verify-a")!.prompt;
+    expect(verify).toContain('its author ran "pytest tests/test_a.py"');
+    expect(verify).not.toContain("TESTS OF A STEP), and the one regression case");
+    expect(steps(run.labels)).toEqual(["impl-a", "review-a", "verify-a", "repair-a-1", "repair-a-review-1-r1", "recheck-a-review-r1"]);
+  });
+});

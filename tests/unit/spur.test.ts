@@ -485,7 +485,7 @@ describe("spur workflow", () => {
     expect(run.value.proposed).toEqual(["fix-stale-build-dir"]);
     const labels = run.labels.filter((l) => l.endsWith("fix-stale-build-dir") || l.startsWith("census") || l.startsWith("port-fix"));
     // Through the same gates, with no timing rounds; never proposed twice.
-    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "review-fix-stale-build-dir", "simplify-fix-stale-build-dir", "verify-fix-stale-build-dir"]);
+    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "review-fix-stale-build-dir", "verify-fix-stale-build-dir"]);
     expect(run.calls.find((c) => c.label === "impl-fix-stale-build-dir")!.prompt).toContain("loosen no test, tolerance, pin, benchmark or gate");
     expect(run.value.landed).toEqual(["fix-stale-build-dir"]);
 
@@ -501,7 +501,7 @@ describe("spur workflow", () => {
     const idea = (title: string, area: string, when: string) => ({ title, area, when, where: "src/mp2.cpp:10", problem: "p", change: "c", benefit: "b" });
     const suggestions = [idea("share the kernel", "architecture", "now"), idea("one table", "architecture", "now"), idea("tile the loop", "performance", "now"), idea("move to core", "architecture", "later")];
     const simplify = () => ({ status: "green", summary: "", test_commands: "ctest -R dfmp2", review: [{ title: "share the kernel", taken: true, why: "" }, { title: "one table", taken: false, why: "changes the public API" }] });
-    const run = await runSpur({ optimize_rounds: 0, max_optimize_rounds: 4, max_waves: 1, require_perf: false }, happy({ review: () => ({ summary: "", suggestions }), simplify }));
+    const run = await runSpur({ optimize_rounds: 0, max_optimize_rounds: 4, max_waves: 1 }, happy({ review: () => ({ summary: "", suggestions }), simplify }));
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.indexOf("review-df-mp2")).toBeLessThan(run.labels.indexOf("verify-df-mp2"));
     const prompt = (label: string) => run.calls.find((c) => c.label === label)!.prompt;
