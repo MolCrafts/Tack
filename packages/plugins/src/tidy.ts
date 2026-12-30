@@ -251,6 +251,7 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
     due.push(
       ...older(join(root, ".molq", "jobs"), now - 7 * DAY, (name) => open !== undefined && !open.has(name)),
       ...older(join(root, "tmp"), now - 2 * DAY),
+      ...older(join(project, ".molab", "spur"), now - 2 * DAY),
       ...deliveredLeftovers(project, now - 30 * DAY).map((path) => ({ path, before: Number.POSITIVE_INFINITY })),
     );
     for (const target of entries(join(root, "spur", "evidence"))) {
@@ -268,6 +269,17 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
     }
     for (const { name } of entries(join(root, "worktrees"))) {
       const tree = join(root, "worktrees", name);
+      if (!existsSync(join(tree, ".git"))) {
+        if ((await lastChange(tree, now - 7 * DAY)) >= now - 7 * DAY) continue;
+        const left = entries(tree).find((entry) => !REMADE.test(entry.name));
+        if (left !== undefined) {
+          report.kept.push({ path: tree, reason: `not a git worktree and has files: ${left.name}` });
+          continue;
+        }
+        if (!dryRun) await rm(tree, { recursive: true, force: true });
+        report.removed.push(tree);
+        continue;
+      }
       if ((await worked(tree, now - 7 * DAY)) >= now - 7 * DAY) continue;
       try {
         const reason = await onlyThere(tree);
