@@ -95,7 +95,7 @@ describe("carrying a run on", () => {
         const where = `cut at call ${at} of ${total}${lost ? ", answer lost" : ""}`;
         expect([where, [...rest.value.landed].sort(), rest.value.blocked, rest.value.unfinished]).toEqual([where, slugs, [], []]);
         expect([where, [...w.merges].sort()]).toEqual([where, slugs]);
-        const steps = (label: string) => !/^(census|deliver|retro|cleanup|ledger)-/.test(label);
+        const steps = (label: string) => !/^(census|deliver|chief|cleanup|ledger)-/.test(label);
         expect([where, rest.labels.filter((label) => steps(label) && answered.has(label))]).toEqual([where, []]);
       }
     }
@@ -326,7 +326,7 @@ describe("places", () => {
 
   it("keeps every agent of the run at work while there is something to do", async () => {
     // A clock of our own: each agent takes as long as its step usually does, and the next to end is let go.
-    const minutes: Record<string, number> = { research: 9, impl: 35, port: 20, verify: 18, review: 6, simplify: 10, confirm: 8, census: 14, deliver: 7, retro: 4, ledger: 3, cleanup: 3, lead: 2 };
+    const minutes: Record<string, number> = { research: 9, impl: 35, port: 20, verify: 18, review: 6, simplify: 10, confirm: 8, census: 14, deliver: 7, chief: 4, ledger: 3, cleanup: 3, lead: 2 };
     const due: { at: number; go(): void }[] = [];
     let now = 0;
     let live = 0;

@@ -218,7 +218,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                       );
                       return Object.fromEntries(entries);
                     };
+              const measures = () => {
+                const view = board.get(steps.runId);
+                return view === undefined ? undefined : pulse(view, agents, reportEvery || 60);
+              };
               return await runLoop(steps, {
+                measures,
                 settings,
                 backlog,
                 journal,

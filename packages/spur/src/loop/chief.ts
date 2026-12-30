@@ -1,0 +1,202 @@
+/**
+ * The chief of staff: one agent over the whole run. It hears of trouble by
+ * measures (./signals.ts), looks where the leads cannot see, across the
+ * areas, and pulls the levers: which area gets how many places, what goes
+ * first, whether new items begin, new items for the code itself (a refactor,
+ * a split file, a tool against a finding that recurs), another area with a
+ * lead of its own, words to the leads. It decides without asking anybody and
+ * reports at set times and at the end. In between it holds no place.
+ */
+import { STEP } from "../core/prompt.js";
+import { every } from "../pulse.js";
+import type { Lifecycle } from "./lifecycle.js";
+import type { Run } from "./run.js";
+import { type Look, LOOKS, type Signal, signalsOf } from "./signals.js";
+import type { Item, Settled, Steering } from "./types.js";
+
+/** A signal that is still there after so many minutes is told again. */
+const AGAIN = 60;
+/** Items one look may add. */
+const MOST_ITEMS = 3;
+
+export type Chief = ReturnType<typeof chief>;
+
+const minutes = (ms: number) => ms / 60_000;
+
+export function chief(run: Run, { take }: Lifecycle) {
+  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, ready, researching, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake } = run;
+  const { maxWaves, tooling, chiefEvery } = settings;
+  const used: number[] = [];
+  const told = new Map<string, number>();
+  let reported = Date.now();
+  /** How many of `settled` the reports so far are about; a look without a report leaves the rest to the next one. */
+  let covered = 0;
+  /** One look at a time: the next one begins with what this one saw. */
+  let last: Promise<unknown> = Promise.resolve();
+  let greenSince: number | undefined;
+  let redSince: number | undefined;
+
+  /** What the run looks like now, measured. */
+  function look(): Look {
+    const now = Date.now();
+    used.push(places.size - places.free);
+    if (used.length > LOOKS) used.shift();
+    const green = mergeQueue.length + reconciling.size;
+    greenSince = green === 0 ? undefined : (greenSince ?? now);
+    redSince = trunk !== undefined && state.passed === false ? (redSince ?? now) : undefined;
+    const files: Record<string, number> = {};
+    for (const task of ready) {
+      const path = waits.has(task.item.slug) ? run.conflict(task)?.path : undefined;
+      if (path !== undefined) files[path] = (files[path] ?? 0) + 1;
+    }
+    return {
+      now,
+      places: places.size,
+      used: [...used],
+      waiting: pool.length + ready.length,
+      green,
+      greenFor: greenSince === undefined ? 0 : minutes(now - greenSince),
+      leads: leads.waiting().map(({ area, matters, since }) => ({ area, matters, forMin: minutes(now - since) })),
+      ...(redSince !== undefined && { redFor: minutes(now - redSince) }),
+      outcomes: settled.map(({ outcome }) => outcome),
+      files,
+      areas: settings.areas.map(({ id }) => ({ id, open: held().filter(({ item }) => item.area === id).length, merged: landed().filter((slug) => areaOf.get(slug) === id).length })),
+    };
+  }
+
+  /** Once a minute: whether something is wrong that was not told, or a report is due. */
+  function watch(): void {
+    if (state.paused || state.draining || state.halt !== undefined) return;
+    const now = Date.now();
+    const signals = signalsOf(look());
+    for (const key of told.keys()) if (!signals.some((one) => one.key === key)) told.delete(key);
+    const fresh = signals.filter(({ key }) => minutes(now - (told.get(key) ?? -Infinity)) >= AGAIN);
+    const due = chiefEvery > 0 && minutes(now - reported) >= chiefEvery;
+    if ((fresh.length === 0 && !due) || busy.chief) return;
+    for (const { key } of fresh) told.set(key, now);
+    run.spawn(round(signals, due).then(() => undefined));
+  }
+
+  /** What went into the target branch although something was held against it: named in every report, whatever the chief says. */
+  const against = (batch: readonly Settled[]) => of("merged", batch).flatMap(({ slug, note }) => (note.decision === undefined ? [] : [`${slug}: ${note.why ?? "something was held against it"}; merged all the same: ${note.decision}`]));
+
+  /** One look at the whole run; `report`: it also tells the person how things stand. */
+  function round(signals: readonly Signal[], report: boolean): Promise<Item | undefined> {
+    const turn = busy.chief ? last.then(() => once(signals, report)) : once(signals, report);
+    last = turn.catch(() => undefined);
+    return turn;
+  }
+
+  async function once(signals: readonly Signal[], report: boolean): Promise<Item | undefined> {
+    const look = begin("chief");
+    const from = state.reviewed;
+    const upto = settled.length;
+    const batch = settled.slice(from, upto);
+    if (signals.length > 0) log(`to the chief: ${signals.map(({ text }) => text).join("; ")}`);
+    try {
+      const resources = pareto.summary();
+      const lines = settings.fields.map(({ id, name }) => `${id} (${name}), share ${state.shares.get(id) ?? 1}:\n${standing(id).map((line) => `  - ${line}`).join("\n") || "  - nothing"}`);
+      const now =
+        `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. Find the cause in what follows and in the repository before you act: a signal is a symptom.\n` : ""}` +
+        `${deps.measures?.() ? `NUMBERS: ${deps.measures()}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
+        `AREAS and their items now:\n${lines.join("\n")}\n` +
+        `LEVERS in force: ${state.holdNew ? "no new item begins; " : ""}first: ${state.first.join(", ") || "none"}.\n` +
+        `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
+        office.findings(look, proposed) +
+        "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines). " +
+        (report
+          ? "REPORT: write in report, for the person who started this run and reads nothing else, in the language the goal is written in: what was merged and what it means for the goal, what limits the run now, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
+          : "Leave report empty: none is due. ");
+      phase("Chief");
+      const answer = await withLedger(() =>
+        chiefTalk.turn<Steering>(
+          ground.law + STEP + ROLE + (state.report ? `YOUR LAST REPORT, or that of the chief before you: ${state.report.text}\n\n` : "") + now,
+          () => now,
+          { phase: "Chief", schema: schemas.steering },
+        ),
+      );
+      if (answer === null) return undefined;
+      state.reviewed = upto;
+      const durable = steer(answer);
+      if (report || answer.report?.trim()) {
+        const overruled = against(settled.slice(covered, upto));
+        const text = [answer.report?.trim() || answer.summary, ...(overruled.length > 0 ? [`Merged although something was held against it: ${overruled.join("; ")}`] : [])].join("\n");
+        covered = upto;
+        state.report = { at: new Date().toISOString(), text };
+        reported = Date.now();
+        fact({ fact: "report", text });
+        log(`REPORT: ${text}`);
+      }
+      journal.write({ e: "chief", upto, covered, shares: Object.fromEntries(state.shares), first: state.first, holdNew: state.holdNew, words: leads.unheard(), ...(state.report && { report: state.report }) });
+      return durable;
+    } finally {
+      busy.chief = false;
+      wake();
+    }
+  }
+
+  /** Pulls the levers; returns the one durable fix against what recurs, where there is a new one. */
+  function steer(answer: Steering): Item | undefined {
+    const known = new Set(settings.fields.map(({ id }) => id));
+    for (const { id, name, from, items } of answer.areas ?? []) {
+      if (!/^[\w.-]+$/.test(id) || known.has(id) || !known.has(from)) continue;
+      const slugs = items.filter((slug) => held().some(({ item }) => item.slug === slug));
+      addArea({ id, name, from, slugs });
+      known.add(id);
+      log(`chief: ${id} (${name}) has a lead of its own now, with ${slugs.join(", ") || "no item yet"}`);
+    }
+    if (answer.shares !== undefined && answer.shares.length > 0) {
+      state.shares = new Map(answer.shares.filter(({ area, share }) => known.has(area) && share > 0).map(({ area, share }) => [area, Math.min(share, 10)]));
+      log(`chief: places among the areas: ${[...state.shares].map(([area, share]) => `${area} ${share}`).join(", ")}`);
+    }
+    if (answer.first !== undefined) {
+      state.first = answer.first.filter((slug) => held().some(({ item }) => item.slug === slug));
+      if (state.first.length > 0) log(`chief: first ${state.first.join(", ")}`);
+    }
+    if (answer.hold_new !== undefined && answer.hold_new !== state.holdNew) {
+      state.holdNew = answer.hold_new;
+      log(`chief: ${state.holdNew ? "no new item begins until what was begun is through" : "new items begin again"}`);
+    }
+    for (const { area, text } of answer.words ?? [])
+      if (known.has(area)) {
+        leads.tell(area, text);
+        log(`chief to the lead of ${area}: ${text}`);
+      }
+    // Winding down, nothing new begins: what it wants is in its report and, as findings, in the ledger.
+    const open = state.dry === undefined && rounds.census < maxWaves;
+    for (const item of (answer.items ?? []).slice(0, MOST_ITEMS)) {
+      if (!open || run.taken.has(item.slug)) continue;
+      take({ item, round: rounds.census, touches: [], rewrites: [] }, true);
+      log(`chief: ${item.slug} (${item.kind}) queued: ${item.title}`);
+    }
+    for (const line of briefs.put(answer.briefs)) log(line);
+    for (const finding of answer.findings ?? []) sightings[finding.key] = Math.max((sightings[finding.key] ?? 0) + 1, finding.count ?? 1);
+    regressions.push(...(answer.regressions ?? []));
+    const next = gates.durableItem(answer, sightings, [...proposed, ...landed()]);
+    // One tooling item at a time, beside the work the goal asks for.
+    if (next === undefined || !tooling || [...pool, ...ready, ...researching.values(), ...writing.values(), ...approving.values()].some(isTooling)) return undefined;
+    proposed.push(next.slug);
+    if (open) take({ item: next, round: rounds.census, touches: [], rewrites: [] }, true);
+    log(`chief: ${next.shared_cause} recurs, ${next.slug} queued`);
+    return next;
+  }
+
+  const ROLE =
+    `You are the CHIEF OF STAFF of this run. Workers do the work, each area has a lead who gives it out, checks it and approves the merges into ${branch}; you see to it that the whole goes well: that nothing stands still, that places and machines go where they count, that the leads agree where areas meet, and that the code itself does not get in the way. ` +
+    "You decide everything the goal, the number of agents and the budget leave open, and ask nobody: the person who started the run hears of it in your reports. The leads know their items better than you; overrule one only for the sake of the whole, and say why. " +
+    "Look into the repository, the ledger and the worktrees as far as a decision rests on it. You change no code, commit nothing, move no branch and start no job; the only file you write is the ledger, and there only ## findings. PROJECT LAW stands: accuracy, tolerances and tests are not yours to loosen.\n\n";
+
+  // What an earlier part of the run left in force.
+  if (past.chief !== undefined) {
+    const { upto, covered: before, shares, first, holdNew, words, report } = past.chief;
+    for (const { area, text } of words) leads.tell(area, text);
+    state.reviewed = Math.min(upto, past.settled.length);
+    covered = Math.min(before, state.reviewed);
+    state.shares = new Map(Object.entries(shares));
+    state.first = first;
+    state.holdNew = holdNew;
+    if (report !== undefined) state.report = report;
+  }
+
+  return { round, watch, mind: () => every(1, () => Promise.resolve(watch())), };
+}

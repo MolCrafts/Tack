@@ -7,7 +7,7 @@
  * A lead holds no place while nothing waits for it. What comes in meanwhile
  * is answered in one turn of its conversation, which goes on where the
  * provider keeps it (the first one in the conversation of the census that
- * found the items); else, and after TURNS turns, a new agent begins with the
+ * found the items); a new agent begins with the
  * brief of the area and what was ruled before. A ruling is kept in the
  * journal under the key of its matter, so it is not asked for twice.
  */
@@ -16,11 +16,10 @@ import type { Briefs } from "./briefs.js";
 import type { Calls, Pass } from "./calls.js";
 import type { Journal } from "./journal.js";
 import type { Schemas } from "./schemas.js";
+import { Talk } from "./talk.js";
 import type { Worker } from "../core/engine.js";
 import type { Item, Rulings, Ruling } from "./types.js";
 
-/** Turns of one conversation: a longer one costs more each time than a new start from the brief. */
-const TURNS = 20;
 /** Turns a matter may go without a ruling before it is left to whoever asked. */
 const TRIES = 3;
 /** Rulings a new lead is told of. */
@@ -74,8 +73,11 @@ const HOW: Record<MatterKind, string> = {
 export class Leads {
   private readonly queues = new Map<string, Waiting[]>();
   private readonly busy = new Set<string>();
-  private readonly turns = new Map<string, number>();
-  private readonly last = new Map<string, Promise<unknown>>();
+  private readonly talks = new Map<string, Talk>();
+  /** Since when each matter waits, by area. */
+  private readonly since = new Map<string, Map<string, number>>();
+  /** What the chief has to say to a lead at its next turn. */
+  private readonly words = new Map<string, string[]>();
   /** What each item waits for. */
   private readonly waitingFor = new Map<string, MatterKind[]>();
 
@@ -85,6 +87,21 @@ export class Leads {
   waits(slug: string, kind?: MatterKind): boolean {
     const kinds = this.waitingFor.get(slug) ?? [];
     return kind === undefined ? kinds.length > 0 : kinds.includes(kind);
+  }
+
+  /** What waits for each lead, and since when. */
+  waiting(): { area: string; matters: number; since: number }[] {
+    return [...this.since].filter(([, open]) => open.size > 0).map(([area, open]) => ({ area, matters: open.size, since: Math.min(...open.values()) }));
+  }
+
+  /** The chief speaks to a lead, who hears it with the next matter. */
+  tell(area: string, text: string): void {
+    this.words.set(area, [...(this.words.get(area) ?? []), text]);
+  }
+
+  /** What was said and not heard yet. */
+  unheard(): { area: string; text: string }[] {
+    return [...this.words].flatMap(([area, texts]) => texts.map((text) => ({ area, text })));
   }
 
   /** The lead's ruling; null when there is none after TRIES turns. */
@@ -98,6 +115,9 @@ export class Leads {
     const waiting = this.waitingFor.get(item.slug) ?? [];
     this.waitingFor.set(item.slug, waiting);
     waiting.push(kind);
+    const open = this.since.get(area) ?? new Map<string, number>();
+    this.since.set(area, open);
+    open.set(key, Date.now());
     try {
       const ruling = await new Promise<Ruling | null>((resolve, reject) => {
         const queue = this.queues.get(area) ?? [];
@@ -109,32 +129,24 @@ export class Leads {
       return ruling;
     } finally {
       waiting.splice(waiting.indexOf(kind), 1);
+      open.delete(key);
     }
   };
 
-  /** Does work that goes on in the lead's own conversation, where there is one: never at the same time as a turn of it. */
-  async within<T>(area: string | undefined, work: (lead: Worker | undefined) => Promise<T>): Promise<T> {
-    const id = this.areaOf(area === undefined ? {} : { area });
-    return this.alone(id, () => work(this.conversation(id)));
+  /** Does work that goes on in the lead's own conversation, where there is one. */
+  within<T>(area: string | undefined, work: (lead: Worker | undefined) => Promise<T>): Promise<T> {
+    return this.talk(this.areaOf(area === undefined ? {} : { area })).within(work);
   }
 
-  /** One after another, for each lead. */
-  private alone<T>(area: string, work: () => Promise<T>): Promise<T> {
-    const turn = (this.last.get(area) ?? Promise.resolve()).then(work);
-    this.last.set(area, turn.catch(() => undefined));
-    return turn;
-  }
-
-  /** The conversation to go on in, until it is long enough for a new one. */
-  private conversation(area: string, turn = this.turnsOf(area) + 1): Worker | undefined {
-    const { journal, areas } = this.deps;
-    if (turn % TURNS !== 1) return journal.lastWorker(`lead-${area}-`);
-    // The first lead of the only area goes on in the conversation of the census, which has just read everything.
-    return turn === 1 && areas.length === 1 ? journal.lastWorker("census-w") : undefined;
-  }
-
-  private turnsOf(area: string): number {
-    return this.turns.get(area) ?? this.deps.journal.count(`lead-${area}-`);
+  private talk(area: string): Talk {
+    const { areas, journal } = this.deps;
+    let talk = this.talks.get(area);
+    if (talk === undefined) {
+      // The first lead of the only area goes on in the conversation of the census, which has just read everything.
+      talk = new Talk(`lead-${area}`, this.deps, () => (areas.length === 1 ? journal.lastWorker("census-w") : undefined));
+      this.talks.set(area, talk);
+    }
+    return talk;
   }
 
   private areaOf({ area }: Pick<Item, "area">): string {
@@ -152,7 +164,7 @@ export class Leads {
       while (queue.length > 0) {
         const now = queue.splice(0);
         try {
-          const answer = await this.alone(area, () => this.turn(area, now));
+          const answer = await this.turn(area, now);
           for (const matter of now) {
             const ruling = answer?.rulings.find(({ id }) => id === matter.id);
             if (ruling !== undefined) {
@@ -175,29 +187,19 @@ export class Leads {
   }
 
   private async turn(area: string, matters: readonly Waiting[]): Promise<Rulings | null> {
-    const { law, schemas, calls, briefs, log } = this.deps;
-    const turn = this.turnsOf(area) + 1;
-    const before = this.conversation(area, turn);
-    this.turns.set(area, turn);
+    const { law, schemas, briefs, log } = this.deps;
     const kinds = [...new Set(matters.map(({ kind }) => kind))];
+    const words = this.words.get(area) ?? [];
+    this.words.delete(area);
     const asked =
+      `${words.length > 0 ? `THE CHIEF OF STAFF SAYS, and it holds from now on: ${words.join("; ")}\n\n` : ""}` +
       `${kinds.map((kind) => HOW[kind]).join("\n")}\nTHE ITEMS OF YOUR AREA now:\n${this.deps.standing(area).map((line) => `- ${line}`).join("\n") || "- none"}\n\n` +
       `${matters.map(({ id, kind, text }) => `MATTER ${id} (${kind}): ${text}`).join("\n\n")}\n\n` +
       "Return one ruling for every matter, under its id. A text is complete in itself: whoever reads it sees nothing else of yours. In briefs return only what coming items of the area need and the brief lacks or has wrong.";
     const role =
       `You are the LEAD of the area ${area} (${this.deps.areas.find(({ id }) => id === area)!.name}) in this run. Workers do the work, one step each; you see to it that each has what it needs, and you answer for what goes into the target branch. ` +
       "What waits for you is below as matters. Look into the code, the diff or the evidence where a ruling rests on it, and only so far: workers wait. You change no file, commit nothing and start no job. PROJECT LAW stands: accuracy, tolerances and tests are not yours to loosen. An acceptance that no program can meet may be brought to the nearest limit that can be met and still catches a wrong result, shown with numbers. ";
-    let tried = 0;
-    const answer = await calls.insist(() => {
-      const resume = tried++ === 0 ? before : undefined;
-      return calls.serve<Rulings>(law + STEP + role + briefs.text(area) + this.recent(area) + asked, {
-        label: `lead-${area}-${turn}`,
-        phase: "Lead",
-        schema: schemas.rulings,
-        readOnly: true,
-        ...(resume !== undefined && { resume: { ...resume, say: (turn === 1 ? `Your census is done, and you go on with another task. ${role}` : "") + asked } }),
-      });
-    });
+    const answer = await this.talk(area).turn<Rulings>(law + STEP + role + briefs.text(area) + this.recent(area) + asked, (begins) => (begins ? `Your census is done, and you go on with another task. ${role}` : "") + asked, { phase: "Lead", schema: schemas.rulings, readOnly: true });
     for (const line of briefs.put(answer?.briefs?.map((brief) => ({ ...brief, area })))) log(line);
     return answer;
   }

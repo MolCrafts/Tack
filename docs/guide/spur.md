@@ -170,8 +170,8 @@ and a free place takes the next one at once (see
     [repaired and checked again](#repair-rounds).
 11. **Deliver**: once the lead has [approved the merge](#leads); see [Merging](#merging). With `"deliver": "pr"` it pushes the
     branches and opens PRs. What it cannot prove or undo is [decided](#deciding) first.
-12. **Retro**: what went wrong or was done twice goes to the ledger's
-    `## findings`. When a finding recurs, one durable fix (a tool, a type or
+12. **Chief**: the [chief of staff](#chief) looks over the whole run. What went wrong or
+    was done twice goes to the ledger's `## findings`. When a finding recurs, one durable fix (a tool, a type or
     static check) becomes an ordinary item, one at a time beside the others.
 13. **Finish**: once an item is merged or blocked, Tack itself (no
     agent) cancels its molq jobs, and removes its worktree, its build
@@ -203,12 +203,33 @@ agent that answers for the items there. Set `areas` so that each has about ten a
 - *reads the reports* of the reviewer and the verifiers before anything is repaired. What it
   refuses to have repaired needs a reason, which stays on record with the merge;
 - *approves every merge*, or sends the branch back with what is to be done. Without its word nothing is
-  merged; what it cannot settle, or something still held against a branch it does not accept, is [decided](#deciding) by an agent that had no part in it.
+  merged; what it cannot settle, or something still held against a branch it does not accept, is [decided](#deciding) by the chief of staff.
 
 A lead uses a place only while it answers, and answers all that waits for it in one turn. Its
 conversation goes on from turn to turn, the first one from the census where there is one area;
 after twenty turns a new agent takes over from the area's brief and the latest rulings. Rulings are kept in
 the journal: a run that is carried on does not ask again.
+
+<a id="chief"></a>
+**The chief of staff** is one agent over the whole run. It decides what the goal, the number
+of agents and the GPU budget leave open, and asks nobody. Between its turns it holds no place. It looks
+
+- *when something stands still*. Tack measures once a minute: places empty while items wait (below 60 % over
+  15 minutes), finished branches that wait for their merge (30 minutes, or many), matters that wait for a lead (15 minutes),
+  a target branch that has been red for 30 minutes, half of the last attempts lost, three items waiting for one file, an
+  area without a merge while another has four. The same cause is told again only after an hour;
+- *when a report is due*, every `chief_every` minutes (120; 0 for none), and at the end;
+- *when nothing is left in work*, before the next census.
+
+It can divide the places among the areas, put items first, hold back new items until what was begun is
+through, add items that make the coming work cheaper (a refactor, a file to split; three a look), give a part of an area a lead of
+its own, and speak to the leads. Each of these is in the run's log and stays in force
+when the run is carried on. It writes no code and starts no job, and accuracy, tolerances and tests are not
+its to loosen.
+
+Its report says what was merged, what limits the run, what it decided and why, and what comes next. Tack adds
+every branch that was merged although something was held against it, with the reason. The report is in the log of the run's
+session, and the last one is `report` in the result.
 
 <a id="what-an-agent-knows"></a>
 **What an agent knows.** Every step is a new agent. So that it need not read again what
@@ -486,8 +507,8 @@ least 80 % of the speed it needs) is timed once more before anybody works on it.
 reason stops an item twice in a row, how it goes on is decided first.
 
 <a id="deciding"></a>
-**Deciding.** A run asks nobody anything. What an item cannot settle by itself goes to
-an agent that had no part in it, reads the branch and the evidence, and changes
+**Deciding.** A run asks nobody anything. What an item and its lead cannot settle goes to the
+[chief of staff](#chief), who reads the branch and the evidence, and changes
 nothing: a choice a step may not take, the same obstacle twice in a row, a prerequisite
 that ended blocked, items that wait for each other, review problems that are left after the last
 attempt, and verified work without evidence or with effects a revert would not undo.
@@ -619,6 +640,7 @@ Other arguments:
   becomes molq's `gpu_budget`, which holds all GPU jobs of the machine to it.
 - `report_every`: minutes between two reports the run writes to its log (agents at
   work, merged and per hour, what waits, jobs on the run's clusters, what limits it), default 15, 0 for none.
+- `chief_every`: minutes between two reports of the [chief of staff](#chief), default 120, 0 for one at the end only.
 - `verified`: branches an earlier run verified and did not merge, as
   `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
   `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight

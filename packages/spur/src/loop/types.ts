@@ -345,6 +345,24 @@ export interface Retro {
   regressions?: string[];
 }
 
+/** What the chief of staff answers (./chief.ts): what it learnt, the levers it pulls, and its report. */
+export interface Steering extends Retro {
+  report?: string;
+  shares?: { area: string; share: number }[];
+  first?: string[];
+  hold_new?: boolean;
+  items?: Item[];
+  areas?: { id: string; name: string; from: string; items: string[] }[];
+  words?: { area: string; text: string }[];
+  briefs?: BriefChange[];
+}
+
+/** What the chief said to the person who started the run. */
+export interface Report {
+  at: string;
+  text: string;
+}
+
 export interface Gate {
   ok: boolean;
   note: string;

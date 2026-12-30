@@ -74,6 +74,8 @@ export interface RunFacts {
   places?: { at: string; size: number }[];
   /** Jobs of the run's clusters, looked at every few minutes: with a machine, and waiting for one. */
   jobs?: { at: string; running: number; queued: number }[];
+  /** What the chief of staff reported, the newest last. */
+  reports?: { at: string; text: string }[];
   /** When a further attempt at an item began. */
   retries: string[];
   /** Live dynamic dependency graph (`slug -> prerequisite slugs`), present once dependencies exist. */
@@ -87,6 +89,10 @@ export interface RunFacts {
 export type Fact =
   | { fact: "setup"; backends: RunFacts["backends"]; areas: RunFacts["areas"]; maxRounds?: number }
   | { fact: "census"; round: number }
+  /** The chief gave a part of an area a lead of its own. */
+  | { fact: "areas"; areas: RunFacts["areas"] }
+  /** The chief of staff reports. */
+  | { fact: "report"; text: string }
   /** What changed about an item. `earlier`: it happened before the run was carried on. */
   | ({ fact: "item"; slug: string; earlier?: boolean } & Partial<Omit<ItemFact, "slug" | "since" | "mergedAt">>)
   /** It could be written, but another item is changing `path`. */
@@ -108,6 +114,8 @@ export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed
 
 /** Samples of the jobs a run keeps: two days of them at least. */
 const JOB_SAMPLES = 1000;
+/** Reports of the chief a run keeps: two days of them at least. */
+const REPORTS = 30;
 
 export const noFacts = (): RunFacts => ({ backends: [], areas: [], round: 0, items: {}, waits: [], retries: [] });
 
@@ -120,6 +128,12 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
     }
     case "census":
       facts.round = said.round;
+      return;
+    case "areas":
+      facts.areas = said.areas;
+      return;
+    case "report":
+      facts.reports = [...(facts.reports ?? []), { at, text: said.text }].slice(-REPORTS);
       return;
     case "control":
       if (said.paused !== undefined) facts.paused = said.paused;

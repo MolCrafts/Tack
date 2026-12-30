@@ -18,7 +18,7 @@ import { FatalRunError } from "./errors.js";
 import type { Finisher } from "./finish.js";
 import { gates as gatesOf } from "./gates.js";
 import type { Repository } from "./git.js";
-import type { Journal, Office } from "./journal.js";
+import type { Journal, NewArea, Office } from "./journal.js";
 import { Leads } from "./lead.js";
 import { office as officeOf } from "./office.js";
 import { ParetoAllocator, type ResourceClass, type ResourceObservation } from "./pareto.js";
@@ -28,9 +28,10 @@ import { schemas as schemasOf } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
+import { Talk } from "./talk.js";
 import { type ClusterStatus, firstSize, type Traffic } from "./throttle.js";
 import type { Direct, Trunk } from "./trunk.js";
-import type { Done, Item, Outcome, PauseMode, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
+import type { Done, Item, Outcome, PauseMode, Report, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
 
 export interface LoopDeps {
   /** The run's arguments, read (./settings.ts). */
@@ -51,6 +52,8 @@ export interface LoopDeps {
   clusterLoad?(): Promise<Record<string, ClusterStatus> | undefined>;
   /** A ceiling on agent calls set by the deployment, under the run's own. */
   maxCalls?: number;
+  /** The run in numbers, in a few lines, for the chief. */
+  measures?(): string | undefined;
   /** Waits; rejects when `signal` aborts. */
   wait(ms: number, signal: AbortSignal): Promise<void>;
 }
@@ -134,6 +137,13 @@ interface State {
   testing: boolean;
   /** What broke the loop itself. */
   broken: { error: unknown } | undefined;
+  /** What the chief has in force (./chief.ts): how many of `settled` it has seen, the share of each area, what goes first, and that nothing new begins. */
+  reviewed: number;
+  shares: Map<string, number>;
+  first: string[];
+  holdNew: boolean;
+  /** Its last report. */
+  report: Report | undefined;
   /** What the last stage could not remove, and why. */
   unswept: { slug: string; why: string }[];
   /** Live remote compute cluster queue depth & open status from periodic health probes. */
@@ -161,8 +171,15 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const { agents, maxWaves, newItems, areas, branchPrefix, verifiers, reviewOn, optimizeRounds } = settings;
   const maxCalls = Math.min(settings.maxAgents, deps.maxCalls ?? Infinity);
   const gates = gatesOf(settings);
-  const schemas = schemasOf(areas);
   const past = journal.past();
+  /** Another area, where the chief takes a part out of one. The lists are one object for everybody who reads them. */
+  const enlist = ({ id, name }: { id: string; name: string }) => {
+    // Without areas the whole target was the only one: it is the first of them now.
+    if (areas.length === 0) areas.push(...settings.fields);
+    for (const list of new Set([areas, settings.fields])) list.push({ id, name });
+  };
+  for (const area of past.areas) enlist(area);
+  const schemas = schemasOf(areas);
   const pareto = new ParetoAllocator(past.resources, {
     ...(deps.cwd !== undefined && { logPath: join(deps.cwd, ".tack", "spur", "resources.jsonl") }),
     onRecord: (sample: ResourceObservation) => journal.write({ e: "resource", sample }),
@@ -238,6 +255,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   if (places.size < agents) fact({ fact: "places", size: places.size });
   const briefs = new Briefs(settings.fields, deps.cwd === undefined ? undefined : projectDir(deps.cwd, "spur", "areas"));
   const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), log });
+  /** The chief of staff: its looks at the run and its decisions are one conversation. */
+  const chiefTalk = new Talk("chief", { calls, journal });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
   const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix, shared: settings.sharedFiles });
   const greenAt = await trunk?.green();
@@ -276,6 +295,11 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     gaveUp: false,
     testing: false,
     broken: undefined,
+    reviewed: 0,
+    shares: new Map(),
+    first: [],
+    holdNew: false,
+    report: undefined,
     unswept: [],
     clusterLoad: new Map(),
     clusterOf: new Map(),
@@ -320,7 +344,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const proposed = [...past.proposed];
   const regressions = [...past.regressions];
   const rounds = { ...past.rounds };
-  const busy: Record<Office, boolean> = { census: false, merge: false, close: false };
+  const busy: Record<Office, boolean> = { census: false, merge: false, close: false, chief: false };
 
   /** A merge that was taken out again does not count: the item has a later entry. */
   const of = (outcome: Outcome, among: readonly Settled[] = settled) => among.filter((entry) => entry.outcome === outcome && (outcome !== "merged" || settled.findLast((one) => one.slug === entry.slug) === entry));
@@ -338,7 +362,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   /** Where the items of an area stand, a line each: those at work, and the last that ended. */
   const standing = (area: string): string[] => {
-    const its = (slug: string) => settings.fields.length === 1 || areaOf.get(slug) === area;
+    const its = (slug: string) => (areaOf.get(slug) ?? settings.fields[0]!.id) === area;
     const line = (state: string) => ({ item, retry }: Task) => `${item.slug}: ${state}${retry ? ` (attempt ${retry.attempt + 1}; the last one stopped at: ${retry.why})` : ""}: ${item.title}`;
     const ended = settled.filter(({ slug, outcome }, i) => outcome !== "in_progress" && its(slug) && settled.findLastIndex((one) => one.slug === slug) === i);
     return [
@@ -461,6 +485,24 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   /** After the last census round the run winds down, unless it goes on with a shared backlog: what fails now waits for the next run. What an earlier part of this run left gets its attempt. */
   const resting = (task: Task) => !demand.shared && task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves;
 
+  /** A part of an area gets a lead of its own, with these items. */
+  const addArea = ({ id, name, from, slugs }: NewArea): void => {
+    enlist({ id, name });
+    // The answers may name it from now on.
+    Object.assign(schemas, schemasOf(areas));
+    briefs.add({ id, name }, from);
+    for (const task of held()) {
+      const area = slugs.includes(task.item.slug) ? id : task.item.area;
+      if (area === undefined || area === task.item.area) continue;
+      task.item = { ...task.item, area };
+      if (task.work !== undefined) task.work = { ...task.work, item: task.item };
+      areaOf.set(task.item.slug, area);
+      tell(task.item.slug, { area });
+    }
+    journal.write({ e: "area", id, name, from, slugs });
+    fact({ fact: "areas", areas: [...areas] });
+  };
+
   let rouse: () => void = () => undefined;
   /** Until something finishes, or somebody has the loop look again. */
   const next = (cancelled: Promise<never>): Promise<void> => Promise.race([...running, cancelled, new Promise<void>((resolve) => (rouse = resolve))]);
@@ -478,7 +520,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   return {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
-    ground, branch, usable, usableNames, where, verifyFp,
+    ground, schemas, chiefTalk, addArea, standing, branch, usable, usableNames, where, verifyFp,
     gates, places, calls, office, briefs, leads, trunk, item, demand,
     pool, ready, researching, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,

@@ -9,7 +9,7 @@ import { AGENTS } from "./loop/settings.js";
 import type { RunView, WorkflowEvents } from "./runs.js";
 
 /** The steps as a reader follows an item through them; a phase that is none of them is its own step. */
-const STEP: Record<string, string> = { Bootstrap: "Setup", Verifier: "Setup", Port: "Implement", Deliver: "Merge", Retro: "Wrap up", Finish: "Wrap up", Ledger: "Wrap up" };
+const STEP: Record<string, string> = { Bootstrap: "Setup", Verifier: "Setup", Port: "Implement", Deliver: "Merge", Finish: "Wrap up", Ledger: "Wrap up" };
 export const stepOf = (phase: string): string => STEP[phase] ?? phase;
 /** A run's steps in order, each once. */
 export const stepsOf = (phases: readonly { title: string }[]): string[] => [...new Set(phases.map((phase) => stepOf(phase.title)))];

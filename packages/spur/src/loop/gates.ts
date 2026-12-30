@@ -96,15 +96,15 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
 
   /**
    * The same tasks, ordered so that taking them from the front keeps the areas level: next comes the first
-   * task of the area that holds the fewest, `held` ones and those already placed in front included.
+   * task of the area that holds the fewest for its share, `held` ones and those already placed in front included.
    */
-  function evenly<T extends { item: Item }>(tasks: readonly T[], held: Iterable<{ item: Item }>): T[] {
+  function evenly<T extends { item: Item }>(tasks: readonly T[], held: Iterable<{ item: Item }>, shares: ReadonlyMap<string, number> = new Map()): T[] {
     if (areas.length === 0) return [...tasks];
     const count = new Map(areas.map(({ id }) => [id, 0]));
     const add = ({ item: { area } }: { item: Item }) => {
       if (area !== undefined && count.has(area)) count.set(area, count.get(area)! + 1);
     };
-    const has = ({ item: { area } }: { item: Item }) => (area === undefined ? 0 : (count.get(area) ?? 0));
+    const has = ({ item: { area } }: { item: Item }) => (area === undefined ? 0 : (count.get(area) ?? 0) / (shares.get(area) ?? 1));
     for (const task of held) add(task);
     const left = [...tasks];
     const out: T[] = [];

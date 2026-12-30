@@ -11,7 +11,7 @@ import type { Handed } from "./handover.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
-import { type Booked, type Census, type Culprits, type Decision, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
+import { type Booked, type Census, type Culprits, type Decision, type Deliver, type Done, type Item, OWNER, type Settled, type Suggestion, type Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve, briefs }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask; briefs: Briefs }) {
   const { oracle, mode, areas, deliver, ledger, branchPrefix, feedback } = settings;
@@ -104,9 +104,9 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       ),
 
     /** What an item cannot settle by itself, for an agent that had no part in it. `choices`: what it may answer; `worktree`: where its branch is checked out. */
-    decide: ({ item, question, choices, branch: kept, moved = [], worktree, evidence, attempts }: { item: Item; question: string; choices: readonly Decision["decision"][]; branch: string | undefined; /** What the target branch changed since that one left it. */ moved?: readonly string[]; worktree: string | undefined; evidence: readonly string[]; attempts: string }) =>
-      serve<Decision>(
-        law +
+    decide: ({ item, question, choices, branch: kept, moved = [], worktree, evidence, attempts, chief }: { item: Item; question: string; choices: readonly Decision["decision"][]; branch: string | undefined; /** What the target branch changed since that one left it. */ moved?: readonly string[]; worktree: string | undefined; evidence: readonly string[]; attempts: string; /** The chief of staff decides, in its own conversation where it has one. */ chief: Worker | undefined }) =>
+{
+      const task =
           `DECIDE ${item.slug}. Nobody else is asked: this run has no person to turn to, and your answer is final. You had no part in the item, so take no summary for a fact before you have looked at what it rests on: the diff, the code around it, the evidence. ` +
           `THE ITEM: ${JSON.stringify(item)}. ${kept ? `Its branch is ${kept}${worktree ? ` in ${worktree}` : ""}. ` : "It has no branch yet. "}${evidence.length ? `Its evidence: ${evidence.join(", ")}. ` : ""}${attempts} ${briefs.text(item.area)}` +
           (moved.length ? `Since its branch left ${branch}, ${moved.length} files changed there: ${moved.slice(0, 40).join(", ")}${moved.length > 40 ? ", …" : ""}. Look first whether what the item lacks is in ${branch} by now: then answer go_on, to merge ${branch} into the branch and do what is asked there. ` : "") +
@@ -119,9 +119,9 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
             ? "accept: the branch is delivered as it is. Only when you have shown that what is held against it is wrong or does not touch the acceptance; proof that is missing is no detail. An effect that a git revert would not undo is accepted only when the acceptance cannot be met without it. "
             : "") +
           "give_up: the item ends as blocked with your reason, and its branch is kept. For what cannot be done now, or is not worth another attempt. " +
-          "PROJECT LAW stands: accuracy, tolerances, tests and what the acceptance asks for are not yours to loosen. An acceptance no program can meet is another matter: a relative error on a number that is zero but for rounding, digits double precision does not hold, a limit the oracle itself misses when it is run again another way. Show that with numbers, and give in go_on the nearest limit that can be met and still catches a wrong result; what the code happens to reach is no argument. The one gate you may set aside is a speed below its target, on a branch that is right in all else, and only when its measurements and the algorithm show that the general path cannot reach it: then answer go_on and write that this speed is accepted as it is, with the numbers.",
-        { label: `decide-${item.slug}`, phase: "Decide", item: item.slug, schema: schemas.decision(choices), readOnly: true },
-      ),
+          "PROJECT LAW stands: accuracy, tolerances, tests and what the acceptance asks for are not yours to loosen. An acceptance no program can meet is another matter: a relative error on a number that is zero but for rounding, digits double precision does not hold, a limit the oracle itself misses when it is run again another way. Show that with numbers, and give in go_on the nearest limit that can be met and still catches a wrong result; what the code happens to reach is no argument. The one gate you may set aside is a speed below its target, on a branch that is right in all else, and only when its measurements and the algorithm show that the general path cannot reach it: then answer go_on and write that this speed is accepted as it is, with the numbers.";
+      return serve<Decision>(law + task, { label: `decide-${item.slug}`, phase: "Decide", item: item.slug, schema: schemas.decision(choices), readOnly: true, ...(chief && { resume: { ...chief, say: task } }) });
+    },
 
     /** The target branch is red: which of the merges since the last green commit did it? */
     culprits: ({ commit, green, output, failing, known, tree, merged }: { commit: string; green: string | undefined; output: string; failing: readonly string[]; known: Readonly<Record<string, readonly string[]>>; tree: string; merged: readonly { slug: string; merge: string; branch: string }[] }) =>
@@ -137,16 +137,11 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
         { label: `culprits-${commit.slice(0, 9)}`, phase: "Deliver", schema: schemas.culprits },
       ),
 
-    retro: ({ round, batch, merged, held, proposed, resourceSummary }: { round: number; batch: readonly Settled[]; merged: readonly string[]; held: readonly Settled["note"][]; proposed: readonly string[]; resourceSummary?: string }) =>
-      serve<Retro>(
-        law +
-          `RETRO round ${round}. What happened: ${JSON.stringify(batch.map(({ note, ...entry }) => entry))}. ` +
-          (resourceSummary ? `RESOURCE TELEMETRY: ${resourceSummary}. ` : "") +
-          `1) Append to ## findings of ${ledger} (create the section if missing) what cost time and will again: a failure that recurs, a step workers had to rediscover, a disposable script written again (look in the worktrees and run directories before they are removed). One line per finding: a kebab-case key for its cause, the detail, the date. Reuse the key already there when the cause is the same, and report count as the times it now appears. ` +
+    /** The part of the chief's look that is about what recurs. */
+    findings: (round: number, proposed: readonly string[]): string =>
+          `WHAT RECURS (look ${round}). 1) Append to ## findings of ${ledger} (create the section if missing) what cost time and will again: a failure that recurs, a step workers had to rediscover, a disposable script written again (look in the worktrees and run directories before they are removed). One line per finding: a kebab-case key for its cause, the detail, the date. Reuse the key already there when the cause is the same, and report count as the times it now appears. ` +
           `2) If a finding has appeared at least twice, propose exactly ONE durable fix for the one that costs most: a reusable tool, a type or static check (prefer enabling a rule in an existing linter or a fast <2s path-scoped hook in .pre-commit-config.yaml; never pile slow test suites into pre-commit — heavy checks belong in affected-only pre-push or CI; retire/demote stale hooks that slow commits down), whichever makes the mistake impossible or the step free. Only propose: it becomes an ordinary item with its own verification. Never change a test, tolerance, benchmark or gate, and not the ones that judged this work. Already proposed: ${proposed.join(", ") || "none"}. Omit proposal when nothing recurs. ` +
-          "Fix no product code. Return summary, findings, proposal, and in regressions what the product did before and no longer does although no item set out to change it (a fault an item repaired is none).",
-        { label: `retro-w${round}`, phase: "Retro", schema: schemas.retro },
-      ),
+          "3) Name in regressions what the product did before and no longer does although no item set out to change it (a fault an item repaired is none).\n\n",
 
     ledger: ({
       round,

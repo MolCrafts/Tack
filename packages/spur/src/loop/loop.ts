@@ -20,6 +20,7 @@
 import type { HostSteps } from "../core/engine.js";
 import { every } from "../pulse.js";
 import { carryOn } from "./carry-on.js";
+import { chief as chiefOf } from "./chief.js";
 import { census } from "./census.js";
 import { closing } from "./closing.js";
 import { delivering } from "./delivering.js";
@@ -47,7 +48,8 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const last = lastly(run);
   const shared = landings(run, items);
   const merges = merging(run, items, shared, last);
-  const dispatch = dispatcher(run, items, { census: census(run, items), merging: merges, ...delivering(run, items, shared), ...closing(run, items, last) });
+  const chief = chiefOf(run, items);
+  const dispatch = dispatcher(run, items, { census: census(run, items), merging: merges, ...delivering(run, items, shared), ...closing(run, chief, last) });
   await carryOn(run, items, shared, merges);
   steps.receive(items.receive);
   endWhenAsked(run, steps);
@@ -59,6 +61,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   cancelled.catch(() => undefined);
   const steady = pace(run);
   const healthy = monitorHealth(run, last);
+  const minding = chief.mind();
   const renewing = every(run.demand.shared ? RENEW_MIN : 0, () => run.demand.renew());
   try {
     for (;;) {
@@ -87,8 +90,11 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     steady();
     healthy();
     renewing();
+    minding();
   }
 
+  // It ended before its bookkeeping did: the person hears why all the same.
+  if (run.settled.length > state.reviewed && !["fatal_env", "no_answers"].includes(state.halt ?? "")) await chief.round([], true);
   await last.finishRun(before);
   return resultOf(run);
 }
@@ -155,6 +161,8 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, calls
   const { deliver, auditSample } = settings;
   const dependencies = depsGraph.snapshot();
   return {
+    /** What the chief of staff said last. */
+    ...(state.report !== undefined && { report: state.report.text }),
     status: state.halt ?? state.stopPolicy ?? state.dry ?? "max_waves",
     ...(state.stopPolicy !== undefined && { stop_policy: state.stopPolicy }),
     ...(state.fatalError !== undefined && { fatal_error: state.fatalError }),

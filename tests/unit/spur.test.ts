@@ -56,7 +56,7 @@ describe("spur workflow", () => {
     const run = await runSpur({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
       "bootstrap", "census-w1", "lead-atomiverse-1", "research-df-mp2", "lead-atomiverse-2", "impl-df-mp2", "port-df-mp2-cuda", "review-df-mp2", "simplify-df-mp2", "optimize-df-mp2-1", "verify-df-mp2",
-      "lead-atomiverse-3", "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
+      "lead-atomiverse-3", "deliver-w1", "chief-1", "census-w2", "ledger-w1",
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas" } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
@@ -477,11 +477,11 @@ describe("spur workflow", () => {
 
   it("turns a recurring finding into one ordinary item of a later wave", async () => {
     const proposal = { finding: "stale-build-dir", fix: "tool", title: "One build script", acceptance: "a stale directory is refused" };
-    const retro = (count: number) => () => ({ summary: "", findings: [{ key: "stale-build-dir", detail: "d", count }], proposal });
-    const once = await runSpur({ optimize_rounds: 0, max_waves: 2 }, happy({ retro: retro(1) }));
+    const chief = (count: number) => () => ({ summary: "", findings: [{ key: "stale-build-dir", detail: "d", count }], proposal });
+    const once = await runSpur({ optimize_rounds: 0, max_waves: 2 }, happy({ chief: chief(1) }));
     expect(once.value).toMatchObject({ proposed: [], waves: 2 });
 
-    const run = await runSpur({ optimize_rounds: 2, max_waves: 3, min_oracle_speedup: 5 }, happy({ retro: retro(2), "verify-df-mp2": () => RED, repair: () => null, deliver: () => ({ status: "ok", summary: "", merged: ["fix-stale-build-dir"], failed: [] }) }));
+    const run = await runSpur({ optimize_rounds: 2, max_waves: 3, min_oracle_speedup: 5 }, happy({ chief: chief(2), "verify-df-mp2": () => RED, repair: () => null, deliver: () => ({ status: "ok", summary: "", merged: ["fix-stale-build-dir"], failed: [] }) }));
     expect(run.value.proposed).toEqual(["fix-stale-build-dir"]);
     const labels = run.labels.filter((l) => l.endsWith("fix-stale-build-dir") || l.startsWith("census") || l.startsWith("port-fix"));
     // Through the same gates, with no timing rounds; never proposed twice.
@@ -492,7 +492,7 @@ describe("spur workflow", () => {
     // With one place, the census still fills it with a feature and the fix runs beside it.
     let census = 0;
     const picks = () => ({ gaps_remaining: 2, summary: "", items: [{ ...ITEM, slug: census++ === 0 ? "df-mp2" : "rpa" }] });
-    const beside = await runSpur({ optimize_rounds: 0, max_waves: 6, agents: 1 }, happy({ retro: retro(2), census: picks }));
+    const beside = await runSpur({ optimize_rounds: 0, max_waves: 6, agents: 1 }, happy({ chief: chief(2), census: picks }));
     expect(beside.calls.find((c) => c.label === "census-w2")!.prompt).toMatch(/Pick at most [12] items/);
     expect(beside.labels).toEqual(expect.arrayContaining(["impl-fix-stale-build-dir", "impl-rpa"]));
   });
@@ -933,7 +933,7 @@ describe("spur workflow", () => {
   });
 
   it("leaves the harness to people: no step writes a skill, and every worker is told so", async () => {
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy({ retro: () => ({ summary: "", findings: [], regressions: ["rhf on cuda no longer converges"] }) }));
+    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy({ chief: () => ({ summary: "", findings: [], regressions: ["rhf on cuda no longer converges"] }) }));
     for (const { prompt } of run.calls) expect(prompt).toContain("never add, change or delete AGENTS.md");
     expect(run.value).toMatchObject({ regressions: ["rhf on cuda no longer converges"] });
   });
@@ -964,8 +964,8 @@ describe("spur workflow", () => {
     expect(plain.calls.find((c) => c.label === "census-w1")!.prompt).not.toContain("AREAS:");
   });
 
-  it("survives a broken merge, census, retro or ledger step, and repeats only the merge", async () => {
-    for (const role of ["deliver-w1", "census-w2", "retro-w1", "ledger-w1"]) {
+  it("survives a broken merge, census, chief or ledger step, and repeats only the merge", async () => {
+    for (const role of ["deliver-w1", "census-w2", "chief-1", "ledger-w1"]) {
       const base = happy();
       const run = await runSpur({ optimize_rounds: 0 }, (prompt, label) => {
         if (label === role) throw new Error("connection reset");

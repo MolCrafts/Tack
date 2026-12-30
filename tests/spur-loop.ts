@@ -16,6 +16,7 @@ export type Reply = (prompt: string, label: string) => unknown;
 
 /** What the loop returns, as the tests read it. */
 export interface Value {
+  report?: string;
   status: string;
   landed: string[];
   blocked: { slug: string; why: string }[];
@@ -100,7 +101,7 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
     if (label.startsWith("review")) return { summary: "sound", problems: [], suggestions: [] };
     if (label.startsWith("recheck")) return { status: "green", summary: "", problems: [], full_check: false };
     if (label.startsWith("confirm")) return { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [] };
-    if (label.startsWith("retro")) return { summary: "", findings: [], regressions: [] };
+    if (label.startsWith("chief-")) return { summary: "all well", findings: [], regressions: [], report: "all well" };
     if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
     if (label.startsWith("research")) return { status: "ok", algorithm: "DF", oracle_files: "pyscf/mp/dfmp2.py", plan: "p" };
     if (label.startsWith("impl")) return { status: "green", summary: "", worktree_path: "/w/df", branch: "spur/df-mp2" };

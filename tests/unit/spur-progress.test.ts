@@ -11,7 +11,7 @@ import { type RunAgent, RunBoard, type RunView } from "../../packages/spur/src/r
 import { badgeOf, board, buildSpurModel } from "../../packages/spur/client/model.ts";
 import { happy, ITEM, runSpur } from "../spur-loop.ts";
 
-const PHASES = ["Bootstrap", "Census", "Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify", "Deliver", "Retro", "Ledger"].map((title) => ({ title }));
+const PHASES = ["Bootstrap", "Census", "Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify", "Deliver", "Chief", "Ledger"].map((title) => ({ title }));
 
 function builder() {
   let clock = 0;
@@ -127,7 +127,7 @@ describe("what the loop reports about itself", () => {
     });
     expect(run.facts.waits).toMatchObject([{ kind: "merge", slug: "df-mp2" }]);
     // Every call says which item it works for, so no label has to be read.
-    expect([...new Set(run.calls.filter((call) => call.opts.item === undefined).map((call) => call.opts.phase))].sort()).toEqual(["Bootstrap", "Census", "Deliver", "Lead", "Ledger", "Retro"]);
+    expect([...new Set(run.calls.filter((call) => call.opts.item === undefined).map((call) => call.opts.phase))].sort()).toEqual(["Bootstrap", "Census", "Chief", "Deliver", "Lead", "Ledger"]);
   });
 
   it("keeps the set-up and every item however many lines the run logs", () => {

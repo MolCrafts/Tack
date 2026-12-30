@@ -6,13 +6,13 @@
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type Effort = (typeof EFFORTS)[number];
 export interface Efforts {
-  /** Bootstrap, census and ledger. */
+  /** Bootstrap, census, ledger and the chief of staff. */
   lead: Effort;
   /** Every other step. */
   code: Effort;
 }
 
-const LEAD = new Set(["Bootstrap", "Census", "Ledger"]);
+const LEAD = new Set(["Bootstrap", "Census", "Chief", "Ledger"]);
 const DEFAULT: Efforts = { lead: "medium", code: "high" };
 
 /** `args.effort`: `{"lead": …, "code": …}`, either of them, or neither. */

@@ -45,6 +45,13 @@ export class Briefs {
     return area ?? (this.areas.length === 1 ? this.areas[0]!.id : undefined);
   }
 
+  /** Another area, which begins with the brief of the one it comes from. */
+  add(area: { id: string; name: string }, from: string): void {
+    const brief = this.read(area.id);
+    this.kept.set(area.id, Object.keys(brief).length > 0 ? brief : { ...this.kept.get(from) });
+    if (Object.keys(this.kept.get(area.id)!).length > 0) this.write(area.id, this.kept.get(area.id)!);
+  }
+
   /** Those nobody has written yet. */
   missing(): string[] {
     return this.areas.filter(({ id }) => Object.keys(this.kept.get(id) ?? {}).length === 0).map(({ id }) => id);

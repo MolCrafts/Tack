@@ -414,6 +414,38 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       regressions: { type: "array", items: { type: "string" }, description: "what the product did before and no longer does" },
     },
   };
+  const steeringSchema = {
+    type: "object",
+    required: ["summary", "findings", "report"],
+    properties: {
+      ...retroSchema.properties,
+      report: { type: "string", description: "for the person who started the run, when the step asks for it; '' otherwise" },
+      shares: {
+        type: "array",
+        description: "how the places are divided among the areas: 1 is the usual share, 2 twice as much. An area left out has 1. [] leaves it as it is",
+        items: { type: "object", required: ["area", "share"], properties: { area: { type: "string" }, share: { type: "number" } } },
+      },
+      first: { type: "array", items: { type: "string" }, description: "slugs of items that go before all others; the whole list, which replaces the last one" },
+      hold_new: { type: "boolean", description: "true: nothing new is begun until you say otherwise" },
+      items: { type: "array", items: itemSchema, description: "new items, at most three; [] usually" },
+      areas: {
+        type: "array",
+        description: "parts of an area that get a lead of their own; [] usually",
+        items: {
+          type: "object",
+          required: ["id", "name", "from", "items"],
+          properties: {
+            id: { type: "string", description: "letters, digits, dots or dashes" },
+            name: { type: "string" },
+            from: { type: "string", description: "the area it is taken out of" },
+            items: { type: "array", items: { type: "string" }, description: "slugs of the items that go with it" },
+          },
+        },
+      },
+      words: { type: "array", description: "what a lead is to know or do; [] usually", items: { type: "object", required: ["area", "text"], properties: { area: { type: "string" }, text: { type: "string" } } } },
+      briefs: briefsSchema,
+    },
+  };
   const deliverSchema = {
     type: "object",
     required: ["status", "summary", "merged", "failed"],
@@ -493,7 +525,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     optimize: optimizeSchema,
     merged: mergedSchema,
     culprits: culpritsSchema,
-    retro: retroSchema,
+    steering: steeringSchema,
     deliver: deliverSchema,
     decision: decisionSchema,
     simple: simpleSchema,

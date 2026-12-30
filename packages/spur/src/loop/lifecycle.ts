@@ -14,7 +14,7 @@ import { DECIDED, decided, type Decision, type Done, type Item, type Message, ty
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, spawn, demand } = run;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, chiefTalk, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, spawn, demand } = run;
   const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
 
   /**
@@ -144,8 +144,10 @@ export function lifecycle(run: Run) {
     const choices: Decision["decision"][] = [...((retry?.attempt ?? 0) < maxItemAttempts || verified === undefined ? (["go_on"] as const) : []), ...(verified ? (["accept"] as const) : []), "give_up"];
     const kept = retry?.branch ?? task.item.continue_branch;
     const moved = kept === undefined ? undefined : await repository.changed(kept, branch);
-    const answer = await calls.insist(() =>
+    let tried = 0;
+    const answer = await chiefTalk.within((chief) => calls.insist(() =>
       office.decide({
+        chief: tried++ === 0 ? chief : undefined,
         item: task.item,
         question,
         choices,
@@ -155,7 +157,7 @@ export function lifecycle(run: Run) {
         evidence: verified?.done.evidence ?? [],
         attempts: `Attempts so far: ${retry?.attempt ?? 0} of ${maxItemAttempts}.${retry === undefined || question.startsWith(retry.why) ? "" : ` The last one stopped at: ${retry.why}.`}`,
       }),
-    );
+    ));
     const now = parked.get(slug);
     if (now === undefined) return void deciding.delete(slug);
     if (answer === null) return log(`${slug}: nobody decided; it stays set aside: ${question}`);

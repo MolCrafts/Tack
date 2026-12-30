@@ -15,12 +15,12 @@ import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import type { Handed, Handover } from "./handover.js";
 import type { ResourceObservation } from "./pareto.js";
-import { decided, type Done, type Item, OWNER, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
+import { decided, type Done, type Item, OWNER, type Report, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
 
 /** The rounds that serve the whole run. */
-export type Office = "census" | "merge" | "close";
+export type Office = "census" | "merge" | "close" | "chief";
 
 export type Entry =
   | { e: "run"; v: number; run: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string }
@@ -34,6 +34,10 @@ export type Entry =
   /** The host took no further agent just then: the step did not start after all. */
   | { e: "refused"; key: string }
   | { e: "answer"; key: string; value: unknown }
+  /** The chief looked at everything settled up to here; what it left in force; its reports cover the first `covered`. */
+  | { e: "chief"; upto: number; covered: number; shares: Record<string, number>; first: string[]; holdNew: boolean; words: { area: string; text: string }[]; report?: Report }
+  /** A part of an area has a lead of its own from here on. */
+  | ({ e: "area" } & NewArea)
   /** Verified green item waiting in the merge queue, restorable directly on restart. */
   | { e: "verified"; slug: string; fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }
   /** Complete suites finished on this target commit. `onlyKnown` is true when every failure was already accounted for in `knownRed`. */
@@ -77,6 +81,9 @@ export interface Past {
   settled: Settled[];
   /** Every item the run ever took. */
   taken: Record<string, { item: Item; round: number }>;
+  chief?: Omit<Extract<Entry, { e: "chief" }>, "e">;
+  /** Areas the chief set up. */
+  areas: NewArea[];
   /** How many of `settled` the ledger already has. */
   closed: number;
   rounds: Record<Office, number>;
@@ -121,6 +128,13 @@ export interface JournalMeta {
   waves?: number;
   startedAt?: string;
   resumedAs?: string;
+}
+
+export interface NewArea {
+  id: string;
+  name: string;
+  from: string;
+  slugs: string[];
 }
 
 /** The key of one step of one attempt at an item. */
@@ -290,7 +304,7 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, ...(this.versionUpgrade !== undefined && { versionUpgrade: this.versionUpgrade }) };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, ...(this.versionUpgrade !== undefined && { versionUpgrade: this.versionUpgrade }) };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
@@ -310,7 +324,15 @@ export class Journal {
       } else if (entry.e === "begin") past.calls += 1;
       else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
-      else if (entry.e === "round") past.rounds[entry.office] = entry.round;
+      else if (entry.e === "chief") {
+        const { e: _, ...chief } = entry;
+        past.chief = chief;
+      } else if (entry.e === "area") {
+        const { e: _, ...area } = entry;
+        past.areas.push(area);
+        for (const slug of area.slugs)
+          for (const one of [items.get(slug), past.taken[slug]]) if (one !== undefined) one.item = { ...one.item, area: area.id };
+      } else if (entry.e === "round") past.rounds[entry.office] = entry.round;
       else if (entry.e === "settled") {
         const { slug } = entry.settled;
         past.settled.push(entry.settled);

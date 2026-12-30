@@ -15,6 +15,9 @@ export const AGENTS = 16;
 /** Minutes between two reports a run gives of itself. */
 const REPORT_EVERY = 15;
 
+/** Minutes between two reports of the chief of staff. */
+const CHIEF_EVERY = 120;
+
 export interface Args {
   target?: string;
   goal?: string;
@@ -23,6 +26,8 @@ export interface Args {
   target_branch?: string;
   /** Minutes between two reports the run writes to its log; 0 for none. */
   report_every?: number;
+  /** Minutes between two reports of the chief of staff to the person who started the run (120); 0: only at the end. */
+  chief_every?: number;
   /** How many agents work at the same time. */
   agents?: number;
   research_ahead?: number;
@@ -325,6 +330,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     targetBranch,
     agents,
     reportEvery: a.report_every ?? REPORT_EVERY,
+    chiefEvery: Math.max(a.chief_every ?? CHIEF_EVERY, 0),
     ahead,
     mergeBatch,
     merge: deliver === "merge" ? merge : undefined,

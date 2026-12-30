@@ -13,7 +13,7 @@ export interface Rounds {
   merging: Merging;
   /** Merges by an agent, where the run was not given the project's commands. */
   mergeRound(): Promise<void>;
-  closeRound(): Promise<void>;
+  closeRound(look: boolean, last: boolean): Promise<void>;
 }
 
 export function dispatcher(run: Run, { researchTask, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
@@ -71,10 +71,15 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     } else if (!busy.merge && !state.draining && mergeQueue.length > 0 && state.halt !== "no_answers") spawn(mergeRound());
     const readyMerges = trunk !== undefined ? mergeable().length : mergeQueue.length;
     const quiet = inFlight() === 0 && !busy.merge && reconciling.size === 0 && (state.gaveUp || (readyMerges === 0 && breakers.length === 0));
-    if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound());
+    if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound(quiet, quiet && (state.dry !== undefined || !more())));
     // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
     if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
-    const onlyStarted = state.stopPolicy === "after_items";
+    // Nothing goes on that could let it begin new items again: they do.
+    if (state.holdNew && inFlight() === 0 && !busy.chief) {
+      state.holdNew = false;
+      log("nothing that was begun is left: new items begin again");
+    }
+    const onlyStarted = state.stopPolicy === "after_items" || state.holdNew;
     const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || Boolean(task.item.continue_branch);
     // What cannot go on by itself is decided by an agent; nobody else is asked.
     for (const slug of undecided()) {
@@ -95,7 +100,8 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
 
     // Writing first: critical-path prerequisites unblocking parked items, then unfinished branches, then the area with the fewest at work, then the items that share the fewest files with those being written.
     const doneNow = there();
-    const depScore = (task: Task) => depsGraph.priority(task.item.slug, doneNow);
+    /** What the chief put first goes before what others wait for. */
+    const depScore = (task: Task) => (state.first.includes(task.item.slug) ? 1000 : 0) + depsGraph.priority(task.item.slug, doneNow);
     const byCrowd = ready
       .map((task) => ({ task, priority: depScore(task), order: crowd(task) }))
       .sort((a, b) => b.priority - a.priority || a.order - b.order)
@@ -106,6 +112,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
       ...gates.evenly(
         byCrowd.filter((one) => !goesOn(one)),
         writing.values(),
+        state.shares,
       ),
     ]) {
       const { slug } = task.item;
@@ -155,6 +162,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
         ...gates.evenly(
           pool.filter((one) => !(one.item.continue_branch || goesOn(one))),
           [...writing.values(), ...ready, ...researching.values()],
+          state.shares,
         ),
       ]) {
         if (onlyStarted && !itemStarted(task)) continue;
