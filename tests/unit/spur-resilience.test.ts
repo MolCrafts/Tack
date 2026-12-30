@@ -944,6 +944,10 @@ describe("Pareto resource brain and log-driven allocation", () => {
     // A timing takes the threads the project sets for its benchmark: no number of ours stands in its place.
     const words = new ParetoAllocator().promptBlock({ slug: "a", taskClass: "bench", backend: "cpu", defaults });
     expect(words).toContain("cpus=<the threads the project sets for the benchmark>");
+    // It holds its place for long: the memory of its threads, not a share of the machine.
+    expect(words).toContain("memory_gib=<4 for each of these threads>");
+    // A verifier times too.
+    expect(new ParetoAllocator().promptBlock({ slug: "a", taskClass: "verify", backend: "cpu", defaults })).toContain("the same for both programs, and for memory_gib = 4 for each of these threads. ");
     expect(words).toContain("Builds and tests of this step are jobs of their own, never part of a timing: use cpus=16, memory_gib=64");
   });
 

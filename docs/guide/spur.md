@@ -716,7 +716,7 @@ Other arguments:
   (jobs there and items given to it). How many cores a job asks for is spur's too, and no number is set for it: from the log of every
   ordinary job of the project (`.tack/spur/resources.jsonl`, kept from run to run) it sums up what runs on one core and what
   divides. While no job waits, the next one of that kind takes its whole share of the machine; where jobs wait, only the
-  cores beyond which time saved is worth less than cores spent. Memory is its share in both cases. `cpus` and `memory_gib` count only where molq does not know how big the machine is. A timing takes the threads the
+  cores beyond which time saved is worth less than cores spent. Memory is its share in both cases, but a timing, which holds its place for long, asks only for what goes with its threads. `cpus` and `memory_gib` count only where molq does not know how big the machine is. A timing takes the threads the
   project sets for that benchmark, whatever would be cheaper. `law` may
   overrule both; `{"enabled": false}`
   keeps everything on this host. Clusters are molq's (see [Compute](compute.md)).
