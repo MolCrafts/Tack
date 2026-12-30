@@ -121,6 +121,15 @@ describe("the chief", () => {
     expect(journal.past().areas).toEqual([{ id: "N", name: "the new part", from: "A", slugs: [] }]);
   });
 
+  it("keeps new items back when the run is carried on, until what was begun is through", async () => {
+    const journal = Journal.open("held");
+    journal.write({ e: "chief", upto: 0, covered: 0, shares: {}, first: [], holdNew: true, words: [] });
+    const items = [{ ...ITEM, slug: "new" }, { ...ITEM, slug: "old", continue_branch: "spur/old" }];
+    const run = await runSpur({ ...ARGS, agents: 4 }, happy(all(["new", "old"]), items), { journal });
+    expect(run.value.landed).toEqual(["old", "new"]);
+    expect(run.labels.indexOf("verify-old")).toBeLessThan(run.labels.findIndex((label) => label.endsWith("-new")));
+  });
+
   it("may hold new items back, but not for ever: they begin again when nothing else is left", async () => {
     const journal = Journal.open("hold");
     journal.write({ e: "chief", upto: 0, covered: 0, shares: {}, first: [], holdNew: true, words: [] });

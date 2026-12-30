@@ -74,13 +74,14 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound(quiet, quiet && (state.dry !== undefined || !more())));
     // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
     if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
-    // Nothing goes on that could let it begin new items again: they do.
-    if (state.holdNew && inFlight() === 0 && !busy.chief) {
+    const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || Boolean(task.item.continue_branch);
+    // Only what is held back is left, and nothing goes on that could wake the chief to let it go: it begins.
+    const queued = [...ready, ...pool];
+    if (state.holdNew && inFlight() === 0 && !busy.chief && queued.length > 0 && !queued.some(itemStarted)) {
       state.holdNew = false;
       log("nothing that was begun is left: new items begin again");
     }
     const onlyStarted = state.stopPolicy === "after_items" || state.holdNew;
-    const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || Boolean(task.item.continue_branch);
     // What cannot go on by itself is decided by an agent; nobody else is asked.
     for (const slug of undecided()) {
       if (onlyStarted && !itemStarted(parked.get(slug)!.task)) continue;
