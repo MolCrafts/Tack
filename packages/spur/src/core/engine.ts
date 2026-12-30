@@ -177,7 +177,7 @@ export class SeriesEvents {
               effort: effortFor(step.phase, efforts),
               ...((step.readOnly === true || step.by === "rein") && { readOnly: this.sandboxReaders || ("unsandboxed" as const) }),
               // Another provider cannot open the conversation.
-              ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: step.resume.say ?? GO_ON } }),
+              ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: step.resume.say ?? GO_ON, ...(step.resume.say !== undefined && { counted: true as const }) } }),
               ...(step.started && {
                 started: (child: string) => {
                   member.conversation = child;

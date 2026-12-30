@@ -281,7 +281,7 @@ describe("@tack/codex wire", () => {
 
 describe("@tack/codex, what whoever starts an agent asks for", () => {
   /** One run against the scripted server; `threads` are the ones it can open again. */
-  async function run(order: AgentOrder | undefined, { threads = [] as string[], model = "gpt-a", effort = "low", ...more }: { threads?: string[]; model?: string; effort?: string; instructions?: string; readOnly?: true } = {}) {
+  async function run(order: AgentOrder | undefined, { threads = [] as string[], model = "gpt-a", effort = "low", last = usage.total, ...more }: { threads?: string[]; last?: typeof usage.total; model?: string; effort?: string; instructions?: string; readOnly?: true } = {}) {
     const server = fakeServer();
     handshake(server, model);
     server.on("thread/start", (params, id) => server.reply(id, { thread: { id: THREAD, ephemeral: params.ephemeral }, model }));
@@ -290,7 +290,7 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     server.on("hooks/list", (_params, id) => server.reply(id, { data: [] }));
     server.on("turn/start", (_params, id) => {
       server.reply(id, { turn: { id: TURN, status: "inProgress", error: null, items: [] } });
-      server.notify("thread/tokenUsage/updated", { threadId: THREAD, turnId: TURN, tokenUsage: { ...usage, last: usage.total, modelContextWindow: null } });
+      server.notify("thread/tokenUsage/updated", { threadId: THREAD, turnId: TURN, tokenUsage: { ...usage, last, modelContextWindow: null } });
       server.notify("item/completed", { threadId: THREAD, turnId: TURN, completedAtMs: 0, item: { type: "commandExecution", id: "c1", command: "git show", status: "completed", exitCode: 0 } });
       server.notify("item/completed", agentMessage("done", "final_answer"));
       server.notify("turn/completed", completed("completed"));
@@ -319,6 +319,19 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     const anew = await run(order);
     expect(anew.said).toBe("the task");
     expect(anew.unmet).toEqual([expect.stringMatching(/old.*no rollout found.*a new agent takes over/)]);
+  });
+
+  it("counts what a conversation used once: after a step that ended only what follows, after one that was cut off all of it", async () => {
+    const last = { ...usage.total, inputTokens: 8, cachedInputTokens: 2, outputTokens: 3 };
+    const spent = async (more: { counted?: true }, threads = ["old"]) => {
+      let tokens: unknown;
+      await run({ resume: { conversation: "old", say: "go on", ...more }, spent: (its) => (tokens = its) }, { threads, last: threads.length > 0 ? last : usage.total });
+      return tokens;
+    };
+    expect(await spent({ counted: true })).toEqual({ input: 8, cached: 2, output: 3 });
+    expect(await spent({})).toEqual({ input: 20, cached: 5, output: 10 });
+    // It did not open: the agent is new, and all it used is its own.
+    expect(await spent({ counted: true }, [])).toEqual({ input: 20, cached: 5, output: 10 });
   });
 
   it("is who the row says and may only read where that is asked, also in a conversation that goes on", async () => {

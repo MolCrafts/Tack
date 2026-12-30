@@ -54,6 +54,8 @@ export interface TurnOutcome {
   error?: TurnError;
   /** The thread's running totals. */
   usage?: ThreadTokenUsage;
+  /** The thread's totals when the turn began, once Codex has told them. */
+  before?: TokenUsageBreakdown;
   /** What this turn alone used. */
   turnUsage?: TokenUsageBreakdown;
 }
@@ -200,6 +202,7 @@ export class CodexConnection {
         ...(lastMessage !== undefined && { lastMessage }),
         ...(error !== undefined && { error }),
         ...(this.usage !== undefined && { usage: this.usage }),
+        ...(turn.base !== undefined && { before: turn.base }),
         ...(this.usage !== undefined && turn.base !== undefined && { turnUsage: minus(this.usage.total, turn.base) }),
       };
     } finally {

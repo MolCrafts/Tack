@@ -228,6 +228,8 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   request.signal.addEventListener("abort", onAbort, { once: true });
   const wantsStructured = request.outputSchema !== undefined;
   let usage: ThreadTokenUsage | undefined;
+  /** The totals of the conversation before this run. */
+  let before: ThreadTokenUsage["total"] | undefined;
   let retries = 0;
   let diagnostic: string | undefined;
 
@@ -236,15 +238,18 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
       try {
         const outcome = await Promise.race([
           runPatiently(
-            (turn) =>
-              server.runTurn(
+            async (turn) => {
+              const outcome = await server.runTurn(
                 turn,
                 {
                   ...(effort !== undefined && { effort }),
                   ...(wantsStructured && { outputSchema: strictSchema(request.outputSchema) as unknown as JsonValue }),
                 },
                 cancel.signal,
-              ),
+              );
+              before ??= outcome.before;
+              return outcome;
+            },
             said,
             {
               retries: spec.retries,
@@ -272,8 +277,16 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
     signal: request.signal,
     onAbort,
   }).then((settled) => {
-    // A thread that was gone on with counts from its start: what it used before it was cut off was counted nowhere.
-    if (usage !== undefined) spec.order?.spent?.({ input: usage.total.inputTokens, cached: usage.total.cachedInputTokens, output: usage.total.outputTokens });
+    // A conversation that was cut off counts from its start, for what it used until then was counted nowhere; one that ended a step counts from here.
+    if (usage !== undefined) {
+      const { total } = usage;
+      const base = spec.order?.resume?.counted ? before : undefined;
+      spec.order?.spent?.({
+        input: total.inputTokens - (base?.inputTokens ?? 0),
+        cached: total.cachedInputTokens - (base?.cachedInputTokens ?? 0),
+        output: total.outputTokens - (base?.outputTokens ?? 0),
+      });
+    }
     spec.report({
       runId,
       task: texts,
