@@ -14,6 +14,8 @@
  *   <project>/.tack/spur/backlog.git  kept: one small repository with who has
  *                                     which item of a shared backlog, which
  *                                     every run brings up to date
+ *   <project>/.tack/spur/areas/       kept: one brief per area, of at most
+ *                                     five parts of 2,000 characters
  *   <project>/.tack/tmp/, /tmp/tack-work/  2 days; tack-work 100 GiB in all,
  *                                     the longest idle go first
  *   <project>/projects/taskforge/work/<batch>/<item>/<task>/  30 days after the

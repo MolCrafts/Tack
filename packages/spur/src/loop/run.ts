@@ -5,10 +5,12 @@
  * need. What is assigned anew while the run goes is in `state`.
  */
 import { join } from "node:path";
+import { projectDir } from "@tack/devkit";
 import type { HostSteps } from "../core/engine.js";
 import type { Fact, ItemState } from "../facts.js";
 import type { Backlog } from "../backlog/backlog.js";
 import { local } from "../backlog/local.js";
+import { Briefs } from "./briefs.js";
 import { Calls } from "./calls.js";
 import { demand as demandOf } from "./demand.js";
 import { DepGraph } from "./deps.js";
@@ -233,7 +235,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const { branch, usable, usableNames, where } = ground;
   fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
   if (places.size < agents) fact({ fact: "places", size: places.size });
-  const office = officeOf({ settings, schemas, ground, serve: calls.serve });
+  const briefs = new Briefs(settings.fields, deps.cwd === undefined ? undefined : projectDir(deps.cwd, "spur", "areas"));
+  const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
   const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix, shared: settings.sharedFiles });
   const greenAt = await trunk?.green();
   const head = trunk !== undefined ? await trunk.head() : await repository.head(branch);
@@ -364,6 +367,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     schemas,
     gates,
     ask: calls.step,
+    briefs,
+    handovers: (slug: string) => journal.handovers(slug),
     ...(trunk && { check: (worktree: string) => trunk.check(worktree) }),
     begun: (key: string) => journal.begun(key),
     prepareStep: async (key: string, worktree: string | undefined) => {
@@ -448,7 +453,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   return {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
     ground, branch, usable, usableNames, where, verifyFp,
-    gates, places, calls, office, trunk, item, demand,
+    gates, places, calls, office, briefs, trunk, item, demand,
     pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
     of, landed, tell, told, isTooling, isSplit, plain, held, there, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,

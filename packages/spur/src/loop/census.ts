@@ -12,7 +12,7 @@ export type Census = ReturnType<typeof census>;
 
 export function census(run: Run, items: Lifecycle) {
   const { take } = items;
-  const { state, settings, usableNames, gates, places, calls, journal, office, log, phase, fact, begin, busy, withLedger, pool, ready, researching, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, isTooling, resting, conflict, wake } = run;
+  const { state, settings, usableNames, gates, places, calls, journal, office, briefs, log, phase, fact, begin, busy, withLedger, pool, ready, researching, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, isTooling, resting, conflict, wake } = run;
   const { areas, ahead, tooling, stallWaves } = settings;
 
   /** Items planned or being planned that could be written now. */
@@ -52,6 +52,7 @@ export function census(run: Run, items: Lifecycle) {
       state.dry = "census_failed";
       return;
     }
+    for (const line of briefs.put(found.briefs)) log(line);
     state.lastGaps = found.gaps_remaining;
     // A retried or newly queued item may have changed hands while the census ran; the slug decides.
     const offered = gates.groupByCause(found.items.filter((one) => !known.has(one.slug) && !taken.has(one.slug) && (tooling || one.kind !== "tooling"))).map((one): Task => ({ item: one, round, touches: [], rewrites: [] }));

@@ -15,7 +15,7 @@ const LOOK_MS = 20_000;
 const TURN_MS = 60_000;
 
 export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => number) {
-  const { state, settings, gates, calls, journal, office, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, demand, repository, branch, usableNames, wake } = run;
+  const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, demand, repository, branch, usableNames, wake } = run;
   const { areas, tooling, maxWaves, stallWaves } = settings;
   let looked = 0;
   let elsewhere = 0;
@@ -127,6 +127,7 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
         );
         if (found === null) return log(`census w${round}${area ? ` ${area.id}` : ""}: no answer`);
         answered = true;
+        for (const line of briefs.put(found.briefs?.map((brief) => (area === undefined ? brief : { ...brief, area: area.id })))) log(line);
         const fresh = gates.groupByCause(found.items.filter((one) => !known.has(one.slug) && !taken.has(one.slug) && (tooling || one.kind !== "tooling")));
         for (const item of fresh) {
           if (area !== undefined) item.area = area.id;

@@ -130,7 +130,7 @@ and a free place takes the next one at once (see
    below what double precision or the oracle itself reaches) and a source its reference
    numbers come from.
    It only refills the pool, and runs again when the pool is low.
-3. **Research** (read-only): the oracle's algorithm from its source, with
+3. **Research** (read-only, the theory of the item): the oracle's algorithm from its source, with
    citations, its cost, what makes it fast, and a kernel design per backend.
    The oracle fixes the observable and tolerance, not the method: when a
    better algorithm exists or the oracle has none, the worker designs its own
@@ -186,8 +186,25 @@ and a free place takes the next one at once (see
     write it, one at a time: workers return what belongs in it. Workers also never
     commit run logs, job ids or timing tables; those go in their summaries.
 
+<a id="what-an-agent-knows"></a>
+**What an agent knows.** Every step is a new agent. So that it need not read again what
+others have read, its prompt carries three things besides the rules of the run:
+
+- *The item*, as the census described it: why, acceptance, reference, files, entry point.
+- *The brief of its area*, `<repo>/.tack/spur/areas/<area>.md` (one for the whole target
+  where no `areas` are given): a code map, where the oracle has it, how to build and test,
+  conventions and decisions, pitfalls and what was tried in vain. The census begins it, and
+  the ledger step brings it up to date with what the finished items taught. Tack writes the file, at
+  most 2,000 characters a part; correct it by hand and the next run reads that.
+- *The handover* of the agents before it on this item: the files they opened with what is
+  there, what they decided or rejected and why, what is open, and the quickest test.
+  It is part of each answer in the journal, so later attempts and a run that is carried on have it.
+
+Review, Verify and the check of a repair get only the facts of the brief (code map, oracle,
+build and test): never the handover, the plan, or what the authors decided.
+
 **On disk** a run stays inside the project: worktrees are in `.tack/worktrees/`,
-evidence and ledgers in `.tack/spur/`, job output in `.tack/.molq/jobs/`,
+evidence, ledgers and area briefs in `.tack/spur/`, job output in `.tack/.molq/jobs/`,
 builds and scratch files of an item in `/tmp/tack-work/<target>-<key>/<slug>/` (or
 `.tack/tmp/<slug>/`), which the loop itself removes when the item ends, on this
 host and on the build machine. The key stands for the checkout: two checkouts never build in

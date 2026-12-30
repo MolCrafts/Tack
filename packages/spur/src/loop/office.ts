@@ -4,16 +4,27 @@
  * ledger. When to ask, and what to do with the answer, is ./loop.ts's.
  */
 import { STEP } from "../core/prompt.js";
+import type { Briefs } from "./briefs.js";
 import type { Ask } from "./calls.js";
+import type { Handed } from "./handover.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
-import { type Census, type Culprits, type Decision, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
+import { type Booked, type Census, type Culprits, type Decision, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
 
-export function office({ settings, schemas, ground, serve }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask }) {
+export function office({ settings, schemas, ground, serve, briefs }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask; briefs: Briefs }) {
   const { oracle, mode, areas, deliver, ledger, branchPrefix, feedback } = settings;
   const { branch, usableNames, runnable } = ground;
   const law = ground.law + STEP;
+  /** The one note that saves every worker of an area the same reading. */
+  const briefNote = (area?: string): string => {
+    const missing = briefs.missing().filter((id) => area === undefined || id === area);
+    const there = briefs.ids.filter((id) => !missing.includes(id) && (area === undefined || id === area));
+    return (
+      `AREA BRIEFS: each area has one, <repo>/.tack/spur/areas/<id>.md, which every agent that works there gets with its task. You have read these files anyway, so write down what others would have to read again. ${missing.length ? `Nobody has written those of ${missing.join(", ")} yet: return each in briefs, with code, oracle and commands filled in. ` : ""}` +
+      `${there.length ? `Read those of ${there.join(", ")} first, build on them, and return in briefs only what is wrong or missing there now. ` : ""}`
+    );
+  };
   return {
     /** The gaps to take next. `known` are not to be named again, `mine` are at work, `parked` wait for others, `taken` are files being restructured. */
     census: ({
@@ -52,6 +63,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
             : "") +
           `List every gap first, then group the gaps that share one cause (the same missing kernel, interface or entry point) BEFORE picking: one item closes a group, with shared_cause and the ids of the others in closes. Set rounds on each item, how often its branch may be repaired and checked again before the run stops working on it: 1 for a small change with a clear reference, 2 for the usual item, 3 for a new algorithm, several backends or a changed public interface. ACCEPTANCE that can be met: say for each number whether its error is absolute or relative, and give a relative one an absolute floor (a force that is zero by symmetry has no relative error). It must be reachable in double precision for numbers of that size, and by the oracle itself: the oracle, run again with its atoms in another order or on other threads, must pass it. Set how far the oracle has to converge by the error you accept, never as tight as it goes. REFERENCE: name in oracle_ref where the numbers to compare with come from, and look that they are there: a program that runs here and computes this observable, or published data that can be compared one by one. A gap without any is no item yet: leave it out of items, ${everything === undefined ? `keep it under ## pending marked (no reference)` : "name it in summary"} with what is missing. Name each item's public entry_point, and in irreversible any effect a git revert would not undo. ` +
           `Entries of ## pending marked (review) are improvements an independent review left (kind refactor or perf): candidates whatever the mode, at most one for every four other picks, and only when they make the coming items cheaper or a hot path faster. A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over are verified work an earlier run held back, and nobody else takes them up: unless their branch is merged, return them in items the same way, with what was held against them as continue_why; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
+          briefNote(everything?.area?.id) +
           (mine.length ? `Being worked on right now, by this run: ${mine.map((task) => `${task.item.slug}${task.retry ? ` (branch ${task.retry.branch}: ${task.retry.why})` : ""}`).join("; ")}; leave them as in progress. ` : "") +
           (parked.length
             ? `PREREQUISITES: ${parked.map(([slug, on]) => `${slug} stands still until ${on.join(" and ")}`).join("; ")}. Pick what they wait for before anything else, except "${OWNER}": that is a decision, and it is being taken. `
@@ -95,7 +107,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
       serve<Decision>(
         law +
           `DECIDE ${item.slug}. Nobody else is asked: this run has no person to turn to, and your answer is final. You had no part in the item, so take no summary for a fact before you have looked at what it rests on: the diff, the code around it, the evidence. ` +
-          `THE ITEM: ${JSON.stringify(item)}. ${kept ? `Its branch is ${kept}${worktree ? ` in ${worktree}` : ""}. ` : "It has no branch yet. "}${evidence.length ? `Its evidence: ${evidence.join(", ")}. ` : ""}${attempts} ` +
+          `THE ITEM: ${JSON.stringify(item)}. ${kept ? `Its branch is ${kept}${worktree ? ` in ${worktree}` : ""}. ` : "It has no branch yet. "}${evidence.length ? `Its evidence: ${evidence.join(", ")}. ` : ""}${attempts} ${briefs.text(item.area)}` +
           (moved.length ? `Since its branch left ${branch}, ${moved.length} files changed there: ${moved.slice(0, 40).join(", ")}${moved.length > 40 ? ", …" : ""}. Look first whether what the item lacks is in ${branch} by now: then answer go_on, to merge ${branch} into the branch and do what is asked there. ` : "") +
           `WHAT IS TO BE DECIDED: ${question}. ` +
           "Read only: change no file, commit nothing, move no branch, start no job. " +
@@ -143,6 +155,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
       held,
       followUps,
       durable,
+      learnt,
     }: {
       round: number;
       merged: readonly Settled[];
@@ -151,8 +164,10 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
       held: readonly Settled["note"][];
       followUps: readonly (Suggestion & { from: string })[];
       durable: Item | undefined;
+      /** What the agents of these items handed on to each other. */
+      learnt: readonly { slug: string; area: string | undefined; handed: readonly Handed[] }[];
     }) =>
-      serve(
+      serve<Booked>(
         law +
           `LEDGER round ${round}. Update ${ledger}: move ${JSON.stringify(merged.map((entry) => entry.slug))} to ## done with the date and their notes ${JSON.stringify(merged.map(({ note: g }) => ({ slug: g.slug, closes: g.closes, evidence: g.evidence, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
           `record ${JSON.stringify(blocked.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
@@ -164,8 +179,12 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
             : "") +
           (durable !== undefined ? `add ${JSON.stringify(durable)} at the top of ## pending; ` : "") +
           `a build-only backend stays under ## pending as "verify <slug> on <backend> hardware"; for remote backends note the compute job id and state; leave the rest of ## pending as the census wrote it minus what moved. ` +
-          `If the project keeps a roadmap row for a merged item, name the row in your summary; edit no file of the repository. The ledger itself is outside the repository and is never committed. Return status and summary.`,
-        { label: `ledger-w${round}`, phase: "Ledger", schema: schemas.simple },
+          `If the project keeps a roadmap row for a merged item, name the row in your summary; edit no file of the repository. The ledger itself is outside the repository and is never committed. ` +
+          (learnt.length
+            ? `Then the AREA BRIEFS, <repo>/.tack/spur/areas/<id>.md (${briefs.ids.join(", ")}): every agent that works in an area gets its brief with its task. The agents of these items handed this on to each other: ${JSON.stringify(learnt)}. Read the brief of each area concerned and return in briefs what a coming item there gains from: a file, a decision that holds beyond its item, a trap, a quicker command; and correct what the merged work made wrong. Keep it short: drop what only concerned one item. Change nothing when nothing new was learnt. You edit no brief yourself: Tack writes what you return. `
+            : "") +
+          "Return status, summary and briefs.",
+        { label: `ledger-w${round}`, phase: "Ledger", schema: schemas.booked },
       ),
   };
 }

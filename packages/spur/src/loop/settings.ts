@@ -185,6 +185,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     .replace(/[^a-z0-9]+/g, "-");
   // What a run leaves on disk is in the project's .tack/, which git ignores: no branch or PR ever carries it.
   const ledger = a.ledger ?? `<repo>/.tack/spur/ledgers/${targetSlug}.md`;
+  /** What each has a brief of its own (./briefs.ts): the areas, or the target as a whole. */
+  const fields = areas.length > 0 ? areas : [{ id: targetSlug.replace(/^-+/, "") || "target", name: String(target) }];
   const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : [];
   const branchPrefix = a.branch_prefix ?? "spur/";
   // Compute: a backend with no device on this host runs as a molq job:
@@ -332,6 +334,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     verified,
     sharedFiles,
     areas,
+    fields,
     maxAgents,
     oracleSpeedup,
     maxItemAttempts,

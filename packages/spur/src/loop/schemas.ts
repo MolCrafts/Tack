@@ -87,14 +87,52 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       after: { type: "array", items: { type: "string" }, description: "slugs of prerequisite items that must be merged before this item starts" },
     },
   };
+  const handoverSchema = {
+    type: "object",
+    required: ["files", "decided", "open", "test"],
+    description: "for the agent that goes on with this item after you and has seen nothing of what you saw",
+    properties: {
+      files: {
+        type: "array",
+        description: "the files you opened that this agent needs, the most needed first, at most 20",
+        items: {
+          type: "object",
+          required: ["path", "shows"],
+          properties: {
+            path: { type: "string", description: "repository-relative path with the lines, as path:from-to" },
+            shows: { type: "string", description: "what is there that the item depends on, exactly enough that nobody opens the file only to learn it: names with their signatures, values, invariants, who calls it" },
+          },
+        },
+      },
+      decided: { type: "string", description: "which approach you took and which you rejected, each with its reason or the measurement behind it" },
+      open: { type: "string", description: "what is unfinished, and what you are not sure of; '' when nothing" },
+      test: { type: "string", description: "the quickest command that builds and tests this change; '' when there is none yet" },
+    },
+  };
+  const briefsSchema = {
+    type: "array",
+    description: "changes to the briefs of the areas, only as the step asks for them; [] when none. A part you leave out stays as it is; one you give replaces the old text, so carry over what is still right. Plain text, at most 1500 characters a part: every agent of the area reads it",
+    items: {
+      type: "object",
+      required: ["area"],
+      properties: {
+        area: { type: "string", description: "the id of the area" },
+        code: { type: "string", description: "which file holds what: paths with the names in them that matter and how they hang together" },
+        oracle: { type: "string", description: "which part of the oracle defines what, and which code here answers to it" },
+        commands: { type: "string", description: "the quickest commands that build and test this area, and what they need" },
+        conventions: { type: "string", description: "how things are done here, and the decisions that hold for coming items, each with its reason" },
+        pitfalls: { type: "string", description: "what went wrong or cost time, and approaches that were tried in vain, with why" },
+      },
+    },
+  };
   const censusSchema = {
     type: "object",
     required: ["gaps_remaining", "items", "summary"],
-    properties: { gaps_remaining: { type: "integer" }, items: { type: "array", items: itemSchema }, summary: { type: "string" } },
+    properties: { gaps_remaining: { type: "integer" }, items: { type: "array", items: itemSchema }, summary: { type: "string" }, briefs: briefsSchema },
   };
   const researchSchema = {
     type: "object",
-    required: ["status", "algorithm", "oracle_files", "plan"],
+    required: ["status", "algorithm", "oracle_files", "plan", "handover"],
     properties: {
       status: { type: "string", enum: ["ok", "blocked"] },
       algorithm: { type: "string", description: "what the oracle computes and how, step by step" },
@@ -121,6 +159,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         description: "slugs of prerequisite items that must be merged before this item can be implemented; [] when none",
       },
       risks: { type: "string" },
+      handover: handoverSchema,
     },
   };
   const waitsForSchema = {
@@ -175,7 +214,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   };
   const stageSchema = {
     type: "object",
-    required: ["status", "summary"],
+    required: ["status", "summary", "handover"],
     properties: {
       status: { type: "string", enum: ["green", "red", "blocked"] },
       summary: { type: "string" },
@@ -190,6 +229,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       waits_for: waitsForSchema,
       same_obstacle: { type: "boolean", description: "not green, and what stops you is what stopped the last attempt" },
+      handover: handoverSchema,
       resource_logs: resourceLogsSchema,
     },
   };
@@ -265,7 +305,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   };
   const simplifySchema = {
     type: "object",
-    required: ["status", "summary"],
+    required: ["status", "summary", "handover"],
     properties: {
       status: { type: "string", enum: ["green", "red", "blocked"] },
       summary: { type: "string" },
@@ -280,12 +320,13 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       no_oracle_time: noOracleTime,
       backends: { type: "array", items: backendResultSchema, description: "timings of the simplified branch: Optimize starts from them" },
+      handover: handoverSchema,
       resource_logs: resourceLogsSchema,
     },
   };
   const optimizeSchema = {
     type: "object",
-    required: ["status", "summary", "committed"],
+    required: ["status", "summary", "committed", "handover"],
     properties: {
       status: { type: "string", enum: ["green", "red", "blocked"] },
       summary: { type: "string" },
@@ -301,6 +342,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       accuracy_ok: { type: "boolean" },
       waits_for: waitsForSchema,
+      handover: handoverSchema,
       test_commands: { type: "string" },
       resource_logs: resourceLogsSchema,
     },
@@ -387,6 +429,11 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     required: ["status", "summary"],
     properties: { status: { type: "string" }, summary: { type: "string" }, branch: { type: "string" } },
   };
+  const bookedSchema = {
+    type: "object",
+    required: ["status", "summary"],
+    properties: { status: { type: "string" }, summary: { type: "string" }, briefs: briefsSchema },
+  };
 
   return {
     backend: backendSchema,
@@ -408,5 +455,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     deliver: deliverSchema,
     decision: decisionSchema,
     simple: simpleSchema,
+    booked: bookedSchema,
   };
 }

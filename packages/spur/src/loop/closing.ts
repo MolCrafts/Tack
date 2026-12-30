@@ -6,7 +6,7 @@ import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 
 export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: Lastly) {
-  const { state, settings, gates, calls, journal, office, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
+  const { state, settings, gates, calls, journal, office, briefs, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, areaOf, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
   const { tooling, maxWaves, deliver } = settings;
 
   async function closeRound(): Promise<void> {
@@ -51,14 +51,17 @@ export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: La
 
       // An item that goes on keeps its worktree and its build; everything else goes, now that Retro has looked at it.
       for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !inHand(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && deliver === "merge" });
+      const learnt = [...new Set(batch.map(({ slug }) => slug))].map((slug) => ({ slug, area: areaOf.get(slug), handed: journal.handovers(slug) })).filter(({ handed }) => handed.length > 0);
       const record = () =>
         withLedger(() => {
           phase("Ledger");
-          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable });
+          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable, learnt });
         });
       const [written] = await Promise.all([calls.insist(record), finishItems(`w${round}`)]);
-      if (written !== null) journal.write({ e: "closed", upto, sightings, proposed, regressions });
-      else {
+      if (written !== null) {
+        for (const line of briefs.put(written.briefs)) log(line);
+        journal.write({ e: "closed", upto, sightings, proposed, regressions });
+      } else {
         // The next run reads the ledger: what is not in it is written when this one is carried on.
         log(`ledger w${round}: not written, ${upto - from} results wait`);
         state.booked = from;

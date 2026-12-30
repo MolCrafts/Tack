@@ -13,6 +13,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { dirname, join } from "node:path";
 import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
+import type { Handed, Handover } from "./handover.js";
 import type { ResourceObservation } from "./pareto.js";
 import { decided, type Done, type Item, OWNER, type Retry, type Settled, type StopPolicy } from "./types.js";
 
@@ -215,6 +216,17 @@ export class Journal {
 
   answer(key: string): Kept | undefined {
     return this.answers.get(key);
+  }
+
+  /** What the agents of an item handed on, oldest first. */
+  handovers(slug: string): Handed[] {
+    return [...this.answers]
+      .flatMap(([key, { value, at }]) => {
+        const handover = key.startsWith(`${slug}/`) ? (value as { handover?: Handover } | null)?.handover : undefined;
+        return handover === undefined ? [] : [{ at, handed: { ...handover, step: key.slice(key.lastIndexOf("/") + 1) } }];
+      })
+      .sort((a, b) => a.at - b.at)
+      .map(({ handed }) => handed);
   }
 
   /** An agent started on this step and gave no answer: what it did may still be lying around. */

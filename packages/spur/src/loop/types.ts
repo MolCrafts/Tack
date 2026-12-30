@@ -4,7 +4,9 @@
  * and only `required` fields are sure to be there.
  */
 import type { Speed } from "../facts.js";
+import type { BriefChange } from "./briefs.js";
 import type { Pass } from "./calls.js";
+import type { Handover } from "./handover.js";
 
 export interface Item {
   slug: string;
@@ -84,6 +86,7 @@ export interface Research {
   /** Prerequisite item slugs discovered during Research that must be merged before this item can be implemented. */
   waits_for?: string[];
   risks?: string;
+  handover?: Handover;
 }
 
 /** Structured or raw-log telemetry from compute/build jobs read by the agent so Spur can refine the Pareto frontier. */
@@ -127,6 +130,7 @@ export interface Stage {
   waits_for?: string[];
   /** Stopped by what stopped the attempt before it. */
   same_obstacle?: boolean;
+  handover?: Handover;
   /** Resource & timing observations read from molq/build logs for Spur's Pareto allocator. */
   resource_logs?: ResourceLogEntry[];
 }
@@ -240,6 +244,7 @@ export interface Optimize {
   threads?: number;
   accuracy_ok?: boolean;
   waits_for?: string[];
+  handover?: Handover;
   resource_logs?: ResourceLogEntry[];
 }
 
@@ -249,6 +254,7 @@ export interface Simplify {
   test_commands?: string;
   head_sha?: string;
   no_oracle_time?: string;
+  handover?: Handover;
   review?: { title: string; taken: boolean; why: string }[];
   t_oracle_s?: number;
   oracle_threads?: number;
@@ -280,6 +286,14 @@ export interface Census {
   gaps_remaining: number;
   items: Item[];
   summary: string;
+  briefs?: BriefChange[];
+}
+
+/** What the agent that keeps the ledger answers. */
+export interface Booked {
+  status: string;
+  summary: string;
+  briefs?: BriefChange[];
 }
 
 export interface Deliver {
