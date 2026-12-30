@@ -25,7 +25,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runSpur(args: Args, reply: Reply, { backlog, journal = Journal.open("test"), repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { backlog?: Backlog; journal?: Journal; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -52,6 +52,7 @@ export async function runSpur(args: Args, reply: Reply, { backlog, journal = Jou
     {
       settings: readSettings(args, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
+      ...(cwd !== undefined && { cwd }),
       repository,
       ...(backlog && { backlog }),
       ...(finisher && { finisher }),

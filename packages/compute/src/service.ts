@@ -341,7 +341,7 @@ export class ComputeService {
     return { deleted, refused };
   }
 
-  async logs(id: string, stream: "stdout" | "stderr" = "stdout"): Promise<string> {
+  async logs(id: string, stream: "stdout" | "stderr" | "gpu" | "watchdog" = "stdout"): Promise<string> {
     const job = this.get(id);
     if (job?.ref === undefined) throw new Error(`no submitted compute job ${id}`);
     const reply = await this.deps.molq.logs(job.ref, stream);

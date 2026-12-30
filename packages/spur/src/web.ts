@@ -17,7 +17,8 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
 import { describeWorkflow, providers, type Workflows, type WorkflowsConfig } from "./host.js";
 import { LOOP } from "./loop/meta.js";
-import type { Item } from "./loop/types.js";
+import { hasJournal, readJournalMeta } from "./loop/journal.js";
+import type { Item, PauseMode, StopPolicy } from "./loop/types.js";
 import { journalDirectory } from "./persist.js";
 import { type Change, resumable, resumeRun } from "./resume.js";
 
@@ -58,9 +59,33 @@ export async function spurRequest(deps: WebDeps, request: Request): Promise<Resp
     if (request.method === "GET") {
       const runId = url.searchParams.get("run");
       if (runId !== null) {
-        const run = board.get(runId);
+        let run = board.get(runId);
+        if (run === undefined && deps.config.persist) {
+          const journals = journalDirectory();
+          const meta = hasJournal(journals, runId) ? readJournalMeta(journals, runId) : undefined;
+          if (meta !== undefined) {
+            run = {
+              id: runId,
+              name: LOOP.name,
+              description: LOOP.description,
+              phases: (LOOP.phases ?? []).map((p) => ({ title: p.title, ...(p.detail !== undefined && { detail: p.detail }) })),
+              status: meta.stopPolicy && meta.stopPolicy !== "immediate" ? "completed" : "error",
+              ...(meta.stopPolicy !== undefined && { stopPolicy: meta.stopPolicy }),
+              ...(meta.resumedAs !== undefined && { resumedAs: meta.resumedAs }),
+              agents: [],
+              lines: [],
+              startedAt: meta.startedAt ?? new Date(0).toISOString(),
+              saved: {
+                provider: meta.provider ?? deps.config.provider,
+                sessionId: meta.sessionId ?? "",
+                cwd: meta.cwd ?? "",
+                ...(meta.args !== undefined && { args: meta.args }),
+              },
+            };
+          }
+        }
         if (run === undefined || run.saved === undefined) return Response.json({ error: "This spur run is not on the board (Tack restarted, or it was pruned)." }, { status: 404, headers: HEADERS });
-        const root = run.journalLocation?.root ?? findWorkspaceRoot(run.saved.cwd);
+        const root = run.journalLocation?.root ?? (run.saved.cwd ? findWorkspaceRoot(run.saved.cwd) : undefined);
         const journal = root && await readRunView(root, "spur", run.name, {
           workflowRun: run.id, execution: run.journalLocation?.execution,
         }).catch(() => undefined);
@@ -88,6 +113,34 @@ export async function spurRequest(deps: WebDeps, request: Request): Promise<Resp
       if (typeof body.run !== "string" || !board.end(body.run)) return Response.json({ error: "Only a live run of the spur loop can end after its steps." }, { status: 409, headers: HEADERS });
       return Response.json({ ending: body.run }, { headers: HEADERS });
     }
+    if (body.action === "stop") {
+      const policy = body.policy;
+      if (typeof body.run !== "string" || typeof policy !== "string" || !["immediate", "after_steps", "after_items", "after_queue"].includes(policy)) {
+        return Response.json({ error: "stop needs run and policy (immediate, after_steps, after_items, or after_queue)." }, { status: 400, headers: HEADERS });
+      }
+      const outcome = board.stop(body.run, policy as StopPolicy);
+      if (!outcome.stopped) return Response.json({ error: "Only a live spur run can be stopped here." }, { status: 409, headers: HEADERS });
+      return Response.json({ stopped: body.run, policy, status: outcome.status }, { headers: HEADERS });
+    }
+    if (body.action === "pause") {
+      if (typeof body.run !== "string") return Response.json({ error: "Name the run to pause." }, { status: 400, headers: HEADERS });
+      if (body.mode !== undefined && body.mode !== "immediate" && body.mode !== "after_steps") {
+        return Response.json({ error: "pause mode must be immediate or after_steps." }, { status: 400, headers: HEADERS });
+      }
+      try {
+        return Response.json({ paused: body.run, status: board.pause(body.run, (body.mode as PauseMode | undefined) ?? "after_steps") }, { headers: HEADERS });
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409, headers: HEADERS });
+      }
+    }
+    if (body.action === "unpause") {
+      if (typeof body.run !== "string") return Response.json({ error: "Name the run to unpause." }, { status: 400, headers: HEADERS });
+      try {
+        return Response.json({ resumed: body.run, status: board.unpause(body.run) }, { headers: HEADERS });
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 409, headers: HEADERS });
+      }
+    }
     if (body.action === "add") {
       if (typeof body.run !== "string") return Response.json({ error: "Name the run." }, { status: 400, headers: HEADERS });
       const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
@@ -100,18 +153,31 @@ export async function spurRequest(deps: WebDeps, request: Request): Promise<Resp
       if (body.agents !== undefined && !(Number.isSafeInteger(body.agents) && (body.agents as number) > 0)) return Response.json({ error: "agents must be a positive whole number" }, { status: 400, headers: HEADERS });
       if (body.args !== undefined && !isRecord(body.args)) return Response.json({ error: "args must be a JSON object" }, { status: 400, headers: HEADERS });
       if (body.gpu_budget !== undefined && !(Number.isSafeInteger(body.gpu_budget) && (body.gpu_budget as number) >= 0)) return Response.json({ error: "gpu_budget must be a whole number of GPUs, 0 or more" }, { status: 400, headers: HEADERS });
+      if (body.more_waves !== undefined && !(Number.isSafeInteger(body.more_waves) && (body.more_waves as number) > 0)) return Response.json({ error: "more_waves must be a positive whole number" }, { status: 400, headers: HEADERS });
       if (body.provider !== undefined && (typeof body.provider !== "string" || body.provider.trim() === "")) return Response.json({ error: "provider must be the name of a subagent provider" }, { status: 400, headers: HEADERS });
       const change: Change = {
         ...(body.args !== undefined && { args: body.args }),
         ...(body.agents !== undefined && { agents: body.agents as number }),
         ...(body.gpu_budget !== undefined && { gpus: body.gpu_budget as number }),
+        ...(body.more_waves !== undefined && { moreWaves: body.more_waves as number }),
         ...(body.provider !== undefined && { provider: body.provider as string }),
       };
-      const started = await resumeRun(board, deps.workflows, (sessionId) => agentOf<Agent>((service) => deps.get(service), sessionId), body.run, change);
+      const started = await resumeRun(
+        board,
+        deps.workflows,
+        (sessionId) => agentOf<Agent>((service) => deps.get(service), sessionId),
+        body.run,
+        change,
+        {
+          journals: deps.config.persist ? journalDirectory() : undefined,
+          fallbackProvider: deps.config.provider,
+          openFallback: async (cwd) => openSession<Agent>((service) => deps.get(service), cwd, "Spur"),
+        },
+      );
       started.result.catch(() => undefined);
       return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });
     }
-    if (body.action !== "run") return Response.json({ error: "action must be run, resume, add, cancel or end" }, { status: 400, headers: HEADERS });
+    if (body.action !== "run") return Response.json({ error: "action must be run, resume, add, pause, unpause, stop, cancel or end" }, { status: 400, headers: HEADERS });
     const hasSession = typeof body.session === "string" && body.session !== "";
     const hasWorkspace = typeof body.workspace === "string" && body.workspace !== "";
     if (hasSession === hasWorkspace) return Response.json({ error: "Pick a conversation first (session), or name a workspace directory to open a new one in: the run belongs to its session." }, { status: 400, headers: HEADERS });

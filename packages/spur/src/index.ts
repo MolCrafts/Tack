@@ -14,6 +14,7 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { loadConfig, Molq, molqClient } from "@tack/compute";
@@ -54,6 +55,8 @@ export type { Strategy, Context as StrategyContext } from "./strategies/patch.js
 export type { Patch, Edit } from "./core/repository.js";
 export type { Deployment } from "./core/config.js";
 export type { Pipeline, Decision } from "./core/pipeline.js";
+const SPUR_VERSION = (createRequire(import.meta.url)("../package.json") as { version?: string }).version;
+
 export const name = "tack-spur";
 export const inject = ["tools", "workflowEngine"];
 
@@ -165,7 +168,15 @@ export function apply(ctx: Context, rawConfig: unknown): void {
         : events.engine(ctx.workflowEngine, async (steps) => {
             // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
             const home = projectDir(cwd, "spur");
-            const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
+            const journal = Journal.open(steps.runId, {
+              dir: journals,
+              from: request.resume,
+              args: request.args,
+              ...(SPUR_VERSION !== undefined && { appVersion: SPUR_VERSION }),
+              cwd,
+              provider,
+              sessionId: String(request.parent.session.id),
+            });
             const machine = new Molq(loadConfig);
             const runTraffic: Traffic = { served: 0, lost: 0 };
             if (reportsTraffic(provider)) activeTraffic.add(runTraffic);

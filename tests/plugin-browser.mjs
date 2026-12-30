@@ -273,13 +273,17 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await pane.getByRole("region", { name: "Trunk red", exact: true }).waitFor({ state: "detached" });
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
-  // Both ways to stop say what they do, and neither goes by itself.
+  // Every way to stop says what it does, and pause/unpause controls stay toggleable without dropping active steps.
+  await button("Pause Run").waitFor();
   await button("Stop…").click();
+  await page.getByRole("menuitem", { name: /^End After Current Steps/ }).waitFor();
+  await page.getByRole("menuitem", { name: /^Finish Active Items/ }).waitFor();
+  await page.getByRole("menuitem", { name: /^Drain Queue/ }).waitFor();
   await page.getByRole("menuitem", { name: /^Cancel Now/ }).waitFor();
   await capture("08-stop");
   await page.getByRole("menuitem", { name: /^End After Current Steps/ }).click();
   await pane.getByText("Ending", { exact: true }).waitFor();
-  assert.deepEqual(actions.at(-1), { action: "end", run: board.runs[0].id });
+  assert.deepEqual(actions.at(-1), { action: "stop", run: board.runs[0].id, policy: "after_steps" });
   await button("Stop…").click();
   assert.equal(await page.getByRole("menuitem").count(), 1);
   await page.keyboard.press("Escape");

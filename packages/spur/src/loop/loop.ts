@@ -39,7 +39,10 @@ const END_PATIENCE = 15 * 60_000;
 export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown> {
   const run = await openRun(steps, deps);
   if ("stopped" in run) return run.stopped;
-  const { state, signal, running, next } = run;
+  const { state, signal, running, next, past, log } = run;
+  if (past.versionUpgrade !== undefined) {
+    log(`carried on across @tack/spur ${past.versionUpgrade.from} → ${past.versionUpgrade.to}: dropped prior worker thread handles, continuing from kept branches and journal`);
+  }
   const items = lifecycle(run);
   const last = lastly(run);
   const shared = landings(run, items);
@@ -67,6 +70,10 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
           steps.cancel("ended after its steps");
           signal.throwIfAborted();
         }
+        if (state.paused && state.halt === undefined) {
+          await next(cancelled);
+          continue;
+        }
         break;
       }
       await next(cancelled);
@@ -91,6 +98,12 @@ function endWhenAsked({ state, busy, trunk, places, signal, log, wait, deps }: R
   signal.addEventListener("abort", () => places.open(), { once: true });
   const end = async () => {
     state.draining = true;
+    state.stopPolicy ??= "after_steps";
+    if (state.paused) {
+      state.paused = false;
+      delete state.pauseMode;
+      state.releasePause();
+    }
     log(`ending: ${places.size - places.free} steps are under way and finish first, none starts`);
     // One long step may not keep all other places empty: what it did stays in its worktree, and it is taken over there.
     const patience = new AbortController();
@@ -107,18 +120,22 @@ function endWhenAsked({ state, busy, trunk, places, signal, log, wait, deps }: R
     steps.cancel("ended after its steps");
   };
   const onEnding = () => void end().catch(() => undefined);
+  state.requestAfterSteps = () => {
+    if (!state.draining) onEnding();
+  };
   if (steps.ending.aborted) onEnding();
   else steps.ending.addEventListener("abort", onEnding, { once: true });
 }
 
 /** Fits the number of agents to what the model service can serve; returns how to stop that. */
-function pace({ deps, settings: { agents }, places, calls, log, wake }: Run): () => void {
+function pace({ deps, state, settings: { agents }, places, calls, log, wake }: Run): () => void {
   // The run's own number of agents is a ceiling: when the model service cannot serve them all, fewer get more done.
   // Falls back to per-run step-level counters when the provider does not emit `tack/model-request`.
   const sample = () => deps.traffic?.() ?? calls.traffic();
   let seen = { ...sample(), finished: calls.finished, last: 0 };
   let crowded: number | undefined;
   return every(WINDOW_MIN, async () => {
+    if (state.paused || state.draining) return;
     const now = sample();
     const window = { served: now.served - seen.served, lost: now.lost - seen.lost, finished: calls.finished - seen.finished };
     const size = nextSize({ size: places.size, limit: agents, ...window, finishedBefore: seen.last, ...(crowded !== undefined && { crowded }), burstLost: calls.silent });
@@ -136,7 +153,8 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, verif
   const { deliver, auditSample } = settings;
   const dependencies = depsGraph.snapshot();
   return {
-    status: state.halt ?? state.dry ?? "max_waves",
+    status: state.halt ?? state.stopPolicy ?? state.dry ?? "max_waves",
+    ...(state.stopPolicy !== undefined && { stop_policy: state.stopPolicy }),
     ...(state.fatalError !== undefined && { fatal_error: state.fatalError }),
     ...(Object.keys(dependencies).length > 0 && { dependencies }),
     target: settings.target,

@@ -35,7 +35,7 @@ async function guide(service: ComputeService, molq: Molq, config: ComputeConfig,
     `Build the JSON with jq (--arg script "$script") so the script is quoted right; leave accelerators out when the job needs no GPU. A second submit with the same request key finds the same job. Keep .result.ref of the answer (one line of JSON): it names the job.`,
     `Wait: ${command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded). State and exit code: ${command} job status --ref '<ref>'. Stop: ${command} job cancel --ref '<ref>'. Running jobs: ${command} job list <cluster> --project-root ${root}.`,
     `A job in state queued waits for its turn, on the cluster or under a budget: wait for it, do not submit it again.`,
-    `Output: ${command} job logs --ref '<ref>' [--stream stderr] (.result.text; molq keeps it 3 days, the last part when it is very long). Files the job wrote in its own directory: ${root}/.molq/jobs/<run_id>/, removed after 7 days without a change. Copy what must stay.`,
+    `Output: ${command} job logs --ref '<ref>' [--stream stdout|stderr|gpu|watchdog] (.result.text; molq keeps it 3 days, the last part when it is very long). Files the job wrote in its own directory: ${root}/.molq/jobs/<run_id>/, removed after 7 days without a change. Copy what must stay.`,
   ].join("\n");
 }
 
@@ -72,10 +72,10 @@ export function computeTools(service: ComputeService, molq: Molq, config: () => 
     } as never),
     defineTool({
       name: "compute_logs",
-      description: "A compute job's stdout or stderr, as molq reads it from the cluster.",
-      parameters: { id: { type: "string", required: true }, stream: { type: "string", enum: ["stdout", "stderr"] } },
+      description: "A compute job's stdout, stderr, gpu samples, or watchdog verdict, as molq reads it from the cluster.",
+      parameters: { id: { type: "string", required: true }, stream: { type: "string", enum: ["stdout", "stderr", "gpu", "watchdog"] } },
       output: text,
-      execute: async (args: { id: string; stream?: "stdout" | "stderr" }) => ({ text: await service.logs(args.id, args.stream ?? "stdout") }) as never,
+      execute: async (args: { id: string; stream?: "stdout" | "stderr" | "gpu" | "watchdog" }) => ({ text: await service.logs(args.id, args.stream ?? "stdout") }) as never,
     } as never),
   ];
 }

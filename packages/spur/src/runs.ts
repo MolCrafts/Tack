@@ -1,6 +1,6 @@
 import { apply, type Fact, noFacts, type Redo, type RunFacts } from "./facts.js";
 import type { Tokens } from "@tack/devkit";
-import type { Message } from "./loop/types.js";
+import type { Message, PauseMode, StopPolicy } from "./loop/types.js";
 import type { RunRecord, RunRecorder } from "./record.js";
 
 /**
@@ -65,6 +65,10 @@ export interface RunView {
   resumedAs?: string;
   /** The return value of a completed run started here. */
   value?: unknown;
+  /** Live control state reflected from `workflow/fact` `"control"` events. */
+  paused?: boolean;
+  pauseMode?: PauseMode;
+  stopPolicy?: StopPolicy;
 }
 
 /** A run of dev and opt stages (./core/series.ts), not of the loop. */
@@ -117,12 +121,18 @@ export class RunBoard {
     private readonly store?: BoardStore,
     private readonly warn: (message: string) => void = () => undefined,
   ) {
-    // Runs kept from an earlier process: one still running then was cut off when it died, one marked when it stopped in order.
+    // Runs kept from an earlier process: one still running then was cut off when it died, unless it was explicitly paused by its owner.
     for (const run of store?.load() ?? []) {
       if (run.status === "running") {
-        run.interrupted = true;
-        run.status = "error";
-        run.error ??= CUT_SHORT;
+        if (run.paused === true) {
+          delete run.interrupted;
+          run.status = "cancelled";
+          run.error ??= "paused when tack web stopped (resume explicitly when ready)";
+        } else {
+          run.interrupted = true;
+          run.status = "error";
+          run.error ??= CUT_SHORT;
+        }
         run.endedAt ??= this.stamp();
         for (const agent of run.agents) if (agent.outcome === "running") agent.outcome = "cancelled";
       }
@@ -190,7 +200,14 @@ export class RunBoard {
       this.changed();
     });
     ctx.on("workflow/fact", (info, fact) => {
-      apply((this.ensure(info).facts ??= noFacts()), fact, this.stamp());
+      const run = this.ensure(info);
+      apply((run.facts ??= noFacts()), fact, this.stamp());
+      if (fact.fact === "control") {
+        if (fact.paused !== undefined) run.paused = fact.paused;
+        if (fact.pauseMode !== undefined) run.pauseMode = fact.pauseMode;
+        else if (fact.paused === false) delete run.pauseMode;
+        if (fact.stopPolicy !== undefined) run.stopPolicy = fact.stopPolicy;
+      }
       this.changed();
     });
     ctx.on("workflow/agent-start", (info, agent) => {
@@ -267,6 +284,10 @@ export class RunBoard {
       run.status = cut ? "error" : result.stopReason;
       run.endedAt = this.stamp();
     }
+    if (run.status !== "running") {
+      delete run.paused;
+      delete run.pauseMode;
+    }
     run.agentsStarted = result.agentsStarted;
     if (cut) run.error = CUT_SHORT;
     else if (result.error !== undefined) run.error = result.error;
@@ -299,6 +320,37 @@ export class RunBoard {
     const live = (this.runs.get(runId)?.saved?.args as { pipeline?: unknown } | undefined)?.pipeline === undefined ? this.live.get(runId) : undefined;
     live?.end?.();
     return live?.end !== undefined;
+  }
+
+  /** Pause a live run of the spur loop (freezes new dispatches & step launches without dropping in-flight steps). */
+  pause(runId: string, mode: PauseMode = "after_steps"): string {
+    return this.tell(runId, { kind: "pause", mode });
+  }
+
+  /** Resume a paused run of the spur loop. */
+  unpause(runId: string): string {
+    return this.tell(runId, { kind: "unpause" });
+  }
+
+  /** Stop a live run with an explicit policy (`immediate`, `after_steps`, `after_items`, or `after_queue`). */
+  stop(runId: string, policy: StopPolicy, reason?: string): { stopped: boolean; status: string } {
+    const live = this.live.get(runId);
+    if (live === undefined) return { stopped: false, status: "run is not live" };
+    if (policy === "immediate") {
+      this.cancel(runId, reason);
+      return { stopped: true, status: "cancelled" };
+    }
+    const run = this.runs.get(runId);
+    if (run !== undefined && isPipeline(run)) {
+      throw new Error("a pipeline run only supports immediate cancel");
+    }
+    if (live.tell !== undefined) {
+      return { stopped: true, status: live.tell({ kind: "stop", policy }) };
+    }
+    if (policy === "after_steps" && this.end(runId)) {
+      return { stopped: true, status: "stopping after in-flight steps finish" };
+    }
+    throw new Error(`run ${runId} is not a live run of the spur loop`);
   }
 
   /** Tell a run of the loop started here something; returns its answer, or throws with the reason. */

@@ -35,17 +35,21 @@ panel and the session's conversation show it live.
 Commands:
   run [options]                start a run in a new session (or --session)
   status <run-id> [--follow]   a run's phase, agents and recent lines
-  cancel <run-id> [--after-steps]
-                               cancel a run; the steps under way are lost and
-                               done again when it is carried on. With
-                               --after-steps none starts and these have 15
-                               minutes to finish first
-  resume <run-id> [--agents <n>] [--gpus <n>] [--provider <provider>] [--args-file <file>]
+  cancel <run-id> [--after-steps|--after-items|--after-queue]
+                               cancel immediately, or finish active steps /
+                               started items / already-queued items first
+  stop <run-id> [--policy immediate|after-steps|after-items|after-queue]
+                               stop with explicit policy (same shorthand flags
+                               --immediate, --after-steps, --after-items, --after-queue)
+  pause <run-id> [--immediate|--after-steps]
+                               pause new dispatches & step launches without
+                               losing active work
+  unpause <run-id>             resume a paused run in place
+  resume <run-id> [--agents <n>] [--gpus <n>] [--more-waves <n>] [--provider <provider>] [--args-file <file>]
                                carry on a run that was cancelled, cut off or
-                               ended early: finished steps are not done again.
-                               With --args or --args-file the new args replace
-                               the old ones for everything still to do. --gpus
-                               sets molq's GPU budget again; without it that stays
+                               ended early (including across versions): finished
+                               steps are not done again, and --more-waves adds
+                               discovery waves beyond where it stopped
   add <run-id> --args-file <file>
                                give a run more work: {"items": [{slug, kind,
                                title, acceptance, ...}]}
@@ -88,9 +92,12 @@ Examples:
 const COMMON = ["url", "no-start", "json", "help"];
 const OPTIONS: Record<string, readonly string[]> = {
   run: ["args", "args-file", "workspace", "session", "title", "gpus", "agents", "provider", "follow"],
-  resume: ["args", "args-file", "gpus", "agents", "provider", "follow"],
+  resume: ["args", "args-file", "gpus", "agents", "more-waves", "provider", "follow"],
   status: ["follow"],
-  cancel: ["after-steps"],
+  cancel: ["immediate", "after-steps", "after-items", "after-queue"],
+  stop: ["policy", "immediate", "after-steps", "after-items", "after-queue"],
+  pause: ["immediate", "after-steps"],
+  unpause: [],
   add: ["args", "args-file"],
   stats: [],
   report: ["window", "every", "out"],
@@ -194,7 +201,12 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         follow: { type: "boolean" },
         url: { type: "string" },
         "no-start": { type: "boolean" },
+        policy: { type: "string" },
+        immediate: { type: "boolean" },
         "after-steps": { type: "boolean" },
+        "after-items": { type: "boolean" },
+        "after-queue": { type: "boolean" },
+        "more-waves": { type: "string" },
         json: { type: "boolean" },
         window: { type: "string" },
         every: { type: "string" },
@@ -285,14 +297,47 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(json ? `${JSON.stringify(done)}\n` : `${String(done.said)}\n`);
       return 0;
     }
-    if (command === "cancel") {
-      const after = values["after-steps"] === true;
-      const done = await webApi(deps, connection, API, { body: { action: after ? "end" : "cancel", run: target } });
-      ctx.out(json ? `${JSON.stringify(done)}\n` : after ? `${target} ends when the steps under way are done; tack spur status ${target} --follow waits for it\n` : `cancelled ${target}\n`);
+    if (command === "pause") {
+      if (values.immediate && values["after-steps"]) throw new CommandError("pick one pause mode: --immediate or --after-steps");
+      const mode = values.immediate ? "immediate" : "after_steps";
+      const done = await webApi(deps, connection, API, { body: { action: "pause", run: target, mode } });
+      ctx.out(json ? `${JSON.stringify(done)}\n` : `paused ${target} (${mode}); run tack spur unpause ${target} to resume\n`);
+      return 0;
+    }
+    if (command === "unpause") {
+      const done = await webApi(deps, connection, API, { body: { action: "unpause", run: target } });
+      ctx.out(json ? `${JSON.stringify(done)}\n` : `resumed ${target}\n`);
+      return 0;
+    }
+    if (command === "cancel" || command === "stop") {
+      const picked = [
+        values.immediate ? "immediate" : undefined,
+        values["after-steps"] ? "after_steps" : undefined,
+        values["after-items"] ? "after_items" : undefined,
+        values["after-queue"] ? "after_queue" : undefined,
+        values.policy?.replace(/-/g, "_"),
+      ].filter((one): one is string => one !== undefined);
+      const unique = [...new Set(picked)];
+      if (unique.length > 1) throw new CommandError(`pick one stop policy (got ${unique.join(", ")})`);
+      const policy = unique[0] ?? (command === "stop" ? "after_steps" : "immediate");
+      if (!["immediate", "after_steps", "after_items", "after_queue"].includes(policy)) {
+        throw new CommandError(`unknown stop policy "${policy}"; choose immediate, after-steps, after-items or after-queue`);
+      }
+      if (policy === "immediate") {
+        const done = await webApi(deps, connection, API, { body: { action: "cancel", run: target } });
+        ctx.out(json ? `${JSON.stringify(done)}\n` : `cancelled ${target}\n`);
+        return 0;
+      }
+      const done = await webApi(deps, connection, API, {
+        body: policy === "after_steps" && command === "cancel" ? { action: "end", run: target } : { action: "stop", run: target, policy },
+      });
+      ctx.out(json ? `${JSON.stringify(done)}\n` : `${target}: ${String(done.status ?? `stopping (${policy})`)}; tack spur status ${target} --follow waits for it\n`);
       return 0;
     }
     if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
+    if (values["more-waves"] !== undefined && !/^[1-9]\d*$/.test(values["more-waves"])) throw new CommandError(`--more-waves must be a positive whole number (got "${values["more-waves"]}")`);
     const agents = values.agents === undefined ? {} : { agents: Number(values.agents) };
+    const moreWaves = values["more-waves"] === undefined ? {} : { more_waves: Number(values["more-waves"]) };
     if (command === "run" && values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
     if (values.gpus !== undefined && !/^\d+$/.test(values.gpus)) throw new CommandError(`--gpus must be a whole number (got "${values.gpus}")`);
     let given = readArgs(values, deps.cwd);
@@ -303,7 +348,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     const started = await webApi(deps, connection, API, {
       body:
         command === "resume"
-          ? { action: "resume", run: target, ...(given !== undefined && { args: given }), ...agents, ...(values.gpus !== undefined && { gpu_budget: Number(values.gpus) }), ...(values.provider !== undefined && { provider: values.provider }) }
+          ? { action: "resume", run: target, ...(given !== undefined && { args: given }), ...agents, ...moreWaves, ...(values.gpus !== undefined && { gpu_budget: Number(values.gpus) }), ...(values.provider !== undefined && { provider: values.provider }) }
           : {
               action: "run",
               ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),

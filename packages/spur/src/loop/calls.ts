@@ -30,6 +30,10 @@ export interface CallsDeps {
   first?(slug: string): boolean;
   /** Called immediately on an unrecoverable environment failure (auth, quota, disk full). */
   onFatal?(error: FatalRunError): void;
+  /** Returns a promise while the run is paused before launching any new agent call (`undefined` when unpaused). */
+  waitIfPaused?(): Promise<void> | undefined;
+  /** True when shutting down after currently running steps: holds new step launches until abort. */
+  isDraining?(): boolean;
 }
 
 export const CUT_OFF =
@@ -127,6 +131,14 @@ export class Calls {
     const { places, journal, signal } = this.deps;
     const rank = call.item !== undefined && this.deps.first?.(call.item) ? -1 : rankOf(call.phase);
     for (;;) {
+      const pauseWait = this.deps.waitIfPaused?.();
+      if (pauseWait !== undefined) await pauseWait;
+      if (this.deps.isDraining?.()) {
+        signal.throwIfAborted();
+        await new Promise<never>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
+        });
+      }
       if (places.free === 0 && call.item !== undefined) this.deps.queued?.(call.item, call.phase);
       await places.take(rank);
       try {

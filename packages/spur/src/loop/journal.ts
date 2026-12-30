@@ -13,7 +13,8 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { dirname, join } from "node:path";
 import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
-import { decided, type Done, type Item, OWNER, type Retry, type Settled } from "./types.js";
+import type { ResourceObservation } from "./pareto.js";
+import { decided, type Done, type Item, OWNER, type Retry, type Settled, type StopPolicy } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
 
@@ -21,7 +22,9 @@ export const JOURNAL_VERSION = 1;
 export type Office = "census" | "merge" | "close";
 
 export type Entry =
-  | { e: "run"; v: number; run: string; from?: string; args?: unknown }
+  | { e: "run"; v: number; run: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string }
+  | { e: "stop_policy"; policy: StopPolicy }
+  | { e: "resumed_as"; run: string }
   | { e: "begin"; key: string }
   /** An agent took the step begun last under this key. */
   | { e: "agent"; key: string; worker: Worker }
@@ -45,6 +48,8 @@ export type Entry =
   | { e: "parked"; slug: string; on: string[]; why: string }
   /** Dynamic prerequisite edges discovered for `slug`. */
   | { e: "deps"; slug: string; after: string[] }
+  /** Parsed job/log resource observation for Spur's Pareto allocator. */
+  | { e: "resource"; sample: ResourceObservation }
   /** A merge met conflicts in these files. */
   | { e: "clash"; files: string[] }
   /** A merge broke these tests on the target branch and could not be taken out of it. */
@@ -82,12 +87,29 @@ export interface Past {
   verified: Record<string, { fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }>;
   /** Dynamic dependency edges (`slug -> prerequisite slugs`) persisted across restarts. */
   deps: Record<string, string[]>;
+  /** Historical resource observations persisted across restarts for Pareto allocation. */
+  resources: ResourceObservation[];
   /** Most recent complete suite result recorded in the journal. */
   lastSuite?: { commit: string; ok: boolean; reds: number; onlyKnown?: boolean };
   /** Ended items that left something to remove. */
   owed: Ended[];
   /** Agent calls made. */
   calls: number;
+  /** Present when resuming from a journal written by a different `@tack/spur` version. */
+  versionUpgrade?: { from: string; to: string };
+}
+
+/** Portable metadata stored in the journal so runs can still resume if `board.json` was cleared across versions. */
+export interface JournalMeta {
+  args?: unknown;
+  appVersion?: string;
+  cwd?: string;
+  provider?: string;
+  sessionId?: string;
+  stopPolicy?: StopPolicy;
+  waves?: number;
+  startedAt?: string;
+  resumedAs?: string;
 }
 
 /** The key of one step of one attempt at an item. */
@@ -104,7 +126,9 @@ function parse(text: string): Written[] {
     }
   }
   const head = out[0];
-  if (head !== undefined && (head.e !== "run" || head.v !== JOURNAL_VERSION)) throw new Error(`this spur journal is not of version ${JOURNAL_VERSION}`);
+  if (head !== undefined && (head.e !== "run" || typeof head.v !== "number" || head.v < JOURNAL_VERSION)) {
+    throw new Error(`this spur journal is not of version ${JOURNAL_VERSION}`);
+  }
   return out;
 }
 
@@ -126,19 +150,31 @@ export class Journal {
   private constructor(
     private readonly entries: Entry[],
     private file: number | undefined,
+    private readonly versionUpgrade?: { from: string; to: string },
   ) {
     entries.forEach((entry, at) => {
       this.index(entry, at);
-      if (entry.e === "agent") this.before.set(entry.key, entry.worker);
-      else if (entry.e === "begin") this.before.delete(entry.key);
+      if (versionUpgrade === undefined) {
+        if (entry.e === "agent") this.before.set(entry.key, entry.worker);
+        else if (entry.e === "begin") this.before.delete(entry.key);
+      }
     });
   }
 
   /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
-  static open(run: string, options: { dir?: string; from?: string; args?: unknown } = {}): Journal {
-    const { dir, from, args } = options;
+  static open(run: string, options: { dir?: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string } = {}): Journal {
+    const { dir, from, args, appVersion, cwd, provider, sessionId } = options;
     if (from !== undefined && dir === undefined) throw new Error("spur keeps no journals here (persist is off): there is nothing to carry on");
     const past = from === undefined ? [] : parse(readFileSync(journalPath(dir!, from), "utf8"));
+    let prevVersion: string | undefined;
+    for (let i = past.length - 1; i >= 0; i--) {
+      const entry = past[i];
+      if (entry?.e === "run" && entry.appVersion !== undefined) {
+        prevVersion = entry.appVersion;
+        break;
+      }
+    }
+    const versionUpgrade = appVersion !== undefined && prevVersion !== undefined && prevVersion !== appVersion ? { from: prevVersion, to: appVersion } : undefined;
     let file: number | undefined;
     if (dir !== undefined) {
       const path = journalPath(dir, run);
@@ -147,8 +183,18 @@ export class Journal {
       file = openSync(path, "ax", 0o600);
       if (past.length > 0) appendFileSync(file, `${past.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
     }
-    const journal = new Journal(past, file);
-    journal.write({ e: "run", v: JOURNAL_VERSION, run, ...(from !== undefined && { from }), ...(args !== undefined && { args }) });
+    const journal = new Journal(past, file, versionUpgrade);
+    journal.write({
+      e: "run",
+      v: JOURNAL_VERSION,
+      run,
+      ...(from !== undefined && { from }),
+      ...(args !== undefined && { args }),
+      ...(appVersion !== undefined && { appVersion }),
+      ...(cwd !== undefined && { cwd }),
+      ...(provider !== undefined && { provider }),
+      ...(sessionId !== undefined && { sessionId }),
+    });
     return journal;
   }
 
@@ -195,7 +241,7 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, verified: {}, deps: {}, owed: [], calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, ...(this.versionUpgrade !== undefined && { versionUpgrade: this.versionUpgrade }) };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
@@ -253,7 +299,8 @@ export class Journal {
         const open = items.get(entry.slug);
         if (open !== undefined) open.item = { ...open.item, after: past.deps[entry.slug] };
         if (past.taken[entry.slug] !== undefined) past.taken[entry.slug]!.item = { ...past.taken[entry.slug]!.item, after: past.deps[entry.slug] };
-      } else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
+      } else if (entry.e === "resource") past.resources.push(entry.sample);
+      else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
       else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
       else if (entry.e === "mended") past.broken = {};
       else if (entry.e === "owed") past.owed = entry.items;
@@ -290,6 +337,41 @@ export function hasJournal(dir: string, run: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Read portable run metadata from a journal file even if `board.json` was cleared across versions. */
+export function readJournalMeta(dir: string, run: string): JournalMeta | undefined {
+  let entries: Written[];
+  try {
+    entries = parse(readFileSync(journalPath(dir, run), "utf8"));
+  } catch {
+    return undefined;
+  }
+  const meta: JournalMeta = {};
+  for (const entry of entries) {
+    if (entry.e === "run") {
+      meta.startedAt ??= entry.at;
+      if (entry.args !== undefined) meta.args = entry.args;
+      if (entry.appVersion !== undefined) meta.appVersion = entry.appVersion;
+      if (entry.cwd !== undefined) meta.cwd = entry.cwd;
+      if (entry.provider !== undefined) meta.provider = entry.provider;
+      if (entry.sessionId !== undefined) meta.sessionId = entry.sessionId;
+    } else if (entry.e === "stop_policy") {
+      meta.stopPolicy = entry.policy;
+    } else if (entry.e === "census") {
+      meta.waves = entry.round;
+    } else if (entry.e === "resumed_as") {
+      meta.resumedAs = entry.run;
+    }
+  }
+  return meta;
+}
+
+/** Record on `<from>.jsonl` that `<to>` took over so boardless cross-version resumes never double-start the same journal. */
+export function markJournalResumed(dir: string, from: string, to: string): void {
+  const path = journalPath(dir, from);
+  if (!hasJournal(dir, from)) return;
+  appendFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), e: "resumed_as", run: to })}\n`);
 }
 
 /** How many times in a row the run was carried on, or begun, without one step being finished. */

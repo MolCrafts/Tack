@@ -164,6 +164,33 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       notes: { type: "string" },
     },
   };
+  const resourceLogsSchema = {
+    type: "array",
+    description: "job telemetry read from `molq job status` / `molq job logs` (stderr, gpu, watchdog) or build logs so Spur updates the Pareto resource frontier",
+    items: {
+      type: "object",
+      properties: {
+        task_class: { type: "string", enum: ["build", "test", "bench", "verify", "port", "custom"] },
+        backend: { type: "string" },
+        cluster: { type: "string" },
+        job_ref: { type: "string" },
+        cpus: { type: "integer" },
+        memory_gib: { type: "number" },
+        gpus: { type: "integer" },
+        time_limit_seconds: { type: "integer" },
+        queue_s: { type: "number", description: "seconds waited in queue before starting" },
+        run_s: { type: "number", description: "execution wall seconds" },
+        peak_rss_gib: { type: "number" },
+        cpu_util_pct: { type: "number" },
+        gpu_util_pct: { type: "number" },
+        exit_code: { type: "integer" },
+        outcome: { type: "string", enum: ["ok", "oom", "timeout", "gpu_idle", "overqueued", "failed"] },
+        cache_hit: { type: "boolean" },
+        raw_log_excerpt: { type: "string", description: "optional raw status/log snippet for host-side parsing" },
+        note: { type: "string" },
+      },
+    },
+  };
   const stageSchema = {
     type: "object",
     required: ["status", "summary"],
@@ -181,6 +208,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       waits_for: waitsForSchema,
       same_obstacle: { type: "boolean", description: "not green, and what stops you is what stopped the last attempt" },
+      resource_logs: resourceLogsSchema,
     },
   };
   const verifySchema = {
@@ -208,6 +236,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       problems: problemsSchema,
       perf_exempt: { type: "boolean" },
       perf_exempt_reason: { type: "string" },
+      resource_logs: resourceLogsSchema,
     },
   };
   const reviewSchema = {
@@ -249,6 +278,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" },
       perf_exempt: { type: "boolean", description: "true only when it was DECIDED that the speed is accepted as it is" },
+      resource_logs: resourceLogsSchema,
     },
   };
   const simplifySchema = {
@@ -268,6 +298,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       no_oracle_time: noOracleTime,
       backends: { type: "array", items: backendResultSchema, description: "timings of the simplified branch: Optimize starts from them" },
+      resource_logs: resourceLogsSchema,
     },
   };
   const optimizeSchema = {
@@ -289,6 +320,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       accuracy_ok: { type: "boolean" },
       waits_for: waitsForSchema,
       test_commands: { type: "string" },
+      resource_logs: resourceLogsSchema,
     },
   };
   const mergedSchema = {

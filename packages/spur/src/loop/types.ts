@@ -32,8 +32,18 @@ export interface Item {
   decision?: string;
 }
 
+/** How a live run may be stopped. */
+export type StopPolicy = "immediate" | "after_steps" | "after_items" | "after_queue";
+
+/** How a live run may be paused. */
+export type PauseMode = "immediate" | "after_steps";
+
 /** What a person tells a run that is going (./loop.ts `receive`). */
-export type Message = { kind: "add"; items: Item[] };
+export type Message =
+  | { kind: "add"; items: Item[] }
+  | { kind: "stop"; policy: StopPolicy }
+  | { kind: "pause"; mode?: PauseMode }
+  | { kind: "unpause" };
 
 /** How an item goes on that could not by itself: what an agent that had no part in it says. */
 export interface Decision {
@@ -86,6 +96,28 @@ export interface Research {
   risks?: string;
 }
 
+/** Structured or raw-log telemetry from compute/build jobs read by the agent so Spur can refine the Pareto frontier. */
+export interface ResourceLogEntry {
+  task_class?: "build" | "test" | "bench" | "verify" | "port" | "custom";
+  backend?: string;
+  cluster?: string;
+  job_ref?: string;
+  cpus?: number;
+  memory_gib?: number;
+  gpus?: number;
+  time_limit_seconds?: number;
+  queue_s?: number;
+  run_s?: number;
+  peak_rss_gib?: number;
+  cpu_util_pct?: number;
+  gpu_util_pct?: number;
+  exit_code?: number;
+  outcome?: "ok" | "oom" | "timeout" | "gpu_idle" | "overqueued" | "failed";
+  cache_hit?: boolean;
+  raw_log_excerpt?: string;
+  note?: string;
+}
+
 /** What Implement, Port and Repair answer. */
 export interface Stage {
   status: "green" | "red" | "blocked";
@@ -105,6 +137,8 @@ export interface Stage {
   waits_for?: string[];
   /** Stopped by what stopped the attempt before it. */
   same_obstacle?: boolean;
+  /** Resource & timing observations read from molq/build logs for Spur's Pareto allocator. */
+  resource_logs?: ResourceLogEntry[];
 }
 
 export interface BackendResult {
@@ -151,6 +185,7 @@ export interface Verify {
   problems?: Problem[];
   perf_exempt?: boolean;
   perf_exempt_reason?: string;
+  resource_logs?: ResourceLogEntry[];
 }
 
 export interface Suggestion {
@@ -198,6 +233,7 @@ export interface Recheck {
   full_check: boolean;
   /** It was decided that its speed is accepted as it is. */
   perf_exempt?: boolean;
+  resource_logs?: ResourceLogEntry[];
 }
 
 export interface Optimize {
@@ -214,6 +250,7 @@ export interface Optimize {
   threads?: number;
   accuracy_ok?: boolean;
   waits_for?: string[];
+  resource_logs?: ResourceLogEntry[];
 }
 
 export interface Simplify {
@@ -226,6 +263,7 @@ export interface Simplify {
   t_oracle_s?: number;
   oracle_threads?: number;
   backends?: BackendResult[];
+  resource_logs?: ResourceLogEntry[];
 }
 
 /** What the agent that settled a merge says. */

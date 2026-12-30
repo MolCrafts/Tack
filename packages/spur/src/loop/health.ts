@@ -27,7 +27,7 @@ export interface HealthOptions {
 /** Run one deterministic health & drift check pass. */
 export async function runHealthCheck(run: Run, last: Lastly, options: HealthOptions = {}): Promise<void> {
   const { state, deps, repository, trunk, branch, log, wake } = run;
-  if (state.halt === "fatal_env" || state.draining) return;
+  if (state.halt === "fatal_env" || state.draining || state.paused) return;
 
   const soft = options.softFreeBytes ?? SOFT_FREE_BYTES;
   const hard = options.hardFreeBytes ?? HARD_FREE_BYTES;

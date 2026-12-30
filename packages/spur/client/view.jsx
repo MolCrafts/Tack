@@ -128,10 +128,18 @@ function Start({ data, sessionId, close, select, refresh }) {
 }
 
 /** What each way of stopping does (../src/runs.ts). */
-const stopChoices = ({ series, ending, stop }) => [
-  ...(series || ending
+const stopChoices = ({ series, ending, stopPolicy, stop }) => [
+  ...(series || ending || stopPolicy === "after_steps"
     ? []
-    : [{ label: "End After Current Steps", detail: "Agents finish what they are doing. Nothing new starts.", action: () => stop("end") }]),
+    : [
+        { label: "End After Current Steps", detail: "Agents finish what they are doing. Nothing new starts.", action: () => stop("stop", "after_steps") },
+        ...(stopPolicy === "after_items"
+          ? []
+          : [{ label: "Finish Active Items", detail: "Finish items already in progress through merge; keep queued items for resume.", action: () => stop("stop", "after_items") }]),
+        ...(stopPolicy === "after_queue"
+          ? []
+          : [{ label: "Drain Queue", detail: "Finish all queued items through merge, skip new discovery waves.", action: () => stop("stop", "after_queue") }]),
+      ]),
   {
     label: "Cancel Now",
     detail: series
@@ -247,10 +255,10 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
     else if (slug && items) setSlug("");
     else closeSheet();
   };
-  const stop = (action) => {
+  const stop = (action, policy) => {
     stopAnchor.trigger.focus();
     stopping.current = true;
-    act({ action, run: run.id }, () => action === "end" && setEnding(run.id));
+    act(policy ? { action, run: run.id, policy } : { action, run: run.id }, () => (action === "end" || policy === "after_steps") && setEnding(run.id));
   };
   // Stop goes away with the run it stopped; what stands in its place is Resume.
   React.useLayoutEffect(() => {
@@ -296,6 +304,14 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
             <IconButton icon="play" label="Resume Run" disabled={busy} onClick={() => act({ action: "resume", run: run.id })} />
           </span>
         )}
+        {run?.cancellable && live && !series && (
+          <IconButton
+            icon={run.paused ? "play" : "pause"}
+            label={run.paused ? "Resume Paused Run" : "Pause Run"}
+            disabled={busy}
+            onClick={() => act({ action: run.paused ? "unpause" : "pause", run: run.id })}
+          />
+        )}
         {run?.cancellable && live && (
           <IconButton
             className="tv-icon ad-stop"
@@ -313,7 +329,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
         {current && list.data?.spur && <IconButton className="tv-icon ad-start" icon="plus" label="Start Run" onClick={() => openPanel("start")} />}
       </ContextBar>
       {stopAnchor && run && (
-        <ContextMenu anchor={stopAnchor} close={closeMenu} items={stopChoices({ series, ending: ending === run.id, stop })} />
+        <ContextMenu anchor={stopAnchor} close={closeMenu} items={stopChoices({ series, ending: ending === run.id, stopPolicy: run.stopPolicy, stop })} />
       )}
 
       {series && phases.length > 0 && <PipelinePhases run={run} phases={phases} onPick={openPanel} />}
@@ -332,7 +348,15 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                   {model.trunk.suite?.ok === false && `The complete suites failed on ${model.trunk.name}.`}
                 </div>
                 <div className="ad-said" role="status">
-                  {ending === run.id ? (live ? "The run ends after the current steps." : "The run has ended.") : ""}
+                  {run.paused
+                    ? "The run is paused until resumed."
+                    : ending === run.id || run.stopPolicy === "after_steps"
+                      ? (live ? "The run ends after the current steps." : "The run has ended.")
+                      : run.stopPolicy === "after_items"
+                        ? (live ? "Finishing active items; queued items stay for resume." : "Stopped after active items.")
+                        : run.stopPolicy === "after_queue"
+                          ? (live ? "Draining queued items without new waves." : "Drained queued items.")
+                          : ""}
                 </div>
                 <TrunkRed {...model.trunk} />
                 <div className="ad-main">

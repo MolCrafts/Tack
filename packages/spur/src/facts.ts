@@ -1,5 +1,6 @@
-/**
- * What the loop says about itself, as data: the run's set-up and what became
+import type { PauseMode, StopPolicy } from "./loop/types.js";
+
+/** What the loop says about itself, as data: the run's set-up and what became
  * of every item. The loop tells one fact at a time, the board folds them into
  * the run's `facts`, and progress, stats and report read only those and the
  * agent calls. Log lines are for people; nothing is read back out of them.
@@ -71,6 +72,10 @@ export interface RunFacts {
   retries: string[];
   /** Live dynamic dependency graph (`slug -> prerequisite slugs`), present once dependencies exist. */
   deps?: Record<string, string[]>;
+  /** Live control state for pause/unpause and stop policies. */
+  paused?: boolean;
+  pauseMode?: PauseMode;
+  stopPolicy?: StopPolicy;
 }
 
 export type Fact =
@@ -83,7 +88,9 @@ export type Fact =
   /** The complete suites ran on this commit of the target branch. */
   | { fact: "suite"; commit: string; ok: boolean }
   /** Its next step waits for a free place. */
-  | { fact: "next"; slug: string; phase: string };
+  | { fact: "next"; slug: string; phase: string }
+  /** Live run control state changed (paused / resumed / stop policy). */
+  | { fact: "control"; paused?: boolean; pauseMode?: PauseMode; stopPolicy?: StopPolicy };
 
 /** The states in which no step of the item is going on. */
 export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed_over", "blocked", "again", "parked"]);
@@ -99,6 +106,12 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
     }
     case "census":
       facts.round = said.round;
+      return;
+    case "control":
+      if (said.paused !== undefined) facts.paused = said.paused;
+      if (said.pauseMode !== undefined) facts.pauseMode = said.pauseMode;
+      else if (said.paused === false) delete facts.pauseMode;
+      if (said.stopPolicy !== undefined) facts.stopPolicy = said.stopPolicy;
       return;
     case "suite":
       facts.suite = { commit: said.commit, ok: said.ok, at };

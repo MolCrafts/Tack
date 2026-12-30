@@ -124,10 +124,11 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
         { label: `culprits-${commit.slice(0, 9)}`, phase: "Deliver", schema: schemas.culprits },
       ),
 
-    retro: ({ round, batch, merged, held, proposed }: { round: number; batch: readonly Settled[]; merged: readonly string[]; held: readonly Settled["note"][]; proposed: readonly string[] }) =>
+    retro: ({ round, batch, merged, held, proposed, resourceSummary }: { round: number; batch: readonly Settled[]; merged: readonly string[]; held: readonly Settled["note"][]; proposed: readonly string[]; resourceSummary?: string }) =>
       serve<Retro>(
         law +
           `RETRO round ${round}. What happened: ${JSON.stringify(batch.map(({ note, ...entry }) => entry))}. ` +
+          (resourceSummary ? `RESOURCE TELEMETRY: ${resourceSummary}. ` : "") +
           `1) Append to ## findings of ${ledger} (create the section if missing) what cost time and will again: a failure that recurs, a step workers had to rediscover, a disposable script written again (look in the worktrees and run directories before they are removed). One line per finding: a kebab-case key for its cause, the detail, the date. Reuse the key already there when the cause is the same, and report count as the times it now appears. ` +
           `2) If a finding has appeared at least twice, propose exactly ONE durable fix for the one that costs most: a reusable tool, a type or static check (prefer enabling a rule in an existing linter or a fast <2s path-scoped hook in .pre-commit-config.yaml; never pile slow test suites into pre-commit — heavy checks belong in affected-only pre-push or CI; retire/demote stale hooks that slow commits down), or an edit to a skill, whichever makes the mistake impossible or the step free. Only propose: it becomes an ordinary item with its own verification. Never change a test, tolerance, benchmark or gate, and not the ones that judged this work. Already proposed: ${proposed.join(", ") || "none"}. Omit proposal when nothing recurs. ` +
           (skillPath && verifier?.status !== "missing"

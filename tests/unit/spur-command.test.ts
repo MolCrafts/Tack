@@ -118,4 +118,23 @@ describe("tack spur", () => {
     expect(progressLines(run1, seen)).toEqual(["20:00:01  phase A", "20:00:02  b"]);
     expect(progressLines(run1, seen)).toEqual([]);
   });
+
+  it("sends stop policies, pause/unpause, and resume --more-waves over the API", async () => {
+    const { fetch, posts } = web();
+    const t = context();
+    writeFileSync(join(t.home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));
+    const deps = { fetch, env: {}, cwd: t.home, sleep: async () => {}, startWeb: async () => "" };
+    expect(await run(["pause", "r1", "--immediate"], t.ctx, deps)).toBe(0);
+    expect(await run(["unpause", "r1"], t.ctx, deps)).toBe(0);
+    expect(await run(["stop", "r1", "--after-items"], t.ctx, deps)).toBe(0);
+    expect(await run(["cancel", "r1", "--after-queue"], t.ctx, deps)).toBe(0);
+    expect(await run(["resume", "r1", "--more-waves", "4"], t.ctx, deps)).toBe(0);
+    expect(posts).toEqual([
+      { action: "pause", run: "r1", mode: "immediate" },
+      { action: "unpause", run: "r1" },
+      { action: "stop", run: "r1", policy: "after_items" },
+      { action: "stop", run: "r1", policy: "after_queue" },
+      { action: "resume", run: "r1", more_waves: 4 },
+    ]);
+  });
 });

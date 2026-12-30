@@ -120,7 +120,7 @@ export class Molq {
     return this.call(["job", "cancel", "--ref", JSON.stringify(ref)], 300_000);
   }
 
-  logs(ref: Record<string, unknown>, stream: "stdout" | "stderr") {
+  logs(ref: Record<string, unknown>, stream: "stdout" | "stderr" | "gpu" | "watchdog") {
     return this.call(["job", "logs", "--ref", JSON.stringify(ref), "--stream", stream], 300_000);
   }
 
