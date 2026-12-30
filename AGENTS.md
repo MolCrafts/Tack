@@ -154,9 +154,13 @@ node scripts/runtime-closure.ts diff     # unreviewed / stale / forbidden runtim
 Every commit and merge runs lint and typecheck (`.githooks/`); never skip them with
 `--no-verify`.
 
-CI (`.github/workflows/test.yml`, MolCrafts CI pinned at `f545bed`) runs on
-every push and on PRs to `dev` and `master`: build, lint, typecheck and
-the tests (`npx rstest run`, on that build); and the workflow policy check. Lint config is
+CI runs the checks of `.github/ci.toml` (build, lint, typecheck, the unit tests on
+that build, the Chromium gate) on GitHub for `master`: on a PR into it and on
+every push to it. A PR into `dev` from this repository runs nothing there, so the
+pre-push hook is its test; one from a fork runs `test`. Run a check here with
+`molci check test`, or all of them on GitHub for any branch with
+`gh workflow run test.yml --ref <branch>`. The scheme is described in
+[molcrafts-ci](https://github.com/MolCrafts/molcrafts-ci/blob/dev/docs/ci.md). Lint config is
 `rslint.config.ts` (recommended JS/TS rules, `packages/*/lib/**` ignored);
 TypeScript is strict with `noUncheckedIndexedAccess` and
 `verbatimModuleSyntax`. A new package's `src` must be added to the root
@@ -191,7 +195,6 @@ to run them. No further documentation rules are stated in the repository.
 
 ## Workflow
 
-Development happens on `dev`; CI
-accepts PRs to `dev` and `master`. Feature branches merge into `dev`
+Development happens on `dev`. Feature branches merge into `dev`
 (`Merge branch 'feat/…' into dev`), with conventional commit subjects
 (`feat(scope): …`, `ci: …`).
