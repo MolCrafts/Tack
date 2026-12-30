@@ -75,6 +75,8 @@ export function repository(cwd: string): Repository {
           if (existsSync(full)) return `unfinished git operation (${marker}) in ${cwd}`;
         }
       }
+      // Every commit and merge of the run bears it. Without one an agent makes one up and writes it into the person's checkout.
+      if ((await git("var", "GIT_COMMITTER_IDENT")).code !== 0) return `git knows no name to commit under in ${cwd}; set yours: git config user.name "…" && git config user.email "…"`;
       return undefined;
     },
     async wouldConflict(target, branch) {

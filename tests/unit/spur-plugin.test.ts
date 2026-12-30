@@ -569,6 +569,25 @@ describe("Spur pipeline execution on DSH", () => {
       [1, "worker-1", "completed"], [2, "worker-2", "completed"],
     ]);
   });
+  it("has the steps that only read run without a sandbox where its row says so, and no other step", async () => {
+    const native = bus();
+    let asks!: (label: string) => AgentOrder | undefined;
+    const series = new SeriesEvents({ on: (event: string, listener: never) => (event === AGENT_ORDER ? (asks = listener) : native.on(event as never, listener)) } as never, parseConfig({ sandboxReaders: false }).sandboxReaders);
+    const orders: unknown[] = [];
+    const engine = series.engine({
+      start(request) {
+        orders.push(asks(`${request.meta.name} child 1`)?.readOnly);
+        return { id: request.meta.name, meta: request.meta, result: Promise.resolve({ stopReason: "completed" as const, value: 1, agentsStarted: 1 }), cancel() {}, async dispose() {} };
+      },
+    }, async ({ call }) => {
+      const step = { label: "x", prompt: "p", schema: {} };
+      await call({ ...step, phase: "Research", readOnly: true });
+      await call({ ...step, phase: "Review", by: "rein" });
+      await call({ ...step, phase: "Implement" });
+    });
+    expect((await engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex" }).result).stopReason).toBe("completed");
+    expect(orders).toEqual(["unsandboxed", "unsandboxed", undefined]);
+  });
   it("tells an agent's provider how hard it is to think and which conversation to go on in, and hears back", async () => {
     const native = bus();
     let asks!: (label: string) => AgentOrder | undefined;
@@ -610,6 +629,8 @@ describe("Spur pipeline execution on DSH", () => {
       ["xhigh", undefined, true],
       ["xhigh", undefined, true],
     ]);
+    expect(parseConfig({}).sandboxReaders).toBe(true);
+    expect(parseConfig({ sandboxReaders: false }).sandboxReaders).toBe(false);
     expect(asked).toEqual(["codex", "codex", "codex", "rein", "codex"]);
     expect(heard).toEqual(["codex", "codex", "codex", "rein", "codex"].map((engine) => ({ child: "thread-7", engine })));
     expect(board.get(String(run.id))!.agents.map(({ tokens, conversation }) => [tokens, conversation])).toEqual(Array(5).fill([{ input: 10, cached: 8, output: 2 }, "thread-7"]));

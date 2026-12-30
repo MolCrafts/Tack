@@ -92,7 +92,7 @@ export class SeriesEvents {
   private readonly events = new EventEmitter();
   private readonly members = new Map<string, Member>();
 
-  constructor(ctx: WorkflowEvents) {
+  constructor(ctx: WorkflowEvents, private readonly sandboxReaders = true) {
     ctx.on("workflow/start", (info) => {
       if (!this.member(info)) this.events.emit("workflow/start", info);
     });
@@ -175,7 +175,7 @@ export class SeriesEvents {
             ...(step.item !== undefined && { item: step.item }),
             order: {
               effort: effortFor(step.phase, efforts),
-              ...((step.readOnly === true || step.by === "rein") && { readOnly: true }),
+              ...((step.readOnly === true || step.by === "rein") && { readOnly: this.sandboxReaders || ("unsandboxed" as const) }),
               // Another provider cannot open the conversation.
               ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: GO_ON } }),
               ...(step.started && {

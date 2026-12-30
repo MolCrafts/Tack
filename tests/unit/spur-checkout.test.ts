@@ -36,6 +36,8 @@ function repo() {
   mkdirSync(join(root, "src", "deep"), { recursive: true });
   const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "pipe" });
   git("init", "-q", "-b", "dev");
+  // The run commits under the name the checkout has.
+  for (const [key, value] of [["user.name", "t"], ["user.email", "t@t"]] as const) git("config", key, value);
   git("commit", "-q", "--allow-empty", "-m", "one");
   git("worktree", "add", "-q", "-b", "other", linked);
   return { root, linked, sub: join(root, "src", "deep") };

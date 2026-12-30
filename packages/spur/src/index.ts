@@ -88,7 +88,7 @@ interface ToolExec {
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = parseConfig(rawConfig);
   const adapters = deployments((rawConfig as { adapters?: unknown } | undefined)?.adapters);
-  const events = new SeriesEvents(ctx);
+  const events = new SeriesEvents(ctx, config.sandboxReaders);
   const extensions = new Extensions();
   ctx.provide?.(EXTENSIONS_SERVICE, extensions);
   // Runs started here are also recorded in the session's workspace (molab format); DSH's workspaces are read at each run.

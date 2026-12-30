@@ -305,10 +305,33 @@ describe("P0: race conditions, board durability, fatal errors, and stall watchdo
 });
 
 describe("P1 & P2: preflight, backpressure, minimal rework, and idempotent anchors", () => {
+  it("does not start where git knows no name to commit under", async () => {
+    const dir = tempDir("spur-nameless-");
+    execFileSync("git", ["init", "-q", "-b", "dev", dir]);
+    // As on a machine whose owner never set one, whatever this machine has.
+    execFileSync("git", ["-C", dir, "config", "user.useConfigOnly", "true"]);
+    execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start"]);
+    const kept = { ...process.env };
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" });
+    for (const name of ["GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"]) delete process.env[name];
+    try {
+      const run = await runSpur({ target_branch: "dev" }, happy(), { repository: repository(dir) });
+      expect(JSON.stringify(run.value)).toContain("git knows no name to commit under");
+      expect(run.labels).toEqual([]);
+      execFileSync("git", ["-C", dir, "config", "user.name", "t"]);
+      execFileSync("git", ["-C", dir, "config", "user.email", "t@t"]);
+      expect(await repository(dir).preflight!("dev", true)).toBeUndefined();
+    } finally {
+      for (const name of Object.keys(process.env)) if (!(name in kept)) delete process.env[name];
+      Object.assign(process.env, kept);
+    }
+  });
+
   it("F4: preflight fails fast on missing target branch or unfinished git merge with 0 agent calls", async () => {
     const dir = tempDir("spur-preflight-");
     const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
     git("init", "-q", "-b", "dev");
+    for (const [key, value] of [["user.name", "t"], ["user.email", "t@t"]] as const) git("config", key, value);
     git("commit", "-q", "--allow-empty", "-m", "init");
 
     const missing = await runSpur({ target_branch: "no-such-branch" }, happy(), { repository: repository(dir) });
@@ -532,6 +555,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
     const dir = tempDir("spur-drift-");
     const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
     git("init", "-q", "-b", "dev");
+    for (const [key, value] of [["user.name", "t"], ["user.email", "t@t"]] as const) git("config", key, value);
     writeFileSync(join(dir, "shared.txt"), "base\n");
     git("add", ".");
     git("commit", "-qm", "base");

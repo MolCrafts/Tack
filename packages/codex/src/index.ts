@@ -69,6 +69,9 @@ export function parseConfig(raw: unknown): Config {
   return parsed.data;
 }
 
+/** Whether a run is held to Codex's read-only sandbox: whoever starts it says so, else the row. */
+export const sandboxed = ({ readOnly }: Pick<Config, "readOnly">, order: AgentOrder | undefined): boolean => (order?.readOnly === undefined ? readOnly : order.readOnly === true);
+
 class CodexProvider implements SubagentProvider {
   readonly capabilities = { ...NO_START_CAPABILITIES, outputSchema: true };
   readonly inheritsParentContext = false;
@@ -109,7 +112,7 @@ class CodexProvider implements SubagentProvider {
     const cwd = assertUsableCwd("codex", "child cwd", request.cwd);
     const target = recordTarget(cwd, this.config.activityDir);
     const order = request.label === undefined ? undefined : (this.ctx as unknown as { bail(event: string, label: string): AgentOrder | undefined }).bail(AGENT_ORDER, request.label);
-    const readOnly = this.config.readOnly || order?.readOnly === true;
+    const readOnly = sandboxed(this.config, order);
     if (readOnly) await needSandbox();
     return startCodexRun(request, {
       cwd,

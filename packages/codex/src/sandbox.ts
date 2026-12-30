@@ -36,5 +36,5 @@ let probed: Promise<SandboxProbe> | undefined;
 export async function needSandbox(probe: () => Promise<SandboxProbe> = () => probeSandbox(codexBinary())): Promise<void> {
   const answer = await (probed ??= probe());
   if (answer.state === "unknown") probed = undefined;
-  if (answer.state === "refused") throw new Error(`this machine refuses Codex's sandbox, and without it an agent that may only read can run no command: ${answer.reason}`);
+  if (answer.state === "refused") throw new Error(`this machine refuses Codex's sandbox, and without it an agent that may only read can run no command (Spur's go without it when its row tack-spur says sandboxReaders: false): ${answer.reason}`);
 }

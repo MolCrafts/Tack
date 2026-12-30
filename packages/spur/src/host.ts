@@ -17,6 +17,8 @@ export interface WorkflowsConfig {
   resumeOnStart: boolean;
   /** Interrupt a worker agent that emits no activity for this many ms (0 disables; default 15 min). */
   stallTimeoutMs?: number;
+  /** false: the steps that only read (Research, Review, Decide) run without the provider's read-only sandbox, held by their instructions; for a machine that refuses it. Rein's GitHub bot is not Spur's and keeps its own. */
+  sandboxReaders?: boolean;
 }
 
 export function parseConfig(raw: unknown): WorkflowsConfig {
@@ -28,8 +30,9 @@ export function parseConfig(raw: unknown): WorkflowsConfig {
   if (value.resumeOnStart !== undefined && typeof value.resumeOnStart !== "boolean") throw new Error("tack-spur: resumeOnStart must be a boolean");
   const resumeOnStart = (value.resumeOnStart as boolean | undefined) ?? persist;
   if (resumeOnStart && !persist) throw new Error("tack-spur: resumeOnStart needs persist (the board is what remembers the runs)");
+  if (value.sandboxReaders !== undefined && typeof value.sandboxReaders !== "boolean") throw new Error("tack-spur: sandboxReaders must be a boolean");
   const stallTimeoutMs = typeof value.stallTimeoutMs === "number" && Number.isFinite(value.stallTimeoutMs) && value.stallTimeoutMs >= 0 ? Math.floor(value.stallTimeoutMs) : 15 * 60_000;
-  return { provider, maxResultChars, persist, resumeOnStart, stallTimeoutMs, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
+  return { provider, maxResultChars, persist, resumeOnStart, stallTimeoutMs, sandboxReaders: value.sandboxReaders !== false, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
 }
 
 interface SubagentRuntime {

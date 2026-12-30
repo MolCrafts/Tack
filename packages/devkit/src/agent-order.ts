@@ -24,8 +24,8 @@ export interface AgentOrder {
   effort?: string;
   /** Go on in this conversation with these words. Where it does not open, the agent starts anew with its prompt. */
   resume?: { conversation: string; say: string };
-  /** It reads and changes nothing, whatever the provider's row allows. */
-  readOnly?: true;
+  /** It reads and changes nothing, whatever the provider's row allows. `unsandboxed`: its instructions hold it to that, and the provider's sandbox for readers, also one the row asks for, is not used. */
+  readOnly?: true | "unsandboxed";
   /** The agent is at work: a command it ran, something it said, or only a sign of life. */
   heard?(event: AgentEvent): void;
   /** The conversation the agent is in; it can be resumed later. */

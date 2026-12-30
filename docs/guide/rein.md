@@ -31,8 +31,9 @@ from none.
     effort: high
 ```
 
-Inside Tack, Rein runs with the row's `permissionMode`, by default `never`:
-Codex's own configured sandbox, the same as Spur's workers. So it can build and
+Inside Tack, Rein runs in Codex's `read-only` sandbox. Where Spur's row says
+`sandboxReaders: false`, Spur's reviews run with the row's `permissionMode` instead, by default `never`:
+Codex's own configured sandbox, the same as Spur's workers. So they can build and
 run tests in a temporary directory where that sandbox lets it, and where Codex
 is configured without a sandbox only its instructions keep it from writing. The
 bot's readers always run in Codex's `read-only` sandbox, whatever the row or

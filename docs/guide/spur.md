@@ -250,7 +250,7 @@ item also has to work the way a user reaches it.
 - *Afterwards.* The return value's `audit` lists a few merged items with their
   evidence, for a person to read: first those that merged although something was held
   against them, with the decision, then those that needed most repair.
-  `regressions` lists behaviour the product no longer shows.
+  `regressions` lists behaviour the product no longer shows although no item set out to change it.
 
 The loop enforces these gates on what the agents report. It does not open the
 evidence files itself.
@@ -518,11 +518,21 @@ it on when the service is back. The census, the merge step and the ledger are as
 up to eight times, over about three quarters of an hour; no verified branch is
 worked on again because a merge step died.
 
+**Commits** bear the name git has in the project (`user.name`, `user.email`). A run does not start without
+one, and its agents may not change git's configuration.
+
 **A machine that cannot do it.** What no other attempt would change stops the run with status
 `fatal_env` and the reason, and keeps every item as it was, to be carried on when it is put right: a login
 that expired, a full disk, a model the service does not offer. So does a machine that refuses Codex's
 sandbox (a container without user namespaces): Research, Review and Decide only read, that
-sandbox holds them to it, and without it none of their commands would run.
+sandbox holds them to it, and without it none of their commands would run. To let them run there
+without a sandbox, held by their instructions only, set it in the profile's `cordis.patch.yml`
+(a row's `config` is replaced as a whole). Rein's GitHub bot is separate and keeps its sandbox:
+
+```yaml
+- id: tack-spur
+  config: { provider: codex, sandboxReaders: false }
+```
 
 **Stopping.** The run stops when no gaps remain, the census stalls, items keep
 ending blocked (`max_fail_waves` × half of `agents` in a row), no agent answers, or
