@@ -933,8 +933,10 @@ describe("Pareto resource brain and log-driven allocation", () => {
     expect(recommend(wide, { running: 5, queued: 2 }).point.cpus).toBe(16);
     // Mostly one core: 100 s, and 100 core seconds that divide.
     expect(recommend(report("narrow", 8, 113, "3m20.000s 0m0.500s")).point.cpus).toBe(1);
-    // Timings keep the threads they are compared at.
+    // A timing takes the threads the project sets for its benchmark: no number of ours stands in its place.
     expect(recommend(wide, {}, "bench").point.cpus).toBe(8);
+    const words = new ParetoAllocator().promptBlock({ slug: "a", taskClass: "bench", backend: "cpu", defaults });
+    expect(words).toContain("cpus=<the threads the project sets for the benchmark>");
   });
 
   it("persists agent resource_logs into Journal and feeds Pareto recommendations across Spur restarts", async () => {

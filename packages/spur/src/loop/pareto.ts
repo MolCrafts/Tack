@@ -512,7 +512,7 @@ export class ParetoAllocator {
     if (latest.outcome === "overqueued") {
       const lighter = enforceFloors({
         ...latest.requested,
-        cpus: Math.max(2, Math.ceil(latest.requested.cpus * 0.6)),
+        cpus: taskClass === "bench" ? latest.requested.cpus : Math.max(2, Math.ceil(latest.requested.cpus * 0.6)),
         memory_gib: Math.max(minMemoryGib ?? 4, Math.ceil(latest.requested.memory_gib * 0.75)),
       });
       return {
@@ -525,7 +525,7 @@ export class ParetoAllocator {
       };
     }
 
-    // Where the jobs said how busy their cores were, the best size follows, also one that nobody tried. A timing keeps the threads it is compared at.
+    // Where the jobs said how busy their cores were, the best size follows, also one that nobody tried. A timing takes the threads the project sets for its benchmark.
     const scaling = taskClass === "bench" ? undefined : scalingOf(history);
     if (scaling !== undefined) {
       const live = chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster);
@@ -545,7 +545,7 @@ export class ParetoAllocator {
     }
 
     // Explore downsizing over-provisioned CPUs when utilization log was low (< 30% on >= 8 CPUs).
-    if (latest.outcome === "ok" && latest.cpuUtilPct !== undefined && latest.cpuUtilPct < 30 && latest.requested.cpus >= 8) {
+    if (taskClass !== "bench" && latest.outcome === "ok" && latest.cpuUtilPct !== undefined && latest.cpuUtilPct < 30 && latest.requested.cpus >= 8) {
       const slim = enforceFloors({ ...latest.requested, cpus: Math.max(2, Math.ceil(latest.requested.cpus * 0.5)) });
       return {
         point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...slim }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
@@ -598,10 +598,11 @@ export class ParetoAllocator {
     const rec = this.recommend(query);
     const { point, basis, minMemoryGib, minTimeLimitS, reason } = rec;
     const floors = [minMemoryGib !== undefined && `min_mem=${minMemoryGib}GiB`, minTimeLimitS !== undefined && `min_time=${minTimeLimitS}s`].filter(Boolean).join(", ");
-    const spec = `${point.cluster ? `cluster=${point.cluster}, ` : ""}cpus=${point.cpus}, memory_gib=${point.memory_gib}, gpus=${point.gpus}, time_limit_seconds=${point.time_limit_seconds}`;
+    const cpus = query.taskClass === "bench" ? "<the threads the project sets for the benchmark>" : point.cpus;
+    const spec = `${point.cluster ? `cluster=${point.cluster}, ` : ""}cpus=${cpus}, memory_gib=${point.memory_gib}, gpus=${point.gpus}, time_limit_seconds=${point.time_limit_seconds}`;
     return (
       `SPUR RESOURCE BRAIN (molq submits; Spur decides): for ${query.taskClass}${query.backend ? `/${query.backend}` : ""}, use [${spec}] (${basis}: ${reason}${floors ? `; floors: ${floors}` : ""}). ` +
-      `These numbers are for the main job of this step; ask for less where a job is plainly smaller (a script of one thread: 1 cpu), and for a timing ask for exactly the threads that both programs run with. ` +
+      `These numbers are for the main job of this step; ask for less where a job is plainly smaller (a script of one thread: 1 cpu), and for a timing ask for exactly the threads that the project sets for that benchmark (its suite, options or profile), the same for both programs. ` +
       `Begin each job's script with this line, and put the three lines it prints at the end of stdout into raw_log_excerpt with the cpus asked for: trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT. ` +
       `After each molq job, read \`molq job status --ref '<ref>'\` and \`molq job logs --ref '<ref>' --stream stderr${point.gpus > 0 ? " (and --stream gpu / --stream watchdog)" : ""}\` and report timing/RSS/utilization or \`raw_log_excerpt\` in \`resource_logs\` so Spur updates the Pareto frontier. `
     );
