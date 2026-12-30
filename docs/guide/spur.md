@@ -130,18 +130,21 @@ and a free place takes the next one at once (see
    below what double precision or the oracle itself reaches) and a source its reference
    numbers come from.
    It only refills the pool, and runs again when the pool is low.
-3. **Research** (read-only, the theory of the item): the oracle's algorithm from its source, with
+3. **Order**: the [lead](#leads) of the item's area makes a work order of it, unless the
+   census already said what is needed. A clear change goes straight to step 5.
+4. **Research** (read-only, the theory of the item): the oracle's algorithm from its source, with
    citations, its cost, what makes it fast, and a kernel design per backend.
    The oracle fixes the observable and tolerance, not the method: when a
    better algorithm exists or the oracle has none, the worker designs its own
-   and documents the derivation. It also names every file the plan edits.
-4. **Implement**: the CPU path in the item's own worktree, with unit tests, an
+   and documents the derivation. It also names every file the plan edits. The lead
+   checks the plan before anybody writes.
+5. **Implement**: the CPU path in the item's own worktree, with unit tests, an
    offline oracle pin and the user documentation of what changed.
-5. **Port**: each further backend behind the same interface, with a test
+6. **Port**: each further backend behind the same interface, with a test
    against the CPU path.
    Where `merge` is set, Tack then runs the project's quick check in the worktree
    itself; what it finds is repaired before anybody reads the code.
-6. **Review**, by [Rein](rein.md): a local call to the subagent `rein`, a fresh
+7. **Review**, by [Rein](rein.md): a local call to the subagent `rein`, a fresh
    agent that reads and does not write. It gets the task and the diff,
    documentation included, not the author's plan. Problems it can
    show hold the merge up (see [Repair rounds](#repair-rounds)).
@@ -149,28 +152,28 @@ and a free place takes the next one at once (see
    what fits this branch goes to the next two steps; larger ideas and those turned
    down with a reason go to the ledger as items a later census may pick.
    `"review": false` leaves the whole step out.
-7. **Simplify**: repair what the review showed to be wrong, apply its design
+8. **Simplify**: repair what the review showed to be wrong, apply its design
    suggestions that are right and fit this diff, say why for the others, and
    shrink the diff. Repaired code is looked at by another agent at once. It ends
    with timings of every backend and the oracle; what Implement or Port timed and
    no change since then touches is taken over, and where it changes no code it runs no test.
-8. **Optimize**: starts from those timings and the review's speed suggestions,
+9. **Optimize**: starts from those timings and the review's speed suggestions,
    one round each within `max_optimize_rounds`: profile, make one change per
    round, and keep it only if accuracy holds and it gains `min_round_gain`
    (default 1.03×). Otherwise it is reverted.
-9. **Verify**, once, on the code as it will be merged, by an agent that did not
+10. **Verify**, once, on the code as it will be merged, by an agent that did not
     write it: CPU against the pin, every other backend against CPU and the pin,
     timings per backend and for the oracle, a drive of the public entry point on
     every backend that runs, and a negative control. It runs the tests the change
     can reach, not the whole suite, runs the examples in the documentation as
     written, and reads what changed since the review. What it finds is
     [repaired and checked again](#repair-rounds).
-10. **Deliver**: see [Merging](#merging). With `"deliver": "pr"` it pushes the
+11. **Deliver**: once the lead has [approved the merge](#leads); see [Merging](#merging). With `"deliver": "pr"` it pushes the
     branches and opens PRs. What it cannot prove or undo is [decided](#deciding) first.
-11. **Retro**: what went wrong or was done twice goes to the ledger's
+12. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
     static check) becomes an ordinary item, one at a time beside the others.
-12. **Finish**: once an item is merged or blocked, Tack itself (no
+13. **Finish**: once an item is merged or blocked, Tack itself (no
     agent) cancels its molq jobs, and removes its worktree, its build
     directories here and on the build machine, and its branch if the target
     branch holds it. A branch that is not merged stays; work never committed is
@@ -180,11 +183,32 @@ and a free place takes the next one at once (see
     go too, as do Python's `__pycache__` and core dumps. No other directory is removed for
     its name, and a file called `core` only when it is a core dump. `left_on_disk` in the result lists what is still there, and why:
     also the branches and worktrees that stay because their items are not merged or not proven.
-13. **Ledger**: done, blocked and pending, with the numbers. The next run reads
+14. **Ledger**: done, blocked and pending, with the numbers, kept by the lead where all of it is of one area. The next run reads
     it. The ledger is `<repo>/.tack/spur/ledgers/<target>.md` (or the `ledger`
     argument), which git ignores, so no branch or PR carries it. Only the rounds of the loop
     write it, one at a time: workers return what belongs in it. Workers also never
     commit run logs, job ids or timing tables; those go in their summaries.
+
+<a id="leads"></a>
+**Leads.** Each of the `areas` has a lead (without `areas`, one for the whole target): an
+agent that answers for the items there. Set `areas` so that each has about ten agents. It
+
+- *gives out the work*: whether an item needs a theory first, what must be merged before,
+  and what the worker has to know. An item the census describes in full needs no order;
+- *checks each plan*: is what it builds on there, and do its reference numbers test the
+  acceptance. It may send a plan back once;
+- *answers questions*. A worker that does not know how to go on commits what it has and asks.
+  It gives up its place meanwhile, and goes on in the same conversation with the answer (another
+  provider than Codex: a new agent, with the handover and the answer). After three questions in one step the item is [decided](#deciding);
+- *reads the reports* of the reviewer and the verifiers before anything is repaired. What it
+  refuses to have repaired needs a reason, which stays on record with the merge;
+- *approves every merge*, or sends the branch back with what is to be done. Without its word nothing is
+  merged; what it cannot settle, or something still held against a branch it does not accept, is [decided](#deciding) by an agent that had no part in it.
+
+A lead uses a place only while it answers, and answers all that waits for it in one turn. Its
+conversation goes on from turn to turn, the first one from the census where there is one area;
+after twenty turns a new agent takes over from the area's brief and the latest rulings. Rulings are kept in
+the journal: a run that is carried on does not ask again.
 
 <a id="what-an-agent-knows"></a>
 **What an agent knows.** Every step is a new agent. So that it need not read again what

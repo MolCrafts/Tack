@@ -1,4 +1,5 @@
 /** Bookkeeping: the retrospective, the last stage and the ledger, for whatever finished meanwhile. */
+import type { Worker } from "../core/engine.js";
 import { diagnoseCiChecks, shouldProposePreCommitRule } from "./ci.js";
 import { FatalRunError } from "./errors.js";
 import type { Lastly } from "./lastly.js";
@@ -6,7 +7,7 @@ import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 
 export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: Lastly) {
-  const { state, settings, gates, calls, journal, office, briefs, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, areaOf, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
+  const { state, settings, gates, calls, journal, office, briefs, leads, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, areaOf, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
   const { tooling, maxWaves, deliver } = settings;
 
   async function closeRound(): Promise<void> {
@@ -52,11 +53,15 @@ export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: La
       // An item that goes on keeps its worktree and its build; everything else goes, now that Retro has looked at it.
       for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !inHand(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && deliver === "merge" });
       const learnt = [...new Set(batch.map(({ slug }) => slug))].map((slug) => ({ slug, area: areaOf.get(slug), handed: journal.handovers(slug) })).filter(({ handed }) => handed.length > 0);
-      const record = () =>
+      const book = (lead: Worker | undefined) =>
         withLedger(() => {
           phase("Ledger");
-          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable, learnt });
+          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable, learnt, lead });
         });
+      const its = new Set(batch.map(({ slug }) => areaOf.get(slug)));
+      let tried = 0;
+      // What is all of one area, its lead books; asked again after a failure, a new agent does.
+      const record = () => (its.size === 1 && tried++ === 0 ? leads.within([...its][0], book) : book(undefined));
       const [written] = await Promise.all([calls.insist(record), finishItems(`w${round}`)]);
       if (written !== null) {
         for (const line of briefs.put(written.briefs)) log(line);

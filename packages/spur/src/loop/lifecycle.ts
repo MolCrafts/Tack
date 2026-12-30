@@ -7,13 +7,14 @@
 import { firstLine } from "./calls.js";
 import { FatalRunError } from "./errors.js";
 import { green } from "./gates.js";
+import { stepKey } from "./journal.js";
 import { type Parked, type Run, SILENT_ATTEMPTS, stateOf } from "./run.js";
 import { DECIDED, decided, type Decision, type Done, type Item, type Message, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Verify, type Work } from "./types.js";
 
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, verifyFp, gates, calls, office, journal, repository, signal, log, item, pool, ready, researching, writing, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, demand } = run;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, spawn, demand } = run;
   const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
 
   /**
@@ -360,8 +361,33 @@ export function lifecycle(run: Run) {
     const hold = gates.holdReason(task.item, work.verify!, gates.evidenceVerdict(work.required, work.verify!, work.evidence ?? []));
     const done = doneOf(task, work);
     log(`${slug}: green (${done.speed}${done.accuracy === "exact" ? "" : `; ${done.accuracy}`})`);
-    if (hold !== undefined) return holdBack(task, work, done, hold);
-    approve(task, work, done);
+    approving.set(slug, task);
+    tell(slug, { state: "green", note: `its lead has the reports; ${done.speed}`, ...judged(work) });
+    spawn(judge(task, work, done, hold));
+  }
+
+  /** Nothing goes into the target branch before the lead of its area said so. */
+  async function judge(task: Task, work: Work, done: Done, hold: string | undefined): Promise<void> {
+    const { slug } = task.item;
+    const refused = (work.refused ?? []).map(({ title, why }) => `"${title}" was found and not repaired: ${why}`);
+    const text =
+      `${slug}: ${task.item.title}. Acceptance: ${task.item.acceptance}. Branch ${done.branch}${done.worktree ? ` in ${done.worktree}` : ""}, against ${branch}. ` +
+      `The reviewer: ${work.reviewed ?? "no review in this attempt"}. The verifier: ${work.verify!.summary}. Accuracy: ${done.accuracy}. Speed: ${done.speed}. Repair rounds: ${work.repairs ?? 0}. Evidence: ${done.evidence.join(", ") || "none"}. ` +
+      `HELD AGAINST IT: ${[...(hold === undefined ? [] : [hold]), ...refused].join("; ") || "nothing"}.`;
+    let ruling;
+    try {
+      ruling = await leads.ask(task.item, { kind: "merge", key: stepKey(slug, task.retry, `merge${task.merges ? `-${task.merges}` : ""}`), ...(work.pass && { pass: work.pass }), text });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof FatalRunError)) throw error;
+      approving.delete(slug);
+      return void ready.unshift(task);
+    }
+    approving.delete(slug);
+    wake();
+    if (ruling?.decision === "accept") return approve(task, work, { ...done, ...((hold !== undefined || refused.length > 0) && { why: [hold, ...refused].filter(Boolean).join("; "), decision: ruling.text }) });
+    if (ruling?.decision === "go_on") return giveBack(task, work, `its lead sent it back: ${ruling.text}`, false, false, true);
+    holdBack(task, work, done, [hold, ruling === null ? "nobody approved its merge" : `its lead could not settle it${ruling.text ? `: ${ruling.text}` : ""}`].filter(Boolean).join("; "));
   }
 
   /** Verified, and nothing is held against it any more: it waits for its merge. */

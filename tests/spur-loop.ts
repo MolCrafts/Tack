@@ -80,6 +80,9 @@ export const drive = (backend: string, entry = true) => ({ backend, entry_point:
 /** What a verifier that drove the public entry point reports, unless a test says otherwise. */
 export const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")], negative_control: { command: "ctest -R dfmp2", broke: "sign of K", failed: true } };
 
+/** What a lead is asked to rule on. */
+export const mattersOf = (prompt: string): { id: string; kind: string; text: string }[] => [...prompt.matchAll(/^MATTER (\S+) \((\w+)\): (.*)$/gm)].map(([, id, kind, text]) => ({ id: id!, kind: kind!, text: text! }));
+
 export function happy(overrides: Record<string, (prompt: string) => unknown> = {}, census = [ITEM]): Reply {
   let waves = 0;
   return (prompt, label) => {
@@ -111,6 +114,8 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
         ],
       };
     if (label.startsWith("optimize")) return { status: "green", summary: "", committed: true, commit: "abc", accuracy_ok: true, t_before_s: 4, t_after_s: 3, backend: "cpu" };
+    // The lead lets everything go on, and approves what nothing is held against; the rest is decided.
+    if (label.startsWith("lead-")) return { rulings: mattersOf(prompt).map(({ id, kind, text }) => ({ id, decision: kind !== "merge" ? "go_on" : text.includes("HELD AGAINST IT: nothing") ? "accept" : "give_up", text: "" })) };
     if (label.startsWith("decide")) return { decision: "give_up", text: "not worth another attempt" };
     if (label.startsWith("deliver")) return { status: "ok", summary: "", merged: ["df-mp2"], failed: [] };
     return { status: "ok", summary: "" };

@@ -5,6 +5,9 @@ import type { Merging } from "./merging.js";
 import type { Run } from "./run.js";
 import type { Task } from "./types.js";
 
+/** Items that ended, before the bookkeeping goes over them while others are at work. */
+const CLOSE_AT = 4;
+
 export interface Rounds {
   census: Census;
   merging: Merging;
@@ -14,7 +17,7 @@ export interface Rounds {
 }
 
 export function dispatcher(run: Run, { researchTask, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
-  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, resting, conflict, crowd, there, readAhead, inFlight, affordable, wait, wake } = run;
+  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, placed, resting, conflict, crowd, there, readAhead, inFlight, affordable, wait, wake } = run;
   const { agents, ahead, mergeBatch, maxFailWaves, maxWaves, clusters, localOn } = settings;
 
   /** Bounded recovery watcher when all remote compute clusters are temporarily closed/unreachable. */
@@ -48,7 +51,9 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
   }
 
   /** Places no item holds. Merges, censuses and bookkeeping keep none: they go first when one frees. */
-  const open = () => places.size - plain(writing.values()) - plain(researching.values());
+  const open = () => places.size - plain(placed([...writing.values(), ...researching.values()]));
+  /** Whether another item may be read: those whose order or plan is with the lead will want a place again. */
+  const openToRead = () => open() > 0 && plain(researching.values()) < places.size;
 
   function dispatch(): void {
     if (state.failStreak >= maxFailWaves * Math.ceil(agents / 2)) state.halt ??= "fail_streak";
@@ -66,7 +71,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     } else if (!busy.merge && !state.draining && mergeQueue.length > 0 && state.halt !== "no_answers") spawn(mergeRound());
     const readyMerges = trunk !== undefined ? mergeable().length : mergeQueue.length;
     const quiet = inFlight() === 0 && !busy.merge && reconciling.size === 0 && (state.gaveUp || (readyMerges === 0 && breakers.length === 0));
-    if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.ceil(agents / 6))) spawn(closeRound());
+    if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound());
     // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
     if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
     const onlyStarted = state.stopPolicy === "after_items";
@@ -153,7 +158,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
         ),
       ]) {
         if (onlyStarted && !itemStarted(task)) continue;
-        if (!isTooling(task) && open() <= 0) continue;
+        if (!isTooling(task) && !openToRead()) continue;
         if (!isTooling(task) && !task.item.continue_branch && !goesOn(task) && readAhead()) continue;
         const missingDeps = depsGraph.unresolved(task.item.slug, doneNow);
         if (missingDeps.length > 0) {

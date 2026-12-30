@@ -58,8 +58,8 @@ export interface AgentCall {
   by?: "rein";
   /** It works in a git worktree of its own. */
   worktree?: boolean;
-  /** The agent a stop of Tack cut off on this step: its conversation goes on, where it still opens. */
-  resume?: Worker;
+  /** Go on in this agent's conversation, where it still opens, with these words; unsaid, it was cut off on this very step by a stop of Tack. */
+  resume?: Worker & { say?: string };
   /** Hears which agent took the step, where its conversation can be gone on with. */
   started?(worker: Worker): void;
 }
@@ -177,7 +177,7 @@ export class SeriesEvents {
               effort: effortFor(step.phase, efforts),
               ...((step.readOnly === true || step.by === "rein") && { readOnly: this.sandboxReaders || ("unsandboxed" as const) }),
               // Another provider cannot open the conversation.
-              ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: GO_ON } }),
+              ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: step.resume.say ?? GO_ON } }),
               ...(step.started && {
                 started: (child: string) => {
                   member.conversation = child;

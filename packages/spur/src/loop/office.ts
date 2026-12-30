@@ -3,6 +3,7 @@
  * gaps to take next, merge these branches, what was learnt, keep the
  * ledger. When to ask, and what to do with the answer, is ./loop.ts's.
  */
+import type { Worker } from "../core/engine.js";
 import { STEP } from "../core/prompt.js";
 import type { Briefs } from "./briefs.js";
 import type { Ask } from "./calls.js";
@@ -156,6 +157,7 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       followUps,
       durable,
       learnt,
+      lead,
     }: {
       round: number;
       merged: readonly Settled[];
@@ -166,9 +168,10 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       durable: Item | undefined;
       /** What the agents of these items handed on to each other. */
       learnt: readonly { slug: string; area: string | undefined; handed: readonly Handed[] }[];
-    }) =>
-      serve<Booked>(
-        law +
+      /** The lead of the area all of it is of: it knows the items, and keeps the ledger in its own conversation. */
+      lead: Worker | undefined;
+    }) => {
+      const task =
           `LEDGER round ${round}. Update ${ledger}: move ${JSON.stringify(merged.map((entry) => entry.slug))} to ## done with the date and their notes ${JSON.stringify(merged.map(({ note: g }) => ({ slug: g.slug, closes: g.closes, evidence: g.evidence, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
           `record ${JSON.stringify(blocked.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
           (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far and what it waits for), never under blocked, and out of ## done where one had got there: its merge was taken back; ` : "") +
@@ -183,8 +186,8 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
           (learnt.length
             ? `Then the AREA BRIEFS, <repo>/.tack/spur/areas/<id>.md (${briefs.ids.join(", ")}): every agent that works in an area gets its brief with its task. The agents of these items handed this on to each other: ${JSON.stringify(learnt)}. Read the brief of each area concerned and return in briefs what a coming item there gains from: a file, a decision that holds beyond its item, a trap, a quicker command; and correct what the merged work made wrong. Keep it short: drop what only concerned one item. Change nothing when nothing new was learnt. You edit no brief yourself: Tack writes what you return. `
             : "") +
-          "Return status, summary and briefs.",
-        { label: `ledger-w${round}`, phase: "Ledger", schema: schemas.booked },
-      ),
+          "Return status, summary and briefs.";
+      return serve<Booked>(law + task, { label: `ledger-w${round}`, phase: "Ledger", schema: schemas.booked, ...(lead && { resume: { ...lead, say: `Now you may write the ledger, and nothing else. ${task}` } }) });
+    },
   };
 }

@@ -55,8 +55,8 @@ describe("spur workflow", () => {
   it("takes a gap through every stage, ports to a remote GPU backend through molq, merges and stops when no gaps remain", async () => {
     const run = await runSpur({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
-      "bootstrap", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "review-df-mp2", "simplify-df-mp2", "optimize-df-mp2-1", "verify-df-mp2",
-      "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
+      "bootstrap", "census-w1", "lead-atomiverse-1", "research-df-mp2", "lead-atomiverse-2", "impl-df-mp2", "port-df-mp2-cuda", "review-df-mp2", "simplify-df-mp2", "optimize-df-mp2-1", "verify-df-mp2",
+      "lead-atomiverse-3", "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas" } });
     const port = run.calls.find((c) => c.label === "port-df-mp2-cuda")!;
@@ -70,7 +70,7 @@ describe("spur workflow", () => {
     expect(port.prompt).toContain("Build outside the sources, in /tmp/tack-work/atomiverse-0a1b2c3d/<slug>/ on the machine's own disk");
     expect(port.prompt).toContain("REMOTE BACKENDS (molq jobs): cpu, cuda");
     for (const { prompt } of run.calls) expect(prompt).not.toMatch(/\/src\/|<image>|digest-pinned/);
-    expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["research-df-mp2"]);
+    expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["lead-atomiverse-1", "research-df-mp2", "lead-atomiverse-2", "lead-atomiverse-3"]);
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("design it yourself");
     expect(run.calls.find((c) => c.label === "research-df-mp2")!.prompt).toContain("fixes the observable and the tolerance, not the method");
     expect(run.calls.filter((c) => c.opts.worktree).map((c) => c.label)).toEqual(["impl-df-mp2"]);
@@ -443,7 +443,7 @@ describe("spur workflow", () => {
     };
     const internal = await held({}, {}, [drive("cpu"), drive("cuda", false)]);
     expect(internal.labels).not.toContain("deliver-w1");
-    expect(internal.value).toMatchObject({ landed: [], unfinished: [], audit: [], handed_over: [], blocked: [{ slug: "df-mp2", branch: "spur/df-mp2", why: "no public entry point evidence on cuda (given up: not worth another attempt)" }] });
+    expect(internal.value).toMatchObject({ landed: [], unfinished: [], audit: [], handed_over: [], blocked: [{ slug: "df-mp2", branch: "spur/df-mp2", why: "no public entry point evidence on cuda; its lead could not settle it (given up: not worth another attempt)" }] });
     expect((await held({ negative_control: { command: "t", broke: "x", failed: false } })).value.blocked[0]!.why).toContain("no negative control");
     const pr = await held({ irreversible: "rewrites the checkpoint format" }, { deliver: "pr" });
     expect(pr.value).toMatchObject({ landed: [], blocked: [{ why: expect.stringContaining("irreversible: rewrites the checkpoint format") }] });
@@ -738,14 +738,14 @@ describe("spur workflow", () => {
   it("gives a free place to the next item at once, without waiting for the slowest one", async () => {
     const slow = Promise.withResolvers<unknown>();
     const files = { a: ["a.cpp"], b: ["b.cpp"], c: ["c.cpp"], d: ["d.cpp"] };
-    let writing = 0;
+    let atWork = 0;
     let most = 0;
     const base = crew(files, { "impl-a": slow.promise });
     const reply: Reply = async (prompt, label) => {
-      if (label.startsWith("impl-")) most = Math.max(most, (writing += 1));
-      if (label === "deliver-w2") slow.resolve(undefined);
+      most = Math.max(most, (atWork += 1));
+      if (label.startsWith("deliver-") && prompt.includes('"slug":"d"')) slow.resolve(undefined);
       const answer = await base(prompt, label);
-      if (label.startsWith("verify-")) writing -= 1;
+      atWork -= 1;
       return answer;
     };
     const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 2, research_ahead: 2 }, reply);

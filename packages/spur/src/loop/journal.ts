@@ -15,7 +15,7 @@ import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import type { Handed, Handover } from "./handover.js";
 import type { ResourceObservation } from "./pareto.js";
-import { decided, type Done, type Item, OWNER, type Retry, type Settled, type StopPolicy } from "./types.js";
+import { decided, type Done, type Item, OWNER, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
 
@@ -155,6 +155,8 @@ export class Journal {
   private readonly started = new Map<string, number>();
   /** Who worked on each step last, in an earlier part of the run. */
   private readonly before = new Map<string, Worker>();
+  /** Who worked on each step last, the newest at the end; not those of another version of Tack. */
+  private readonly workers = new Map<string, Worker>();
   /** Recorded pre-step worktree HEAD commit per step key, for clean reset after a hard crash. */
   private readonly bases = new Map<string, string>();
 
@@ -170,6 +172,7 @@ export class Journal {
         else if (entry.e === "begin") this.before.delete(entry.key);
       }
     });
+    if (versionUpgrade !== undefined) this.workers.clear();
   }
 
   /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
@@ -216,6 +219,30 @@ export class Journal {
 
   answer(key: string): Kept | undefined {
     return this.answers.get(key);
+  }
+
+  /** How many steps with such a key were begun. */
+  count(prefix: string): number {
+    return [...this.started.keys()].filter((key) => key.startsWith(prefix)).length;
+  }
+
+  /** The agent that took a step last. */
+  worker(key: string): Worker | undefined {
+    return this.workers.get(key);
+  }
+
+  /** The agent that took a step with such a key last. */
+  lastWorker(prefix: string): Worker | undefined {
+    const key = [...this.workers.keys()].findLast((one) => one.startsWith(prefix));
+    return key === undefined ? undefined : this.workers.get(key);
+  }
+
+  /** What the leads ruled, oldest first. */
+  rulings(): { key: string; slug: string; ruling: Ruling }[] {
+    return [...this.answers]
+      .filter(([, { value }]) => typeof (value as Ruling | null)?.decision === "string")
+      .sort(([, a], [, b]) => a.at - b.at)
+      .map(([key, { value }]) => ({ key, slug: key.split("/")[0]!, ruling: value as Ruling }));
   }
 
   /** What the agents of an item handed on, oldest first. */
@@ -351,7 +378,10 @@ export class Journal {
   private index(entry: Entry, at: number): void {
     if (entry.e === "answer") this.answers.set(entry.key, { value: entry.value, at });
     else if (entry.e === "begin") this.started.set(entry.key, at);
-    else if (entry.e === "step_base") this.bases.set(entry.key, entry.head);
+    else if (entry.e === "agent") {
+      this.workers.delete(entry.key);
+      this.workers.set(entry.key, entry.worker);
+    } else if (entry.e === "step_base") this.bases.set(entry.key, entry.head);
   }
 }
 

@@ -19,6 +19,7 @@ import type { Finisher } from "./finish.js";
 import { gates as gatesOf } from "./gates.js";
 import type { Repository } from "./git.js";
 import type { Journal, Office } from "./journal.js";
+import { Leads } from "./lead.js";
 import { office as officeOf } from "./office.js";
 import { ParetoAllocator, type ResourceClass, type ResourceObservation } from "./pareto.js";
 import { Places } from "./places.js";
@@ -236,6 +237,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
   if (places.size < agents) fact({ fact: "places", size: places.size });
   const briefs = new Briefs(settings.fields, deps.cwd === undefined ? undefined : projectDir(deps.cwd, "spur", "areas"));
+  const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), log });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
   const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix, shared: settings.sharedFiles });
   const greenAt = await trunk?.green();
@@ -286,6 +288,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const ready: Task[] = [];
   const researching = new Map<string, Task>();
   const writing = new Map<string, Task>();
+  /** Verified, and its lead has yet to say whether it is merged. */
+  const approving = new Map<string, Task>();
   const mergeQueue: Queued[] = [];
   /** Green, but an agent has to settle its merge first. */
   const reconciling = new Map<string, Queued>();
@@ -325,13 +329,32 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const told = (item: Item, round: number) => ({ ...(item.area && { area: item.area }), backends: item.backends ?? usableNames, round, ...(item.continue_branch && { continued: true }) });
   const isTooling = (task: Task) => task.item.kind === "tooling";
   const isSplit = (task: Task) => task.item.slug.startsWith("split-");
+  /** Those that need a place: whoever waits for a word of the lead gave up its own. */
+  const placed = (tasks: Iterable<Task>) => [...tasks].filter((task) => !leads.waits(task.item.slug));
   const plain = (tasks: Iterable<Task>) => [...tasks].filter((task) => !isTooling(task)).length;
-  const held = () => [...pool, ...ready, ...researching.values(), ...writing.values(), ...[...state.merging, ...mergeQueue, ...reconciling.values()].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)];
+  const held = () => [...pool, ...ready, ...researching.values(), ...writing.values(), ...approving.values(), ...[...state.merging, ...mergeQueue, ...reconciling.values()].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)];
   /** Every gap the target branch no longer has. */
   const there = () => new Set([...of("merged").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]), ...remoteMerged]);
 
+  /** Where the items of an area stand, a line each: those at work, and the last that ended. */
+  const standing = (area: string): string[] => {
+    const its = (slug: string) => settings.fields.length === 1 || areaOf.get(slug) === area;
+    const line = (state: string) => ({ item, retry }: Task) => `${item.slug}: ${state}${retry ? ` (attempt ${retry.attempt + 1}; the last one stopped at: ${retry.why})` : ""}: ${item.title}`;
+    const ended = settled.filter(({ slug, outcome }, i) => outcome !== "in_progress" && its(slug) && settled.findLastIndex((one) => one.slug === slug) === i);
+    return [
+      ...pool.filter(({ item: { slug } }) => its(slug)).map(line("waits to be begun")),
+      ...[...researching.values()].filter(({ item: { slug } }) => its(slug)).map(line("its order, theory or plan is being made")),
+      ...ready.filter(({ item: { slug } }) => its(slug)).map(line("planned, waits for a place")),
+      ...[...writing.values()].filter(({ item: { slug } }) => its(slug)).map(line("being written")),
+      ...[...approving.values()].filter(({ item: { slug } }) => its(slug)).map(line("verified, waits for your word on its merge")),
+      ...[...state.merging, ...mergeQueue, ...reconciling.values()].filter(({ task }) => its(task.item.slug)).map(({ task }) => line("approved, waits for its merge")(task)),
+      ...[...parked].filter(([slug]) => its(slug)).map(([, { task, on }]) => line(`set aside until ${on.join(", ")}`)(task)),
+      ...ended.slice(-20).map(({ slug, outcome, note }) => `${slug}: ${outcome}${outcome === "merged" ? "" : ` (${note.why ?? "no reason given"})`}`),
+    ];
+  };
+
   /** Enough is read and not yet written: more would be out of date before anybody comes to it. */
-  const readAhead = () => plain(ready.filter((task) => task.retry === undefined && !task.begun)) >= settings.ahead;
+  const readAhead = () => plain([...ready.filter((task) => task.retry === undefined && !task.begun), ...[...researching.values()].filter(({ item: { slug } }) => leads.waits(slug, "plan"))]) >= settings.ahead;
 
   // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
   const conflict = (task: Task) => {
@@ -352,10 +375,10 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   /** Whether something is still to be done with it: then its branch and worktree stay. */
   const inHand = (slug: string) => held().some((task) => task.item.slug === slug);
-  const inFlight = () => researching.size + writing.size;
+  const inFlight = () => researching.size + writing.size + approving.size;
   const budgetLeft = () => maxCalls - calls.used;
   // What one item may still cost; a new one starts only when it and everything in flight can be paid for.
-  const perItem = 6 + (reviewOn ? 1 : 0) + verifiers + optimizeRounds + usableNames.length;
+  const perItem = 10 + (reviewOn ? 1 : 0) + verifiers + optimizeRounds + usableNames.length;
   const affordable = () => budgetLeft() - inFlight() * perItem >= perItem + 5;
 
   // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
@@ -368,6 +391,9 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     gates,
     ask: calls.step,
     briefs,
+    lead: leads.ask,
+    missing: (slugs: readonly string[]) => slugs.filter((slug) => !there().has(slug)),
+    worker: (key: string) => journal.worker(key),
     handovers: (slug: string) => journal.handovers(slug),
     ...(trunk && { check: (worktree: string) => trunk.check(worktree) }),
     begun: (key: string) => journal.begun(key),
@@ -453,10 +479,10 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   return {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
     ground, branch, usable, usableNames, where, verifyFp,
-    gates, places, calls, office, briefs, trunk, item, demand,
-    pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
+    gates, places, calls, office, briefs, leads, trunk, item, demand,
+    pool, ready, researching, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
-    of, landed, tell, told, isTooling, isSplit, plain, held, there, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,
+    of, landed, tell, told, isTooling, isSplit, plain, placed, held, there, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,
     running, spawn, withLedger, begin, next, wake,
   };
 }

@@ -65,7 +65,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   };
   const itemSchema = {
     type: "object",
-    required: ["slug", "kind", "title", "acceptance", "rounds", ...(areas.length ? ["area"] : [])],
+    required: ["slug", "kind", "title", "acceptance", "rounds", "theory", ...(areas.length ? ["area"] : [])],
     properties: {
       ...(areas.length ? { area: { type: "string", enum: areas.map(({ id }) => id), description: "the area this item moves forward" } } : {}),
       slug: { type: "string", description: "kebab-case id, stable across waves" },
@@ -84,6 +84,8 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       rounds: { type: "integer", description: "1 to 3: how often its branch may be repaired and checked again. 1 small change, clear reference; 2 usual; 3 new algorithm, several backends or a changed public interface" },
       continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
       continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
+      theory: { type: "boolean", description: "false when what to change is clear from this item and the code (a rule to enforce, a wrong bound, a missing check): the worker who writes then begins at once, so acceptance, rationale and files must say all it needs. true when an algorithm has to be understood, derived or designed first" },
+      touches: { type: "array", items: { type: "string" }, description: "with theory=false: the existing files this item edits, as repository-relative paths; [] otherwise" },
       after: { type: "array", items: { type: "string" }, description: "slugs of prerequisite items that must be merged before this item starts" },
     },
   };
@@ -107,6 +109,16 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       decided: { type: "string", description: "which approach you took and which you rejected, each with its reason or the measurement behind it" },
       open: { type: "string", description: "what is unfinished, and what you are not sure of; '' when nothing" },
       test: { type: "string", description: "the quickest command that builds and tests this change; '' when there is none yet" },
+    },
+  };
+  const questionSchema = {
+    type: "object",
+    required: ["stuck", "options", "prefers"],
+    description: "only with status=blocked: what you cannot decide or find out by yourself. The lead of your area answers, and you go on where you were. Commit what you have first",
+    properties: {
+      stuck: { type: "string", description: "where you stand and what stops you, complete in itself, with the files and numbers it rests on" },
+      options: { type: "string", description: "the ways to go on that you see, and what speaks for each" },
+      prefers: { type: "string", description: "the one you would take, and why" },
     },
   };
   const briefsSchema = {
@@ -229,6 +241,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       waits_for: waitsForSchema,
       same_obstacle: { type: "boolean", description: "not green, and what stops you is what stopped the last attempt" },
+      question: questionSchema,
       handover: handoverSchema,
       resource_logs: resourceLogsSchema,
     },
@@ -320,6 +333,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       no_oracle_time: noOracleTime,
       backends: { type: "array", items: backendResultSchema, description: "timings of the simplified branch: Optimize starts from them" },
+      question: questionSchema,
       handover: handoverSchema,
       resource_logs: resourceLogsSchema,
     },
@@ -342,6 +356,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       oracle_threads: oracleThreads,
       accuracy_ok: { type: "boolean" },
       waits_for: waitsForSchema,
+      question: questionSchema,
       handover: handoverSchema,
       test_commands: { type: "string" },
       resource_logs: resourceLogsSchema,
@@ -429,6 +444,33 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     required: ["status", "summary"],
     properties: { status: { type: "string" }, summary: { type: "string" }, branch: { type: "string" } },
   };
+  const rulingsSchema = {
+    type: "object",
+    required: ["rulings"],
+    properties: {
+      rulings: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "decision", "text"],
+          properties: {
+            id: { type: "string", description: "the id of the matter, copied exactly" },
+            decision: { type: "string", enum: ["go_on", "redo", "accept", "give_up"], description: "order, question and report: go_on or give_up; plan: go_on, redo or give_up; merge: accept, go_on (sent back) or give_up" },
+            text: { type: "string" },
+            theory: { type: "boolean", description: "order only" },
+            touches: { type: "array", items: { type: "string" }, description: "order with theory=false only: the existing files it edits, as repository-relative paths" },
+            waits_for: { type: "array", items: { type: "string" }, description: "order and plan only: slugs of the items that must be merged before this one; [] when none" },
+            refused: {
+              type: "array",
+              description: "report only: the problems that are not repaired; [] when all are",
+              items: { type: "object", required: ["title", "why"], properties: { title: { type: "string", description: "the title of the problem, copied exactly" }, why: { type: "string", description: "what shows that it is wrong or does not matter" } } },
+            },
+          },
+        },
+      },
+      briefs: briefsSchema,
+    },
+  };
   const bookedSchema = {
     type: "object",
     required: ["status", "summary"],
@@ -456,5 +498,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     decision: decisionSchema,
     simple: simpleSchema,
     booked: bookedSchema,
+    rulings: rulingsSchema,
   };
 }

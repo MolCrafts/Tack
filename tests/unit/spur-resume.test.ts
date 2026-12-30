@@ -326,7 +326,7 @@ describe("places", () => {
 
   it("keeps every agent of the run at work while there is something to do", async () => {
     // A clock of our own: each agent takes as long as its step usually does, and the next to end is let go.
-    const minutes: Record<string, number> = { research: 9, impl: 35, port: 20, verify: 18, review: 6, simplify: 10, confirm: 8, census: 14, deliver: 7, retro: 4, ledger: 3, cleanup: 3 };
+    const minutes: Record<string, number> = { research: 9, impl: 35, port: 20, verify: 18, review: 6, simplify: 10, confirm: 8, census: 14, deliver: 7, retro: 4, ledger: 3, cleanup: 3, lead: 2 };
     const due: { at: number; go(): void }[] = [];
     let now = 0;
     let live = 0;
@@ -340,7 +340,7 @@ describe("places", () => {
     const base = happy({
       census: (prompt) => {
         const wanted = Math.min(Number(/Pick at most (\d+) items/.exec(prompt)![1]), items - n);
-        return { gaps_remaining: items - n, summary: "", items: Array.from({ length: wanted }, () => ({ ...ITEM, slug: `i${n++}` })) };
+        return { gaps_remaining: items - n, summary: "", items: Array.from({ length: wanted }, () => ({ ...ITEM, slug: `i${n++}`, area: n % 2 ? "x" : "y" })) };
       },
       deliver: (prompt) => ({ status: "ok", summary: "", merged: [...prompt.matchAll(/"slug":"(i\d+)"/g)].map((m) => m[1]!), failed: [] }),
     });
@@ -353,7 +353,7 @@ describe("places", () => {
       return answer;
     };
     let over = false;
-    const run = runSpur({ optimize_rounds: 0, max_waves: 100, agents }, reply).finally(() => (over = true));
+    const run = runSpur({ optimize_rounds: 0, max_waves: 100, agents, areas: ["x", "y"] }, reply).finally(() => (over = true));
     while (!over) {
       await new Promise((next) => setImmediate(next));
       const next = due.sort((a, b) => a.at - b.at).shift();

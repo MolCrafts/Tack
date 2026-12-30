@@ -4,18 +4,19 @@
  * found; whether that is good enough is ./gates.ts's to say, and what becomes
  * of the item ./loop.ts's.
  */
-import type { AgentCall } from "../core/engine.js";
+import type { AgentCall, Worker } from "../core/engine.js";
 import { STEP } from "../core/prompt.js";
 import type { Briefs } from "./briefs.js";
 import type { Ask } from "./calls.js";
 import { byName, type Gates, green } from "./gates.js";
+import type { AskLead } from "./lead.js";
 import { type Handed, handedOver } from "./handover.js";
 import { stepKey } from "./journal.js";
 import type { ResourceClass } from "./pareto.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ran } from "./trunk.js";
-import { type Backend, DECIDED, type Item, type Merged, type Optimize, type Problem, type Recheck, type Research, type ResourceLogEntry, type Retry, type Review, type Simplify, type Stage, type Suggestion, type Verify, type Work } from "./types.js";
+import { type Backend, DECIDED, type Item, type Merged, type Optimize, OWNER, type Problem, type Question, type Recheck, type Research, type ResourceLogEntry, type Retry, type Review, type Ruling, type Simplify, type Stage, type Suggestion, type Verify, type Work } from "./types.js";
 
 export interface StepsDeps {
   settings: Settings;
@@ -32,6 +33,11 @@ export interface StepsDeps {
   remoteNote: string;
   ask: Ask;
   briefs: Pick<Briefs, "text">;
+  lead: AskLead;
+  /** Those of these items that the target branch does not have yet. */
+  missing(slugs: readonly string[]): string[];
+  /** The agent that took a step last: its conversation can be gone on with. */
+  worker(key: string): Worker | undefined;
   /** What the agents of an item handed on so far. */
   handovers(slug: string): Handed[];
   /** The project's quick check of a worktree, where the run was given one. */
@@ -59,9 +65,11 @@ export interface StepsDeps {
 const DOUBTFUL = 2;
 /** Checks and repairs one step may go through, whatever they find. */
 const TURNS = 8;
+/** Questions one step may put to its lead. */
+const QUESTIONS = 3;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, briefs, handovers, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low } = deps;
+  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, handovers, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low } = deps;
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
   const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary.${STEP}`;
   const clusterNote = (slug: string, taskClass: ResourceClass = "custom", backend?: string): string => {
@@ -74,7 +82,29 @@ export function itemSteps(deps: StepsDeps) {
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
   const run = async <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean): Promise<T | null> => {
-    const answer = await ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass, reuse);
+    const key = stepKey(item.slug, retry, call.label);
+    let answer: T | null = await ask<T>(prompt, { ...call, item: item.slug }, key, pass, reuse);
+    // Whoever asks has given up its place; answered, it goes on where it was.
+    for (let n = 1; ; n += 1) {
+      const { question, status, summary } = (answer ?? {}) as { question?: Question; status?: string; summary?: string };
+      if (!question?.stuck || status !== "blocked") break;
+      const ruling = n > QUESTIONS ? null : await lead(item, { kind: "question", key: `${key}-q${n}`, pass, text: `${call.phase} of ${item.slug} stopped: ${JSON.stringify(question)}. What it had done: ${summary ?? "it does not say"}` });
+      if (ruling === null || ruling.decision !== "go_on") {
+        const why = ruling === null ? `nobody answered its question: ${question.stuck}` : `the lead gave it up: ${ruling.text}`;
+        answer = { ...(answer as object), summary: `${summary ?? ""} (${why})`, ...(ruling === null && { waits_for: [OWNER] }) } as T;
+        break;
+      }
+      const before = worker(n === 1 ? key : `${key}-a${n - 1}`);
+      const said = `THE LEAD OF YOUR AREA ANSWERS: ${ruling.text}\n\nYour question was: ${question.stuck}`;
+      const next = await ask<T>(
+        `${prompt}\n\nThis step was begun: its agent committed what it had and asked its lead. ${said}\n\nGo on from there: look first at what is committed and in the worktree.`,
+        { ...call, label: `${call.label}-a${n}`, item: item.slug, ...(before !== undefined && { resume: { ...before, say: `${said}\n\nGo on with your step from where you were, and answer in the form it asked for. Leave question empty unless something else stops you.` } }) },
+        `${key}-a${n}`,
+        pass,
+        reuse,
+      );
+      answer = next as Awaited<T> | null;
+    }
     if (answer !== null && typeof answer === "object") {
       const logs = (answer as { resource_logs?: readonly ResourceLogEntry[] }).resource_logs;
       if (logs?.length) recordResources?.(item.slug, call.phase, logs);
@@ -120,7 +150,7 @@ export function itemSteps(deps: StepsDeps) {
       s,
       law +
         given(s.item) +
-        `REPAIR ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. ${found} ${scopeOf(s.item)}` +
+        `REPAIR ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. ${found} ${s.guidance ? `THE LEAD SAYS: ${s.guidance} ` : ""}${scopeOf(s.item)}` +
         (stubborn.length > 0
           ? `ATTACK THE PREMISE: ${stubborn.join("; ")} ${stubborn.length === 1 ? "is" : "are"} still there after ${DOUBTFUL} repairs. Read those commits, write down the one assumption they share, and make the observation that would come out differently if it were false, before you change anything. State both in the summary. `
           : "") +
@@ -143,21 +173,58 @@ export function itemSteps(deps: StepsDeps) {
   /** Read once per item: a later attempt gets the same answer. */
   const research = async ({ item, retry }: { item: Item; retry?: Retry }): Promise<Work> => {
     const required = ["cpu", ...(item.backends ?? usableNames).filter((n) => n !== "cpu" && usableNames.includes(n))];
-    const found = await run<Research>(
-      { item },
+    const task = { item, pass: { at: -1 } };
+    const mark = (name: string) => stepKey(item.slug, undefined, name);
+    // The census of this version says itself whether a theory is needed; any other item is ordered by its lead.
+    const read = begun(mark(`research-${item.slug}`)) && !begun(mark("order"));
+    const order: Partial<Ruling> | null =
+      item.theory !== undefined || item.continue_branch !== undefined || read
+        ? { theory: item.theory, touches: item.touches }
+        : await lead(item, { kind: "order", key: mark("order"), pass: task.pass, text: `${item.slug}. ${itemOf(item)}${item.decision ? `DECISION: ${item.decision}. ` : ""}Its backends: ${required.join(", ")}.` });
+    if (order?.decision === "give_up") return { item, required, research: { status: "blocked", algorithm: "", oracle_files: "", plan: order.text! } };
+    // What it was to wait for and never came was decided about since.
+    const first = item.decision === undefined ? missing(order?.waits_for ?? []) : [];
+    if (first.length > 0) return { item, required, research: { status: "blocked", algorithm: "", oracle_files: "", plan: order!.text ?? "", waits_for: first } };
+    if (order?.theory === false)
+      return { item, ...(retry !== undefined && { retry }), required, research: { status: "ok", algorithm: "", oracle_files: item.oracle_ref ?? "", plan: "", touches: order.touches, lead: order.text } };
+    const theory = (again = "") => run<Research>(
+      task,
       law +
         itemOf(item) +
         briefs.text(item.area) +
+        (order?.text ? `THE LEAD ORDERS: ${order.text}\n\n` : "") +
+        again +
         `RESEARCH ${item.slug} (${item.kind}): ${item.title}. Acceptance: ${item.acceptance}. Backends to deliver: ${required.join(", ")}. ${item.decision ? `DECISION: ${item.decision}. ` : ""}${scopeOf(item)}` +
         `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
         "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
         "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
         `Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. Another agent carries it out and has seen nothing of what you read: put into handover the places it will need, with what is there, so that it need not search again. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. Look in ${branch} as it is now for everything the item builds on: what is missing there and belongs to another item is a prerequisite, and nobody begins this one before it is merged. Name the slugs of those items in waits_for (otherwise []). Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle or it cannot proceed until waits_for is merged.`,
-      { label: `research-${item.slug}`, phase: "Research", schema: schemas.research, readOnly: true },
+      { label: `research-${item.slug}${again === "" ? "" : "-2"}`, phase: "Research", schema: schemas.research, readOnly: true },
       // What it could not settle was decided since.
       ({ status }) => item.decision === undefined || status === "ok",
     );
-    return { item, ...(retry !== undefined && { retry }), required, research: found };
+    let found = await theory();
+    let checked: Ruling | null = null;
+    for (let turn = 1; found?.status === "ok" && turn <= 2; turn += 1) {
+      checked = await lead(item, { kind: "plan", key: mark(`plan-${turn}`), pass: task.pass, text: `${item.slug}. ${itemOf(item)}THE PLAN: ${JSON.stringify(found)}` });
+      if (checked?.decision !== "redo") break;
+      if (turn === 1) found = (await theory(`YOUR LEAD SENT THE FIRST PLAN BACK: ${checked.text}\n\nThe first plan: ${JSON.stringify(found)}\n\n`)) ?? found;
+    }
+    if (found?.status === "ok" && checked?.decision === "give_up") found = { ...found, status: "blocked", plan: checked.text };
+    const waits = [...new Set([...(found?.waits_for ?? []), ...(item.decision === undefined ? missing(checked?.waits_for ?? []) : [])])];
+    return { item, ...(retry !== undefined && { retry }), required, research: found && { ...found, waits_for: waits, ...(checked?.text && { lead: checked.text }) } };
+  };
+
+  /** The lead reads what was found before anybody repairs it: what it refuses, with a reason, is not repaired. */
+  const ruled = async (s: Work, by: string, open: readonly Problem[]): Promise<{ work: Work; open: Problem[]; stop: boolean }> => {
+    const refused = new Set((s.refused ?? []).map(({ title }) => title));
+    const left = open.filter(({ title }) => !refused.has(title));
+    if (left.length === 0) return { work: { ...s, guidance: undefined }, open: [], stop: false };
+    const ruling = await lead(s.item, { kind: "report", key: stepKey(s.item.slug, s.retry, `report-${by}`), pass: s.pass, text: `${s.item.slug}, in worktree ${s.impl!.worktree_path}, branch ${s.impl!.branch}, against ${branch}. Found: ${JSON.stringify(left)}` });
+    if (ruling === null) return { work: { ...s, guidance: undefined }, open: left, stop: false };
+    if (ruling.decision === "give_up") return { work: { ...s, spent: true, unresolved: left, guidance: ruling.text }, open: left, stop: true };
+    const no = (ruling.refused ?? []).filter(({ title, why }) => why.trim() !== "" && left.some((problem) => problem.title === title));
+    return { work: { ...s, guidance: ruling.text, ...(no.length > 0 && { refused: [...(s.refused ?? []), ...no] }) }, open: left.filter(({ title }) => !no.some((one) => one.title === title)), stop: false };
   };
 
   /** Independent verifiers, one after another in the same worktree; the first fault ends the round. */
@@ -267,8 +334,10 @@ export function itemSteps(deps: StepsDeps) {
         // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
         if (verify === null || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
         const found = sift(work, "verification", reviewOn ? verify.problems : []);
-        open = found.open;
-        work = { ...work, faults: found.faults, evidence: verify.evidence ?? [], ...judged(work, verify), checked: verify.head_sha ?? work.checked };
+        const rule = await ruled({ ...work, faults: found.faults }, `verify${suffix}`, found.open);
+        open = rule.open;
+        work = { ...rule.work, evidence: verify.evidence ?? [], ...judged(work, verify), checked: verify.head_sha ?? work.checked };
+        if (rule.stop) return work;
       } else {
         const first = tuned && turn === 0;
         const replay = first || work.fault !== undefined || open.some(inCode);
@@ -279,17 +348,17 @@ export function itemSteps(deps: StepsDeps) {
           continue;
         }
         const found = sift(work, "recheck", again.problems);
-        open = found.open;
+        const rule = await ruled({ ...work, faults: found.faults }, `recheck${suffix}`, found.open);
+        open = rule.open;
         work = {
-          ...work,
-          faults: found.faults,
+          ...rule.work,
           checked: again.head_sha ?? work.checked,
           fault: again.status === "green" ? undefined : `recheck: ${again.summary}`,
           // Asked for no evidence, it may still show some of its own: that stands for its own check, not for the whole branch.
           ...(replay && again.evidence?.length && { evidence: again.evidence }),
           ...((again.backends?.length || again.perf_exempt) && judged(work, { ...gates.finalTimings(work.verify!, again), ...(again.perf_exempt && { perf_exempt: true, perf_exempt_reason: "accepted by an independent agent" }) })),
         };
-        if (again.status === "blocked") return work;
+        if (again.status === "blocked" || rule.stop) return work;
       }
       if (work.fault === undefined && open.length === 0) return (work.speed?.unfair || work.speed?.close) && !low() ? timedAlike(work, mark) : work;
       const fixed = await mended(work, open, "Verify", turn, mark);
@@ -340,7 +409,7 @@ export function itemSteps(deps: StepsDeps) {
             : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
           (s.item.decision ? `DECISION: ${s.item.decision}. ` : "") +
           scopeOf(s.item) +
-          `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research!.algorithm}. Oracle sources: ${s.research!.oracle_files}. Plan: ${s.research!.plan}. Make it fast from the start: ${s.research!.optimizations ?? "follow the oracle's layout"}. ` +
+          `${s.research.plan ? `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research.algorithm}. Oracle sources: ${s.research.oracle_files}. Plan: ${s.research.plan}. Make it fast from the start: ${s.research.optimizations ?? "follow the oracle's layout"}. ` : "There is no plan: what to change is clear from the item, so begin at its files. Where that turns out wrong, ask. "}${s.research.lead ? `THE LEAD ORDERS: ${s.research.lead} ` : ""}` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${["perf", "refactor"].includes(s.item.kind) ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research!.pin_command ?? "offline"}) and its regression case, `}` +
           "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. " +
           (s.item.kind === "refactor"
@@ -422,7 +491,8 @@ export function itemSteps(deps: StepsDeps) {
       if (over(s) || !reviewOn) return s;
       const review = await reviewed(s, "", []);
       const { open, faults } = sift(s, "review", review.problems);
-      return { ...s, faults, carried: open, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha };
+      const rule = await ruled({ ...s, faults, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha, reviewed: review.summary }, "review", open);
+      return { ...rule.work, carried: rule.open };
     }),
     unlessTuned(async (s) => {
       if (over(s)) return s;
@@ -441,7 +511,7 @@ export function itemSteps(deps: StepsDeps) {
           given(s.item) +
           `SIMPLIFY ${s.item.slug} in worktree ${s.impl!.worktree_path}: only the diff of ${s.impl!.branch} against ${branch}. ` +
           (driftConflicts && driftConflicts.length > 0 ? `MERGE DRIFT: ${s.impl!.branch} already conflicts with ${branch} in ${driftConflicts.join(", ")}. Run \`git merge ${branch}\` in this worktree first, resolve the conflicts cleanly and commit, before running tests and timings. ` : "") +
-          (found.length ? `First repair. ${asked(found)} Reproduce each, find its cause and fix it in the product code, or in the text where the text is wrong; never loosen a test, tolerance, pin or benchmark. ` : "") +
+          (found.length ? `First repair. ${asked(found)} ${s.guidance ? `THE LEAD SAYS: ${s.guidance} ` : ""}Reproduce each, find its cause and fix it in the product code, or in the text where the text is wrong; never loosen a test, tolerance, pin or benchmark. ` : "") +
           "Remove duplication across backends (shared host code, one interface), pass-through wrappers, dead parameters, debug output and leftover profiling hooks; keep behaviour. " +
           (design.length
             ? `An independent review made these suggestions for this branch: ${JSON.stringify(design)}. Apply each one that is right and stays inside this diff; report every one in review with taken and why (what is wrong with it, or why it is larger than this branch). Where one changes what a user sees, its documentation goes with it. `
@@ -468,11 +538,13 @@ export function itemSteps(deps: StepsDeps) {
         if (again.full_check) {
           log(`${s.item.slug}: the repair changed more than the problems: reviewed as a whole again`);
           next = (await reviewed(work, `-r${turn + 1}`, open)).problems ?? [];
-        } else if (again.status !== "green") return { ...work, fault: `recheck: ${again.summary}` };
+        } else if (again.status === "blocked" || (again.status !== "green" && blocking(again.problems).open.length === 0)) return { ...work, fault: `recheck: ${again.summary}` };
         const result = sift(work, "recheck", next);
-        work = { ...work, faults: result.faults, checked: again.head_sha ?? work.checked };
-        words.push(...result.open.filter((problem) => !inCode(problem) && !words.some(({ title }) => title === problem.title)));
-        open = result.open.filter(inCode);
+        const rule = await ruled({ ...work, faults: result.faults, checked: again.head_sha ?? work.checked }, `recheck-review${turn > 0 ? `-${turn + 1}` : ""}`, result.open);
+        work = rule.work;
+        if (rule.stop) return work;
+        words.push(...rule.open.filter((problem) => !inCode(problem) && !words.some(({ title }) => title === problem.title)));
+        open = rule.open.filter(inCode);
         if (open.length === 0) break;
         const fixed = await mended(work, open, "Review", turn);
         work = fixed.work;

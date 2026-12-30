@@ -14,7 +14,8 @@ export const LOOP: WorkflowMeta = {
   phases: [
     { title: "Bootstrap", detail: "branch, ledger, backends this machine can build and run" },
     { title: "Census", detail: "capability, backend and speed gaps vs the oracle, plus feedback, grouped by cause and ranked" },
-    { title: "Research", detail: "the oracle's algorithm or a better one of our own, its cost, how to make it fast per backend" },
+    { title: "Lead", detail: "one lead per area: gives out the work, checks the plans, answers what workers ask, reads the reports, and says what is merged" },
+    { title: "Research", detail: "where the lead asks for a theory: the oracle's algorithm or a better one of our own, its cost, how to make it fast per backend" },
     { title: "Implement", detail: "own worktree: the CPU path first, with its tests and documentation" },
     { title: "Port", detail: "each further backend in the same worktree" },
     { title: "Review", detail: "Rein reads the diff and its documentation: what it can show to be wrong is repaired before the merge, and improvements go to this branch or the ledger" },

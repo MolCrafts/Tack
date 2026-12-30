@@ -30,6 +30,10 @@ export interface Item {
   continue_why?: string;
   /** It starts when these items are merged. */
   after?: string[];
+  /** false: what to change is clear from the item and the code, and the worker who writes begins at once, without a theory. Unsaid: the lead of its area says it (./lead.ts). */
+  theory?: boolean;
+  /** The existing files it edits, where that is known without a theory. */
+  touches?: string[];
   /** What was decided about it before it had a branch. */
   decision?: string;
 }
@@ -52,6 +56,29 @@ export interface Decision {
   /** `accept`: verified work is merged as it is. */
   decision: "go_on" | "accept" | "give_up";
   text: string;
+}
+
+/** What a lead says about one matter (./lead.ts). */
+export interface Ruling {
+  decision: "go_on" | "redo" | "accept" | "give_up";
+  text: string;
+  theory?: boolean;
+  touches?: string[];
+  waits_for?: string[];
+  /** Problems of a review that are not repaired, by their title. */
+  refused?: { title: string; why: string }[];
+}
+
+export interface Rulings {
+  rulings: (Ruling & { id: string })[];
+  briefs?: BriefChange[];
+}
+
+/** Why a worker stopped and gave up its place until its lead answers. */
+export interface Question {
+  stuck: string;
+  options: string;
+  prefers: string;
 }
 
 export interface Backend {
@@ -86,6 +113,8 @@ export interface Research {
   /** Prerequisite item slugs discovered during Research that must be merged before this item can be implemented. */
   waits_for?: string[];
   risks?: string;
+  /** What the lead of the area says to whoever writes it. */
+  lead?: string;
   handover?: Handover;
 }
 
@@ -130,6 +159,7 @@ export interface Stage {
   waits_for?: string[];
   /** Stopped by what stopped the attempt before it. */
   same_obstacle?: boolean;
+  question?: Question;
   handover?: Handover;
   /** Resource & timing observations read from molq/build logs for Spur's Pareto allocator. */
   resource_logs?: ResourceLogEntry[];
@@ -244,6 +274,7 @@ export interface Optimize {
   threads?: number;
   accuracy_ok?: boolean;
   waits_for?: string[];
+  question?: Question;
   handover?: Handover;
   resource_logs?: ResourceLogEntry[];
 }
@@ -254,6 +285,7 @@ export interface Simplify {
   test_commands?: string;
   head_sha?: string;
   no_oracle_time?: string;
+  question?: Question;
   handover?: Handover;
   review?: { title: string; taken: boolean; why: string }[];
   t_oracle_s?: number;
@@ -374,6 +406,12 @@ export interface Work {
   unresolved?: Problem[];
   /** Found by the review and said to be repaired: the verification looks at them again. */
   carried?: Problem[];
+  /** What the reviewer said of the branch as a whole. */
+  reviewed?: string;
+  /** Problems of a review that the lead refused, with the reason. */
+  refused?: { title: string; why: string }[];
+  /** How the lead wants the problems repaired that are open now. */
+  guidance?: string;
   /** Suggestions the branch did not take, with the reason. */
   left?: Suggestion[];
   /** How often each problem, by title, was worked on. */
