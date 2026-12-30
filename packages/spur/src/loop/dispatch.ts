@@ -55,6 +55,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     // Agents die one after another whatever they work on: stop here, everything kept, instead of burning through the items.
     if (calls.silent >= Math.max(agents, 4) * 3) state.halt ??= "no_answers";
     if (state.halt === "fatal_env") return;
+    if (state.paused) return;
     if (trunk !== undefined) {
       if (!busy.merge && state.refusal?.due !== false && !state.gaveUp && !state.draining && (mergeable().length > 0 || breakers.length > 0)) spawn(gatherRound(trunk));
       // Known to be red until those are out: testing it again would only find them again.
@@ -67,9 +68,12 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     const quiet = inFlight() === 0 && !busy.merge && reconciling.size === 0 && (state.gaveUp || (readyMerges === 0 && breakers.length === 0));
     if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.ceil(agents / 6))) spawn(closeRound());
     // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
-    if (state.halt !== undefined || state.draining || state.refusal?.due === false) return;
+    if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
+    const onlyStarted = state.stopPolicy === "after_items";
+    const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || task.work !== undefined || Boolean(task.item.continue_branch);
     // What cannot go on by itself is decided by an agent; nobody else is asked.
     for (const slug of undecided()) {
+      if (onlyStarted && !itemStarted(parked.get(slug)!.task)) continue;
       if (!affordable()) break;
       spawn(decide(slug));
     }
@@ -104,6 +108,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
         claims.delete(slug);
         continue;
       }
+      if (onlyStarted && !itemStarted(task)) continue;
       if (remoteDown) continue;
       const missingDeps = depsGraph.unresolved(slug, doneNow);
       if (missingDeps.length > 0) {
@@ -147,6 +152,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
           [...writing.values(), ...ready, ...researching.values()],
         ),
       ]) {
+        if (onlyStarted && !itemStarted(task)) continue;
         if (!isTooling(task) && open() <= 0) continue;
         const missingDeps = depsGraph.unresolved(task.item.slug, doneNow);
         if (missingDeps.length > 0) {

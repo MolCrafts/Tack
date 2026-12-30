@@ -8,10 +8,11 @@ import type { AgentCall } from "../core/engine.js";
 import type { Ask } from "./calls.js";
 import { byName, type Gates, green } from "./gates.js";
 import { stepKey } from "./journal.js";
+import type { ResourceClass } from "./pareto.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ran } from "./trunk.js";
-import { type Backend, DECIDED, type Item, type Merged, type Optimize, type Problem, type Recheck, type Research, type Retry, type Review, type Simplify, type Stage, type Suggestion, type Verify, type Work } from "./types.js";
+import { type Backend, DECIDED, type Item, type Merged, type Optimize, type Problem, type Recheck, type Research, type ResourceLogEntry, type Retry, type Review, type Simplify, type Stage, type Suggestion, type Verify, type Work } from "./types.js";
 
 export interface StepsDeps {
   settings: Settings;
@@ -37,8 +38,12 @@ export interface StepsDeps {
   base(item: Item): string;
   /** Zero-mutation conflict check (`git merge-tree`) between target and an item's branch before heavy steps. */
   wouldConflict?(itemBranch: string): Promise<string[] | undefined>;
-  /** Dynamically balanced sticky compute cluster for this item when multiple clusters are configured. */
-  clusterFor?(slug: string): string | undefined;
+  /** Dynamically balanced Pareto-optimal compute cluster for this item. */
+  clusterFor?(slug: string, taskClass?: ResourceClass, backend?: string): string | undefined;
+  /** Pareto allocation directive injected into job-running steps. */
+  resourceHint?(slug: string, taskClass: ResourceClass, backend?: string): string;
+  /** Ingest structured/raw job telemetry logs returned by a step into Spur's Pareto allocator. */
+  recordResources?(slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined): void;
   log(message: string): void;
   /** The run can hardly pay for the items in flight: no further rounds. */
   low(): boolean;
@@ -50,17 +55,26 @@ const DOUBTFUL = 2;
 const TURNS = 8;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, check, begun, prepareStep, base, wouldConflict, clusterFor, log, low } = deps;
+  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low } = deps;
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
   const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary. `;
-  const clusterNote = (slug: string): string => {
-    const picked = clusterFor?.(slug);
+  const clusterNote = (slug: string, taskClass: ResourceClass = "custom", backend?: string): string => {
+    const hint = resourceHint?.(slug, taskClass, backend);
+    if (hint) return ` ${hint}`;
+    const picked = clusterFor?.(slug, taskClass, backend);
     return picked === undefined ? "" : ` ASSIGNED CLUSTER: use cluster ${picked} for every molq job of this item (chosen by lowest queue load; sticky so incremental builds are reused). `;
   };
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
-  const run = <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass, reuse);
+  const run = async <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean): Promise<T | null> => {
+    const answer = await ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass, reuse);
+    if (answer !== null && typeof answer === "object") {
+      const logs = (answer as { resource_logs?: readonly ResourceLogEntry[] }).resource_logs;
+      if (logs?.length) recordResources?.(item.slug, call.phase, logs);
+    }
+    return answer;
+  };
 
   const scopeOf = (item: Item): string =>
     (item.closes?.length ? `It closes a group of gaps with one cause (${item.shared_cause || "see the ledger"}): ${item.closes.join(", ")}; fix the cause, and cover every one of them. ` : "") +
@@ -96,7 +110,7 @@ export function itemSteps(deps: StepsDeps) {
         (stubborn.length > 0
           ? `ATTACK THE PREMISE: ${stubborn.join("; ")} ${stubborn.length === 1 ? "is" : "are"} still there after ${DOUBTFUL} repairs. Read those commits, write down the one assumption they share, and make the observation that would come out differently if it were false, before you change anything. State both in the summary. `
           : "") +
-        `Reproduce it first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass. Where the software is right and the documentation is wrong, correct the documentation; a repair that changes what a user sees updates it too. Fix only what was found.${remoteNote}${clusterNote(s.item.slug)} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; a fresh agent checks it after you.`,
+        `Reproduce it first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass. Where the software is right and the documentation is wrong, correct the documentation; a repair that changes what a user sees updates it too. Fix only what was found.${remoteNote}${clusterNote(s.item.slug, "test")} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; a fresh agent checks it after you.`,
       { label: `repair-${s.item.slug}-${round}`, phase, schema: schemas.stage },
     );
     if (fixed === null) throw new Error("no answer at repair");
@@ -149,6 +163,7 @@ export function itemSteps(deps: StepsDeps) {
           (repaired.length > 0 ? `7) These problems were found before and are said to be repaired: ${JSON.stringify(repaired)}. Return in problems each one that is still there, under the same title. ` : "") +
           (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it. ${PROBLEMS}` : "") +
           remoteNote +
+          clusterNote(s.item.slug, "verify", s.required.find((n) => n !== "cpu") ?? "cpu") +
           " A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (the workflow judges speed). This is the last step before the merge: its timings, on every backend that runs and the oracle, decide the speed gate. Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.",
         { label: `${label}${suffix}`, phase: "Verify", schema: schemas.verify },
       );
@@ -309,7 +324,8 @@ export function itemSteps(deps: StepsDeps) {
           (s.item.kind === "refactor"
             ? ""
             : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (or a smaller case of the same kind; a few minutes at most, no repeats). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; small shortfalls are left to Optimize. `) +
-          "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. Return worktree_path, branch and head_sha.",
+          "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. Return worktree_path, branch and head_sha." +
+          clusterNote(s.item.slug, "build", "cpu"),
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: schemas.stage, worktree: !cont?.worktree },
       );
       return { ...s, impl };
@@ -349,8 +365,8 @@ export function itemSteps(deps: StepsDeps) {
               ? `Build it and run that test on the ${name} device. `
               : spec && where(spec) === "remote"
                 ? localOn
-                  ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote}${clusterNote(work.item.slug)} `
-                  : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote}${clusterNote(work.item.slug)} `
+                  ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote}${clusterNote(work.item.slug, "port", name)} `
+                  : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote}${clusterNote(work.item.slug, "port", name)} `
                 : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
             `Say in the documentation of this feature that it runs on ${name}, with its limits there. ` +
             "Commit on the branch. status=green only if it built" +
@@ -406,7 +422,7 @@ export function itemSteps(deps: StepsDeps) {
           (design.length
             ? `An independent review made these suggestions for this branch: ${JSON.stringify(design)}. Apply each one that is right and stays inside this diff; report every one in review with taken and why (what is wrong with it, or why it is larger than this branch). Where one changes what a user sees, its documentation goes with it. `
             : "") +
-          `If you changed code, build and run ${testsOf(s)}, and commit; report those commands in test_commands. If you changed none, run nothing and report them all the same.${remoteNote}${clusterNote(s.item.slug)} status=green only if what you ran passes; slow timings never make it red. ` +
+          `If you changed code, build and run ${testsOf(s)}, and commit; report those commands in test_commands. If you changed none, run nothing and report them all the same.${remoteNote}${clusterNote(s.item.slug, "test")} status=green only if what you ran passes; slow timings never make it red. ` +
           (timed.length > 0
             ? `Timed already, each at the commit in head_sha: ${JSON.stringify(timed)}. Look at git diff of that commit against the head: a time still holds when no code that the benchmark runs on that backend changed since; report it as it is and do not take it again. Then time only what is missing or no longer holds. `
             : "") +
@@ -485,7 +501,7 @@ export function itemSteps(deps: StepsDeps) {
           law +
             `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl!.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ${tune}${target}` +
             `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (${ideas[round - 1] ? `an independent review suggests this one, check it against the profile first: ${JSON.stringify(ideas[round - 1])}` : `ideas: ${s.research!.optimizations ?? "the oracle's own tricks"}`}). ` +
-            `${remoteNote} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend${againstOracle(s.item) ? ` and ${oracle}, all in one job and by turns, on the same threads and input` : ""} (best of 3, warm); a branch is held to its speed right after this, so the times must be ones another job would repeat. ` +
+            `${remoteNote}${clusterNote(s.item.slug, "bench", s.required.find((n) => n !== "cpu") ?? "cpu")} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend${againstOracle(s.item) ? ` and ${oracle}, all in one job and by turns, on the same threads and input` : ""} (best of 3, warm); a branch is held to its speed right after this, so the times must be ones another job would repeat. ` +
             `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, threads, backend, accuracy_ok${againstOracle(s.item) ? ", t_oracle_s, oracle_threads" : ""}. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
           { label: optLabel, phase: "Optimize", schema: schemas.optimize },
         );

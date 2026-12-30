@@ -6,7 +6,7 @@ import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 
 export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: Lastly) {
-  const { state, settings, verifier, gates, calls, journal, office, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
+  const { state, settings, verifier, gates, calls, journal, office, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
   const { tooling, maxWaves, branchPrefix, deliver } = settings;
 
   async function closeRound(): Promise<void> {
@@ -32,9 +32,10 @@ export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: La
         }
       }
 
+      const resourceSummary = pareto.summary();
       const retro = await withLedger(() => {
         phase("Retro");
-        return office.retro({ round, batch, merged: mergedSlugs, held: handed, proposed });
+        return office.retro({ round, batch, merged: mergedSlugs, held: handed, proposed, ...(resourceSummary !== "" && { resourceSummary }) });
       });
       for (const finding of retro?.findings ?? []) sightings[finding.key] = Math.max((sightings[finding.key] ?? 0) + 1, finding.count ?? 1);
       const next = gates.durableItem(retro, sightings, [...proposed, ...landed()]);

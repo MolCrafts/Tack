@@ -19,12 +19,15 @@ import { classifyError, FatalRunError } from "../../packages/spur/src/loop/error
 import { DepGraph } from "../../packages/spur/src/loop/deps.ts";
 import { repository, type Repository } from "../../packages/spur/src/loop/git.ts";
 import { runHealthCheck } from "../../packages/spur/src/loop/health.ts";
-import { Journal } from "../../packages/spur/src/loop/journal.ts";
+import { Journal, readJournalMeta } from "../../packages/spur/src/loop/journal.ts";
 import { LOOP } from "../../packages/spur/src/loop/meta.ts";
+import { ParetoAllocator, paretoFrontier, parseResourceLog } from "../../packages/spur/src/loop/pareto.ts";
 import { runPreflight } from "../../packages/spur/src/loop/preflight.ts";
 import { type ClusterStatus, nextSize, pickCluster } from "../../packages/spur/src/loop/throttle.ts";
-import { carryOn } from "../../packages/spur/src/resume.ts";
+import type { Message } from "../../packages/spur/src/loop/types.ts";
+import { carryOn, resumable, resumeRun } from "../../packages/spur/src/resume.ts";
 import { RunBoard, type RunView } from "../../packages/spur/src/runs.ts";
+import { spurRequest } from "../../packages/spur/src/web.ts";
 import { happy, NO_GIT, runSpur } from "../spur-loop.ts";
 import { fakeGitHub } from "../spur-github.ts";
 import { fakePlane } from "../spur-plane.ts";
@@ -742,5 +745,482 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
     expect(abort.signal.aborted).toBe(false);
     releaseImpl.resolve();
     await expect(pending).rejects.toBe("ended after its steps");
+  });
+
+  it("P0-4 & P1-4: Research-parked OWNER items get decided cleanly without fake Retry, and blocked prereqs escalate dependents", async () => {
+    let researched = 0;
+    const base = happy(
+      {
+        census: () => ({
+          gaps_remaining: 0,
+          summary: "",
+          items: [
+            { slug: "base-item", kind: "capability", title: "Base", acceptance: "ok" },
+            { slug: "dep-item", kind: "capability", title: "Dep", acceptance: "ok", after: ["base-item"] },
+            { slug: "ask-item", kind: "capability", title: "Ask", acceptance: "ok" },
+          ],
+        }),
+        research: (prompt) => {
+          if (prompt.includes("RESEARCH ask-item ") && researched++ === 0) {
+            return { status: "ok", algorithm: "a", oracle_files: "f", plan: "need choice", touches: ["x"], waits_for: ["owner"] };
+          }
+          return { status: "ok", algorithm: "a", oracle_files: "f", plan: "p", touches: ["y"] };
+        },
+        decide: (prompt) => {
+          if (prompt.includes("DECIDE ask-item.")) return { decision: "go_on", text: "use approach B" };
+          return { decision: "give_up", text: "prereq blocked" };
+        },
+        impl: async (prompt) => {
+          if (prompt.includes("IMPLEMENT base-item ")) {
+            return { status: "red", summary: "cannot build", worktree_path: "/w/base", branch: "spur/base-item" };
+          }
+          if (prompt.includes("ask-item")) {
+            expect(prompt).toContain("IMPLEMENT ask-item");
+            expect(prompt).toContain("DECISION: use approach B");
+            expect(prompt).not.toContain("branch undefined");
+          }
+          const slug = /IMPLEMENT (\S+) /.exec(prompt)![1]!;
+          return { status: "green", summary: "", worktree_path: `/w/${slug}`, branch: `spur/${slug}` };
+        },
+        deliver: (prompt) => ({ status: "ok", summary: "", merged: [...prompt.matchAll(/"slug":"([^"]+)"/g)].map(([, s]) => s!), failed: [] }),
+      },
+    );
+
+    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, agents: 2 }, base);
+    expect(run.value.landed).toContain("ask-item");
+    expect(run.facts.items["dep-item"]?.note ?? run.logs.join("\n")).toContain("prerequisite base-item ended as blocked");
+  });
+});
+
+describe("Pareto resource brain and log-driven allocation", () => {
+  const defaults = { cpus: 16, memoryGib: 64, gpus: 1, timeLimit: 7200 };
+  const defaultPoint = { cpus: 16, memory_gib: 64, gpus: 1, time_limit_seconds: 7200 };
+
+  it("parses raw molq status JSON, GNU time metrics, OOM, and GPU idle logs accurately", () => {
+    const oom = parseResourceLog(
+      {
+        task_class: "build",
+        cpus: 8,
+        memory_gib: 16,
+        gpus: 0,
+        raw_log_excerpt: JSON.stringify({
+          state: "failed",
+          failure_reason: "out_of_memory",
+          exit_code: 137,
+          submitted_at: "2026-12-30T00:00:00Z",
+          started_at: "2026-12-30T00:00:45Z",
+          ended_at: "2026-12-30T00:02:15Z",
+        }),
+      },
+      { slug: "df-mp2", phase: "Implement", backend: "cpu", cluster: "gpu-a", defaults: defaultPoint },
+    );
+    expect(oom.outcome).toBe("oom");
+    expect(oom.queueS).toBe(45);
+    expect(oom.runS).toBe(90);
+
+    const gnu = parseResourceLog(
+      {
+        task_class: "test",
+        cpus: 16,
+        memory_gib: 32,
+        gpus: 1,
+        raw_log_excerpt: "Maximum resident set size (kbytes): 10485760\nPercent of CPU this job got: 18%\ngpu_util=0% watchdog verdict: idle",
+      },
+      { slug: "df-mp2", phase: "Verify", backend: "cpu", cluster: "gpu-a", defaults: defaultPoint },
+    );
+    expect(gnu.peakRssGib).toBe(10);
+    expect(gnu.cpuUtilPct).toBe(18);
+    expect(gnu.gpuUtilPct).toBe(0);
+    expect(gnu.outcome).toBe("gpu_idle");
+  });
+
+  it("computes the exact Pareto frontier and adapts allocations from OOM, timeout, idle GPUs, low CPU util, and queue congestion", () => {
+    const alloc = new ParetoAllocator();
+
+    // 1. Baseline differentiates build vs verify without blindly using 16c/64G/1GPU everywhere.
+    const coldBuild = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", defaults });
+    expect(coldBuild.point).toMatchObject({ cpus: 8, memory_gib: 24, gpus: 0 });
+
+    // 2. OOM at 16 GiB raises memory & sets a hard floor >= 24 GiB.
+    alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 8, memory_gib: 16, gpus: 0, exit_code: 137, raw_log_excerpt: "oom-kill" }], defaults);
+    const afterOom = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], defaults });
+    expect(afterOom.basis).toBe("oom_recovery");
+    expect(afterOom.minMemoryGib).toBe(24);
+    expect(afterOom.point.memory_gib).toBeGreaterThanOrEqual(28);
+
+    // 3. Successful but low-CPU-util run probes downsizing CPUs while keeping memory floor.
+    alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 16, memory_gib: 32, gpus: 0, queue_s: 5, run_s: 120, peak_rss_gib: 18, cpu_util_pct: 22, outcome: "ok" }], defaults);
+    const downsize = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], defaults });
+    expect(downsize.basis).toBe("downsize_probe");
+    expect(downsize.point.cpus).toBe(8);
+    expect(downsize.point.memory_gib).toBeGreaterThanOrEqual(24);
+
+    // 4. Pareto frontier retains fast-vs-cheap trade-off and drops dominated wasteful config.
+    const fast = { at: "t1", slug: "s2", phase: "Bench", taskClass: "bench" as const, cluster: "c1", requested: { cpus: 8, memory_gib: 16, gpus: 1, time_limit_seconds: 1800 }, queueS: 5, runS: 40, outcome: "ok" as const };
+    const cheap = { at: "t2", slug: "s2", phase: "Bench", taskClass: "bench" as const, cluster: "c1", requested: { cpus: 4, memory_gib: 16, gpus: 0, time_limit_seconds: 1800 }, queueS: 2, runS: 90, outcome: "ok" as const };
+    const wasteful = { at: "t3", slug: "s2", phase: "Bench", taskClass: "bench" as const, cluster: "c1", requested: { cpus: 16, memory_gib: 64, gpus: 1, time_limit_seconds: 7200 }, queueS: 40, runS: 100, outcome: "ok" as const };
+    const front = paretoFrontier([fast, cheap, wasteful]);
+    expect(front.map((f) => f.at)).toEqual(["t1", "t2"]);
+
+    // 5. GPU idle sheds GPU for non-GPU task classes; cluster choice avoids bad/slow cluster.
+    const alloc2 = new ParetoAllocator();
+    alloc2.ingestStep("s3", "Implement", [{ task_class: "test", backend: "cpu", cluster: "gpu-slow", cpus: 8, memory_gib: 16, gpus: 1, run_s: 60, gpu_util_pct: 0, outcome: "gpu_idle" }], defaults);
+    expect(alloc2.recommend({ slug: "s3", taskClass: "test", backend: "cpu", defaults }).point.gpus).toBe(0);
+
+    const load = new Map<string, ClusterStatus>([
+      ["cluster-a", { running: 2, queued: 1, open: true }],
+      ["cluster-b", { running: 2, queued: 1, open: true }],
+    ]);
+    alloc2.record({ at: "t4", slug: "s4", phase: "Bench", taskClass: "bench", backend: "cuda", cluster: "cluster-a", requested: { cpus: 8, memory_gib: 32, gpus: 1, time_limit_seconds: 3600 }, queueS: 300, runS: 100, outcome: "oom" });
+    alloc2.record({ at: "t5", slug: "s4", phase: "Bench", taskClass: "bench", backend: "cuda", cluster: "cluster-b", requested: { cpus: 8, memory_gib: 32, gpus: 1, time_limit_seconds: 3600 }, queueS: 10, runS: 80, outcome: "ok" });
+    expect(alloc2.pickBestCluster("s4", "bench", "cuda", ["cluster-a", "cluster-b"], load, new Map())).toBe("cluster-b");
+  });
+
+  it("persists agent resource_logs into Journal and feeds Pareto recommendations across Spur restarts", async () => {
+    const dir = tempDir("spur-pareto-");
+    const journal1 = Journal.open("run1", { dir });
+    let seenSecondPrompt = "";
+    const run1 = await runSpur(
+      { optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, agents: 1, compute: { clusters: ["cluster-fast", "cluster-busy"], cpus: 16, memory_gib: 64, gpus: 1 } },
+      happy({
+        census: () => ({ gaps_remaining: 0, summary: "", items: [{ slug: "first-item", kind: "capability", title: "First", acceptance: "ok" }] }),
+        impl: () => ({
+          status: "green",
+          summary: "ok",
+          worktree_path: "/w/first",
+          branch: "spur/first-item",
+          resource_logs: [
+            {
+              task_class: "build",
+              backend: "cpu",
+              cluster: "cluster-busy",
+              cpus: 16,
+              memory_gib: 16,
+              gpus: 0,
+              raw_log_excerpt: "Out of memory: Killed process (exit 137)",
+            },
+            {
+              task_class: "build",
+              backend: "cpu",
+              cluster: "cluster-fast",
+              cpus: 8,
+              memory_gib: 32,
+              gpus: 0,
+              queue_s: 4,
+              run_s: 38,
+              peak_rss_gib: 19,
+              cpu_util_pct: 78,
+              outcome: "ok",
+            },
+          ],
+        }),
+        deliver: () => ({ status: "ok", summary: "", merged: ["first-item"], failed: [] }),
+      }),
+      { journal: journal1, cwd: dir, repository: NO_GIT },
+    );
+    journal1.close();
+    expect(run1.value.landed).toEqual(["first-item"]);
+    expect(existsSync(join(dir, ".tack", "spur", "resources.jsonl"))).toBe(true);
+
+    // Next run resuming/carrying journal1 starts with persisted Pareto frontier & OOM floor!
+    const journal2 = Journal.open("run2", { dir, from: "run1" });
+    expect(journal2.past().resources.length).toBeGreaterThanOrEqual(2);
+    await runSpur(
+      { optimize_rounds: 0, max_waves: 2, max_item_attempts: 1, agents: 1, compute: { clusters: ["cluster-fast", "cluster-busy"], cpus: 16, memory_gib: 64, gpus: 1 } },
+      happy({
+        census: () => ({ gaps_remaining: 0, summary: "", items: [{ slug: "next-item", kind: "capability", title: "Next", acceptance: "ok" }] }),
+        impl: (prompt) => {
+          seenSecondPrompt = prompt;
+          return { status: "green", summary: "ok", worktree_path: "/w/next", branch: "spur/next-item" };
+        },
+        deliver: () => ({ status: "ok", summary: "", merged: ["next-item"], failed: [] }),
+      }),
+      { journal: journal2, cwd: dir, repository: NO_GIT },
+    );
+    journal2.close();
+    expect(seenSecondPrompt).toContain("SPUR RESOURCE BRAIN (molq submits; Spur decides)");
+    expect(seenSecondPrompt).toContain("cluster=cluster-fast");
+    expect(seenSecondPrompt).toContain("cpus=8, memory_gib=32, gpus=0");
+    expect(seenSecondPrompt).toContain("min_mem=24GiB");
+  });
+});
+
+describe("Stop policies, live pause/unpause, and cross-version resume", () => {
+  it("after_items completes active items through merge, preserves unstarted queue items, and resumes seamlessly", async () => {
+    const dir = tempDir("spur-after-items-");
+    const journal1 = Journal.open("r-items-1", { dir, appVersion: "0.1.0", cwd: dir });
+    let send!: (msg: Message) => string;
+    const itemAImpl = Promise.withResolvers<void>();
+    const releaseAImpl = Promise.withResolvers<void>();
+    const seenLabels: string[] = [];
+    const items = [
+      { slug: "item-a", kind: "capability" as const, title: "Item A", acceptance: "ok", benchmark: "water" },
+      { slug: "item-b", kind: "capability" as const, title: "Item B", acceptance: "ok", benchmark: "water" },
+    ];
+    const base = happy(
+      {
+        census: () => ({ gaps_remaining: 0, summary: "", items }),
+        deliver: (prompt) => ({ status: "ok", summary: "", merged: items.filter((i) => prompt.includes(`"slug":"${i.slug}"`)).map((i) => i.slug), failed: [] }),
+      },
+      items,
+    );
+    const runPromise = runSpur(
+      { optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, agents: 1 },
+      async (prompt, label) => {
+        seenLabels.push(label);
+        if (label === "impl-item-a") {
+          itemAImpl.resolve();
+          await releaseAImpl.promise;
+          return { status: "green", summary: "ok", worktree_path: "/w/a", branch: "spur/item-a" };
+        }
+        return base(prompt, label);
+      },
+      { journal: journal1, cwd: dir, repository: NO_GIT, receive: (fn) => void (send = fn) },
+    );
+
+    await itemAImpl.promise;
+    expect(send({ kind: "stop", policy: "after_items" })).toBe("stopping after current items finish");
+    releaseAImpl.resolve();
+    const res1 = await runPromise;
+    journal1.close();
+
+    expect(res1.value.status).toBe("after_items");
+    expect(res1.facts.stopPolicy).toBe("after_items");
+    expect(res1.value.landed).toEqual(["item-a"]);
+    expect(seenLabels.some((l) => l.includes("item-b"))).toBe(false);
+    expect(res1.value.unfinished.map((u) => u.slug)).toEqual(["item-b"]);
+
+    // Carry on into a new run (even on a bumped version): item-b picks up immediately.
+    const journal2 = Journal.open("r-items-2", { dir, from: "r-items-1", appVersion: "0.2.0", cwd: dir });
+    const res2 = await runSpur(
+      { optimize_rounds: 0, max_waves: 2, max_item_attempts: 1, agents: 1 },
+      base,
+      { journal: journal2, cwd: dir, repository: NO_GIT },
+    );
+    journal2.close();
+    expect(res2.value.landed).toEqual(["item-a", "item-b"]);
+  });
+
+  it("after_queue drains every queued item without running another census wave", async () => {
+    const dir = tempDir("spur-after-queue-");
+    let send!: (msg: Message) => string;
+    const items = [
+      { slug: "q1", kind: "capability" as const, title: "Q1", acceptance: "ok", benchmark: "water" },
+      { slug: "q2", kind: "capability" as const, title: "Q2", acceptance: "ok", benchmark: "water" },
+    ];
+    let censusCount = 0;
+    const q1Started = Promise.withResolvers<void>();
+    const releaseQ1 = Promise.withResolvers<void>();
+    const base = happy(
+      {
+        deliver: (prompt) => ({ status: "ok", summary: "", merged: items.filter((i) => prompt.includes(`"slug":"${i.slug}"`)).map((i) => i.slug), failed: [] }),
+      },
+      items,
+    );
+    const runPromise = runSpur(
+      { optimize_rounds: 0, max_waves: 5, max_item_attempts: 1, agents: 1 },
+      async (prompt, label) => {
+        if (label.startsWith("census")) {
+          censusCount += 1;
+          return { gaps_remaining: 3, summary: "", items };
+        }
+        if (label === "impl-q1") {
+          q1Started.resolve();
+          await releaseQ1.promise;
+          return { status: "green", summary: "ok", worktree_path: "/w/q1", branch: "spur/q1" };
+        }
+        if (label === "impl-q2") return { status: "green", summary: "ok", worktree_path: "/w/q2", branch: "spur/q2" };
+        return base(prompt, label);
+      },
+      { journal: Journal.open("r-queue", { dir }), cwd: dir, repository: NO_GIT, receive: (fn) => void (send = fn) },
+    );
+
+    await q1Started.promise;
+    expect(send({ kind: "stop", policy: "after_queue" })).toBe("stopping after queued items finish");
+    releaseQ1.resolve();
+    const res = await runPromise;
+
+    expect(res.value.status).toBe("after_queue");
+    expect(censusCount).toBe(1);
+    expect(res.value.landed.sort()).toEqual(["q1", "q2"]);
+  });
+
+  it("pause freezes new step launches & dispatches without failing in-flight steps, and unpause continues cleanly", async () => {
+    const dir = tempDir("spur-pause-");
+    let send!: (msg: Message) => string;
+    const items = [
+      { slug: "p1", kind: "capability" as const, title: "P1", acceptance: "ok", benchmark: "water" },
+      { slug: "p2", kind: "capability" as const, title: "P2", acceptance: "ok", benchmark: "water" },
+    ];
+    const p1ImplStarted = Promise.withResolvers<void>();
+    const releaseP1Impl = Promise.withResolvers<void>();
+    const verifyCalled = { count: 0 };
+    const base = happy(
+      {
+        census: () => ({ gaps_remaining: 0, summary: "", items }),
+        deliver: (prompt) => ({ status: "ok", summary: "", merged: items.filter((i) => prompt.includes(`"slug":"${i.slug}"`)).map((i) => i.slug), failed: [] }),
+      },
+      items,
+    );
+    const runPromise = runSpur(
+      { optimize_rounds: 0, max_waves: 1, max_item_attempts: 1, agents: 1 },
+      async (prompt, label) => {
+        if (label === "impl-p1") {
+          p1ImplStarted.resolve();
+          await releaseP1Impl.promise;
+          return { status: "green", summary: "ok", worktree_path: "/w/p1", branch: "spur/p1" };
+        }
+        if (label.startsWith("verify-")) verifyCalled.count += 1;
+        return base(prompt, label);
+      },
+      { journal: Journal.open("r-pause", { dir }), cwd: dir, repository: NO_GIT, receive: (fn) => void (send = fn) },
+    );
+
+    await p1ImplStarted.promise;
+    expect(send({ kind: "pause", mode: "after_steps" })).toBe("paused (after_steps)");
+    releaseP1Impl.resolve();
+    // Give loop several event-loop turns while paused: verify-p1 must stay parked before taking a step.
+    await new Promise((r) => setTimeout(r, 40));
+    expect(verifyCalled.count).toBe(0);
+
+    expect(send({ kind: "unpause" })).toBe("resumed");
+    const res = await runPromise;
+    expect(res.facts.paused).toBe(false);
+    expect(verifyCalled.count).toBe(2);
+    expect(res.value.landed.sort()).toEqual(["p1", "p2"]);
+  });
+
+  it("cross-version restart drops incompatible worker thread resumes, falls back cleanly when board.json is absent, and extends waves", async () => {
+    const dir = tempDir("spur-upgrade-");
+    const j1 = Journal.open("old-v1", {
+      dir,
+      appVersion: "0.1.0",
+      cwd: "/repo/old",
+      provider: "codex",
+      sessionId: "legacy-session",
+      args: { target: "lib", max_waves: 1, compute: { gpu_budget: 0 } },
+    });
+    j1.write({ e: "answer", key: "x/0/research-x", value: { status: "ok" } });
+    j1.write({ e: "begin", key: "x/0/impl-x" });
+    j1.write({ e: "agent", key: "x/0/impl-x", worker: { child: "stale-thread-99", engine: "codex" } });
+    j1.write({ e: "stop_policy", policy: "after_items" });
+    j1.close();
+
+    // Upgrading @tack/spur 0.1.0 -> 0.2.0: cached answers & cutOff branch state survive, stale thread handles are cleared.
+    const j2 = Journal.open("new-v2", { dir, from: "old-v1", appVersion: "0.2.0", cwd: "/repo/old", provider: "codex", sessionId: "legacy-session" });
+    expect(j2.past().versionUpgrade).toEqual({ from: "0.1.0", to: "0.2.0" });
+    expect(j2.answer("x/0/research-x")).toBeDefined();
+    expect(j2.cutOff("x/0/impl-x")).toBe(true);
+    expect(j2.hasWorker("x/0/impl-x")).toBe(false);
+    expect(j2.cutOffWorker("x/0/impl-x")).toBeUndefined();
+    j2.close();
+
+    expect(readJournalMeta(dir, "old-v1")).toMatchObject({
+      appVersion: "0.1.0",
+      cwd: "/repo/old",
+      provider: "codex",
+      sessionId: "legacy-session",
+      stopPolicy: "after_items",
+    });
+
+    // Empty board (e.g. wiped/pruned during upgrade) + missing legacy session still resumes via journal fallback + openFallback + moreWaves!
+    const emptyBoard = new RunBoard(undefined, undefined, { load: () => [], save: () => undefined });
+    const started: Record<string, unknown>[] = [];
+    const resumed = await resumeRun(
+      emptyBoard,
+      { run: (req: Record<string, unknown>) => (started.push(req), { runId: "v2-run", result: Promise.resolve() }) } as never,
+      async () => {
+        throw new Error("legacy session storage removed after upgrade");
+      },
+      "old-v1",
+      { moreWaves: 2 },
+      {
+        journals: dir,
+        fallbackProvider: "codex",
+        openFallback: async (cwd) => ({ agent: { id: "fresh-agent", cwd } as never, sessionId: "fresh-session" }),
+      },
+    );
+    expect(resumed).toMatchObject({ runId: "v2-run", sessionId: "fresh-session" });
+    expect(started[0]).toMatchObject({
+      resume: "old-v1",
+      provider: "codex",
+      args: { target: "lib", max_waves: 3 },
+    });
+
+    // A second boardless resume against the same journal is blocked by the persisted resumed_as sentinel.
+    await expect(
+      resumeRun(
+        emptyBoard,
+        { run: () => ({ runId: "v2-dup", result: Promise.resolve() }) } as never,
+        async () => ({}) as never,
+        "old-v1",
+        {},
+        { journals: dir },
+      ),
+    ).rejects.toThrow("carried on as v2-run: name that one");
+
+    // A run that stopped while paused is NOT treated as interrupted on restart (no surprise auto-resume), yet stays manually resumable.
+    Journal.open("paused-1", { dir }).close();
+    const pausedStored: RunView = {
+      id: "paused-1",
+      name: "spur",
+      description: "",
+      phases: [],
+      status: "running",
+      paused: true,
+      pauseMode: "after_steps",
+      agents: [{ seq: 1, label: "w", childId: "c1", outcome: "running", startedAt: "t" }],
+      lines: [],
+      startedAt: "t",
+      saved: { provider: "codex", sessionId: "s1", cwd: "/w", args: { target: "t" } },
+    };
+    const reloaded = new RunBoard(undefined, undefined, { load: () => [structuredClone(pausedStored)], save: () => undefined });
+    expect(reloaded.interrupted).toEqual([]);
+    expect(reloaded.get("paused-1")).toMatchObject({ status: "cancelled", paused: true });
+    expect(resumable(reloaded, reloaded.get("paused-1")!, dir)).toBe(true);
+  });
+
+  it("RunBoard & HTTP API expose live pause, unpause, stop policies, and completed-by-policy resumable flag", async () => {
+    const dir = tempDir("spur-web-ctrl-");
+    Journal.open("done-after-items", { dir }).close();
+    const endedView: RunView = {
+      id: "done-after-items",
+      name: "spur",
+      description: "",
+      phases: [],
+      status: "completed",
+      stopPolicy: "after_items",
+      value: { status: "after_items", unfinished: [{ slug: "todo-1", branch: null, attempt: 0, why: "not started" }] },
+      agents: [],
+      lines: [],
+      startedAt: "t",
+      saved: { provider: "codex", sessionId: "s1", cwd: "/w", args: { target: "t" } },
+    };
+    const board = new RunBoard(undefined, undefined, { load: () => [endedView], save: () => undefined });
+    expect(resumable(board, endedView, dir)).toBe(true);
+
+    const events = new EventEmitter();
+    board.listen(events as never);
+    const messages: Message[] = [];
+    let ended = false;
+    events.emit("workflow/start", { id: "live-1", meta: LOOP });
+    board.adopt("live-1", { provider: "codex", sessionId: "s1", cwd: "/w" }, { cancel: () => undefined, end: () => void (ended = true), tell: (m) => (messages.push(m), `ok:${m.kind}`) });
+    events.emit("workflow/fact", { id: "live-1", meta: LOOP }, { fact: "control", paused: true, pauseMode: "after_steps" });
+    expect(board.get("live-1")!.paused).toBe(true);
+
+    const req = (body: unknown) =>
+      spurRequest({ workflows: { board, run: () => ({ runId: "n", result: Promise.resolve() }) } as never, config: { provider: "codex", maxResultChars: 1000, persist: false, resumeOnStart: false }, get: () => undefined }, new Request("http://h/api/tack/spur", { method: "POST", body: JSON.stringify(body) }));
+
+    expect((await req({ action: "pause", run: "live-1", mode: "bogus" })).status).toBe(400);
+    expect((await req({ action: "pause", run: "live-1", mode: "after_steps" })).status).toBe(200);
+    expect((await req({ action: "unpause", run: "live-1" })).status).toBe(200);
+    expect((await req({ action: "stop", run: "live-1", policy: "after_items" })).status).toBe(200);
+    expect((await req({ action: "stop", run: "live-1", policy: "bad" })).status).toBe(400);
+    expect(messages).toEqual([
+      { kind: "pause", mode: "after_steps" },
+      { kind: "unpause" },
+      { kind: "stop", policy: "after_items" },
+    ]);
+    expect(ended).toBe(false);
   });
 });

@@ -4,6 +4,7 @@
  * (./lifecycle.ts, ./census.ts, ./merging.ts, …) each take from here what they
  * need. What is assigned anew while the run goes is in `state`.
  */
+import { join } from "node:path";
 import type { HostSteps } from "../core/engine.js";
 import type { Fact, ItemState } from "../facts.js";
 import type { Backlog } from "../backlog/backlog.js";
@@ -17,15 +18,16 @@ import { gates as gatesOf } from "./gates.js";
 import type { Repository } from "./git.js";
 import type { Journal, Office } from "./journal.js";
 import { office as officeOf } from "./office.js";
+import { ParetoAllocator, type ResourceClass, type ResourceObservation } from "./pareto.js";
 import { Places } from "./places.js";
 import { runPreflight } from "./preflight.js";
 import { schemas as schemasOf } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
-import { type ClusterStatus, firstSize, pickCluster, type Traffic } from "./throttle.js";
+import { type ClusterStatus, firstSize, type Traffic } from "./throttle.js";
 import type { Trunk } from "./trunk.js";
-import type { Done, Item, Outcome, Settled, Task, Work } from "./types.js";
+import type { Done, Item, Outcome, PauseMode, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
 
 export interface LoopDeps {
   /** The run's arguments, read (./settings.ts). */
@@ -100,6 +102,15 @@ interface State {
   halt: string | undefined;
   /** Graceful `--after-steps` draining: stop dispatching new work while in-flight steps and active merges finish. */
   draining: boolean;
+  /** Live pause state (`true` freezes new steps & dispatches until resumed or stopped). */
+  paused: boolean;
+  pauseMode?: PauseMode;
+  /** Active stop policy requested by the user. */
+  stopPolicy?: StopPolicy;
+  /** Triggers graceful `after_steps` drain even when requested via `tell()`. */
+  requestAfterSteps?: () => void;
+  /** Resolves all waiters waiting on `paused === false`. */
+  releasePause: () => void;
   /** Fatal environment error message when `halt === "fatal_env"`. */
   fatalError: string | undefined;
   /** What the suites know: the last commit they passed on, the last they ran on, and the target's newest. */
@@ -147,6 +158,10 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const gates = gatesOf(settings);
   const schemas = schemasOf(areas);
   const past = journal.past();
+  const pareto = new ParetoAllocator(past.resources, {
+    ...(deps.cwd !== undefined && { logPath: join(deps.cwd, ".tack", "spur", "resources.jsonl") }),
+    onRecord: (sample: ResourceObservation) => journal.write({ e: "resource", sample }),
+  });
   const places = new Places(deps.traffic === undefined ? agents : firstSize(agents));
   const wait = (ms: number): Promise<void> => deps.wait(ms, signal);
   const demand = demandOf(deps.backlog ?? local, { log, wait });
@@ -167,6 +182,30 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   let onFatal: (error: Error) => void = (error) => {
     if (!fatalAbort.signal.aborted) fatalAbort.abort(error);
   };
+  const liveControl: { state?: State } = {};
+  const pauseWaiters = new Set<() => void>();
+  const waitIfPaused = (): Promise<void> | undefined => {
+    signal.throwIfAborted();
+    if (!liveControl.state?.paused) return undefined;
+    return new Promise<void>((resolve, reject) => {
+      const done = () => {
+        signal.removeEventListener("abort", onAbort);
+        pauseWaiters.delete(done);
+        resolve();
+      };
+      const onAbort = () => {
+        pauseWaiters.delete(done);
+        reject(signal.reason as Error);
+      };
+      pauseWaiters.add(done);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+  const releasePause = (): void => {
+    for (const done of [...pauseWaiters]) done();
+    pauseWaiters.clear();
+  };
+
   const calls = new Calls({
     call: steps.call,
     places,
@@ -177,6 +216,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     queued: (slug, phase) => fact({ fact: "next", slug, phase }),
     first: (slug) => knownRed.has(slug),
     onFatal: (error) => onFatal(error),
+    waitIfPaused,
+    isDraining: () => liveControl.state?.draining === true,
   });
 
   let ground;
@@ -210,6 +251,11 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     dry: newItems ? undefined : "finished_begun",
     halt: undefined,
     draining: false,
+    paused: false,
+    pauseMode: undefined,
+    stopPolicy: undefined,
+    requestAfterSteps: undefined,
+    releasePause,
     fatalError: undefined,
     greenAt,
     tested: reuseSuite ? head : greenAt,
@@ -226,6 +272,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     clusterOf: new Map(),
     remoteWait: false,
   };
+  liveControl.state = state;
 
   // Found by a census, not yet read; read, waiting for a place; and at work.
   const pool: Task[] = [];
@@ -325,7 +372,28 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     },
     base,
     wouldConflict: (itemBranch: string) => repository.wouldConflict?.(branch, itemBranch) ?? Promise.resolve(undefined),
-    clusterFor: (slug: string) => (settings.clusters.length > 1 ? pickCluster(slug, settings.clusters, state.clusterLoad, state.clusterOf) : undefined),
+    clusterFor: (slug: string, taskClass: ResourceClass = "custom", backend?: string) =>
+      settings.clusters.length > 1
+        ? pareto.pickBestCluster(slug, taskClass, backend, settings.clusters, state.clusterLoad, state.clusterOf)
+        : settings.clusters[0],
+    resourceHint: (slug: string, taskClass: ResourceClass, backend?: string) =>
+      settings.clusters.length === 0 && !settings.remoteOn
+        ? ""
+        : pareto.promptBlock({
+            slug,
+            taskClass,
+            backend,
+            clusters: settings.clusters,
+            clusterLoad: state.clusterLoad,
+            stickyCluster: state.clusterOf.get(slug),
+            defaults: settings.compute,
+          }),
+    recordResources: (slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined) => {
+      const recorded = pareto.ingestStep(slug, phase, entries, settings.compute, state.clusterOf.get(slug));
+      for (const obs of recorded) {
+        log(`pareto ${slug} (${obs.taskClass}${obs.backend ? `/${obs.backend}` : ""}): ${obs.outcome} [${obs.requested.cpus}c/${obs.requested.memory_gib}G/${obs.requested.gpus}g${obs.runS !== undefined ? ` ${obs.runS}s` : ""}${obs.peakRssGib !== undefined ? ` rss=${obs.peakRssGib}G` : ""}]`);
+      }
+    },
     log,
     low: () => budgetLeft() <= writing.size * 3,
   });
@@ -371,7 +439,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   };
 
   return {
-    state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal,
+    state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
     ground, branch, usable, usableNames, where, verifier, proven, skillPath, verifyFp,
     gates, places, calls, office, trunk, item, demand,
     pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,

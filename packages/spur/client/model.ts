@@ -205,11 +205,12 @@ function latestOf(items: readonly SwarmItem[]) {
 }
 
 /** The state of the run in the toolbar: what somebody has to know first. */
-export function badgeOf({ status, interrupted }: { status: string; interrupted?: boolean }, { trunk }: Pick<SpurModel, "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
+export function badgeOf({ status, interrupted, paused, stopPolicy }: { status: string; interrupted?: boolean; paused?: boolean; stopPolicy?: string }, { trunk }: Pick<SpurModel, "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
   if (status === "cancelled") return { tone: "neutral", text: "Canceled" };
   if (status === "completed") return { tone: "success", text: "Completed" };
   if (status !== "running") return { tone: "danger", text: interrupted ? "Interrupted" : "Failed" };
-  if (ending) return { tone: "neutral", text: "Ending" };
+  if (paused) return { tone: "warning", text: "Paused" };
+  if (ending || stopPolicy) return { tone: "neutral", text: stopPolicy === "after_items" ? "Stopping Items" : stopPolicy === "after_queue" ? "Draining Queue" : "Ending" };
   if (trunk.suite?.ok === false) return { tone: "danger", text: "Trunk Red" };
   return { tone: "accent", text: "Running" };
 }

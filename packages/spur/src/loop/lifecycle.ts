@@ -68,12 +68,61 @@ export function lifecycle(run: Run) {
     if (next !== undefined) take({ ...task, item: next });
   }
 
-  /** More work for a run that is going. */
-  function receive({ items }: Message): string {
-    const known = items.filter(({ slug }) => taken.has(slug)).map(({ slug }) => slug);
-    for (const one of items) if (!known.includes(one.slug)) take({ item: one, round: rounds.census, touches: [], rewrites: [] }, true);
+  /** Handle live user directives (`add`, `stop`, `pause`, `unpause`) while a run is going. */
+  function receive(message: Message): string {
+    if (message.kind === "add") {
+      const known = message.items.filter(({ slug }) => taken.has(slug)).map(({ slug }) => slug);
+      for (const one of message.items) if (!known.includes(one.slug)) take({ item: one, round: rounds.census, touches: [], rewrites: [] }, true);
+      wake();
+      return `${message.items.length - known.length} items added${known.length > 0 ? `; the run has already: ${known.join(", ")}` : ""}`;
+    }
+    if (message.kind === "pause") {
+      const mode = message.mode ?? "after_steps";
+      state.paused = true;
+      state.pauseMode = mode;
+      run.fact({ fact: "control", paused: true, pauseMode: mode, ...(state.stopPolicy !== undefined && { stopPolicy: state.stopPolicy }) });
+      log(`paused (${mode}): no new steps or dispatches until resumed`);
+      wake();
+      return `paused (${mode})`;
+    }
+    if (message.kind === "unpause") {
+      if (!state.paused) return "run is not paused";
+      state.paused = false;
+      delete state.pauseMode;
+      state.releasePause();
+      run.fact({ fact: "control", paused: false, ...(state.stopPolicy !== undefined && { stopPolicy: state.stopPolicy }) });
+      log("resumed from pause");
+      wake();
+      return "resumed";
+    }
+    const { policy } = message;
+    state.stopPolicy = policy;
+    journal.write({ e: "stop_policy", policy });
+    if (state.paused) {
+      state.paused = false;
+      delete state.pauseMode;
+      state.releasePause();
+    }
+    run.fact({ fact: "control", paused: false, stopPolicy: policy });
+    if (policy === "after_steps") {
+      state.requestAfterSteps?.();
+      return "stopping after in-flight steps finish";
+    }
+    if (policy === "after_items") {
+      state.dry = "after_items";
+      log("stop policy set to after_items: finishing already-started items, leaving unstarted queued items for resume");
+      wake();
+      return "stopping after current items finish";
+    }
+    if (policy === "after_queue") {
+      state.dry = "after_queue";
+      log("stop policy set to after_queue: draining queued items without starting new waves");
+      wake();
+      return "stopping after queued items finish";
+    }
+    log("stop policy set to immediate");
     wake();
-    return `${items.length - known.length} items added${known.length > 0 ? `; the run has already: ${known.join(", ")}` : ""}`;
+    return "stopping immediately";
   }
 
   /** Ended without a merge: what waits for it would wait for ever. */

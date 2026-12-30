@@ -9,7 +9,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { isFatalMessage } from "./loop/errors.js";
-import { fruitless, hasJournal } from "./loop/journal.js";
+import { fruitless, hasJournal, markJournalResumed, readJournalMeta } from "./loop/journal.js";
 import { isPipeline, type RunBoard, type RunView } from "./runs.js";
 
 type Started = ReturnType<Workflows["run"]>;
@@ -27,8 +27,15 @@ function refusal(board: RunBoard, run: RunView): string | undefined {
 
 /** Whether there is a journal to carry this run on from, and something left to do. */
 export function resumable(board: RunBoard, run: RunView, journals: string | undefined): boolean {
-  const unfinished = (run.value as { unfinished?: unknown[] } | undefined)?.unfinished ?? [];
-  return journals !== undefined && (run.status !== "completed" || unfinished.length > 0) && refusal(board, run) === undefined && hasJournal(journals, run.id);
+  const value = run.value as { unfinished?: unknown[]; status?: string } | undefined;
+  const unfinished = value?.unfinished ?? [];
+  const resumableCompleted =
+    unfinished.length > 0 ||
+    (run.stopPolicy !== undefined && run.stopPolicy !== "immediate") ||
+    value?.status === "max_waves" ||
+    value?.status === "after_items" ||
+    value?.status === "after_queue";
+  return journals !== undefined && (run.status !== "completed" || resumableCompleted) && refusal(board, run) === undefined && hasJournal(journals, run.id);
 }
 
 /** What whoever carries a run on may change. New args take the place of all the old ones. */
@@ -38,28 +45,82 @@ export interface Change {
   /** GPUs in use at once; molq is told only when one is named here or in new args. */
   gpus?: number;
   provider?: string;
+  /** Additional census waves to allow on top of previous waves when continuing after `max_waves` / `after_queue`. */
+  moreWaves?: number;
 }
 
-export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}): Promise<Started & { sessionId: string }> {
+export interface ResumeOptions {
+  /** Directory containing `<run>.jsonl` files, enabling cross-version resume even if `board.json` was cleared. */
+  journals?: string;
+  /** Default provider when falling back to a journal-only run without board metadata. */
+  fallbackProvider?: string;
+  /** Opens a fresh session in saved `cwd` if the stored `sessionId` is invalid after an upgrade. */
+  openFallback?(cwd: string): Promise<{ agent: Agent; sessionId: string }>;
+}
+
+export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}, options: ResumeOptions = {}): Promise<Started & { sessionId: string }> {
   const run = board.get(id);
-  if (run === undefined) throw new Error(`run ${id} is not on the board`);
-  const refuse = () => {
-    const why = refusal(board, run);
-    if (why !== undefined) throw new Error(`run ${id} cannot be carried on: ${why}`);
-  };
-  refuse();
-  const saved = run.saved!;
-  if (isPipeline(run) && (change.agents !== undefined || change.gpus !== undefined)) throw new Error("a pipeline takes neither a number of agents nor of GPUs");
+  const meta = options.journals !== undefined && hasJournal(options.journals, id) ? readJournalMeta(options.journals, id) : undefined;
+  let saved: NonNullable<RunView["saved"]>;
+  let pipeline: boolean;
+  if (run !== undefined) {
+    const refuse = () => {
+      const why = refusal(board, run);
+      if (why !== undefined) throw new Error(`run ${id} cannot be carried on: ${why}`);
+    };
+    refuse();
+    saved = run.saved!;
+    pipeline = isPipeline(run);
+  } else {
+    if (meta === undefined) throw new Error(`run ${id} is not on the board`);
+    if (meta.resumedAs !== undefined) throw new Error(`run ${id} cannot be carried on: it was carried on as ${meta.resumedAs}: name that one`);
+    saved = {
+      provider: meta.provider ?? options.fallbackProvider ?? "codex",
+      sessionId: meta.sessionId ?? "",
+      cwd: meta.cwd ?? "",
+      ...(meta.args !== undefined && { args: meta.args }),
+    };
+    pipeline = (meta.args as { pipeline?: unknown } | undefined)?.pipeline !== undefined;
+  }
+  if (pipeline && (change.agents !== undefined || change.gpus !== undefined)) throw new Error("a pipeline takes neither a number of agents nor of GPUs");
   const named = change.gpus ?? (change.args === undefined ? undefined : gpuBudget(change.args));
   const gpus = typeof named === "number" ? named : undefined;
-  const parent = await agentOf(saved.sessionId);
+  let sessionId = saved.sessionId;
+  let parent: Agent;
+  try {
+    if (!sessionId) throw new Error("journal has no sessionId");
+    parent = await agentOf(sessionId);
+  } catch (error) {
+    if (options.openFallback !== undefined && saved.cwd) {
+      const opened = await options.openFallback(saved.cwd);
+      parent = opened.agent;
+      sessionId = opened.sessionId;
+    } else {
+      throw error;
+    }
+  }
   // Someone else may have carried it on while the session was being opened: two runs must never share its branches.
-  refuse();
-  const kept = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
+  if (run !== undefined) {
+    const why = refusal(board, run);
+    if (why !== undefined) throw new Error(`run ${id} cannot be carried on: ${why}`);
+  }
+  const kept: Record<string, unknown> = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
+  const prevValue = run?.value as { status?: string; waves?: number } | undefined;
+  const prevWaves = typeof prevValue?.waves === "number" ? prevValue.waves : (meta?.waves ?? 0);
+  const prevStatus = prevValue?.status ?? (meta?.stopPolicy === "after_queue" ? "after_queue" : undefined);
+  const currentMax = typeof kept.max_waves === "number" ? kept.max_waves : kept.max_waves === null ? null : 3;
+  if (change.moreWaves !== undefined && change.moreWaves > 0 && currentMax !== null) {
+    kept.max_waves = Math.max(prevWaves, currentMax) + change.moreWaves;
+  } else if (change.args?.max_waves === undefined && currentMax !== null && (prevStatus === "max_waves" || prevStatus === "after_queue")) {
+    kept.max_waves = Math.max(prevWaves, currentMax) + 3;
+  }
   const args = gpus === undefined ? kept : withGpus(kept, gpus);
-  const started = workflows.run({ args, ...(!isPipeline(run) && { resume: id }), ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
-  board.resumedAs(id, started.runId);
-  return { ...started, sessionId: saved.sessionId };
+  const started = workflows.run({ args, ...(!pipeline && { resume: id }), ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
+  if (run !== undefined) board.resumedAs(id, started.runId);
+  if (!pipeline && options.journals !== undefined && hasJournal(options.journals, id)) {
+    markJournalResumed(options.journals, id, started.runId);
+  }
+  return { ...started, sessionId };
 }
 
 /** Carried on this often without finishing one step, a run waits for a person. */
