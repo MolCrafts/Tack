@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordTarget } from "../../packages/codex/src/record.js";
+import { parseConfig } from "../../packages/codex/src/index.js";
 import type { AgentOrder } from "../../packages/devkit/src/index.js";
 import { retryDelayMs, runPatiently, settleTurn, startCodexRun } from "../../packages/codex/src/run.js";
 import { CodexAppServer, isTransient } from "../../packages/codex/src/wire.js";
@@ -328,6 +329,8 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     const plain = (await run(undefined)).thread;
     expect(plain).not.toHaveProperty("developerInstructions");
     expect(plain?.sandbox).not.toBe("read-only");
+    expect(parseConfig({}).readOnly).toBe(false);
+    expect(parseConfig({ readOnly: true }).readOnly).toBe(true);
   });
 
   it("says that it is at work: its commands, its words and any other sign", async () => {

@@ -82,6 +82,7 @@ describe.each(["default", "supervise"])("profile %s", (profile) => {
   it("loads each official subagent plugin's provider and tool", () => {
     for (const plugin of SUBAGENTS) {
       expect(row(profile, plugin.providerId).name).toBe(plugin.provider);
+      if (plugin.providerId === "subagent-rein") expect(row(profile, plugin.providerId).lines.join("\n")).toContain("readOnly: true");
       const tool = row(profile, plugin.toolId);
       expect(tool.name).toBe("@deepseek-ai/dsh-tool-subagent");
       expect(tool.disabled).toBeUndefined();
@@ -122,6 +123,7 @@ describe("supervise profile", () => {
     const tools = result.stdout.split("\n");
     expect(tools).toContain("subagent_claude_code");
     expect(tools).toContain("subagent_codex");
+    expect(tools).toContain("subagent_rein");
     expect(tools).toContain("read");
     // `write` and `edit` stay registered because they share a row with `read`.
     // The tool mask above hides them from the supervisor.

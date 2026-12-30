@@ -41,6 +41,8 @@ const ConfigSchema = z
      * writes, escalations auto-reviewed. dangerously-bypass-approvals-and-sandbox: no limits.
      */
     permissionMode: z.enum(Object.keys(PERMISSION_MODES) as [PermissionMode, ...PermissionMode[]]).default("never"),
+    /** Hold every run of this provider to Codex's read-only sandbox, whatever `permissionMode` says. */
+    readOnly: z.boolean().default(false),
     /** Entries layered over the subprocess service's scrubbed environment. */
     env: z.record(z.string(), z.string()).default({}),
     /** Grace in milliseconds between termination signals at teardown. */
@@ -114,7 +116,7 @@ class CodexProvider implements SubagentProvider {
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
       ...(this.config.instructions !== undefined && { instructions: this.config.instructions }),
       permissionMode: this.config.permissionMode,
-      ...(order?.readOnly === true && { readOnly: true }),
+      ...((this.config.readOnly || order?.readOnly === true) && { readOnly: true }),
       // The session the work belongs to: shell-only workers name it to Tack commands.
       env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,

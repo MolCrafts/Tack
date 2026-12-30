@@ -52,6 +52,45 @@ describe("rein: the outbox", () => {
     expect(t.engine.task(KEY)).toMatchObject({ stage: "done", lastError: "comment: GitHub is down" });
   });
 
+  it("clears reviewedSha when a review permanently fails to post, so the commit can be reviewed again", async () => {
+    const t = rein(reads);
+    const sha = t.pull(7);
+    t.tracker.down = true;
+    await t.engine.intake([pushed(7, sha)]);
+    for (let i = 0; i < 12; i++) {
+      await t.settle(1);
+      t.clock.t += 600_000;
+    }
+    expect(t.engine.task(`${REPO}#7`)).toMatchObject({ stage: "done", lastError: "review: GitHub is down" });
+    expect(t.engine.task(`${REPO}#7`)!.reviewedSha).toBeUndefined();
+    t.tracker.down = false;
+    expect(await t.engine.intake([{ ...pushed(7, sha), id: "pushed:7:retry" }])).toEqual(["stored"]);
+  });
+
+  it("does not send an effect that was dropped by a concurrent cancel before perform", async () => {
+    const t = rein(reads);
+    t.tracker.failComments = true;
+    await t.engine.intake([mention(REPO, 1, 11)]);
+    await t.settle();
+    t.tracker.failComments = false;
+    t.clock.t += 600_000;
+    // Queue a cancel ahead of the outbox's lock acquisition inside the same tick.
+    const origGet = t.store.effects.get.bind(t.store.effects);
+    let triggered = false;
+    t.store.effects.get = (id) => {
+      const found = origGet(id);
+      if (!triggered && found?.kind === "comment" && found.doneAt === undefined) {
+        triggered = true;
+        void t.engine.cancel(KEY);
+      }
+      return found;
+    };
+    await t.engine.tick();
+    await t.engine.idle();
+    expect(t.tracker.comments()).toEqual([]);
+    expect(t.engine.snapshot().effects).toEqual({ pending: 0, failed: [] });
+  });
+
   it("forgets the error of a write that got through on a retry", async () => {
     const t = rein(reads);
     t.tracker.failComments = true;

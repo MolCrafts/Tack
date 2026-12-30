@@ -108,6 +108,10 @@ export class CodexAppServer {
       declined: (what) => void this.declined.push(what),
       item: (event, item) => {
         this.reportItem(item, event === "completed");
+        if (event === "started" && item.type === "commandExecution") {
+          heard?.({ type: "command_start", text: item.command });
+          return;
+        }
         if (event !== "completed") return;
         this.recordItem(item);
         if (item.type === "commandExecution") heard?.({ type: "command", text: item.command });

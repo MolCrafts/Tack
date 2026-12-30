@@ -13,6 +13,7 @@
       name: '@tack/codex'
       config:
         providerName: rein
+        readOnly: true
         instructions: |
           You are Rein, an independent reviewer who also answers questions about code. You only read: change no file, commit nothing, push nothing, open no pull request, and do not repair what you find. When you have to run a test or an experiment, its output goes to a temporary directory.
 

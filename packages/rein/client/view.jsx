@@ -242,8 +242,13 @@ export default function Rein({ full, chat, back, revision }) {
 
   const { data, error, status, refresh } = useJson(endpoint, revision, 3000);
   const action = useAction(endpoint, refresh);
+  const [tick, setTick] = React.useState(Date.now);
+  React.useEffect(() => {
+    const timer = setInterval(() => setTick(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
-  const now = Date.now();
+  const now = React.useMemo(() => Date.now(), [data, tick]);
   const model = React.useMemo(() => (data ? buildReinModel(data, repo, now) : null), [data, repo, now]);
   const activeValve = model?.valves.find((v) => v.id === activeValveId) ?? null;
 

@@ -109,13 +109,19 @@ export class Attempts {
       if (live.events.length > 50) live.events.shift();
     };
     try {
+      signal.throwIfAborted();
       // What it is asked now; what arrives later waits for the next attempt.
-      const task = await board.update(key, (t) => {
-        t.history.push(record);
-        t.consumed = t.pending;
-        t.pending = [];
+      const task = await board.serial(async () => {
+        const current = board.store.tasks.get(key);
+        if (current === undefined || current.stage !== "running" || signal.aborted) return undefined;
+        const copy = structuredClone(current);
+        copy.history.push(record);
+        copy.consumed = copy.pending;
+        copy.pending = [];
+        await board.save(copy);
+        return copy;
       });
-      if (task === undefined) throw new Cancelled("task removed");
+      if (task === undefined) throw new Cancelled("cancelled before start");
       rec = this.beginRecord(task, record);
       rec?.step("checkout", "running");
       const issue = await tracker.issue(repo, number);
@@ -195,7 +201,10 @@ export class Attempts {
       if (task === undefined) return;
       const copy = closed(task, record);
       // Cancelled, closed or merged meanwhile: the stage already says why.
-      if (copy.stage !== "running") return board.save(copy);
+      if (copy.stage !== "running") {
+        if (copy.history.some((h) => h.n === record.n && h.startedAt === record.startedAt)) await board.save(copy);
+        return;
+      }
       copy.pending = [...(task.consumed ?? []), ...copy.pending];
       if (over) {
         if (!board.stopped) {

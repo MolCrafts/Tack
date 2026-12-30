@@ -293,4 +293,17 @@ describe("engine: what a repository asks to be watched", () => {
     expect(t.engine.task(KEY)!.stage).toBe("done");
     expect(await t.engine.intake([mention("other/repo", 1, 50)])).toEqual(["filtered"]);
   });
+
+  it("keeps pollError when an earlier repo fails and a later repo succeeds in the same pass", async () => {
+    const t = rein(reads, { config: { repos: ["acme/broken", REPO], pollIntervalMs: 1000 } });
+    const origPoll = t.tracker.poll.bind(t.tracker);
+    t.tracker.poll = async (repo, since, watch) => {
+      if (repo === "acme/broken") throw new Error("403 forbidden");
+      return origPoll(repo, since, watch);
+    };
+    await t.settle(1);
+    expect(t.engine.snapshot().health.pollFailures).toBe(1);
+    expect(t.engine.snapshot().health.pollError).toContain("acme/broken: Error: 403 forbidden");
+    expect(t.engine.snapshot().health.lastPollAt).toBeGreaterThan(0);
+  });
 });

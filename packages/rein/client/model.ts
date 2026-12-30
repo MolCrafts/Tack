@@ -30,7 +30,9 @@ export function steps(task: Work, now: number) {
   const review = task.mode === "review";
   const asked = task.notes.at(-1);
   const attempts = task.history.length;
-  const posted = task.stage === "done";
+  const read = task.stage === "done";
+  const postFailed = read && Boolean(task.lastError);
+  const posted = read && !postFailed;
   return [
     {
       title: asked?.kind === "pushed" ? "New commits" : asked?.kind === "opened" ? "New issue" : "Request",
@@ -39,7 +41,7 @@ export function steps(task: Work, now: number) {
     },
     {
       title: KIND[task.mode],
-      status: task.stage === "running" ? "running" : posted ? "completed" : task.stage === "blocked" ? "failed" : task.stage === "cancelled" ? "skipped" : "pending",
+      status: task.stage === "running" ? "running" : read ? "completed" : task.stage === "blocked" ? "failed" : task.stage === "cancelled" ? "skipped" : "pending",
       elapsed:
         task.stage === "running" && task.live
           ? `attempt ${task.live.attempt} · ${span(now - task.live.startedAt)}`
@@ -51,8 +53,8 @@ export function steps(task: Work, now: number) {
     },
     {
       title: review ? "Review posted" : "Answer posted",
-      status: posted ? "completed" : "pending",
-      elapsed: !posted ? "" : review ? `on ${short(task.reviewedSha)}` : ago(task.updatedAt, now),
+      status: postFailed ? "failed" : posted ? "completed" : "pending",
+      elapsed: postFailed ? "post failed" : !posted ? "" : review ? `on ${short(task.reviewedSha)}` : ago(task.updatedAt, now),
     },
   ];
 }

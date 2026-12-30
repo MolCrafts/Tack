@@ -15,7 +15,7 @@ export interface Tokens {
 }
 
 export interface AgentEvent {
-  type: "command" | "message" | "alive";
+  type: "command" | "command_start" | "message" | "alive";
   text?: string;
 }
 

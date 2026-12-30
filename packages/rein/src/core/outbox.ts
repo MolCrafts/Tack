@@ -30,8 +30,15 @@ export class Outbox {
 
   /** Try one effect; true when it is settled. */
   private async runEffect(effect: Effect): Promise<boolean> {
-    // Said before the write: after a crash the next try knows that GitHub may have it already.
-    if (effect.startedAt === undefined) await this.editEffect(effect.id, (e) => ({ ...e, startedAt: this.board.now() }));
+    // Confirm under the lock that the effect was not dropped by a concurrent cancel,
+    // and record `startedAt` before the first write so after a crash the next try checks GitHub first.
+    const active = await this.board.serial(async () => {
+      const current = this.board.store.effects.get(effect.id);
+      if (current === undefined || current.doneAt !== undefined) return false;
+      if (current.startedAt === undefined) await this.board.store.effects.put(effect.id, { ...current, startedAt: this.board.now() });
+      return true;
+    });
+    if (!active) return true;
     try {
       await this.perform(effect);
       await this.board.serial(async () => {
@@ -57,20 +64,26 @@ export class Outbox {
   private async effectFailed(effect: Effect, error: unknown): Promise<false> {
     const tries = effect.tries + 1;
     const message = error instanceof Error ? error.message : String(error);
-    const dead = error instanceof UnconfirmedWrite || tries >= MAX_EFFECT_TRIES || this.board.store.tasks.get(effect.taskKey) === undefined;
+    const unconfirmed = error instanceof UnconfirmedWrite;
+    const dead = unconfirmed || tries >= MAX_EFFECT_TRIES || this.board.store.tasks.get(effect.taskKey) === undefined;
     this.board.log("warn", `effect ${effect.kind} for ${effect.taskKey} failed (try ${tries}): ${message}`);
     const open = await this.editEffect(effect.id, (e) => ({ ...e, tries, error: message, nextAt: this.board.now() + Math.min(5_000 * 2 ** tries, 300_000), ...(dead && { doneAt: this.board.now() }) }));
-    if (open && dead) await this.board.serial(() => this.handOver(effect, message));
+    if (open && dead) await this.board.serial(() => this.handOver(effect, message, unconfirmed));
     return false;
   }
 
   /** An effect that will not happen: a reaction is not missed, but words that never got through need a person. Caller holds the lock. */
-  private async handOver(effect: Effect, message: string): Promise<void> {
+  private async handOver(effect: Effect, message: string, unconfirmed: boolean): Promise<void> {
     if (effect.kind === "react") return;
     const task = this.board.store.tasks.get(effect.taskKey);
     if (task === undefined || task.stage === "running") return;
     // A finished task (a review whose post never got through) stays finished, and says what failed.
-    await this.board.save({ ...structuredClone(task), ...(!FINISHED_STAGES.includes(task.stage) && { stage: "blocked" as const }), lastError: `${effect.kind}: ${message}` });
+    const copy = structuredClone(task);
+    if (!FINISHED_STAGES.includes(copy.stage)) copy.stage = "blocked";
+    // If a review definitely never reached GitHub, do not leave its commit marked as reviewed.
+    if (!unconfirmed && effect.kind === "review" && copy.reviewedSha === effect.payload.commitId) delete copy.reviewedSha;
+    copy.lastError = `${effect.kind}: ${message}`;
+    await this.board.save(copy);
   }
 
   private async perform({ kind, payload: p, uid, taskKey, startedAt }: Effect): Promise<void> {

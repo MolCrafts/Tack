@@ -14,6 +14,11 @@ it("shows how far a task is", () => {
   ]);
   expect(steps(answered!, now).map((s) => [s.title, s.status])).toEqual([["Request", "completed"], ["Answer", "completed"], ["Answer posted", "completed"]]);
   expect(steps(reviewed!, now).at(-1)).toEqual({ title: "Review posted", status: "completed", elapsed: "on 1111111" });
+  expect(steps({ ...reviewed!, lastError: "review: GitHub is down" }, now).map((s) => [s.title, s.status, s.elapsed])).toEqual([
+    ["New commits", "completed", "@maintainer · 10m ago"],
+    ["Review", "completed", "1 attempt"],
+    ["Review posted", "failed", "post failed"],
+  ]);
   expect(steps(blocked!, now).map((s) => s.status)).toEqual(["completed", "failed", "pending"]);
   expect(data.tasks.map((t) => stage(t, now))).toEqual(["Reviewing", "done", "done", "blocked", "Waiting · retry"]);
   expect(stripAnsi("\u001b[33mwaiting\u001b[0m")).toBe("waiting");

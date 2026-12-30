@@ -229,6 +229,8 @@ export class Engine {
 
   private async poll(): Promise<void> {
     await this.repositories.discover();
+    const errors: string[] = [];
+    let polled = 0;
     for (const repo of this.repositories.repos()) {
       if (this.board.stopped) return;
       try {
@@ -246,15 +248,21 @@ export class Engine {
           });
         }
         this.cursors.set(repo, { value: cursor, savedAt: save ? this.board.now() : known!.savedAt });
-        this.health.pollFailures = 0;
-        this.health.pollError = undefined;
-        this.health.lastPollAt = this.board.now();
+        polled += 1;
       } catch (error) {
-        this.health.pollFailures += 1;
-        this.health.pollError = `${repo}: ${String(error)}`;
-        this.board.log("warn", `poll ${repo}: ${String(error)}`);
+        const message = `${repo}: ${String(error)}`;
+        errors.push(message);
+        this.board.log("warn", `poll ${message}`);
       }
     }
+    if (errors.length > 0) {
+      this.health.pollFailures += 1;
+      this.health.pollError = errors.join("\n");
+    } else if (polled > 0) {
+      this.health.pollFailures = 0;
+      this.health.pollError = undefined;
+    }
+    if (polled > 0) this.health.lastPollAt = this.board.now();
   }
 
   /**

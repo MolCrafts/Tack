@@ -125,6 +125,8 @@ export const HOST_PLANE: Readonly<Record<string, "host" | "app" | "tools">> = {
 };
 /** The one row of the research bundles that is on when tools are inspected: `tack doctor` proves that it activates. */
 const INSPECTED_APP_ROW = "tack-molplot";
+/** Subagent provider and tool rows in app-classified bundles (`@tack/rein`) that belong on the tool plane without booting the bot. */
+const TOOL_APP_ROWS = new Set(["subagent-rein", "tool-subagent-rein"]);
 
 /** The runtime module behind every agent preset row. */
 const AGENT_PRESET_MODULE = "@deepseek-ai/dsh-agent-preset";
@@ -397,7 +399,10 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
         for (const entry of patch.insert ?? []) {
           if (typeof entry.id !== "string") continue;
           // A plugin's agent presets wait on the preset service, which only an app mounts.
-          if (entry.name === AGENT_PRESET_MODULE || (off && !(purpose !== "settings" && entry.id === INSPECTED_APP_ROW))) ids.add(entry.id);
+          const keep =
+            (purpose !== "settings" && entry.id === INSPECTED_APP_ROW) ||
+            (purpose === "tools" && TOOL_APP_ROWS.has(entry.id));
+          if (entry.name === AGENT_PRESET_MODULE || (off && !keep)) ids.add(entry.id);
         }
       }
     }
