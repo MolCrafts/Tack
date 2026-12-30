@@ -361,7 +361,7 @@ for a problem it can show:
 | A rule the project wrote down is broken | the rule and its file |
 | Documentation is wrong, or does not mention what changed for users | the text, and what running it shows |
 
-Only what is in the branch is judged. How it is published (pull requests, commits that repositories pin of one another,
+Only what is in the branch is judged. How it is published (pull requests, the commits or tags that repositories name of one another,
 approvals, releases) holds no item up, also where the project has rules for it; the summary says what publishing will need.
 A problem without evidence is dropped. One the target branch already has goes to
 the ledger. One round is one repair by the author and one check by the agent that found the problem. After a repair

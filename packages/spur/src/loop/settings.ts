@@ -274,7 +274,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
   law += "THE HARNESS IS NOT YOURS: never add, change or delete AGENTS.md, CLAUDE.md, or anything under .agents, .claude, .codex or .cursor, and never write a skill, unless the item itself asks for that. When one of them is wrong, say so in your summary. ";
   law +=
-    "PUBLISHING IS NOT PART OF AN ITEM: pull requests, commits that repositories pin of one another, approvals, releases and CI that runs elsewhere are for whoever publishes the branch later, also where the repository's own rules speak of them. " +
+    "PUBLISHING IS NOT PART OF AN ITEM: pull requests, the commits, tags or versions that repositories name of one another, approvals, releases and CI that runs elsewhere are for whoever publishes the branch later, also where the repository's own rules speak of them. " +
     "They are never a reason to block, to call a head red, to hold a merge up, or a problem to report. What publishing will need, say once in your summary. ";
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
   law +=
