@@ -1,0 +1,18 @@
+# The checks of this repository: MolCrafts/molcrafts-ci/docs/ci.md.
+[env]
+DSH_TELEMETRY_DISABLED = "1"
+
+[tools]
+node = "22"
+
+# The tests run on the build.
+[check.test]
+paths = ["packages/*", "bundles/*", "scripts/*", "tests/*", "package*.json", "tsconfig*.json", "*.config.ts"]
+setup = "npm ci"
+run = ["npm run build", "npm run lint", "npm run typecheck", "npx rstest run"]
+
+# `tack web` in Chromium, with molab faked.
+[check.browser]
+stage = "master"
+setup = "npm ci && npx playwright install --with-deps chromium"
+run = ["npm run build", "npm run test:browser"]
