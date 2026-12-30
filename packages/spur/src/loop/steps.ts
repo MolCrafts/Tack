@@ -378,11 +378,11 @@ export function itemSteps(deps: StepsDeps) {
     return again === null ? s : { ...s, ...judged(s, gates.finalTimings(s.timed ?? s.verify!, again)) };
   };
 
-  /** The one complete check, of the code as it will be merged. What it finds is repaired and checked again, alone where that is enough. `tuned`: it had that check, and only its speed was worked on since. */
-  const checked = async (s: Work, mark = "", tuned = false): Promise<Work> => {
+  /** The one complete check, of the code as it will be merged. What it finds is repaired and checked again, alone where that is enough. `had`: it had that check, and only its speed was worked on since, or what is `carried` was repaired. */
+  const checked = async (s: Work, mark = "", had?: "tuned" | "amended"): Promise<Work> => {
     let work: Work = s;
     let open: Problem[] = s.carried ?? [];
-    let whole = !tuned;
+    let whole = had === undefined;
     let finder: Worker | undefined;
     for (let turn = 0; ; turn += 1) {
       const suffix = `${mark}${turn > 0 ? `-r${turn}` : ""}`;
@@ -398,7 +398,7 @@ export function itemSteps(deps: StepsDeps) {
         work = { ...rule.work, evidence: verify.evidence ?? [], ...judged(work, verify), checked: verify.head_sha ?? work.checked };
         if (rule.stop) return work;
       } else {
-        const first = tuned && turn === 0;
+        const first = had === "tuned" && turn === 0;
         const replay = first || work.fault !== undefined || open.some(inCode);
         const again = await rechecked(work, suffix, open, work.fault, replay, { tuned: first, finder });
         if (again.full_check) {
@@ -463,6 +463,17 @@ export function itemSteps(deps: StepsDeps) {
       if (fixed.stop) return { work, stop: true };
     }
     return { work, stop: false };
+  };
+
+  /** Its lead asks for something more before the merge: its author does that, and only the change is checked. */
+  const amended = async (s: Work): Promise<Work> => {
+    const ask: Problem = { title: "what its lead asks for before the merge", kind: "gate", where: s.impl!.branch ?? "the branch", evidence: s.retry!.why, expected: "all of it is done at the head of the branch", pre_existing: false };
+    const fixed = await mended(s, [ask], "Verify", 0, "-lead");
+    if (fixed.stop) return fixed.work;
+    const passed = await quick(fixed.work);
+    if (passed.stop) return passed.work;
+    const work = await checked({ ...passed.work, fault: undefined, carried: [ask] }, "", "amended");
+    return { ...work, followUps: work.faults ?? [] };
   };
 
   /** Several answers asked for at once: none is older than the others. When one breaks, the others are still waited for. */
@@ -549,16 +560,18 @@ export function itemSteps(deps: StepsDeps) {
   /** Where the worktree of an item is made. */
   const treeOf = (item: Item): string => `<repo>/.tack/worktrees/${item.slug}`;
 
-  const unlessShort = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (short(s) ? s : step(s));
-  /** A step that an attempt at the speed alone leaves out: what it would do was done and checked. */
-  const unlessTuned = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (s.retry?.tune === undefined ? step(s) : s);
+  const unlessShort = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (short(s) || s.retry?.amend !== undefined ? s : step(s));
+  /** A step that an attempt at the speed alone, or at what the lead asks for, leaves out: what it would do was done and checked. */
+  const unlessTuned = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (s.retry?.tune === undefined && s.retry?.amend === undefined ? step(s) : s);
 
   const write: ((s: Work) => Promise<Work>)[] = [
     async (s) => {
-      if (s.retry?.tune !== undefined) {
-        const { verify, ...rest } = s.retry.tune;
+      const had = s.retry?.tune ?? s.retry?.amend;
+      if (had !== undefined) {
+        const { verify, ...rest } = had;
         const { summary, test_commands, head_sha, backends, t_oracle_s, oracle_threads } = verify;
-        return { ...s, ...rest, verify, timed: verify, ports: [], repairs: 0, suggestions: [], simplify: { status: "green", summary, test_commands, head_sha, backends, t_oracle_s, oracle_threads } };
+        const work: Work = { ...s, ...rest, verify, timed: verify, ports: [], repairs: 0, suggestions: [], simplify: { status: "green", summary, test_commands, head_sha, backends, t_oracle_s, oracle_threads } };
+        return s.retry!.amend === undefined ? work : amended(work);
       }
       if (s.research === null || s.research!.status !== "ok") return { ...s, impl: null };
       const cont = s.retry ?? (s.item.continue_branch ? { branch: s.item.continue_branch, why: s.item.continue_why ?? "see the ledger's in_progress entry", attempt: 0 } : undefined);
@@ -797,7 +810,7 @@ export function itemSteps(deps: StepsDeps) {
       if (s.retry?.tune === undefined) work = await checked(s);
       // Nothing changed: there is nothing to check, only times that did not compare may still say something.
       else if (!s.rounds!.some((round) => round.kept) && !s.retry.why.includes(DECIDED)) work = s.speed!.unfair && !low() ? await timedAlike(s, "") : s;
-      else work = await checked(s, "", true);
+      else work = await checked(s, "", "tuned");
       return { ...work, followUps: [...(work.faults ?? []), ...s.suggestions!.filter((x) => x.when === "later"), ...(s.untried ?? []), ...(s.left ?? [])] };
     }),
   ];

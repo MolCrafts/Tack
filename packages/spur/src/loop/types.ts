@@ -400,6 +400,8 @@ export interface Retry {
   waited?: number;
   /** The last attempt was right and only too slow: this one works on the speed alone. */
   tune?: Tune;
+  /** The last attempt was verified and its lead asks for something more before the merge: this one does that, and only that is checked. */
+  amend?: Omit<Tune, "speed"> & Pick<Work, "speed" | "author" | "reviewed" | "refused">;
 }
 
 /** A verified branch that missed the speed gate, and what was found about it. */
@@ -445,6 +447,8 @@ export interface Work {
   reviewed?: string;
   /** Problems of a review that the lead refused, with the reason. */
   refused?: { title: string; why: string }[];
+  /** Its lead did not accept the merge and asks for something more. */
+  sentBack?: boolean;
   /** How the lead wants the problems repaired that are open now. */
   guidance?: string;
   /** Suggestions the branch did not take, with the reason. */

@@ -199,6 +199,20 @@ describe("an item held to a speed, with speed_beside", () => {
     expect(wrote("df-mp3")).toContain("REVIEWS OF OTHER BRANCHES IN THIS RUN FOUND: a new test runs a whole SCF.");
   });
 
+  it("is sent back by its lead at the merge: its author does that, its times are taken again, and nothing else is repeated", async () => {
+    let asked = 0;
+    const base = happy({ verify: () => timed(0.5), recheck: () => times(0.4) });
+    const run = await runSpur({ ...FAST, max_item_attempts: 2 }, (prompt, label) => {
+      const answer = base(prompt, label) as { rulings?: object[] };
+      return label.startsWith("lead-") && prompt.includes("(merge)") && (asked += 1) === 1 ? { ...answer, rulings: answer.rulings!.map((one) => ({ ...one, decision: "go_on", text: "compare the benchmark with the oracle's numbers" })) } : answer;
+    });
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1-lead", "recheck-df-mp2"]);
+    expect(run.calls.find((call) => call.label === "repair-df-mp2-1-lead")!.opts.resume?.child).toBe("impl-df-mp2");
+    expect(run.calls.find((call) => call.label === "recheck-df-mp2")!.prompt).toContain("compare the benchmark with the oracle's numbers");
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(run.facts.items["df-mp2"]!.note).toContain("2.50x faster");
+  });
+
   it("is made faster by its author, and timed again by the verifier, until it is fast enough", async () => {
     const run = await runSpur(FAST, happy({ verify: () => timed(4), recheck: inTurn(times(2), times(0.8)) }));
     expect(run.value.landed).toEqual(["df-mp2"]);

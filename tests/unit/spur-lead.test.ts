@@ -185,8 +185,11 @@ describe("a merge", () => {
   it("is held until the lead accepts it: sent back, the item goes on with its words", async () => {
     let seen = 0;
     const run = await runSpur(ARGS, led(({ kind }) => (kind === "merge" && seen++ === 0 ? { decision: "go_on", text: "the page says nothing about odd electrons" } : undefined)));
-    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(2);
-    expect(run.calls.filter(({ label }) => label === "impl-df-mp2")[1]!.prompt).toContain("sent it back: the page says nothing about odd electrons");
+    // Its author does what the lead asks and only that is checked: nothing else of the attempt is done again.
+    const from = run.labels.indexOf("repair-df-mp2-1-lead");
+    expect(run.labels.slice(from).filter((label) => label.includes("df-mp2"))).toEqual(["repair-df-mp2-1-lead", "recheck-df-mp2"]);
+    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
+    expect(run.calls[from]!.prompt).toContain("sent it back: the page says nothing about odd electrons");
     expect(run.value.landed).toEqual(["df-mp2"]);
   });
 

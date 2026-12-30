@@ -403,7 +403,7 @@ export function lifecycle(run: Run) {
     approving.delete(slug);
     wake();
     if (ruling?.decision === "accept") return approve(task, work, { ...done, ...((hold !== undefined || refused.length > 0) && { why: [hold, ...refused].filter(Boolean).join("; "), decision: ruling.text }) });
-    if (ruling?.decision === "go_on") return giveBack(task, work, `its lead sent it back: ${ruling.text}`, false, false, true);
+    if (ruling?.decision === "go_on") return giveBack(task, { ...work, sentBack: true }, `its lead sent it back: ${ruling.text}`, false, false, true);
     holdBack(task, work, done, [hold, ruling === null ? "nobody approved its merge" : `its lead could not settle it${ruling.text ? `: ${ruling.text}` : ""}`].filter(Boolean).join("; "));
   }
 
@@ -456,7 +456,9 @@ export function lifecycle(run: Run) {
     const worktree = work.impl?.worktree_path ?? task.retry?.worktree;
     // Right and only too slow: the next attempt starts at Optimize, with the verification it has.
     const tune = tooSlow(work) && maxOptimizeRounds > 0 ? { impl: work.impl!, verify: work.timed ?? work.verify!, speed: work.speed!, evidence: work.evidence, checked: work.checked, faults: work.faults } : undefined;
-    const next: Retry = { ...retry, ...(worktree !== undefined && { worktree }), ...(tune !== undefined && { tune }) };
+    // Verified, and its lead asks for something more: its author does that, and nothing else is done again.
+    const amend = work.sentBack && !work.earlier && work.impl && work.verify ? { impl: work.impl, verify: work.timed ?? work.verify, speed: work.speed, evidence: work.evidence, checked: work.checked, faults: work.faults, author: work.author, reviewed: work.reviewed, refused: work.refused } : undefined;
+    const next: Retry = { ...retry, ...(worktree !== undefined && { worktree }), ...(tune !== undefined && { tune }), ...(amend !== undefined && { amend }) };
     return { ...task, retry: next, silent: 0, carried: next.reverted === true, merges: undefined, work: { item: task.item, retry: next, required: work.required, research: work.research } };
   }
 

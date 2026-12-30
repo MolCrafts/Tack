@@ -233,7 +233,9 @@ agent that answers for the items there. Set `areas` so that each has about ten a
 - *reads the reports* of the reviewer and the verifiers before anything is repaired. What it
   refuses to have repaired needs a reason, which stays on record with the merge. Of the faults that the
   target branch has too it takes those the item must repair as well; the others go to the ledger;
-- *approves every merge*, or sends the branch back with what is to be done. Without its word nothing is
+- *approves every merge*, or sends the branch back with what is to be done. Then the author does that in its own conversation,
+  the quick check runs, and only the change is checked before the lead is asked again: no other step is repeated. The lead
+  looks for what the merge will need when it reads the first reports, so that this stays rare. Without its word nothing is
   merged; what it cannot settle, or something still held against a branch it does not accept, is [decided](#deciding) by the chief of staff.
 
 A lead uses a place only while it answers, and answers all that waits for it in one turn. Its
