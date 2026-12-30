@@ -136,6 +136,8 @@ export function itemSteps(deps: StepsDeps) {
   const usedUp = (s: Work, titles: readonly string[]): boolean => titles.some((title) => (s.tried?.[title] ?? 0) >= (title === SLOW ? maxOptimizeRounds : roundsOf(s.item)));
   /** A wrong text costs a small check; wrong code costs a repair round. */
   const inCode = (problem: Problem): boolean => problem.kind === "bug" || problem.kind === "gate";
+  /** Its repair may change what a timing said: wrong code, and code that breaks a rule, such as one against allocating in a loop. */
+  const inTime = (problem: Problem): boolean => inCode(problem) || (problem.kind === "rule" && !/\.(?:md|rst|adoc|txt)\b/i.test(problem.where));
   const testsOf = (s: Work): string => s.verify?.test_commands || s.simplify?.test_commands || s.impl?.test_commands || "the tests this branch added or changed, and those of what it touches";
   /**
    * Nothing holds this item to a speed: no step shapes its code for that, so it is read and verified at once as soon as it is
@@ -144,7 +146,7 @@ export function itemSteps(deps: StepsDeps) {
   const plain = (s: Pick<Work, "item" | "required" | "retry">): boolean =>
     s.retry?.tune === undefined &&
     (s.item.kind === "tooling" || (s.item.kind !== "perf" && !againstOracle(s.item) && (s.item.kind === "refactor" || optimizeRounds === 0) && !(gpuMinSpeedup > 0 && s.required.some((n) => n !== "cpu"))));
-  /** The short way: written, then read and verified at once, and changed again only by its author. With `speed_beside` an item held to a speed goes it too: Verify times it, and a speed it misses is one more thing for its author to repair. */
+  /** The short way: written, then read and verified at once, and changed again only by its author. With `speed_beside` an item held to a speed goes it too: it is timed once its reader has nothing against the code, and a speed it misses is one more thing for its author to repair. */
   const short = (s: Pick<Work, "item" | "required" | "retry">): boolean => plain(s) || (speedBeside && s.retry?.tune === undefined);
   /** Slower than it must be, by times that compare: what its author has to repair. */
   const tooSlow = (s: Work): Problem[] =>
@@ -169,7 +171,7 @@ export function itemSteps(deps: StepsDeps) {
 
   const PROBLEMS =
     "PROBLEMS are what must be fixed before this branch may merge, and only these four. bug: a wrong result, or a failure a user would meet; its evidence is the exact command you ran and the output it printed. The input has to be one that occurs in the work this software is for: say in the evidence who would have it. A number at the edge of what its type can hold, or a size, distance or strength no real case comes near, is no problem of this branch, however wrong the answer; it is a suggestion for later at most. " +
-    "gate: a test, tolerance, pin, benchmark or check that was loosened, skipped or removed, or a new one that passes also where the rule it is there for is broken; its evidence is what was loosened, or the broken code it lets through. rule: the code, a test or a text breaks a rule the project wrote down about how these must be; its evidence is the rule's own words and its file. Rules about how work is published are not among them. " +
+    "gate: a test, tolerance, pin, benchmark or check that was loosened, skipped or removed, or a new one that passes also where the rule it is there for is broken; its evidence is what was loosened, or the broken code it lets through. rule: the code, a test or a text breaks a rule the project wrote down about how these must be; its evidence is the rule's own words and its file. Name every place at once: where you find one, look for the same through all the code this change runs, also what it calls and did not write, and put all of them into that one problem; each one found later costs another repair and another timing. Rules about how work is published are not among them. " +
     "docs: something users read (a page, docstring, example, help text) says what the software does not do, or this branch adds or changes what users see and nothing they read says so; its evidence is the text and what running it shows. " +
     `Leave out what you could not show: without evidence it does not count. Set pre_existing where ${branch} has the same fault and this branch neither copied it nor made it reachable. An empty list is a good answer. Write a reproduction outside the worktree and change nothing in it. `;
   const asFault = (problem: Problem): Suggestion => ({ title: problem.title, area: "fault", when: "later", where: problem.where, problem: problem.evidence, change: problem.expected, benefit: `${branch} has this fault already` });
@@ -288,7 +290,7 @@ export function itemSteps(deps: StepsDeps) {
         "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
         "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
         (repaired.length > 0 ? `7) These problems were found before and are said to be repaired: ${JSON.stringify(repaired)}. Return in problems each one that is still there, under the same title. ` : "") +
-        (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) ${beside ? "Another agent reads the diff at this moment: leave that to it, and return in problems what running the software shows." : `Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it.`} ${PROBLEMS}` : "") +
+        (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) ${beside ? "Another agent reads the diff: leave that to it, and return in problems what running the software shows." : `Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it.`} ${PROBLEMS}` : "") +
         remoteNote +
         clusterNote(s.item.slug, "verify", s.required.find((n) => n !== "cpu") ?? "cpu") +
         ` A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (the workflow judges speed). ${plain(s) ? "" : "This is the last step before the merge: its timings, on every backend that runs and the oracle, decide the speed gate. "}Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.`;
@@ -488,71 +490,96 @@ export function itemSteps(deps: StepsDeps) {
 
   /**
    * The short way of an item, behind its code: one agent reads it while another one runs it. Its author repairs what they
-   * found, and each of the two looks again at its own findings.
+   * found, and each of the two looks again at its own findings. A timing takes far longer than a reading and says something
+   * only about the code it ran: an item held to a speed is run once its reader has nothing more against the code.
    */
   const bothChecked = async (s: Work): Promise<Work> => {
     const reads = `review-${s.item.slug}`;
-    const [review, ran] = await atOnce(s, async (its) => (reviewOn ? reviewed(its, "", [], true) : undefined), (its) => verified(its, "", [], { beside: true }));
-    let verifier = ran.by;
-    let work: Work = { ...s, verify: ran.verify, fault: ran.fault, reviewed: review?.summary, suggestions: review?.suggestions.slice(0, 6) ?? [], checked: ran.verify?.head_sha ?? review?.head_sha ?? s.impl!.head_sha };
-    let [read, seen] = [sift(work, "review", review?.problems), sift(work, "verification", reviewOn ? ran.verify?.problems : [])];
+    const byTurns = !plain(s);
+    const objects = (problems: readonly Problem[] | undefined): boolean => blocking(problems).open.some(inTime);
+    const reading = async (its: Work) => (reviewOn ? reviewed(its, "", [], true) : undefined);
+    const running = (its: Work) => verified(its, "", [], { beside: true });
+    let review: Review | undefined;
+    let ran: Awaited<ReturnType<typeof verified>> | undefined;
+    if (byTurns) {
+      review = await reading(s);
+      if (!objects(review?.problems)) ran = await running(s);
+    } else [review, ran] = await atOnce(s, reading, running);
+    let verifier = ran?.by;
+    let work: Work = { ...s, ...(ran !== undefined && { verify: ran.verify, fault: ran.fault }), reviewed: review?.summary, suggestions: review?.suggestions.slice(0, 6) ?? [], checked: ran?.verify?.head_sha ?? review?.head_sha ?? s.impl!.head_sha };
+    let [read, seen] = [sift(work, "review", review?.problems), sift(work, "verification", reviewOn ? ran?.verify?.problems : [])];
+    /** What the verifier has still to run, all of it or what was repaired since, and which of its findings that is about. */
+    let owed: { whole: boolean; found: readonly Problem[] } | undefined = ran === undefined ? { whole: true, found: [] } : undefined;
     for (let turn = 0; ; turn += 1) {
       const { verify } = work;
-      // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
-      if (!verify || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
-      work = { ...work, evidence: work.evidence ?? verify.evidence ?? [], ...(work.timed === undefined && judged(work, verify)), faults: [...(work.faults ?? []), ...[...read.elsewhere, ...seen.elsewhere].map(asFault)] };
+      if (owed === undefined) {
+        // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
+        if (!verify || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
+        work = { ...work, evidence: work.evidence ?? verify.evidence ?? [], ...(work.timed === undefined && judged(work, verify)) };
+      }
+      work = { ...work, faults: [...(work.faults ?? []), ...[...read.elsewhere, ...seen.elsewhere].map(asFault)] };
       // A lead has no say in the speed: it is measured against what the run asks for.
       const said = (list: readonly Problem[]) => list.filter(({ title }) => title !== SLOW);
       const rule = await ruled(work, `checks${turn > 0 ? `-r${turn}` : ""}`, said([...read.open, ...seen.open]), [...read.elsewhere, ...seen.elsewhere]);
       work = rule.work;
       if (rule.stop) return work;
-      if (!plain(s) && work.fault === undefined && rule.open.length === 0 && (work.speed?.unfair || work.speed?.close) && !low()) work = await timedAlike(work, turn > 0 ? `-r${turn}` : "");
-      const slow = work.fault === undefined ? tooSlow(work) : [];
+      if (owed === undefined && !plain(s) && work.fault === undefined && rule.open.length === 0 && (work.speed?.unfair || work.speed?.close) && !low()) work = await timedAlike(work, turn > 0 ? `-r${turn}` : "");
+      const slow = owed === undefined && work.fault === undefined ? tooSlow(work) : [];
       const open = [...rule.open, ...slow];
-      if (work.fault === undefined && open.length === 0) return work;
-      const fixed = await mended(work, open, "Verify", turn);
-      work = fixed.work;
-      if (fixed.stop) return work;
       const suffix = `-r${turn + 1}`;
       const red = work.fault;
-      const looked = ["-review", "-verify"].some((mark) => begun(keyOf(work, `recheck-${s.item.slug}${mark}${suffix}`))) || begun(keyOf(work, `verify-${s.item.slug}${suffix}`));
-      // Carried on behind this check, the worktree holds what a later step was doing.
-      if (!looked) {
-        const passed = await quick(work, suffix);
-        work = { ...passed.work, ...(!passed.stop && { fault: undefined }) };
-        if (passed.stop) return work;
+      if (red === undefined && open.length === 0) {
+        if (owed === undefined) return work;
+        // Its lead wants none of it changed: what the verifier owes is all that is left.
+      } else {
+        const fixed = await mended(work, open, "Verify", turn);
+        work = fixed.work;
+        if (fixed.stop) return work;
+        const looked = ["-review", "-verify"].some((mark) => begun(keyOf(work, `recheck-${s.item.slug}${mark}${suffix}`))) || begun(keyOf(work, `verify-${s.item.slug}${suffix}`));
+        // Carried on behind this check, the worktree holds what a later step was doing.
+        if (!looked) {
+          const passed = await quick(work, suffix);
+          work = { ...passed.work, ...(!passed.stop && { fault: undefined }) };
+          if (passed.stop) return work;
+        }
+        work = { ...work, fault: undefined };
       }
-      work = { ...work, fault: undefined };
       const its = (from: typeof read) => rule.open.filter(({ title }) => [...from.open, ...from.elsewhere].some((one) => one.title === title));
-      const [toRead, toRun] = [its(read), [...its(seen), ...slow]];
+      const [toRead, toRun] = [its(read), [...(owed?.found ?? []), ...its(seen), ...slow]];
+      // Red tests outdate the verification: after their repair its report is made anew.
+      const whole = red !== undefined || owed?.whole === true;
       // Its times and numbers are those of the code before the repair.
-      const outdated = !plain(s) && rule.open.some(inCode);
-      const [reader, runner] = await atOnce(
-        work,
-        async (now) => {
-          if (toRead.length === 0) return undefined;
-          const again = await rechecked(now, suffix, toRead, undefined, false, { finder: worker(keyOf(s, reads)), mark: "-review", by: "rein" });
-          return again.full_check ? { ...again, status: "green", problems: (await reviewed(now, suffix, toRead)).problems ?? [] } : again;
-        },
-        async (now): Promise<{ again?: Recheck; whole?: Awaited<ReturnType<typeof verified>> }> => {
-          // Red tests outdate the verification: after their repair its report is made anew.
-          if (red !== undefined) return { whole: await verified(now, suffix, toRun, { again: verifier }) };
-          if (toRun.length === 0 && !outdated) return {};
-          const again = await rechecked(now, suffix, toRun.length > 0 ? toRun : rule.open, undefined, outdated || toRun.some(inCode), { finder: verifier, mark: "-verify" });
-          return again.full_check ? { whole: await verified(now, suffix, toRun) } : { again };
-        },
-      );
-      const { again, whole } = runner;
-      if (whole !== undefined) {
-        verifier = whole.by;
-        work = { ...work, verify: whole.verify, timed: undefined, fault: whole.fault, evidence: whole.verify?.evidence ?? [] };
+      const outdated = owed !== undefined || (!plain(s) && rule.open.some(inTime));
+      const readAgain = async (now: Work) => {
+        if (toRead.length === 0) return undefined;
+        const again = await rechecked(now, suffix, toRead, undefined, false, { finder: worker(keyOf(s, reads)), mark: "-review", by: "rein" });
+        return again.full_check ? { ...again, status: "green", problems: (await reviewed(now, suffix, toRead)).problems ?? [] } : again;
+      };
+      const runAgain = async (now: Work): Promise<{ again?: Recheck; anew?: Awaited<ReturnType<typeof verified>> }> => {
+        if (whole) return { anew: await verified(now, suffix, toRun, { again: verifier, beside: verifier === undefined }) };
+        if (toRun.length === 0 && !outdated) return {};
+        const again = await rechecked(now, suffix, toRun.length > 0 ? toRun : rule.open, undefined, outdated || toRun.some(inCode), { finder: verifier, mark: "-verify" });
+        return again.full_check ? { anew: await verified(now, suffix, toRun) } : { again };
+      };
+      let reader: Awaited<ReturnType<typeof readAgain>>;
+      let runner: Awaited<ReturnType<typeof runAgain>> = {};
+      owed = undefined;
+      if (byTurns) {
+        reader = await readAgain(work);
+        if (!objects(reader?.problems)) runner = await runAgain(work);
+        else if (whole || outdated || toRun.length > 0) owed = { whole, found: said(toRun) };
+      } else [reader, runner] = await atOnce(work, readAgain, runAgain);
+      const { again, anew } = runner;
+      if (anew !== undefined) {
+        verifier = anew.by;
+        work = { ...work, verify: anew.verify, timed: undefined, fault: anew.fault, evidence: anew.verify?.evidence ?? [] };
       } else if (again !== undefined)
         work = { ...work, ...(again.evidence?.length && { evidence: again.evidence }), ...(!plain(s) && again.backends?.length && judged(work, gates.finalTimings(work.timed ?? work.verify!, again))) };
       read = sift(work, "review", reader?.problems);
-      seen = sift(work, "verification", reviewOn ? (whole?.verify?.problems ?? again?.problems) : []);
+      seen = sift(work, "verification", reviewOn ? (anew?.verify?.problems ?? again?.problems) : []);
       const failed = [reader, again].find((one) => one !== undefined && one.status !== "green");
       if (failed !== undefined && work.fault === undefined && read.open.length + seen.open.length === 0) work = { ...work, fault: `recheck: ${failed.summary}` };
-      work = { ...work, checked: whole?.verify?.head_sha ?? again?.head_sha ?? reader?.head_sha ?? work.checked };
+      work = { ...work, checked: anew?.verify?.head_sha ?? again?.head_sha ?? reader?.head_sha ?? work.checked };
       if (failed?.status === "blocked") return { ...work, fault: `recheck: ${failed.summary}` };
     }
   };

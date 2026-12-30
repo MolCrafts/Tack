@@ -173,7 +173,7 @@ describe("an item held to a speed, with speed_beside", () => {
   const timed = (t_s: number, more: object = {}) => ({ ...verdict(more), backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s, threads: 8 }], t_oracle_s: 1, oracle_threads: 8 });
   const times = (t_s: number, more: object = {}) => ({ ...good(more), backends: [{ backend: "cpu", ran: true, t_s, threads: 8 }], t_oracle_s: 1, oracle_threads: 8, evidence: [drive("cpu")] });
 
-  it("is read, verified and timed at once, and that is all when it is fast enough", async () => {
+  it("is read, then verified and timed, and that is all when it is fast enough", async () => {
     const run = await runSpur(FAST, happy({ verify: () => timed(0.5) }));
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2"]);
@@ -187,6 +187,7 @@ describe("an item held to a speed, with speed_beside", () => {
       expect(prompt(label)).not.toMatch(/best of \d/);
       // A slow part does not hide behind the rest of the run.
       expect(prompt(label)).toContain("WHAT IS TIMED is what the item adds");
+      expect(prompt(label)).toContain("The benchmark itself compares what it computed");
     }
   });
 
@@ -235,11 +236,37 @@ describe("an item held to a speed, with speed_beside", () => {
     expect(run.labels.filter((label) => label.startsWith("repair-"))).toHaveLength(3);
   });
 
-  it("is timed again when wrong code was repaired, though only the reader had found it", async () => {
-    const run = await runSpur(FAST, happy({ review: () => ({ summary: "", problems: [problem("null entries")], suggestions: [] }), verify: () => timed(0.5), recheck: () => times(0.8) }));
+  it("is timed once, when its reader has nothing more against the code", async () => {
+    const found = (...problems: object[]) => ({ summary: "", problems, suggestions: [] });
+    const first = problem("allocates in the loop", { kind: "rule", where: "src/a.cpp:10" });
+    const second = problem("null entries");
+    const run = await runSpur(FAST, happy({ review: inTurn(found(first), found(second)), verify: () => timed(0.5), recheck: inTurn(good({ full_check: true }), good()) }));
     expect(run.value.landed).toEqual(["df-mp2"]);
-    expect(steps(run.labels)).toEqual(expect.arrayContaining(["recheck-df-mp2-review-r1", "recheck-df-mp2-verify-r1"]));
-    expect(run.value).toMatchObject({ audit: [{ speed: expect.stringContaining("1.25x") }] });
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-review-r1", "review-df-mp2-r1", "repair-df-mp2-2", "recheck-df-mp2-review-r2", "verify-df-mp2-r2"]);
+    expect(run.calls.find((call) => call.label === "review-df-mp2")!.prompt).toContain("Name every place at once");
+    expect(run.value).toMatchObject({ audit: [{ speed: expect.stringContaining("2.00x") }] });
+  });
+
+  it("is timed again when code was repaired that the verifier had timed, and not for a text", async () => {
+    const after = (kind: string, where: string) =>
+      runSpur(FAST, happy({ verify: () => timed(0.5, { problems: [problem("P", { kind, where })] }), recheck: () => times(0.8) }));
+    const code = await after("rule", "src/a.cpp:10");
+    expect(code.value).toMatchObject({ landed: ["df-mp2"], audit: [{ speed: expect.stringContaining("1.25x") }] });
+    const timing = (run: typeof code) => run.calls.find((call) => call.label === "recheck-df-mp2-verify-r1")!.prompt.includes("time the benchmark (");
+    expect(timing(code)).toBe(true);
+    expect(timing(await after("rule", "docs/a.md"))).toBe(false);
+  });
+
+  it("does not wait with the timing for a text that is wrong, nor for what its lead does not want changed", async () => {
+    const words = await runSpur(FAST, happy({ review: () => ({ summary: "", problems: [problem("old page", { kind: "docs", where: "docs/a.md" })], suggestions: [] }), verify: () => timed(0.5), recheck: () => good() }));
+    expect(steps(words.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-review-r1"]);
+    const base = happy({ review: () => ({ summary: "", problems: [problem("null entries")], suggestions: [] }), verify: () => timed(0.5) });
+    const refused = await runSpur(FAST, (prompt, label) => {
+      const answer = base(prompt, label) as { rulings?: object[] };
+      return label.startsWith("lead-") && prompt.includes("null entries") && answer.rulings ? { ...answer, rulings: answer.rulings.map((one) => ({ ...one, decision: prompt.includes("(merge)") ? "accept" : "go_on", refused: [{ title: "null entries", why: "never null" }] })) } : answer;
+    });
+    expect(steps(refused.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2-r1"]);
+    expect(refused.value.landed).toEqual(["df-mp2"]);
   });
 
   it("goes on as before without the setting", async () => {

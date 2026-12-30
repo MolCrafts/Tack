@@ -207,12 +207,14 @@ again what the author and the quick check ran on the same commit.
 
 This way take tooling, refactors, and with `"require_perf": false` every item except performance work, as long as
 `optimize_rounds` is 0 and no GPU has to beat the CPU (`gpu_min_speedup`). With `"speed_beside": true` (default
-false, being measured) an item held to a speed takes it too: its author answers for the speed from the first version, the verifier times
-it while Rein reads, and a speed it misses goes back to the author like any other problem, up to `max_optimize_rounds`
+false, being measured) an item held to a speed takes it too: its author answers for the speed from the first version. Here Rein reads first, which takes
+minutes, and the verifier runs and times the code once Rein has nothing more against it: times of code that is about to change are worth nothing.
+A speed it misses goes back to the author like any other problem, up to `max_optimize_rounds`
 times. The lead has no say in that one. What was repaired is timed again before the merge.
 
 **What is timed** is what the item adds. Where that is only a part of a longer calculation, the part is timed alone on both sides:
-a ratio of whole runs would hide a slow part behind work nobody changed.
+a ratio of whole runs would hide a slow part behind work nobody changed. The benchmark itself compares its result with the
+reference program's: a fast wrong answer is no speed.
 
 **How much is timed.** Both programs run by turns, pair by pair, and the timing stops as soon as every pair gives the
 same answer by more than the pairs differ from each other. Only a result near the speed that is asked for takes more, up
