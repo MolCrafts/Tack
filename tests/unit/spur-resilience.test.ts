@@ -1010,6 +1010,11 @@ describe("Pareto resource brain and log-driven allocation", () => {
     journal2.close();
     // The journal and the file tell of the same jobs: each counts once.
     expect(new ParetoAllocator(Journal.open("run3", { dir, from: "run1" }).past().resources, { logPath: join(dir, ".tack", "spur", "resources.jsonl") }).all()).toHaveLength(2);
+    const again = new ParetoAllocator();
+    const entry = { task_class: "build" as const, backend: "cpu", cpus: 4, run_s: 9, cpu_util_pct: 50, note: "first build" };
+    expect(again.ingestStep("a", "Implement", [entry], defaults)).toHaveLength(1);
+    // The answer of a finished step, given again after a restart.
+    expect(again.ingestStep("a", "Implement", [entry], defaults)).toHaveLength(0);
     expect(seenSecondPrompt).toContain("SPUR RESOURCE BRAIN (molq submits; Spur decides)");
     expect(seenSecondPrompt).toContain("cluster=cluster-fast");
     // 78 % of 8 cores busy: more would pay, up to the 16 the run may use. Where 16 GiB ran out, half of what is left to 64 is added.

@@ -261,8 +261,13 @@ export class ParetoAllocator {
       }
     }
     // A run that goes on brings what it wrote to the file as well: each job counts once.
-    const there = new Set(this.observations.map((obs) => JSON.stringify(obs)));
-    for (const obs of seed) if (!there.has(JSON.stringify(obs))) this.observations.push(obs);
+    for (const obs of seed) if (!this.knows(obs)) this.observations.push(obs);
+  }
+
+  /** The same job, read at whatever time. */
+  private knows(one: ResourceObservation): boolean {
+    const said = (obs: ResourceObservation) => JSON.stringify({ ...obs, at: "" });
+    return this.observations.some((obs) => obs.slug === one.slug && said(obs) === said(one));
   }
 
   all(): readonly ResourceObservation[] {
@@ -299,6 +304,8 @@ export class ParetoAllocator {
         cluster: entry.cluster ?? stickyCluster,
         defaults: { cpus: defaults.cpus, memory_gib: defaults.memoryGib, gpus: entry.backend === "cpu" ? 0 : defaults.gpus, time_limit_seconds: defaults.timeLimit },
       });
+      // A step that was done before a restart gives its answer again.
+      if (this.knows(obs)) continue;
       this.record(obs);
       out.push(obs);
     }
