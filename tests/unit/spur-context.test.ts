@@ -39,6 +39,13 @@ describe("what each agent of an item is told", () => {
     return (prefix: string) => calls.find(({ label }) => label.startsWith(prefix))!.prompt;
   };
 
+  it("who mends a mistake and who reviews it look for the same mistake in the code around it", async () => {
+    const prompt = await prompts();
+    expect(prompt("impl-")).toContain("MEND THE MISTAKE, NOT THE ONE PLACE");
+    expect(prompt("review-")).toContain("THE SAME MISTAKE AGAIN");
+    expect(prompt("review-")).toContain("The acceptance gives examples of a rule, not the whole of it");
+  });
+
   it("an author gets the item, the brief, and what the agents before it handed on", async () => {
     const prompt = await prompts();
     for (const step of ["research-", "impl-"]) {
