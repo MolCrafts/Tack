@@ -379,6 +379,8 @@ for a problem it can show:
 
 Only what is in the branch is judged. How it is published (pull requests, the commits or tags that repositories name of one another,
 approvals, releases) holds no item up, also where the project has rules for it; the summary says what publishing will need.
+A wrong result counts for input that occurs in the work the software is for: numbers at the edge of what a type can hold,
+or sizes and distances no real case comes near, hold nothing up.
 A problem without evidence is dropped. One the target branch already has goes to
 the ledger. One round is one repair by the author and one check by the agent that found the problem. After a repair
 of review problems that check is small: the evidence of those problems
