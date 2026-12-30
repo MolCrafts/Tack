@@ -52,6 +52,21 @@ const palette = {
   "--tack-failed-text": { light: "#c41e18", dark: "#ff8a80" },
   "--tack-failed-border": { light: "#de332a", dark: "#ff453a" },
   "--tack-failed-fill": { light: "#fde7e6", dark: "#421817" },
+
+  // Parts of a whole in the cost bars: the steps of an item in blues, work done again in violets; each >= 3:1 on paper
+  "--tack-step-research": { light: "#6d92e0", dark: "#a9c4f7" },
+  "--tack-step-implement": { light: "#1d3f94", dark: "#4f7be0" },
+  "--tack-step-port": { light: "#3f66c4", dark: "#86a6ec" },
+  "--tack-step-review": { light: "#7f8fb0", dark: "#9aa8c4" },
+  "--tack-step-simplify": { light: "#5b83d6", dark: "#c3d5fa" },
+  "--tack-step-optimize": { light: "#2959cc", dark: "#6d95f0" },
+  "--tack-step-verify": { light: "#6a7fae", dark: "#b2bfd8" },
+  "--tack-step-merge": { light: "#0b7a4b", dark: "#35b26b" },
+  "--tack-spent-first": { light: "#8792a6", dark: "#8c96a8" },
+  "--tack-spent-cut": { light: "#5b2a86", dark: "#8f62c8" },
+  "--tack-spent-slow": { light: "#7b3fb8", dark: "#a97fe0" },
+  "--tack-spent-failed": { light: "#9a62cf", dark: "#c5a3f0" },
+  "--tack-spent-repair": { light: "#a77fc9", dark: "#dfcdf8" },
 };
 
 for (const [token, source] of Object.entries({

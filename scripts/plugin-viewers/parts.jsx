@@ -517,7 +517,7 @@ export function ContextMenu({ anchor, items, close }) {
   }
   return (
     <div ref={menu} className="tv-context" popover="manual" role="menu" aria-label={anchor.label} onKeyDown={navigate}>
-      {items.map(({ label, icon, action, role }) => (
+      {items.map(({ label, icon, action, role, detail }) => (
         <button
           key={label}
           type="button"
@@ -530,7 +530,14 @@ export function ContextMenu({ anchor, items, close }) {
           }}
         >
           {icon && <Icon name={icon} />}
-          {label}
+          {detail ? (
+            <span>
+              <b>{label}</b>
+              {detail}
+            </span>
+          ) : (
+            label
+          )}
         </button>
       ))}
     </div>

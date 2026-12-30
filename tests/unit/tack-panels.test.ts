@@ -64,12 +64,12 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
   const { items: rows } = board(runWithPace.progress, runWithPace.agents);
   const model = buildSpurModel(runWithPace, rows);
   // Includes both the 6 progress items AND the 2 queued facts items (ri-mp2, casscf)
-  expect(model.counts.all).toBe(8);
+  expect(model.items).toHaveLength(8);
   expect(model.counts.merged).toBe(3);
   expect(model.counts.working).toBe(2);
   expect(model.counts.waiting).toBe(2);
   expect(model.counts.blocked).toBe(1);
-  expect(model.items.filter((item) => item.waitPath === "src/scf/rhf.cpp").map((item) => item.slug)).toEqual(["ri-mp2"]);
+  expect(model.items.filter((item) => item.wait?.for === "src/scf/rhf.cpp").map((item) => item.slug)).toEqual(["ri-mp2"]);
 
   // Scale smoke test: 640 items across 6 areas
   const bigFacts = {
@@ -106,10 +106,9 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
     ),
   };
   const bigModel = buildSpurModel({ ...runWithPace, facts: bigFacts, progress: { ...runWithPace.progress, items: [] } }, []);
-  expect(bigModel.counts.all).toBe(640);
-  expect(bigModel.areas).toHaveLength(6);
-  expect(bigModel.needsYou).toHaveLength(1);
-  expect(bigModel.needsYou[0]?.slug).toBe("kernel-0300");
+  expect(bigModel.items).toHaveLength(640);
+  expect(new Set(bigModel.items.map((item) => item.area)).size).toBe(6);
+  expect(bigModel.questions.map((item) => item.slug)).toEqual(["kernel-0300"]);
 });
 
 it("builds Research Graph, Index metrics, Triage, and upstream/downstream lineage split", () => {

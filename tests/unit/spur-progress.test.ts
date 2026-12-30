@@ -4,11 +4,11 @@
  * through that phase or in calls.
  */
 import { describe, expect, it } from "@rstest/core";
-import { apply, type Fact, type ItemState, noFacts } from "../../packages/spur/src/facts.ts";
+import { apply, type Fact, type ItemFact, type ItemState, noFacts, type RunFacts } from "../../packages/spur/src/facts.ts";
 import { runProgress } from "../../packages/spur/src/progress.ts";
 import { runReport } from "../../packages/spur/src/report.ts";
 import { type RunAgent, RunBoard, type RunView } from "../../packages/spur/src/runs.ts";
-import { board, buildSpurModel } from "../../packages/spur/client/model.ts";
+import { badgeOf, board, buildSpurModel } from "../../packages/spur/client/model.ts";
 import { happy, ITEM, runSpur } from "../spur-loop.ts";
 
 const PHASES = ["Bootstrap", "Verifier", "Census", "Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify", "Deliver", "Retro", "Ledger"].map((title) => ({ title }));
@@ -154,5 +154,77 @@ describe("the panel", () => {
     const model = buildSpurModel({ status: "running", agents: [], progress, facts }, board(progress, []).items);
     expect(model.stages.filter(({ items }) => items.length > 0).map(({ name, items }) => [name, items.map(({ slug }) => slug)])).toEqual([["To merge", ["a"]], ["Merged", ["b"]]]);
     expect(model.counts.merged).toBe(1);
+  });
+
+  const build = (items: Partial<ItemFact>[], more: Partial<RunFacts> = {}, run: { args?: { target_branch?: string }; waiting?: { why: string; items: { slug: string; since: string; for?: string }[] }[] } = {}) => {
+    const all = items.map((one) => ({ state: "queued", backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {}, ...one }) as ItemFact);
+    const facts = { ...noFacts(), items: Object.fromEntries(all.map((one) => [one.slug, one])), ...more };
+    const progress = { wave: 1, backends: [], phases: [], items: [] } as never;
+    return buildSpurModel({ status: "running", agents: [], progress, facts, saved: { args: run.args }, pace: { waiting: run.waiting ?? [] } as never }, []);
+  };
+
+  it("asks what waits for an answer, the oldest first, and not what was handed over", () => {
+    const model = build([
+      { slug: "a", state: "handed_over", note: "gates weakened" },
+      { slug: "b", state: "parked", asks: true, since: "2026-12-28T02:00:00Z", note: "TF32 or FP64?" },
+      { slug: "c", state: "parked", asks: true, since: "2026-12-28T01:00:00Z", note: "Which grid?" },
+    ]);
+    expect(model.questions.map(({ slug }) => slug)).toEqual(["c", "b"]);
+    expect(model.counts["needs-user"]).toBe(3);
+  });
+
+  it("leaves an item at the step it stopped at, whether it asks, broke or was canceled", () => {
+    const call = (item: string, phase: string, outcome: string) => ({ seq: 1, item, phase, outcome, label: phase, startedAt: "2026-12-28T01:00:00Z" }) as never;
+    const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };
+    const agents = [call("parked", "Implement", "completed"), call("parked", "Optimize", "completed"), call("blocked", "Verify", "completed"), call("writing", "Implement", "cancelled"), call("green", "Verify", "completed")];
+    const run = { status: "cancelled", agents, facts, phases: [], lines: [] } as never;
+    const progress = runProgress(run);
+    const model = buildSpurModel({ ...(run as object), progress } as never, board(progress, agents).items);
+    expect(Object.fromEntries(model.items.map(({ slug, stage }) => [slug, stage]))).toEqual({ parked: "Optimize", blocked: "Verify", writing: "Implement", green: "To merge" });
+    const trail = (slug: string) => model.items.find((item) => item.slug === slug)?.trail.map(({ status }) => status);
+    expect(trail("parked")?.slice(4)).toEqual(["done", "pending", "pending"]);
+    expect(trail("blocked")?.at(-1)).toBe("failed");
+  });
+
+  it("counts the speed gates that are met among those measured, a speed without a target aside", () => {
+    const speeds = [{ backend: "cpu", ratio: 1.4, than: "oracle" as const }, { backend: "cuda", ratio: 1.7, than: "oracle" as const }, { backend: "cuda", ratio: 1.1, than: "cpu" as const }];
+    expect(build([{ slug: "a", needs: { cpu: 1.2, cuda: 2 }, speeds }, { slug: "b", needs: { cpu: 1 } }]).gates).toEqual({ met: 1, measured: 2 });
+  });
+
+  it("says in a few words why an item is where it is", () => {
+    const { items } = build(
+      [
+        { slug: "a", state: "merged", speeds: [{ backend: "cpu", ratio: 2.4, than: "oracle" }] },
+        { slug: "b", state: "queued", after: ["a", "c"] },
+        { slug: "c", state: "queued" },
+        { slug: "d", state: "queued" },
+      ],
+      {},
+      { waiting: [{ why: "A free agent", items: [{ slug: "b", since: "" }, { slug: "c", since: "" }] }, { why: "A file another item is changing", items: [{ slug: "d", since: "", for: "src/a.cpp" }] }] },
+    );
+    expect(items.map(({ hint }) => hint)).toEqual(["2.40×", "after c", "A free agent", "src/a.cpp is being changed"]);
+    expect(items.map(({ wait }) => wait?.why)).toEqual([undefined, "c", "A free agent", "A file another item is changing"]);
+  });
+
+  it("ends with what happened last", () => {
+    const { latest } = build([
+      { slug: "a", state: "green", since: "2026-12-28T01:00:00Z" },
+      { slug: "b", state: "merged", since: "2026-12-28T02:00:00Z", speeds: [{ backend: "cpu", ratio: 2.4, than: "oracle" }] },
+    ]);
+    expect(latest).toMatchObject({ slug: "b", said: "To merge → Merged", value: "2.40×" });
+    expect(build([]).latest).toBeUndefined();
+  });
+
+  it("names the target branch when the run was given one", () => {
+    expect(build([], {}, { args: { target_branch: "dev" } }).trunk.name).toBe("dev");
+    expect(build([]).trunk).toEqual({ name: "trunk", suite: undefined });
+  });
+
+  it("shows on the run what somebody has to know first", () => {
+    const [calm, asking] = [build([]), build([{ slug: "c", state: "parked", asks: true }])];
+    const red = build([{ slug: "c", state: "parked", asks: true }], { suite: { commit: "c4e109b0a1", at: "", ok: false } });
+    const text = (status: string, model: typeof calm, ending = false, interrupted = false) => badgeOf({ status, interrupted }, model, ending).text;
+    expect([text("running", calm), text("running", asking), text("running", red), text("running", red, true)]).toEqual(["Running", "Needs You", "Trunk Red", "Ending"]);
+    expect([text("cancelled", red, true), text("completed", asking), text("error", calm), text("error", calm, false, true)]).toEqual(["Canceled", "Completed", "Failed", "Interrupted"]);
   });
 });

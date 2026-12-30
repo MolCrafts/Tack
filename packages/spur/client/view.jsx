@@ -6,36 +6,32 @@ import {
   EmptyState,
   ErrorBar,
   Field,
-  Icon,
   IconButton,
-  Inspector,
-  Log,
   Pane,
   Picker,
   Pill,
   Section,
   Select,
-  Step,
-  Table,
   TextArea,
   Trail,
 } from "../../../scripts/plugin-viewers/parts.jsx";
 import { CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx";
+import { useSize } from "../../../scripts/plugin-viewers/mission.jsx";
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
-import { board, buildSpurModel } from "./model.ts";
-import { PaceDetail } from "./pace.jsx";
+import { badgeOf, board, buildSpurModel } from "./model.ts";
+import { Charts } from "./charts.jsx";
 import { Series } from "./series.jsx";
-import {
-  SpurFlow,
-  SpurRiver,
-  SpurTriageRail,
-} from "./swarm.jsx";
-import { SpurCost } from "./cost.jsx";
-import { MissionHeader, MissionShell, missionCss } from "../../../scripts/plugin-viewers/mission.jsx";
+import { ChatReference, ItemDetail, ItemList, Logs, Sheet } from "./sheet.jsx";
+import { LiveBar, Notices, Telemetry, askedOf } from "./strip.jsx";
+import { Swarm } from "./swarm.jsx";
+import chartsCss from "./charts.css";
 import swarmCss from "./swarm.css";
 
 const endpoint = "api/tack/spur";
+/** Below this width, in rem, there is no room beside the page and the inspector covers it (swarm.css has the same number). */
+const COVERED = 56;
+const logsMeta = (run) => [run.name, run.id, run.saved?.provider, run.saved?.jobId].filter(Boolean).join(" · ");
 
 function Start({ data, sessionId, close, select, refresh }) {
   const workflow = data.spur;
@@ -45,7 +41,11 @@ function Start({ data, sessionId, close, select, refresh }) {
     const form = new FormData(e.currentTarget);
     try {
       const raw = String(form.get("args") || "").trim();
-      const args = raw ? JSON.parse(raw) : {};
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return fail("Advanced args must be a JSON object.");
+      }
+      const args = parsed;
       const goal = String(form.get("goal") || "").trim();
       if (goal) args.goal = goal;
       const strategy = form.get("strategy");
@@ -53,7 +53,12 @@ function Start({ data, sessionId, close, select, refresh }) {
       const agents = String(form.get("agents") || "").trim();
       if (agents) args.agents = Number(agents);
       const gpus = String(form.get("gpus") || "").trim();
-      if (gpus) args.compute = { ...args.compute, gpu_budget: Number(gpus) };
+      if (gpus) {
+        if (args.compute !== undefined && (typeof args.compute !== "object" || args.compute === null || Array.isArray(args.compute))) {
+          return fail("Advanced args.compute must be a JSON object.");
+        }
+        args.compute = { ...args.compute, gpu_budget: Number(gpus) };
+      }
       act({ action: "run", session: sessionId, provider: form.get("provider"), args }, (result) => {
         select(result.runId);
         close();
@@ -63,7 +68,7 @@ function Start({ data, sessionId, close, select, refresh }) {
     }
   }
   return (
-    <Inspector title="Start a Spur Run" label="Spur" meta={workflow.name} close={close}>
+    <Sheet title="Start Run" meta={workflow.name} close={close}>
       <Section>
         {workflow.description}
         {workflow.whenToUse && <p>{workflow.whenToUse}</p>}
@@ -118,83 +123,76 @@ function Start({ data, sessionId, close, select, refresh }) {
         )}
       </Section>
       {workflow.phases && <Section label="Phases">{workflow.phases.join(" · ")}</Section>}
-    </Inspector>
+    </Sheet>
   );
 }
 
-function Calls({ agents }) {
-  return (
-    <Section label="Agent calls">
-      <Table
-        columns={["Call", "Agent", "Phase", "Duration"]}
-        rows={agents.map((a) => [
-          "#" + a.seq,
-          <span className="tv-row">
-            <Step status={a.outcome} />
-            {a.label}
-          </span>,
-          a.phase,
-          duration(a.startedAt, a.endedAt),
-        ])}
-      />
-    </Section>
-  );
+/** Every question at once has a list like a stage has one. */
+const QUESTIONS = "Needs You";
+
+/** What each way of stopping does (../src/runs.ts). */
+const stopChoices = ({ series, ending, stop }) => [
+  ...(series || ending
+    ? []
+    : [{ label: "End After Current Steps", detail: "Agents finish what they are doing. Nothing new starts.", action: () => stop("end") }]),
+  {
+    label: "Cancel Now",
+    detail: series
+      ? "Agents stop at once. A pipeline cannot be resumed."
+      : "Agents stop at once, and a step under way may have to be done again. Merged items stay, and you can resume.",
+    role: "destructive",
+    action: () => stop("cancel"),
+  },
+];
+
+/** The focus goes to the inspector when it opens, and back to what opened it when it closes. */
+function useOpener(root, open) {
+  const opener = React.useRef({ element: null, stage: "" });
+  const was = React.useRef(open);
+  React.useLayoutEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    if (open) return;
+    const { element, stage } = opener.current;
+    const back = element?.isConnected && element !== document.body ? element : root.current.querySelector(`[data-stage="${stage}"], .ad-facets button`);
+    back?.focus({ preventScroll: true });
+  }, [open]);
+  return (stage = "") => {
+    if (!was.current) opener.current = { element: document.activeElement, stage };
+  };
 }
 
-function Run({ run, phase, close, pick }) {
-  const calls = phase ? run.agents.filter((a) => a.phase === phase.phase) : run.agents;
+function PipelinePhases({ run, phases, onPick }) {
+  const at = Math.max(0, phases.findIndex((phase) => phase.phase === run.phase || phase.status === "running"));
   return (
-    <Inspector
-      label={phase ? "Phase" : "Run Logs"}
-      title={phase?.phase ?? run.id}
-      status={phase?.status ?? run.status}
-      mono={!phase}
-      close={close}
-      meta={
-        phase
-          ? [
-              !phase.wave && "Once per run",
-              phase.current + " of " + phase.total + " " + phase.unit,
-              phase.startedAt && duration(phase.startedAt, phase.endedAt),
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : [run.name, run.saved?.provider, run.saved?.path, run.saved?.jobId].filter(Boolean).join(" · ")
-      }
-    >
-      <Section>{phase ? run.phases.find((p) => p.title === phase.phase)?.detail : run.description}</Section>
-      {phase && (
-        <Section label="Phases">
-          {run.progress.phases.map((p) => (
-            <button key={p.phase} type="button" className="tv-line" data-current={p === phase} onClick={() => pick(p.phase)}>
-              <Step status={p.status} />
-              {p.phase}
-            </button>
-          ))}
-        </Section>
-      )}
-      <Calls agents={calls} />
-      {!phase && (
-        <Section label="Narration">
-          <Log live={run.status === "running"}>{run.lines.map((l) => l.text).join("\n") || "Nothing logged yet."}</Log>
-        </Section>
-      )}
-      {run.value !== undefined && (
-        <Section label="Return value">
-          <Log>{JSON.stringify(run.value, null, 2)}</Log>
-        </Section>
-      )}
-    </Inspector>
+    <Band progress={runState(run.status, phases)}>
+      <Trail steps={phases.map((phase) => phase.status)} names={phases.map((phase) => phase.phase)} onPick={(i) => onPick(phases[i].phase)} />
+      <div>
+        <div className="tv-strong tv-clip">{phases[at].phase}</div>
+        <div className="tv-meta tv-clip">
+          phase {at + 1} of {phases.length}
+        </div>
+      </div>
+    </Band>
   );
 }
 
 export default function Spur({ sessionId, revision, full, chat, back, inputActions }) {
   const [chosen, select] = React.useState("");
+  /** What the inspector shows: "logs", "start" or a phase of a pipeline; else the item, else the stage. */
   const [focus, show] = React.useState("");
-  const [facet, setFacet] = React.useState("all");
-  const [areaFilter, setAreaFilter] = React.useState("all");
-  const [selectedSlug, setSelectedSlug] = React.useState("");
+  const [stage, setStage] = React.useState("");
+  const [slug, setSlug] = React.useState("");
+  const [facet, setFacet] = React.useState("");
+  const [drafts, setDrafts] = React.useState({});
+  const [answered, setAnswered] = React.useState(null);
   const [stopAnchor, setStopAnchor] = React.useState(null);
+  /** The run that was asked to end after its steps; it says so itself only when it has. */
+  const [ending, setEnding] = React.useState("");
+  const closeMenu = React.useCallback(() => setStopAnchor(null), []);
+  const [body, { width }] = useSize();
+  const resume = React.useRef(null);
+  const stopping = React.useRef(false);
 
   const list = useJson(query(endpoint, !back && sessionId ? { session: sessionId } : null), revision, 3000);
   const runs = list.data?.runs ?? [];
@@ -211,65 +209,86 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
     detail.refresh();
   });
 
+  const live = run?.status === "running";
   const series = run?.saved?.args?.pipeline !== undefined;
-  const progress = run?.progress;
-  const phases = progress?.phases ?? [];
-  const at = Math.max(
-    0,
-    phases.findIndex((p) => p.phase === run?.phase || p.status === "running"),
-  );
-  const { items: rows } = React.useMemo(
-    () => (progress && run ? board(progress, run.agents) : { items: [], tallies: [] }),
-    [progress, run],
-  );
+  const phases = run?.progress?.phases ?? [];
   const model = React.useMemo(
-    () => (run && progress && !series ? buildSpurModel(run, rows) : null),
-    [run, progress, series, rows],
+    () => (run?.progress && !series ? buildSpurModel(run, board(run.progress, run.agents).items) : null),
+    [run, series],
   );
+  const item = model?.items.find((one) => one.slug === slug);
+  const phase = phases.find((one) => one.phase === focus);
+  const items = stage === QUESTIONS ? model?.questions : model?.stages.find((one) => one.name === stage)?.items;
+  const sheet = (focus === "start" && list.data) || ((focus === "logs" || phase) && run) || item || items;
+  const covered = Boolean(sheet) && width < COVERED * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const open = useOpener(body, Boolean(sheet));
+  // An answer that was sent is still a question until the run has taken it.
+  const questions = (model?.questions ?? []).filter((one) => one.slug !== answered?.slug || one.since !== answered.since);
 
-  const filterSlugs = React.useMemo(() => {
-    if (!model) return null;
-    if (facet === "all" && areaFilter === "all") return null;
-    const set = new Set();
-    for (const item of model.items) {
-      if (areaFilter !== "all" && item.areaId !== areaFilter) continue;
-      if (facet !== "all" && item.tone !== facet) continue;
-      set.add(item.slug);
-    }
-    return set;
-  }, [model, facet, areaFilter]);
-
-  const selectedItem = model?.items.find((i) => i.slug === selectedSlug) ?? null;
-  const phase = phases.find((p) => p.phase === focus);
-  const closeOverlay = () => {
+  const openPanel = (name) => {
+    open();
+    show(name);
+  };
+  const openStage = (name) => {
+    open(name);
+    show("");
+    setSlug("");
+    setStage(name);
+  };
+  /** `list`: the stage whose list it was chosen from. `at`: the stage its mark is in. */
+  const openItem = (name, { list = "", at = list } = {}) => {
+    open(at);
+    show("");
+    setStage(list);
+    setSlug(name);
+  };
+  const closeSheet = () => {
+    show("");
+    setSlug("");
+    setStage("");
+  };
+  /** One step back: from the logs to what was open, from an item to the list it came from. */
+  const stepBack = () => {
     if (stopAnchor) setStopAnchor(null);
     else if (focus) show("");
-    else if (selectedSlug) setSelectedSlug("");
+    else if (slug && items) setSlug("");
+    else closeSheet();
   };
+  const dismiss = () => {
+    setAnswered(null);
+    body.current.querySelector(".ad-facets button")?.focus();
+  };
+  const answer = ({ slug, since }, text) =>
+    act({ action: "answer", run: run.id, item: slug, text }, () => {
+      closeSheet();
+      setAnswered({ slug, since, text });
+      setDrafts(({ [slug]: _, ...others }) => others);
+    });
+  const stop = (action) => {
+    stopAnchor.trigger.focus();
+    stopping.current = true;
+    act({ action, run: run.id }, () => action === "end" && setEnding(run.id));
+  };
+  // Stop goes away with the run it stopped; what stands in its place is Resume.
+  React.useLayoutEffect(() => {
+    if (live || !stopping.current) return;
+    stopping.current = false;
+    if (document.activeElement === document.body) resume.current?.querySelector("button")?.focus();
+  }, [live]);
+
   const failure = list.error || detail.error || error || run?.error;
-  const live = run?.status === "running";
-
-  const pulseMeta = run
-    ? [
-        run.pace ? `${run.pace.agents.now}/${run.pace.agents.places} agents` : null,
-        run.pace ? `${run.pace.merged.perHour}/hr` : null,
-        duration(run.startedAt, run.endedAt),
-        run.saved?.provider,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-
-  const handleAnswer = (slug, text, done) => {
-    if (!run) return;
-    act({ action: "answer", run: run.id, item: slug, text }, done);
+  const badge = run && (model ? badgeOf(run, { ...model, questions }, ending === run.id) : null);
+  const answers = {
+    answering: run?.cancellable ? "live" : run?.resumable ? "resume" : "ended",
+    drafts,
+    onDraft: (name, text) => setDrafts((all) => ({ ...all, [name]: text })),
+    onAnswer: answer,
+    busy,
   };
 
   return (
-    <Pane full={full} close={(stopAnchor || focus || selectedSlug) && closeOverlay}>
-      <style>{missionCss + "\n" + swarmCss}</style>
-
-      {/* Single 44px Liquid Glass Toolbar */}
+    <Pane full={full} close={(stopAnchor || sheet) && stepBack}>
+      <style>{swarmCss + chartsCss}</style>
       <ContextBar
         back={back}
         picker={
@@ -281,165 +300,94 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
               value={current.id}
               select={(id) => {
                 select(id);
-                show("");
-                setSelectedSlug("");
-                setFacet("all");
-                setAreaFilter("all");
+                closeSheet();
+                setFacet("");
+                setAnswered(null);
               }}
             />
           )
         }
-        status={run && <Pill status={run.status} />}
-        meta={pulseMeta && <span className="mc-head-pulse">{pulseMeta}</span>}
+        status={
+          run && (
+            <span className="ad-badge" data-live={live || undefined}>
+              {badge ? <Pill color={badge.tone}>{badge.text}</Pill> : <Pill status={run.status} />}
+            </span>
+          )
+        }
+        meta={series && [duration(run.startedAt, run.endedAt), run.saved.provider].filter(Boolean).join(" · ")}
       >
-        {run && <IconButton icon="terminal" label="Run Logs" onClick={() => show("logs")} />}
+        {run && <IconButton icon="terminal" label="Logs" onClick={() => openPanel("logs")} />}
+        {run?.resumable && (
+          <span ref={resume}>
+            <IconButton icon="play" label="Resume Run" disabled={busy} onClick={() => act({ action: "resume", run: run.id })} />
+          </span>
+        )}
         {run?.cancellable && live && (
-          <button
-            type="button"
-            className="mc-toolbar-btn"
-            data-tone="danger"
-            aria-label="Stop run…"
-            title="Stop run…"
+          <IconButton
+            className="tv-icon ad-stop"
+            icon="stop"
+            label="Stop…"
             aria-haspopup="menu"
             aria-expanded={Boolean(stopAnchor)}
             disabled={busy}
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              setStopAnchor({ label: "Stop run options", trigger: e.currentTarget, x: rect.left, y: rect.bottom + 6 });
+            onClick={(event) => {
+              const { right, bottom } = event.currentTarget.getBoundingClientRect();
+              setStopAnchor({ label: "Stop the run", trigger: event.currentTarget, x: right, y: bottom + 8 });
             }}
-          >
-            <Icon name="stop" size={12} />
-            <span className="mc-btn-label">Stop…</span>
-          </button>
-        )}
-        {run?.resumable && (
-          <IconButton
-            icon="play"
-            label="Resume Run"
-            disabled={busy}
-            onClick={() => act({ action: "resume", run: run.id })}
           />
         )}
-        {current && list.data?.spur && (
-          <button
-            type="button"
-            className="mc-toolbar-btn"
-            data-tone="accent"
-            aria-label="Start Run…"
-            title="Start Run…"
-            onClick={() => show("start")}
-          >
-            <Icon name="plus" size={13} />
-            <span className="mc-btn-label">Start Run…</span>
-          </button>
-        )}
+        {current && list.data?.spur && <IconButton className="tv-icon ad-start" icon="plus" label="Start Run" onClick={() => openPanel("start")} />}
       </ContextBar>
-
-      {/* Stop Confirmation Popover (End After Steps vs Cancel Immediately) */}
       {stopAnchor && run && (
-        <ContextMenu
-          anchor={stopAnchor}
-          close={() => setStopAnchor(null)}
-          items={[
-            ...(!series
-              ? [
-                  {
-                    label: "End After Current Steps",
-                    icon: "clock",
-                    action: () => act({ action: "end", run: run.id }),
-                  },
-                ]
-              : []),
-            {
-              label: "Cancel Immediately",
-              icon: "stop",
-              role: "destructive",
-              action: () => act({ action: "cancel", run: run.id }),
-            },
-          ]}
-        />
+        <ContextMenu anchor={stopAnchor} close={closeMenu} items={stopChoices({ series, ending: ending === run.id, stop })} />
       )}
 
-      {/* Keep compact phase Band only for linear Pipeline (Series) runs */}
-      {series && phases.length > 0 && (
-        <Band progress={runState(run.status, phases)}>
-          <Trail steps={phases.map((p) => p.status)} names={phases.map((p) => p.phase)} onPick={(i) => show(phases[i].phase)} />
-          <div>
-            <div className="tv-strong tv-clip">{phases[at].phase}</div>
-            <div className="tv-meta tv-clip">
-              phase {at + 1} of {phases.length}
-            </div>
-          </div>
-        </Band>
-      )}
-
+      {series && phases.length > 0 && <PipelinePhases run={run} phases={phases} onPick={openPanel} />}
       {failure && <ErrorBar message={failure} />}
 
-      <div className="tv-body">
-        <CanvasRegion chat={chat}>
+      <div className="tv-body" ref={body}>
+        <CanvasRegion chat={chat} inert={covered}>
           {series ? (
-            <Series run={run} pick={show} />
-          ) : model && model.items.length > 0 ? (
-            <MissionShell
-              stage={
-                <>
-                  <MissionHeader
-                    headline={model.headline}
-                    extraRight={
-                      model.areas.length > 1 && (
-                        <label className="mc-select-pill">
-                          <select
-                            aria-label="Filter by area"
-                            value={areaFilter}
-                            onChange={(e) => setAreaFilter(e.target.value)}
-                          >
-                            <option value="all">
-                              All {model.areas.length} Areas ({model.counts.all})
-                            </option>
-                            {model.areas.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name} ({a.items.length})
-                              </option>
-                            ))}
-                          </select>
-                          <Icon name="chevron-down" size={12} />
-                        </label>
-                      )
-                    }
-                    facets={[
-                      ["all", "All items", model.counts.all, null],
-                      ["working", "Working", model.counts.working, "working"],
-                      ["waiting", "Waiting", model.counts.waiting, "waiting"],
-                      ...(model.counts.needsUser > 0 ? [["needs-user", "Needs you", model.counts.needsUser, "needs-user"]] : []),
-                      ...(model.counts.blocked > 0 ? [["blocked", "Blocked", model.counts.blocked, "blocked"]] : []),
-                      ["merged", "Merged", model.counts.merged, "merged"],
-                    ]}
-                    activeFacet={facet}
-                    onFacet={setFacet}
-                  />
-
-                  <SpurFlow
-                    model={model}
-                    filterIds={filterSlugs}
-                    selectedSlug={selectedSlug}
-                    onSelect={setSelectedSlug}
-                  />
-                  {run?.pace && <SpurRiver pace={run.pace} live={live} openDetail={() => show("pace")} />}
-                  {run?.cost && <SpurCost cost={run.cost} />}
-                </>
-              }
-              rail={
-                <SpurTriageRail
-                  model={model}
-                  selectedItem={selectedItem}
-                  onSelect={setSelectedSlug}
-                  onClearSelect={() => setSelectedSlug("")}
-                  onAnswer={handleAnswer}
-                  busy={busy}
-                  inputActions={inputActions}
+            <Series run={run} pick={openPanel} />
+          ) : model?.items.length > 0 ? (
+            <div className="ad-page">
+              <div className="ad-screen">
+                <Telemetry run={run} model={model} live={live} facet={facet} onFacet={setFacet} />
+                {/* Read out when it changes, so it holds no number that changes by itself. */}
+                <div className="ad-said" role="status">
+                  {[
+                    model.trunk.suite?.ok === false && `The complete suites failed on ${model.trunk.name}.`,
+                    ...questions.map((one) => `Question for you about ${one.slug}: ${askedOf(one)}`),
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </div>
+                <div className="ad-said" role="status">
+                  {answered ? `Answer sent. ${answered.slug} goes on.` : ending === run.id ? (live ? "The run ends after the current steps." : "The run has ended.") : ""}
+                </div>
+                <Notices
+                  trunk={model.trunk}
+                  questions={questions}
+                  answered={answered}
+                  onDismiss={dismiss}
+                  onItem={(name) => openItem(name)}
+                  onQuestions={() => openStage(QUESTIONS)}
+                  {...answers}
                 />
-              }
-            />
+                <Swarm
+                  scene={run.id}
+                  stages={model.stages}
+                  sentBack={model.sentBack}
+                  live={live}
+                  facet={facet}
+                  selected={slug}
+                  onItem={(name, at) => openItem(name, { at })}
+                  onStage={openStage}
+                />
+                <Charts run={run} live={live} />
+                <LiveBar latest={model.latest} live={live} provider={run.saved?.provider} total={model.items.length} />
+              </div>
+            </div>
           ) : (
             !failure && (
               <EmptyState>
@@ -449,8 +397,8 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                     ? "No items reported yet."
                     : "No Spur run in this session yet."}
                 {!current && list.data?.spur && (
-                  <button type="button" className="tv-primary" onClick={() => show("start")}>
-                    Start Run…
+                  <button type="button" className="tv-primary" onClick={() => openPanel("start")}>
+                    Start Run
                   </button>
                 )}
               </EmptyState>
@@ -458,20 +406,22 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
           )}
         </CanvasRegion>
 
-        {focus === "start" && list.data && (
-          <Start data={list.data} sessionId={sessionId} close={() => show("")} select={select} refresh={list.refresh} />
-        )}
-        {(focus === "logs" || phase) && run && <Run run={run} phase={phase} close={() => show("")} pick={show} />}
-        {focus === "pace" && run?.pace && (
-          <PaceDetail
-            pace={run.pace}
-            live={live}
-            close={() => show("")}
-            onPickSlug={(slug) => {
-              setSelectedSlug(slug);
-              show("");
-            }}
-          />
+        {focus === "start" && list.data ? (
+          <Start data={list.data} sessionId={sessionId} close={closeSheet} select={select} refresh={list.refresh} />
+        ) : (focus === "logs" || phase) && run ? (
+          <Sheet title={phase?.phase ?? "Logs"} meta={phase ? run.phases.find((one) => one.title === phase.phase)?.detail : logsMeta(run)} close={closeSheet}>
+            <Logs run={run} phase={phase} onPhase={show} />
+          </Sheet>
+        ) : item ? (
+          <Sheet title={item.slug} mono back={items && stage} onBack={stepBack} close={closeSheet} actions={<ChatReference slug={item.slug} inputActions={inputActions} />}>
+            <ItemDetail item={item} live={live} {...answers} />
+          </Sheet>
+        ) : (
+          items && (
+            <Sheet title={stage} close={closeSheet}>
+              <ItemList name={stage} items={items} all={model.items} live={live} onItem={(name) => openItem(name, { list: stage })} />
+            </Sheet>
+          )
         )}
       </div>
     </Pane>

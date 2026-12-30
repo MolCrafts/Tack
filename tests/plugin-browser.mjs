@@ -161,7 +161,13 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Open right sidebar").click();
   await page.getByRole("menuitem", { name: /Spur/ }).waitFor();
   await page.getByText("Spur", { exact: true }).last().click();
-  await pane.locator(".mc-swarm-svg").waitFor();
+  await pane.locator(".ad-swarm").waitFor();
+  // The circles stand one after the other: to the right, or down where their names have no room beside each other.
+  const flow = await pane.locator(".ad-swarm-svg").evaluate((svg) => {
+    const boxes = [...svg.querySelectorAll(".ad-stage > circle")].map((circle) => circle.getBoundingClientRect());
+    return { down: boxes.every((box, i) => i === 0 || box.top > boxes[i - 1].bottom), right: boxes.every((box, i) => i === 0 || box.left > boxes[i - 1].right), narrow: svg.clientWidth < boxes.length * 5 * 16 };
+  });
+  assert.deepEqual(flow, { down: flow.narrow, right: !flow.narrow, narrow: width === 1440 });
   await check("07-spur");
   const headers = await page.locator(".tack-header").evaluateAll((els) =>
     els.map((e) => {
@@ -190,26 +196,104 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   console.log("PASS", width, "sidebar, chat and context headers, session rows and search");
   await button("Fullscreen").click();
   await button("Exit fullscreen").waitFor();
-  // The flow, the agents over time, and what a merged item costs.
-  await pane.getByText(/2 of 8 busy/).waitFor();
-  await pane.locator(".mc-river-svg").hover();
-  const cards = pane.locator(".ad-cost");
-  await cards.first().getByText(/of agent work per merged item/).waitFor();
-  await cards.first().getByText(/tokens$/).waitFor();
-  await pane.getByRole("button", { name: /^Blocked/ }).click();
+  // How the run goes, the flow, the agents over time and what a merged item costs; the parts of a chart show their values on hover and by key.
+  await pane.locator(".ad-swarm-svg").waitFor();
+  await pane.getByText("2/8", { exact: true }).waitFor();
+  const parts = pane.locator(".ad-bar").first();
+  await parts.hover();
+  await pane.locator(".ad-costs .ad-tip").waitFor();
+  await page.mouse.move(0, 0);
+  await pane.locator(".ad-costs .ad-tip").waitFor({ state: "detached" });
+  await parts.focus();
+  await page.keyboard.press("ArrowRight");
+  await pane.locator(".ad-costs .ad-tip").waitFor();
+  const facet = pane.getByRole("button", { name: /^Blocked/ });
+  await facet.click();
+  assert.equal(await facet.getAttribute("aria-pressed"), "true");
+  assert.ok((await pane.locator('.ad-marks[data-dim="true"]').count()) > 0, "a facet leaves the other marks as they are");
   await check("08-spur-flow");
-  await pane.getByRole("button", { name: /^All items/ }).click();
-  await pane.getByRole("button", { name: /^Optimize:/ }).click();
-  await pane.getByText("Below target").waitFor();
+  await facet.click();
+  // By keyboard alone: a stage opens its list, the list an item, and Escape goes back the same way.
+  const optimize = pane.getByRole("button", { name: "Optimize: 1 blocked, 1 working", exact: true });
+  const sheet = (name) => pane.getByRole("complementary", { name, exact: true });
+  const focused = (name) => page.waitForFunction((name) => document.activeElement?.getAttribute("aria-label")?.startsWith(name), name);
+  await optimize.focus();
+  await page.keyboard.press("Enter");
+  await focused("Optimize");
+  assert.deepEqual((await sheet("Optimize").locator("button.ad-row .tv-mono").allInnerTexts()).toSorted(), ["grid-integrals", "mp2-df"]);
+  await check("08-stage");
+  await sheet("Optimize").getByRole("button", { name: /grid-integrals/ }).focus();
+  await page.keyboard.press("Enter");
+  await focused("grid-integrals");
   await check("08-item");
-  await pane.getByRole("button", { name: "Close", exact: true }).last().click();
-  await pane.getByRole("button", { name: /Pace & Queue Details/ }).click();
-  await pane.locator("aside").getByText("src/scf/rhf.cpp").waitFor();
-  await check("08-pace");
+  await page.keyboard.press("Escape");
+  await focused("Optimize");
+  await page.keyboard.press("Escape");
+  await focused("Optimize: 1 blocked");
+  await pane.getByRole("button", { name: "Queue: 2 waiting", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await sheet("Queue").getByText("src/scf/rhf.cpp is being changed").waitFor();
   await close();
+  // Questions, something handed over and a broken target branch, as the loop reports them.
+  const { facts } = board.runs[0];
+  const calm = structuredClone(facts);
+  const since = new Date(Date.now() - 12 * 60000).toISOString();
+  Object.assign(facts.items, {
+    "ccsd-t": { ...facts.items.casscf, slug: "ccsd-t", state: "parked", asks: true, since, note: "FP64 stays below the target. Accept it, or go on in TF32?", needs: { cuda: 2 }, speeds: [{ backend: "cuda", ratio: 1.7, than: "oracle" }] },
+    "ecp-grad": { ...facts.items.casscf, slug: "ecp-grad", state: "handed_over", since, note: "It loosens an existing tolerance." },
+  });
+  facts.suite = { commit: "c4e109b0a1d2", ok: false, at: since };
+  const asks = pane.getByRole("region", { name: "Question for you", exact: true });
+  await asks.waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.closest(".ad-notice") ?? null), null, "a question took the focus");
+  await pane.getByRole("region", { name: "Trunk red", exact: true }).getByText("c4e109b", { exact: true }).waitFor();
+  await pane.getByText("Trunk Red", { exact: true }).waitFor();
+  await pane.getByRole("button", { name: /^Needs You\s*2/ }).waitFor();
+  assert.equal(await asks.count(), 1, "what was handed over takes no answer");
+  await check("08-question");
+  // A run that is over takes no answer.
+  board.runs[0].cancellable = false;
+  await asks.getByRole("textbox").waitFor({ state: "detached" });
+  board.runs[0].cancellable = true;
+  await asks.getByRole("textbox").fill("Go on in TF32");
+  // The next refresh keeps the draft, and so does the change to a narrow pane.
+  facts.suite = { ...facts.suite, commit: "d5f210c0a1d2" };
+  await pane.getByText("d5f210c", { exact: true }).first().waitFor();
+  await button("Exit fullscreen").click();
+  await button("Fullscreen").waitFor();
+  await pane.locator(".ad-swarm").waitFor();
+  assert.equal(await asks.getByRole("textbox").inputValue(), "Go on in TF32");
+  await check("08-question-sidebar");
+  // In a narrow pane the inspector covers the page, which cannot be reached behind it.
+  await asks.getByRole("button", { name: "ccsd-t", exact: true }).click();
+  await focused("ccsd-t");
+  const [covered, narrow] = await pane.locator(".ad-page").evaluate((el) => [el.closest("[inert]") !== null, el.closest(".tv").clientWidth < 56 * 16]);
+  assert.equal(covered, narrow, "the page can be reached exactly when the inspector stands beside it");
+  await check("08-item-sidebar");
+  await sheet("ccsd-t").getByRole("textbox").press("Enter");
+  await pane.getByText(/Answer sent, it goes on/).waitFor();
+  assert.deepEqual(actions.at(-1), { action: "answer", run: board.runs[0].id, item: "ccsd-t", text: "Go on in TF32" });
+  assert.equal(await asks.count(), 0, "an answered question is still asked");
+  await focused("Dismiss");
+  await page.keyboard.press("Enter");
+  await pane.getByText(/Answer sent, it goes on/).waitFor({ state: "detached" });
+  board.runs[0].facts = calm;
+  await pane.getByRole("region", { name: "Trunk red", exact: true }).waitFor({ state: "detached" });
+  await button("Fullscreen").click();
+  await button("Exit fullscreen").waitFor();
+  // Both ways to stop say what they do, and neither goes by itself.
+  await button("Stop…").click();
+  await page.getByRole("menuitem", { name: /^Cancel Now/ }).waitFor();
+  await capture("08-stop");
+  await page.getByRole("menuitem", { name: /^End After Current Steps/ }).click();
+  await pane.getByText("Ending", { exact: true }).waitFor();
+  assert.deepEqual(actions.at(-1), { action: "end", run: board.runs[0].id });
+  await button("Stop…").click();
+  assert.equal(await page.getByRole("menuitem").count(), 1);
+  await page.keyboard.press("Escape");
   for (const [name, file] of [
-    ["Run Logs", "spur-logs"],
-    ["Start Run…", "spur-start"],
+    ["Logs", "spur-logs"],
+    ["Start Run", "spur-start"],
   ]) {
     await button(name).click();
     await pane.locator("aside").waitFor();
@@ -290,7 +374,6 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Exit fullscreen").waitFor();
   await pane.locator(".mc-river-svg").waitFor();
   await check("09-rein");
-  assert.equal(await pane.locator(".mc-swarm-svg").count(), 0);
   await pane.getByRole("tab", { name: "Tasks", exact: true }).click();
   await pane.locator(".mc-stream-table").waitFor();
   await pane.locator(".mc-stream-row", { hasText: answered }).click();

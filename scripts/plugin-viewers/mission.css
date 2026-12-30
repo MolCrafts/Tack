@@ -1,5 +1,5 @@
-/* Shared @tack/ui Mission-Control primitives (SwarmFlow, ClusterMatrix, ActivityRiver,
- * MetricStrip, StreamTable, TriageRail). Consumed by Spur, Rein, and future high-scale plugins.
+/* Shared @tack/ui Mission-Control primitives (ClusterMatrix, ActivityRiver,
+ * MetricStrip, StreamTable, TriageRail). Consumed by Rein and Research.
  * Zero literal colors: every color resolves through @tack/ui semantic tokens. All text uses rem. */
 .tv .mc-shell {
   display: flex;
@@ -97,29 +97,6 @@
 .tv .mc-dot[data-tone="done"],
 .tv .mc-dot[data-tone="success"] { background: var(--tack-done-border); }
 
-.tv .mc-select-pill {
-  display: inline-flex;
-  align-items: center;
-  position: relative;
-  min-height: 28px;
-  border-radius: var(--r1);
-  background: var(--tack-paper);
-  border: var(--edge);
-  padding: 0 24px 0 10px;
-}
-.tv .mc-select-pill select {
-  appearance: none;
-  font: 500 0.75rem / 1rem var(--text);
-  color: var(--tack-ink);
-  min-height: 26px;
-}
-.tv .mc-select-pill svg {
-  position: absolute;
-  right: 7px;
-  pointer-events: none;
-  color: var(--tack-muted);
-}
-
 .tv .mc-filter-pill {
   display: inline-flex;
   align-items: center;
@@ -169,113 +146,6 @@
 .tv .mc-metric-val[data-tone="accent"] { color: var(--tack-accent); }
 .tv .mc-metric-val[data-tone="warning"] { color: var(--tack-you-text); }
 .tv .mc-metric-val[data-tone="danger"] { color: var(--tack-danger); }
-
-/* SwarmFlow (Vogel-spiral dot clusters) */
-.tv .mc-swarm-card {
-  flex: 1 0 280px;
-  min-height: 280px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.tv .mc-swarm-wrap {
-  position: relative;
-  flex: 1;
-  min-height: 260px;
-  width: 100%;
-}
-.tv .mc-swarm-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.tv .mc-ribbon {
-  fill: var(--tack-fill);
-  opacity: 0.72;
-}
-.tv .mc-halo {
-  fill: var(--tack-canvas);
-  opacity: 0.65;
-}
-.tv .mc-arc {
-  fill: none;
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
-}
-.tv .mc-arc[data-tone="blocked"],
-.tv .mc-arc[data-tone="danger"] { stroke: var(--tack-failed-border); opacity: 0.65; }
-.tv .mc-arc[data-tone="waiting"],
-.tv .mc-arc[data-tone="warning"] { stroke: var(--tack-you-border); opacity: 0.7; }
-.tv .mc-dots {
-  fill: none;
-  stroke-linecap: round;
-}
-.tv .mc-dots[data-tone="working"] { stroke: var(--tack-partial-border); }
-.tv .mc-dots[data-tone="waiting"],
-.tv .mc-dots[data-tone="needs-user"] { stroke: var(--tack-you-border); }
-.tv .mc-dots[data-tone="blocked"] { stroke: var(--tack-failed-border); }
-.tv .mc-dots[data-tone="merged"] { stroke: var(--tack-done-border); }
-.tv .mc-dots[data-dim="true"] { opacity: 0.2; }
-.tv .mc-empty-ring {
-  fill: none;
-  stroke: var(--tack-edge);
-  stroke-width: 1.5;
-  stroke-dasharray: 3 3;
-}
-.tv .mc-focus-ring {
-  fill: none;
-  stroke: var(--tack-accent);
-  stroke-width: 2;
-}
-.tv .mc-cluster-hit {
-  cursor: pointer;
-  outline: none;
-}
-.tv .mc-cluster-hit:focus-visible .mc-stage-name {
-  fill: var(--tack-accent);
-}
-.tv .mc-stage-name {
-  fill: var(--tack-ink);
-  font: 600 0.75rem / 1rem var(--text);
-}
-.tv .mc-stage-sub {
-  fill: var(--tack-muted);
-  font: 400 0.6875rem / 0.9375rem var(--text);
-}
-.tv .mc-stage-sub[data-warn="true"] {
-  fill: var(--tack-you-text);
-  font-weight: 500;
-}
-.tv .mc-arc-label {
-  fill: var(--tack-failed-text);
-  font: 500 0.6875rem / 0.9375rem var(--text);
-}
-
-/* Floating Voronoi Hover Card */
-.tv .mc-hover-card {
-  position: absolute;
-  z-index: 4;
-  width: min(264px, calc(100% - 16px));
-  padding: 10px 12px;
-  border-radius: var(--r2);
-  background: var(--tack-paper);
-  border: 1px solid var(--tack-accent);
-  box-shadow: var(--float);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  pointer-events: none;
-}
-.tv .mc-hover-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-}
-.tv .mc-hover-cta {
-  font: 600 0.6875rem / 0.9375rem var(--text);
-  color: var(--tack-accent);
-}
 
 /* ActivityRiver (Concurrency / Activity stacked area + green completion pulses) */
 .tv .mc-river {
@@ -679,10 +549,7 @@
     overflow: visible;
     flex: none;
   }
-  .tv .mc-swarm-card {
-    flex: none;
-    min-height: 240px;
-  }
+
 }
 @container (max-width: 780px) {
   .tv .mc-metrics {

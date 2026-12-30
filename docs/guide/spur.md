@@ -31,16 +31,22 @@ Every run belongs to a session, wherever it starts:
 - **From the browser:** choose **Spur** under the composer or in the pane's
   **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
-The classic Spur panel shows every item at the step it has reached, and below that
-agents at work and items merged over time. A run that was carried on
-counts from its first start. **Pace & Queue Details** says what the open items wait for
-(a file another item is changing, a free agent, the merge, your answer) and how long.
-At the bottom is what a merged item costs on average, step by step, in agent time and in
-tokens (counted for `codex`), and how much agent time was cut off or done again. Click a
-dot or a step for an item's speed gates, steps and outstanding needs; what waits for your
-answer is listed beside the flow.
-**Run logs** shows agent outcomes, timing, narration and the return value.
-**Cancel run** is available for a live run Tack can cancel.
+The Spur panel begins with the agents at work, the speed gates that are met among
+those measured, the target branch with its last complete suites, and the items
+merged per hour. A question of the run stands under that, with a field for your
+answer, and so does a target branch whose suites failed. Below, every item is a mark
+at the stage it has reached; shape and color say whether it is at work, waits, needs
+you, is blocked or is merged, and the buttons at the top right pick one of these
+out. In a narrow pane the stages run from top to bottom. Click a stage for its items (**Queue** also
+shows what waits for what) and an item for its speed gates, its steps and what it waits
+for: a file another item is changing, a free agent, the merge or your answer.
+**Concurrency** shows agents at work and items merged over time; a run that was carried
+on counts from its first start. Beside it is what a merged item costs on average, step
+by step, in agent time and in tokens (counted for `codex`), and how much agent time was
+cut off or done again; point at a part, or use the arrow keys, for its value.
+**Logs** shows agent outcomes, timing, narration and the return value.
+**Stop…** offers to end the run after the current steps or to cancel it now, for a
+live run Tack can cancel.
 The run's session shows the same run as DSH's workflow node,
 and receives the return value. The board is kept in
 `$TACK_HOME/spur/board.json` (`persist`, on by default). It holds the last 20
@@ -49,7 +55,7 @@ going when Tack stopped shows as interrupted. A board that cannot be saved, or a
 that cannot be recorded in the workspace, is reported once in Tack's log and does not stop the run.
 
 <a id="carrying-on"></a>
-**Carrying a run on.** `tack spur resume <run>`, or **Carry on this run** in the
+**Carrying a run on.** `tack spur resume <run>`, or **Resume Run** in the
 panel, goes on with a run that was cancelled, was cut off by a restart, or ended
 with items unfinished. It opens a new run in the same session, with the same args
 and provider. `--agents <n>` changes how many agents work, `--provider <name>` who

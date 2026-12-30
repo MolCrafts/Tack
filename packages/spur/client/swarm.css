@@ -1,33 +1,609 @@
-/* Spur-specific layout accents (shared Mission-Control styles live in scripts/plugin-viewers/mission.css). */
-.tv .ad-answer-item {
+/* The Spur panel (view.jsx). Colours come from the tokens of @tack/ui only, text sizes are in rem. */
+.tv .ad-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--tack-canvas);
+  container: ad-page / inline-size;
+}
+.tv .ad-screen {
+  box-sizing: border-box;
+  min-height: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 10px 18px;
   display: flex;
   flex-direction: column;
+  gap: var(--s2);
+}
+.tv .ad-card {
+  flex: none;
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--tack-paper);
+  border: var(--edge-strong);
+  border-radius: 14px;
+  box-shadow: var(--rest);
+}
+/* Read out, not shown. */
+.tv .ad-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tv :is(.ad-stage, .ad-node, .ad-bar, .ad-river svg):focus {
+  outline: none;
+}
+.tv :is(.ad-bar, .ad-river svg):focus-visible {
+  outline: 2px solid var(--tack-accent);
+  outline-offset: 2px;
+}
+
+/* Toolbar */
+.tv .ad-badge .tv-pill i {
+  position: relative;
+}
+.tv .ad-stop,
+.tv .ad-stop:hover {
+  color: var(--tack-danger);
+  background: var(--tack-tint-danger);
+}
+.tv .ad-stop svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+.tv .ad-start,
+.tv .ad-start:hover {
+  margin-left: 12px;
+  color: var(--tack-on-accent);
+  background: var(--tack-accent-fill);
+}
+.tv :is(.ad-stop, .ad-start):hover {
+  opacity: 0.88;
+}
+
+/* Marks: a state has its colour and its shape everywhere */
+.tv .ad-mark {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 0.6875rem;
+  height: 0.6875rem;
+}
+.tv .ad-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.tv [data-tone="working"] {
+  --mark: var(--tack-partial-border);
+}
+.tv [data-tone="waiting"] {
+  --mark: var(--tack-muted);
+}
+.tv [data-tone="needs-user"] {
+  --mark: var(--tack-you-border);
+}
+.tv [data-tone="blocked"] {
+  --mark: var(--tack-failed-border);
+}
+.tv [data-tone="merged"] {
+  --mark: var(--tack-done-border);
+}
+.tv .ad-marks {
+  fill: none;
+  stroke: var(--mark);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity var(--motion-fast);
+}
+.tv .ad-marks[data-tone="needs-user"] {
+  fill: var(--mark);
+}
+.tv .ad-marks[data-dim="true"] {
+  opacity: 0.12;
+}
+
+/* How the run goes */
+.tv .ad-telemetry {
+  border-radius: 11px;
+  padding: 7px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.tv .ad-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 30px;
+  /* The line before a figure that begins a row. */
+  overflow-x: clip;
+}
+.tv .ad-figure {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-muted);
+}
+.tv .ad-figure + .ad-figure::before {
+  content: "";
+  position: absolute;
+  left: -15px;
+  width: 1px;
+  height: 15px;
+  background: var(--tack-edge);
+}
+.tv .ad-figure b {
+  color: var(--tack-ink);
+  font-weight: 600;
+}
+.tv .ad-slots {
+  display: inline-flex;
+  gap: 2px;
+}
+.tv .ad-slots i {
+  width: 4.5px;
+  height: 10px;
+  border-radius: 1.5px;
+  background: var(--tack-fill);
+}
+.tv .ad-slots i[data-on] {
+  background: var(--tack-partial-border);
+}
+.tv .ad-gates {
+  width: 52px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--tack-fill);
+  overflow: hidden;
+}
+.tv .ad-gates i {
+  position: relative;
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--tack-done-border);
+  overflow: hidden;
+  transition: width var(--motion);
+}
+.tv .ad-facets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tv .ad-facets button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 1.5rem;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--pill);
+  background: var(--tack-tint-neutral);
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-muted);
+  transition: background var(--motion-fast), border-color var(--motion-fast), transform var(--motion-fast);
+}
+.tv .ad-facets button:hover {
+  background: var(--tack-fill);
+}
+.tv .ad-facets button:active {
+  transform: scale(0.96);
+}
+.tv .ad-facets button[aria-pressed="true"] {
+  border-color: var(--tack-accent);
+  background: var(--tack-selection);
+}
+.tv .ad-facets b {
+  color: var(--tack-ink);
+  font-weight: 600;
+}
+
+/* What waits for the owner, or broke */
+.tv .ad-notice {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+  padding: 7px 10px 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 11px;
+  background: var(--tint);
+}
+.tv .ad-notice p {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--tack-ink);
+  font: 500 0.8125rem / 1.125rem var(--text);
+  overflow-wrap: anywhere;
+}
+.tv .ad-notice > :is(b, button):not(.tv-icon) {
+  padding: 4px 0;
+  color: var(--tack-ink);
+  font-weight: 600;
+}
+.tv .ad-notice > button:not(.tv-icon) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tv .ad-notice > .tv-icon {
+  margin: -2px 0;
+}
+.tv .ad-answer {
+  flex: 0 1 340px;
+  min-width: 0;
+  display: flex;
   gap: 6px;
-  padding-bottom: var(--s2);
-  border-bottom: var(--edge);
 }
-.tv .ad-answer-item:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
+.tv .ad-answer .tv-field {
+  flex: 1;
+  background: var(--tack-paper);
 }
-.tv .ad-answer-form {
+.tv .ad-answer .tv-field::placeholder {
+  color: var(--tack-muted);
+}
+
+/* The swarm */
+.tv .ad-swarm {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px;
+}
+.tv .ad-swarm > div {
+  position: relative;
+  flex: 1;
+  min-height: 210px;
+}
+.tv .ad-swarm-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* From top to bottom the run has the height it needs. */
+.tv .ad-swarm:has(> div > [data-down]) {
+  flex: none;
+}
+.tv .ad-swarm-svg[data-down] {
+  position: static;
+}
+.tv .ad-swarm-svg[data-near] {
+  cursor: pointer;
+}
+.tv .ad-ribbon {
+  fill: var(--tack-tint-neutral);
+}
+.tv .ad-stage {
+  cursor: pointer;
+}
+.tv .ad-stage circle {
+  fill: var(--tack-elevated);
+  stroke: var(--mark, var(--tack-edge));
+  stroke-width: 1;
+  transition: stroke-width var(--motion-fast);
+}
+.tv .ad-stage circle[data-tone] {
+  stroke-width: 1.6;
+}
+.tv .ad-stage:hover circle {
+  stroke-width: 2.2;
+}
+.tv .ad-stage:focus-visible circle {
+  stroke: var(--tack-accent);
+  stroke-width: 3;
+}
+.tv .ad-stage-name {
+  fill: var(--tack-ink);
+  font: 600 0.6875rem / 1 var(--text);
+}
+.tv .ad-stage-count {
+  fill: var(--tack-muted);
+  font: 600 0.6875rem / 1 var(--text);
+}
+.tv .ad-chosen {
+  fill: none;
+  stroke: var(--tack-ink);
+  stroke-width: 1.8;
+}
+.tv .ad-spark {
+  fill: var(--mark, var(--tack-ink));
+}
+.tv .ad-arc {
+  fill: none;
+  stroke: var(--tack-muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 4;
+}
+.tv .ad-arrow {
+  fill: var(--tack-muted);
+}
+.tv .ad-tip {
+  position: absolute;
+  z-index: 10;
+  box-sizing: border-box;
+  max-width: min(26rem, 100%);
+  width: max-content;
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-.tv .ad-speed-ok {
-  color: var(--tack-done-text);
-  font: 600 0.75rem / 1rem var(--code);
-}
-.tv .ad-pick-row {
-  padding: 4px 6px;
-}
-.tv .ad-nowrap {
+  gap: 7px;
+  padding: 5px 9px;
+  border: var(--edge-strong);
+  border-radius: var(--r1);
+  background: var(--tack-paper);
+  box-shadow: var(--float);
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-muted);
   white-space: nowrap;
+  pointer-events: none;
+}
+.tv .ad-tip b {
+  color: var(--tack-ink);
+  font-weight: 600;
+}
+
+/* What happened last */
+.tv .ad-live {
+  min-height: 1.875rem;
+  border-radius: var(--r1);
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-muted);
+}
+.tv .ad-live > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.tv .ad-live > span {
+  flex: none;
+  margin-left: auto;
+}
+.tv .ad-live > div > * {
+  flex: none;
+}
+/* What is short of room gives way first, then the name. */
+.tv .ad-live > div > .tv-clip {
+  flex: 0 100 auto;
+}
+.tv .ad-live > div > b.tv-mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv .ad-live b {
+  color: var(--tone, var(--tack-ink));
+  font-weight: 600;
+}
+
+/* The inspector: beside the page, or over it where there is no room beside */
+.tv .tv-inspector.ad-sheet {
+  flex: none;
+  width: 27.5rem;
+  box-shadow: none;
+  border-left: var(--edge-strong);
+}
+.tv .ad-sheet > header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--tack-paper);
+  border-bottom: var(--edge);
+}
+.tv .ad-sheet h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: 600 0.9375rem / 1.25rem var(--text);
+  overflow-wrap: anywhere;
+}
+.tv .ad-sheet h2.tv-mono {
+  font: 600 0.875rem / 1.25rem var(--code);
+}
+.tv :is(.ad-row, .ad-notice, .ad-live, .ad-tip) :is(b, button).tv-mono {
+  font-weight: 600;
+}
+.tv .ad-sheet > .tv-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.tv .ad-sheet > .tv-scroll > * {
+  flex: none;
+}
+.tv .ad-sheet > .tv-scroll > .tv-section {
+  margin: 0;
+}
+.tv .ad-sheet h3 {
+  margin: 0;
+  padding: 0 4px 5px;
+}
+.tv .ad-group {
+  background: var(--tack-paper);
+  border: var(--edge);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.tv .ad-row {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 2rem;
+  padding: 7px 13px;
+  text-align: left;
+  font-size: 0.8125rem;
+}
+.tv .ad-row + .ad-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 13px;
+  border-top: var(--edge);
+}
+.tv button.ad-row:is(:hover, [aria-current="true"]) {
+  background: var(--tack-tint-neutral);
+}
+.tv button.ad-row:focus-visible {
+  outline-offset: -3px;
+}
+.tv div.ad-row > span:first-child:not(.tv-mono, .tv-step) {
+  flex: none;
+  color: var(--tack-muted);
+}
+.tv div.ad-row > b:not(.tv-mono) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 8px;
+}
+.tv .ad-row > b {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tv div.ad-row > span:first-child:not(.tv-step) + b {
+  margin-left: auto;
+  text-align: right;
+}
+.tv .ad-row > .tv-meta:last-child:not(:first-child) {
+  flex: 0 1 auto;
+  min-width: 25%;
+  margin-left: auto;
+  text-align: right;
+}
+.tv .ad-log {
+  align-items: baseline;
+}
+.tv .ad-log > span:first-child {
+  flex: none;
+  color: var(--tack-muted);
+}
+.tv .ad-more {
+  width: 100%;
+  min-height: 2rem;
+  border-top: var(--edge);
+  color: var(--tack-accent);
+  font: 500 0.8125rem / 1.125rem var(--text);
+}
+.tv .ad-value {
+  margin: 0;
+  padding: 10px 13px;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.tv .ad-sheet .ad-answer {
+  flex: 1 1 100%;
+}
+.tv .ad-chips {
+  margin: 0;
+  padding: 11px 13px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+}
+.tv .tv-inspector .ad-chips li {
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: var(--pill);
+  background: var(--tack-tint-neutral);
+  color: var(--tack-muted);
+  font: 500 0.6875rem / 0.9375rem var(--text);
+}
+.tv .ad-chips [data-status="done"] {
+  background: var(--tack-tint-success);
+  color: var(--tack-success);
+}
+.tv .ad-chips [data-status="running"] {
+  background: var(--tack-selection);
+  color: var(--tack-accent);
+}
+.tv .ad-chips [data-status="failed"] {
+  background: var(--tack-tint-danger);
+  color: var(--tack-danger);
+}
+.tv .ad-graph {
+  padding: 4px;
+  overflow-x: auto;
+}
+.tv .ad-graph svg {
+  display: block;
+}
+.tv .ad-graph p {
+  margin: 4px;
+}
+.tv .ad-edge {
+  color: var(--mark);
+}
+.tv .ad-edge path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.tv .ad-edge polygon {
+  fill: currentColor;
+}
+.tv .ad-edge[data-live] path {
+  stroke-dasharray: 4 4;
+}
+.tv .ad-edge[data-tone="merged"] {
+  opacity: 0.5;
+}
+.tv .ad-node {
+  cursor: pointer;
+}
+.tv .ad-node rect {
+  fill: var(--tack-elevated);
+  stroke: var(--mark);
+  stroke-width: 1.2;
+}
+.tv .ad-node:hover rect {
+  stroke-width: 1.8;
+}
+.tv .ad-node:focus-visible rect {
+  stroke: var(--tack-accent);
+  stroke-width: 3;
+}
+.tv .ad-node text {
+  fill: var(--tack-muted);
+  font: 400 11px / 1 var(--text);
+}
+.tv .ad-node .ad-node-slug {
+  fill: var(--tack-ink);
+  font: 600 11px / 1 var(--code);
 }
 .tv .ad-form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: end;
   gap: var(--s3);
 }
 .tv .ad-adv-details {
@@ -52,76 +628,77 @@
   margin-bottom: var(--s2);
 }
 
-/* What a merged item costs, as proportional strips (cost.jsx). */
-.tv .ad-cost {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px 36px;
-  padding: 20px;
+/* What moves only says that the run is going: it stands still when the run does, and for who asked for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .tv :is(.ad-badge[data-live] .tv-pill i, .ad-mark[data-pulse])::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    border: 1.5px solid var(--mark, var(--tone));
+    opacity: 0;
+    animation: ad-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+  .tv .ad-gates[data-live] i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--tack-glass-highlight), transparent);
+    animation: ad-sweep 2.4s linear infinite;
+  }
+  .tv :is(.ad-arc[data-live], .ad-edge[data-live] path) {
+    animation: ad-dashes 1.6s linear infinite;
+  }
 }
-.tv .ad-strip {
-  flex: 1 1 440px;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+@media (prefers-reduced-motion: reduce) {
+  .tv .ad-spark:has(animateMotion) {
+    display: none;
+  }
 }
-.tv .ad-strip-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
-  color: var(--tack-muted);
-  font: 400 0.8125rem / 1.125rem var(--text);
+@keyframes ad-ping {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.85;
+  }
+  80%,
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
 }
-.tv .ad-strip-head h3 {
-  margin: 0;
-  color: var(--tack-ink);
-  font: 700 1.5rem / 1.875rem var(--text);
-  letter-spacing: -0.02em;
+@keyframes ad-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(200%);
+  }
 }
-.tv .ad-strip-bar {
-  display: flex;
-  gap: 2px;
-  height: 28px;
+@keyframes ad-dashes {
+  to {
+    stroke-dashoffset: -24;
+  }
 }
-.tv .ad-strip-bar i {
-  flex: 1 1 0;
-  min-width: 2px;
-  border-radius: 3px;
+
+@container ad-page (max-width: 58rem) {
+  .tv .ad-answer {
+    flex: 1 1 100%;
+  }
 }
-.tv .ad-strip-legend {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
-  gap: 8px 2px;
+@container ad-page (max-width: 30rem) {
+  .tv .ad-live {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
 }
-.tv .ad-strip[data-wide="true"] .ad-strip-legend {
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px 16px;
-}
-.tv .ad-strip-legend div {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
-  gap: 1px;
-}
-.tv .ad-strip-legend dt {
-  display: flex;
-  gap: 5px;
-  color: var(--tack-muted);
-  font: 400 0.6875rem / 0.9375rem var(--text);
-}
-.tv .ad-strip-legend dt i {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin-top: 3px;
-  border-radius: 2px;
-}
-.tv .ad-strip-legend dd {
-  margin: 0;
-  color: var(--tack-ink);
-  font: 600 0.875rem / 1.125rem var(--text);
+/* 56rem: COVERED in view.jsx */
+@container (max-width: 56rem) {
+  .tv .tv-inspector.ad-sheet {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    width: 100%;
+    border-left: 0;
+  }
 }

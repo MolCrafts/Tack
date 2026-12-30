@@ -8,7 +8,7 @@ const steps = ITEM_STEPS;
 /** What the panel calls the states of an item; one at work or waiting for its merge is shown by its steps. */
 const NAMES = { merged: "merged", again: "continuing", parked: "continuing", handed_over: "needs-user", blocked: "blocked", unfinished: "unfinished" };
 
-export function speeds(item: ItemProgress) {
+export function speeds(item: Pick<ItemProgress, "speeds" | "needs">) {
   return item.speeds.map((speed) => {
     const target = speed.than === "oracle" ? item.needs[speed.backend] : undefined;
     return { ...speed, target, met: target === undefined ? undefined : speed.ratio >= target };
@@ -38,18 +38,27 @@ export interface BoardRow {
   height: number;
 }
 
+const HALTS: ReadonlySet<string> = new Set(["blocked", "handed_over", "parked", "again", "unfinished"]);
+
+/** The step an item stopped at: a gate, a question or the end of the run held it there. */
+function haltedAt(state: string, calls: readonly RunAgent[]): string | undefined {
+  if (!HALTS.has(state) || calls.some((call) => call.outcome === "running")) return undefined;
+  const last = calls.at(-1)?.phase;
+  return steps.find((step) => step === last);
+}
+
 export function board(progress: RunProgress, agents: RunAgent[]) {
   const byItem = Map.groupBy(agents, (agent) => agent.item);
   const items: BoardRow[] = progress.items.map((item) => {
     const calls = byItem.get(item.slug) ?? [];
     const { state } = item;
-    // An item that rests is through all steps on the board, even if a gate stopped it.
-    const stopped = state === "blocked" ? steps.indexOf(calls.at(-1)?.phase ?? "") : -1;
+    // Its progress counts an item that rests as through all steps; here it is through those before the one it stopped at.
+    const stopped = steps.indexOf(haltedAt(state, calls) ?? "");
     const trail = steps.map((title, index) => {
       const agent = calls.findLast((c) => c.phase === title);
       let status = "pending";
       if (agent?.outcome === "running") status = "running";
-      else if (index === stopped || agent?.outcome === "failed") status = "failed";
+      else if ((index === stopped && state === "blocked") || agent?.outcome === "failed") status = "failed";
       else if ((stopped < 0 || index < stopped) && item.through.includes(title)) status = "done";
       // Not every item is reviewed: tooling is not, nor any item of a run with review off.
       if (title === "Review" && !agent && (state === "merged" || state === "green" || calls.some((c) => steps.indexOf(c.phase ?? "") > index))) status = "skipped";
@@ -96,6 +105,9 @@ export function board(progress: RunProgress, agents: RunAgent[]) {
 
 export type SwarmTone = "working" | "waiting" | "needs-user" | "blocked" | "merged";
 
+/** What the panel calls the state a mark shows. */
+export const TONE_NAMES: Record<SwarmTone, string> = { working: "Working", waiting: "Waiting", "needs-user": "Needs You", blocked: "Blocked", merged: "Merged" };
+
 export const FLOW_STAGES = [
   "Queue",
   "Research",
@@ -111,46 +123,42 @@ export const FLOW_STAGES = [
 
 export type FlowStage = (typeof FLOW_STAGES)[number];
 
-/** Core anchor stages always shown in Flow even when empty so pipeline flow reads left-to-right. */
-const ANCHOR_STAGES = new Set<FlowStage>(["Queue", "Research", "Implement", "Optimize", "To merge", "Merged"]);
-
 export interface SwarmItem {
   slug: string;
-  id: string;
-  areaId: string;
-  areaName: string;
+  /** Set when the run divides its work into areas. */
+  area?: string;
   stage: FlowStage;
   tone: SwarmTone;
-  statusLabel: string;
-  waitReason?: string;
-  waitPath?: string;
-  waitSince?: string;
-  asks: boolean;
+  /** Why it is where it is, in a few words. */
+  hint: string;
   note?: string;
+  /** What it waits for, and since when. */
+  wait?: { why: string; since: string; for?: string };
+  asks: boolean;
+  since: string;
+  /** When it came to its stage: what moved last is drawn last. */
+  movedAt: string;
+  /** The items it comes after. */
+  after: string[];
+  gates: ReturnType<typeof speeds>;
   attempt: number;
-  calls: number;
-  bestSpeed?: number;
-  mergedAt?: string;
-  row?: BoardRow;
+  trail: BoardRow["trail"];
+  /** The step before the one it is at. */
+  from?: string;
 }
 
 export interface StageCluster {
   name: FlowStage;
   items: SwarmItem[];
-  working: number;
-  waiting: number;
-  needsUser: number;
-  blocked: number;
-  merged: number;
-  warn: boolean;
-  subtitle: string;
 }
 
-function stageOfItem(item: ItemProgress | ItemFact, row?: BoardRow): FlowStage {
-  const { state } = item;
+/** `state`: what the loop said last. The progress of a run that ended calls every open item unfinished. */
+function stageOfItem(item: ItemProgress | ItemFact, state: string, calls: readonly RunAgent[], row?: BoardRow): FlowStage {
   if (state === "merged") return "Merged";
   if (state === "green") return "To merge";
   if (state === "queued" || state === "later") return "Queue";
+  const halted = haltedAt(item.state, calls);
+  if (halted) return halted as FlowStage;
   const running = row?.trail.find((s) => s.status === "running")?.title;
   if (running && (FLOW_STAGES as readonly string[]).includes(running)) return running as FlowStage;
   const failed = row?.trail.findLast((s) => s.status === "failed")?.title;
@@ -174,6 +182,40 @@ function toneOfItem(item: ItemProgress | ItemFact, row: BoardRow | undefined, wa
   return live && item.state === "writing" ? "working" : "waiting";
 }
 
+/** A few words beside the name of an item. */
+function hintOf(item: ItemProgress | ItemFact, { tone, wait, open }: { tone: SwarmTone; wait?: SwarmItem["wait"]; open: string[] }): string {
+  if (tone === "merged") return item.speeds.length > 0 ? `${Math.max(...item.speeds.map((speed) => speed.ratio)).toFixed(2)}×` : "";
+  if (item.state === "handed_over") return item.note ?? "handed over to you";
+  if (wait?.for) return `${wait.for} is being changed`;
+  if (open.length > 0) return `after ${open.join(", ")}`;
+  return item.note ?? wait?.why ?? "";
+}
+
+function saidOf({ stage, tone, asks, from }: SwarmItem): string {
+  if (asks) return "waits for your answer";
+  if (tone === "needs-user") return "handed over to you";
+  if (tone === "blocked") return `blocked at ${stage}`;
+  if (stage === "Queue") return "→ Queue";
+  const before = stage === "Merged" ? "To merge" : stage === "To merge" ? "Verify" : (from ?? "Queue");
+  return `${before} → ${stage}`;
+}
+
+/** What happened last, for the line at the bottom. */
+function latestOf(items: readonly SwarmItem[]) {
+  const item = items.toSorted((a, b) => a.movedAt.localeCompare(b.movedAt)).at(-1);
+  return item && { slug: item.slug, tone: item.tone, at: item.movedAt, said: saidOf(item), value: item.tone === "merged" ? item.hint : "" };
+}
+
+/** The state of the run in the toolbar: what somebody has to know first. */
+export function badgeOf({ status, interrupted }: { status: string; interrupted?: boolean }, { questions, trunk }: Pick<SpurModel, "questions" | "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
+  if (status === "cancelled") return { tone: "neutral", text: "Canceled" };
+  if (status === "completed") return { tone: "success", text: "Completed" };
+  if (status !== "running") return { tone: "danger", text: interrupted ? "Interrupted" : "Failed" };
+  if (ending) return { tone: "neutral", text: "Ending" };
+  if (trunk.suite?.ok === false) return { tone: "danger", text: "Trunk Red" };
+  return questions.length > 0 ? { tone: "warning", text: "Needs You" } : { tone: "accent", text: "Running" };
+}
+
 export function buildSpurModel(
   run: {
     status: string;
@@ -181,7 +223,7 @@ export function buildSpurModel(
     progress: RunProgress;
     facts?: RunFacts;
     pace?: Pace;
-    saved?: { args?: { agents?: number } };
+    saved?: { args?: { target_branch?: string; [name: string]: unknown } };
   },
   rows: BoardRow[],
 ) {
@@ -201,130 +243,53 @@ export function buildSpurModel(
     if (!mergedMap.has(fact.slug)) mergedMap.set(fact.slug, fact);
   }
 
-  const items: SwarmItem[] = [...mergedMap.values()].map((raw) => {
-    const row = rowBySlug.get(raw.slug);
-    const wait = waitBySlug.get(raw.slug);
-    const calls = byItemCalls.get(raw.slug)?.length ?? 0;
-    const areaId = raw.area || "General";
-    const areaName = areaNames.get(areaId) ?? (raw.area ? raw.area : "General");
-    const stage = stageOfItem(raw, row);
-    const tone = toneOfItem(raw, row, wait?.why, live);
-    const bestSpeed = raw.speeds.length > 0 ? Math.max(...raw.speeds.map((s) => s.ratio)) : undefined;
-    const statusLabel =
-      tone === "merged"
-        ? bestSpeed !== undefined
-          ? `merged ${bestSpeed.toFixed(2)}×`
-          : "merged"
-        : tone === "needs-user"
-          ? raw.asks
-            ? "Needs answer"
-            : "Handed over"
-          : tone === "blocked"
-            ? `blocked at ${stage}`
-            : wait
-              ? wait.why
-              : row?.progress.label || stage;
+  const merged = new Set([...mergedMap.values()].flatMap((item) => (item.state === "merged" ? [item.slug] : [])));
+  const items = [...mergedMap.values()]
+    .map((raw): SwarmItem => {
+      const row = rowBySlug.get(raw.slug);
+      const calls = byItemCalls.get(raw.slug) ?? [];
+      const stage = stageOfItem(raw, run.facts?.items[raw.slug]?.state ?? raw.state, calls, row);
+      const after = raw.after ?? [];
+      const open = after.filter((slug) => !merged.has(slug));
+      const waiting = waitBySlug.get(raw.slug);
+      const wait = waiting && waiting.for === undefined && raw.state === "queued" && open.length > 0 ? { ...waiting, why: open.join(", ") } : waiting;
+      const tone = toneOfItem(raw, row, wait?.why, live);
+      const last = calls.at(-1);
+      return {
+        slug: raw.slug,
+        area: raw.area && (areaNames.get(raw.area) ?? raw.area),
+        stage,
+        tone,
+        hint: hintOf(raw, { tone, wait, open }),
+        note: raw.note,
+        wait,
+        asks: Boolean(raw.asks),
+        since: raw.since,
+        movedAt: last !== undefined && last.startedAt > raw.since ? last.startedAt : raw.since,
+        after,
+        gates: speeds(raw),
+        attempt: raw.attempt,
+        trail: row?.trail ?? [],
+        from: calls.findLast((call) => call.phase !== last?.phase)?.phase,
+      };
+    })
+    .toSorted((a, b) => a.slug.localeCompare(b.slug));
 
-    return {
-      slug: raw.slug,
-      id: row?.id ?? JSON.stringify([raw.round, raw.slug]),
-      areaId,
-      areaName,
-      stage,
-      tone,
-      statusLabel,
-      waitReason: wait?.why,
-      waitPath: wait?.for,
-      waitSince: wait?.since ?? raw.since,
-      asks: Boolean(raw.asks),
-      note: raw.note,
-      attempt: raw.attempt,
-      calls,
-      bestSpeed,
-      mergedAt: raw.mergedAt,
-      row,
-    };
-  });
-
-  // Sort items deterministically so dot positions stay rock-solid across 3s polling updates.
-  items.sort((a, b) => a.slug.localeCompare(b.slug));
-
-  const counts = {
-    all: items.length,
-    working: items.filter((i) => i.tone === "working").length,
-    waiting: items.filter((i) => i.tone === "waiting").length,
-    needsUser: items.filter((i) => i.tone === "needs-user").length,
-    blocked: items.filter((i) => i.tone === "blocked").length,
-    merged: items.filter((i) => i.tone === "merged").length,
-  };
-
-  // Active stages: always keep anchor stages + any intermediate stage that currently has items.
-  const stageMap = new Map<FlowStage, SwarmItem[]>(FLOW_STAGES.map((s) => [s, []]));
-  for (const item of items) stageMap.get(item.stage)!.push(item);
-
-  const stages: StageCluster[] = FLOW_STAGES.filter((name) => ANCHOR_STAGES.has(name) || stageMap.get(name)!.length > 0).map((name) => {
-    const own = stageMap.get(name)!;
-    const working = own.filter((i) => i.tone === "working").length;
-    const waiting = own.filter((i) => i.tone === "waiting").length;
-    const needsUser = own.filter((i) => i.tone === "needs-user").length;
-    const blocked = own.filter((i) => i.tone === "blocked").length;
-    const merged = own.filter((i) => i.tone === "merged").length;
-    const warn = (waiting + needsUser > working && waiting + needsUser > 0) || blocked > 0;
-    const subtitle =
-      name === "Merged"
-        ? `${merged} done`
-        : name === "Queue" || name === "To merge"
-          ? `${own.length} waiting`
-          : working > 0
-            ? `${working} working${blocked ? ` · ${blocked} blk` : ""}`
-            : own.length > 0
-              ? `${own.length} ${blocked ? "blocked" : "waiting"}`
-              : "idle";
-    return { name, items: own, working, waiting, needsUser, blocked, merged, warn, subtitle };
-  });
-
-  // Repair / retry back-edges (items with attempt > 1 or failed calls)
-  const retryCount = items.filter((i) => i.attempt > 1 || i.tone === "blocked").length;
-
-  // Areas, for the filter
-  const areaBuckets = new Map<string, { id: string; name: string; items: SwarmItem[] }>();
-  for (const item of items) {
-    let bucket = areaBuckets.get(item.areaId);
-    if (!bucket) {
-      bucket = { id: item.areaId, name: item.areaName, items: [] };
-      areaBuckets.set(item.areaId, bucket);
-    }
-    bucket.items.push(item);
-  }
-  const areas = [...areaBuckets.values()].sort((a, b) => b.items.length - a.items.length);
-
-  // Needs-you items (asks or handed_over)
-  const needsYou = items.filter((i) => i.tone === "needs-user");
-
-  // What the open items wait for
-  const fileWaits = items.filter((i) => i.waitReason === "A file another item is changing");
-  const mergeWaits = items.filter((i) => i.waitReason === "The merge" || i.stage === "To merge");
-  // Diagnostic headline (answers "what is happening right now" in one glance)
-  const activeCount = run.pace?.agents.now ?? counts.working;
-  const places = run.pace?.agents.places ?? run.saved?.args?.agents;
-  const headline =
-    needsYou.length > 0
-      ? `${needsYou.length} item${needsYou.length === 1 ? "" : "s"} waiting for your answer · ${activeCount} active`
-      : mergeWaits.length > 0
-        ? `${mergeWaits.length} to merge · ${activeCount} active`
-        : fileWaits.length > 0
-          ? `${fileWaits.length} item${fileWaits.length === 1 ? "" : "s"} waiting on file locks · ${activeCount} active`
-          : live
-            ? `${activeCount}${places ? ` of ${places}` : ""} agents active · ${counts.merged} merged`
-            : `${counts.merged} of ${counts.all} items merged`;
-
+  const gates = items.flatMap((item) => item.gates).filter((gate) => gate.met !== undefined);
+  const suite = run.facts?.suite;
   return {
     items,
-    counts,
-    stages,
-    areas,
-    needsYou,
-    retryCount,
-    headline,
+    /** How many items are in each state. */
+    counts: Object.fromEntries((Object.keys(TONE_NAMES) as SwarmTone[]).map((tone) => [tone, items.filter((item) => item.tone === tone).length])) as Record<SwarmTone, number>,
+    stages: FLOW_STAGES.map((name): StageCluster => ({ name, items: items.filter((item) => item.stage === name) })),
+    /** A question holds its item until it is answered, the oldest first; what was handed over has left the run and takes no answer. */
+    questions: items.filter((item) => item.asks && item.tone === "needs-user").toSorted((a, b) => a.since.localeCompare(b.since)),
+    /** Speed gates met, of those measured. */
+    gates: { met: gates.filter((gate) => gate.met).length, measured: gates.length },
+    sentBack: items.filter((item) => item.attempt > 1 && item.tone !== "merged").length,
+    trunk: { name: run.saved?.args?.target_branch || "trunk", suite },
+    latest: latestOf(items),
   };
 }
+
+export type SpurModel = ReturnType<typeof buildSpurModel>;

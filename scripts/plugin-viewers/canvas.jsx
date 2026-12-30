@@ -180,9 +180,10 @@ export function connections(nodes, links) {
   return related;
 }
 
-export function CanvasRegion({ chat, chatOverlay = false, children }) {
+/** `inert`: something covers it, so nothing in it takes the focus. */
+export function CanvasRegion({ chat, chatOverlay = false, inert = false, children }) {
   return (
-    <div className="tv-plane" data-chat-overlay={chatOverlay || undefined}>
+    <div className="tv-plane" data-chat-overlay={chatOverlay || undefined} {...(inert && { inert: "" })}>
       <style>{css}</style>
       {children}
       {chat && <div className="tack-chat">{chat}</div>}
