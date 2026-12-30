@@ -55,7 +55,7 @@ export interface ParetoQuery {
 
 export interface ParetoRecommendation {
   point: ResourcePoint;
-  basis: "share" | "scaling" | "oom_recovery" | "timeout_recovery" | "shed_unused_gpu";
+  basis: "share" | "spare" | "scaling" | "oom_recovery" | "timeout_recovery" | "shed_unused_gpu";
   minMemoryGib?: number;
   reason: string;
 }
@@ -124,9 +124,9 @@ export function scalingOf(observations: readonly ResourceObservation[]): { seria
     // What failed was measured all the same; what was cut off was not.
     if (outcome === "oom" || outcome === "timeout" || requested.gpus > 0 || runS === undefined) continue;
     const used = Math.min(cpuS ?? ((cpuUtilPct ?? 0) / 100) * requested.cpus * runS, requested.cpus * runS);
-    // Of one core nothing can be told.
-    if (requested.cpus < 2 || used <= 0) continue;
-    const p = Math.max(0, (used - runS) / (1 - 1 / requested.cpus));
+    if (used <= 0) continue;
+    // One core cannot tell the two apart: what kept it busy counts as work that divides, or one core would stay one core for ever.
+    const p = requested.cpus < 2 ? used : Math.max(0, (used - runS) / (1 - 1 / requested.cpus));
     parallel += p;
     serial += Math.max(0, runS - p / requested.cpus);
   }
@@ -260,7 +260,9 @@ export class ParetoAllocator {
         // Ignore unreadable disk log at boot.
       }
     }
-    for (const obs of seed) this.observations.push(obs);
+    // A run that goes on brings what it wrote to the file as well: each job counts once.
+    const there = new Set(this.observations.map((obs) => JSON.stringify(obs)));
+    for (const obs of seed) if (!there.has(JSON.stringify(obs))) this.observations.push(obs);
   }
 
   all(): readonly ResourceObservation[] {
@@ -342,8 +344,8 @@ export class ParetoAllocator {
 
   /**
    * What the next job asks for. Nothing here is a number of ours: the first job of a kind gets its share of the machine as it is
-   * filled now, every later one the size that follows from the logs of the project's jobs before it, round after round. Memory goes with the
-   * cores, as the machine has it, and never below a peak that was seen.
+   * filled now, every later one the size that follows from the logs of the project's jobs before it, round after round. Memory is its
+   * share of the machine too, however few cores pay, and never below a peak that was seen.
    */
   recommend(query: ParetoQuery): ParetoRecommendation {
     const { slug, taskClass, backend, clusters = [], clusterLoad = new Map<string, ClusterStatus>(), stickyCluster, items = 0, defaults } = query;
@@ -357,7 +359,9 @@ export class ParetoAllocator {
     const history = this.historyOf(taskClass, backend);
     const latest = history.at(-1);
     const scaling = scalingOf(history);
-    const cpus = scaling === undefined ? share : kneeCpus(scaling, share);
+    // A core that nobody waits for costs nothing: a job takes its whole share, which is the fastest. Where jobs wait, each takes only what pays.
+    const waiting = live === undefined || live.queued > 0;
+    const cpus = scaling === undefined || !waiting ? share : kneeCpus(scaling, share);
     const peaks = history.map((o) => o.peakRssGib).filter((x): x is number => x !== undefined);
     // Where memory ran out, half of what is left up to the whole machine is added; the next job says whether that was enough.
     const short = history.filter((o) => o.outcome === "oom").map((o) => Math.ceil((o.requested.memory_gib + Math.max(machine.memoryGib, o.requested.memory_gib)) / 2));
@@ -365,19 +369,20 @@ export class ParetoAllocator {
     const late = history.filter((o) => o.outcome === "timeout").map((o) => o.requested.time_limit_seconds + defaults.timeLimit);
     const idle = latest?.outcome === "gpu_idle" && taskClass !== "port" && taskClass !== "bench";
     const gpus = taskClass === "build" || backend === "cpu" || idle ? 0 : defaults.gpus;
-    const basis = latest?.outcome === "oom" ? "oom_recovery" : latest?.outcome === "timeout" ? "timeout_recovery" : idle ? "shed_unused_gpu" : scaling !== undefined ? "scaling" : "share";
+    const basis = latest?.outcome === "oom" ? "oom_recovery" : latest?.outcome === "timeout" ? "timeout_recovery" : idle ? "shed_unused_gpu" : scaling === undefined ? "share" : waiting ? "scaling" : "spare";
     const reasons = {
       oom_recovery: `memory ran out at ${latest?.requested.memory_gib} GiB`,
       timeout_recovery: `the last job did not end within ${latest?.requested.time_limit_seconds} s`,
       shed_unused_gpu: `the GPU of the last job was idle (${latest?.gpuUtilPct ?? 0}%)`,
-      scaling: scaling && `from the logs of ${history.length} job(s) of this project: ${Math.round(scaling.serial)} s run on one core, ${Math.round(scaling.parallel)} core s divide; knee at ${kneeCpus(scaling, Number.MAX_SAFE_INTEGER)}, ${share} cores can be spared`,
+      scaling: scaling && `from the logs of ${history.length} job(s) of this project: ${Math.round(scaling.serial)} s run on one core, ${Math.round(scaling.parallel)} core s divide; jobs are waiting, so what pays: ${kneeCpus(scaling, Number.MAX_SAFE_INTEGER)}, at most the share of ${share}`,
+      spare: scaling && `no job is waiting for cores: the whole share; ${kneeCpus(scaling, Number.MAX_SAFE_INTEGER)} would pay if there were, from the logs of ${history.length} job(s) of this project`,
       share: "nothing measured yet: its share of the machine as it is filled now",
     };
     return {
       point: {
         ...(cluster !== undefined && { cluster }),
         cpus,
-        memory_gib: Math.min(machine.memoryGib, Math.max(1, Math.floor((machine.memoryGib * cpus) / machine.cpus), minMemoryGib ?? 1)),
+        memory_gib: Math.min(machine.memoryGib, Math.max(1, Math.floor((machine.memoryGib * share) / machine.cpus), minMemoryGib ?? 1)),
         gpus,
         time_limit_seconds: Math.max(defaults.timeLimit, ...late),
       },

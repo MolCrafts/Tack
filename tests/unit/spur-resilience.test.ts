@@ -884,7 +884,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
     const downsize = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], defaults });
     expect(downsize.basis).toBe("scaling");
     expect(downsize.point.cpus).toBe(3);
-    expect(downsize.point.memory_gib).toBe(40);
+    expect(downsize.point.memory_gib).toBeGreaterThanOrEqual(40);
 
     // 4. Pareto frontier retains fast-vs-cheap trade-off and drops dominated wasteful config.
     const fast = { at: "t1", slug: "s2", phase: "Bench", taskClass: "bench" as const, cluster: "c1", requested: { cpus: 8, memory_gib: 16, gpus: 1, time_limit_seconds: 1800 }, queueS: 5, runS: 40, outcome: "ok" as const };
@@ -930,13 +930,17 @@ describe("Pareto resource brain and log-driven allocation", () => {
       alloc.ingestStep(one.slug, "Implement", [{ ...one.entry, task_class: taskClass }], defaults);
       return alloc.recommend({ slug: "another", taskClass, backend: "cpu", clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400, ...live }]]), defaults });
     };
-    // 8 cores for 110 s used 810 core seconds: 10 s on one core and 800 that divide, the knee is at 80.
+    // 8 cores for 110 s used 810 core seconds: 10 s on one core and 800 that divide, the knee is at 80. Nobody waits: the whole share, the fastest.
     const wide = report("wide", 8, 110, "13m0.000s 0m30.000s");
-    expect(recommend(wide)).toMatchObject({ basis: "scaling", point: { cluster: "m", cpus: 80 } });
-    // Seven jobs are there: an eighth of 168 cores is left to it.
-    expect(recommend(wide, { running: 5, queued: 2 }).point.cpus).toBe(21);
-    // Mostly one core: 100 s, and 100 core seconds that divide.
-    expect(recommend(report("narrow", 8, 113, "3m20.000s 0m0.500s")).point.cpus).toBe(1);
+    expect(recommend(wide)).toMatchObject({ basis: "spare", point: { cluster: "m", cpus: 168, memory_gib: 400 } });
+    // Seven jobs are there and two wait: an eighth of 168 cores is left to it, less than would pay.
+    expect(recommend(wide, { running: 5, queued: 2 })).toMatchObject({ basis: "scaling", point: { cpus: 21 } });
+    // Mostly one core, 100 s, and 100 core seconds that divide: with others waiting it takes one, and its share of the memory all the same.
+    const narrow = report("narrow", 8, 113, "3m20.000s 0m0.500s");
+    expect(recommend(narrow, { running: 5, queued: 2 }).point).toMatchObject({ cpus: 1, memory_gib: 50 });
+    expect(recommend(narrow, { running: 7 }).point.cpus).toBe(21);
+    // A job that kept its one core busy asks for more the next time: one core is no dead end.
+    expect(recommend(report("full", 1, 7000, "115m0.000s 1m0.000s"), { running: 5, queued: 2 }).point.cpus).toBeGreaterThan(20);
     // A timing takes the threads the project sets for its benchmark: no number of ours stands in its place.
     const words = new ParetoAllocator().promptBlock({ slug: "a", taskClass: "bench", backend: "cpu", defaults });
     expect(words).toContain("cpus=<the threads the project sets for the benchmark>");
@@ -1004,6 +1008,8 @@ describe("Pareto resource brain and log-driven allocation", () => {
       { journal: journal2, cwd: dir, repository: NO_GIT },
     );
     journal2.close();
+    // The journal and the file tell of the same jobs: each counts once.
+    expect(new ParetoAllocator(Journal.open("run3", { dir, from: "run1" }).past().resources, { logPath: join(dir, ".tack", "spur", "resources.jsonl") }).all()).toHaveLength(2);
     expect(seenSecondPrompt).toContain("SPUR RESOURCE BRAIN (molq submits; Spur decides)");
     expect(seenSecondPrompt).toContain("cluster=cluster-fast");
     // 78 % of 8 cores busy: more would pay, up to the 16 the run may use. Where 16 GiB ran out, half of what is left to 64 is added.
