@@ -277,7 +277,7 @@ export async function runSeries(
         },
       );
       ({ reviews } = outcome);
-      if (!outcome.clean) return finish("needs_human", { ref, reviews, reason: outcome.reason });
+      if (!outcome.clean) return finish("blocked", { ref, reviews, reason: outcome.reason });
     }
     phase("Delivery");
     if (!publish) return finish("verified", { ref, reviews });

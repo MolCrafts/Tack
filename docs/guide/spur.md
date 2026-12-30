@@ -33,13 +33,12 @@ Every run belongs to a session, wherever it starts:
 
 The Spur panel begins with the agents at work, the speed gates that are met among
 those measured, the target branch with its last complete suites, and the items
-merged per hour. A question of the run stands under that, with a field for your
-answer, and so does a target branch whose suites failed. Below, every item is a mark
-at the stage it has reached; shape and color say whether it is at work, waits, needs
-you, is blocked or is merged, and the buttons at the top right pick one of these
-out. In a narrow pane the stages run from top to bottom. Click a stage for its items (**Queue** also
+merged per hour. A target branch whose suites failed stands under that. Below, every item is a mark
+at the stage it has reached; shape and color say whether it is at work, waits, is being
+decided, is blocked or is merged, and the buttons at the top right pick one of these
+out. In a narrow pane the stages run from top to bottom, at half width with the charts beside them, so that all of it stays on one screen. Click a stage for its items (**Queue** also
 shows what waits for what) and an item for its speed gates, its steps and what it waits
-for: a file another item is changing, a free agent, the merge or your answer.
+for: a file another item is changing, a free agent, the merge or a decision.
 **Concurrency** shows agents at work and items merged over time; a run that was carried
 on counts from its first start. Beside it is what a merged item costs on average, step
 by step, in agent time and in tokens (counted for `codex`), and how much agent time was
@@ -166,12 +165,12 @@ and a free place takes the next one at once (see
     written, and reads what changed since the review. What it finds is
     [repaired and checked again](#repair-rounds).
 11. **Deliver**: see [Merging](#merging). With `"deliver": "pr"` it pushes the
-    branches and opens PRs. Some work is [handed over](#verification) instead.
+    branches and opens PRs. What it cannot prove or undo is [decided](#deciding) first.
 12. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
     static check, or a skill edit) becomes an ordinary item, one at a time beside the others.
     The feature map is corrected here too.
-13. **Finish**: once an item is merged, handed over or blocked, Tack itself (no
+13. **Finish**: once an item is merged or blocked, Tack itself (no
     agent) cancels its molq jobs, and removes its worktree, its build
     directories here and on the build machine, and its branch if the target
     branch holds it. A branch that is not merged stays; work never committed is
@@ -181,7 +180,7 @@ and a free place takes the next one at once (see
     go too, as do Python's `__pycache__` and core dumps. No other directory is removed for
     its name, and a file called `core` only when it is a core dump. `left_on_disk` in the result lists what is still there, and why:
     also the branches and worktrees that stay because their items are not merged or not proven.
-14. **Ledger**: done, blocked, handed over and pending, with the numbers. The next run reads
+14. **Ledger**: done, blocked and pending, with the numbers. The next run reads
     it. The ledger is `<repo>/.tack/spur/ledgers/<target>.md` (or the `ledger`
     argument), which git ignores, so no branch or PR carries it. Only the rounds of the loop
     write it, one at a time: workers return what belongs in it. Workers also never
@@ -250,12 +249,12 @@ item also has to work the way a user reaches it.
   fails once the change is broken on purpose.
 - *Weakened gates.* A branch that loosens an existing assertion, tolerance, pin
   or benchmark is red.
-- *Who may merge.* Work lands unattended only if it can be verified and undone.
-  A green item without public evidence or a negative control, or with effects a
-  revert would not undo, is returned in `handed_over` with the reason: a kept
-  branch, or a draft PR under `"deliver": "pr"`.
+- *Who may merge.* A green item without public evidence or a negative control, or
+  with effects a revert would not undo, does not merge by itself: another agent
+  [decides](#deciding) whether it may.
 - *Afterwards.* The return value's `audit` lists a few merged items with their
-  evidence, those that needed most repair first, for a person to read.
+  evidence, for a person to read: first those that merged although something was held
+  against them, with the decision, then those that needed most repair.
   `regressions` lists mapped behaviour the product no longer shows.
 
 The loop enforces these gates on what the agents report. It does not open the
@@ -297,8 +296,8 @@ sets how many: 1 for a small change with a clear
 reference, 2 as a rule, 3 for a new algorithm, several backends or a changed public
 interface. `max_repair_rounds` is the most any problem gets. When they are used up,
 a fresh agent takes the item up again on its branch, up to `max_item_attempts` times; after
-the last it is blocked if a test or the accuracy still fails, and handed over
-to a person if only review problems are left.
+the last it is blocked if a test or the accuracy still fails, and
+[decided](#deciding) if only review problems are left.
 
 <a id="merging"></a>
 **Merging.** Give the run the project's own two commands, and finished branches
@@ -421,11 +420,9 @@ kept branch (too slow, a failed implement, port or merge) is not blocked:
 it takes the next free place on that branch and in its worktree, reusing its
 research, and the worker is told where the last attempt stopped. The ledger lists it under `## in_progress`. After
 `max_item_attempts` attempts (default 4) it is blocked. An item that says it
-waits for another one (`waits_for`), or for a person's decision, is set aside
+waits for another one (`waits_for`), or for a decision, is set aside
 without using up an attempt; the census then picks what it waits for first, and
-the item goes on when that is merged. One that waits for a person asks a question: `tack
-spur questions` lists them all, and `tack spur answer <run> <item> "<text>"`
-lets the item go on at once, in the same run. Only items with no
+the item goes on when that is merged. Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.
@@ -433,7 +430,26 @@ continue across runs.
 An item that passed every check and was only too slow goes back to Optimize alone, then
 the change and its speed are checked. One that missed by little (at
 least 80 % of the speed it needs) is timed once more before anybody works on it. When the same
-reason stops an item twice in a row, it stops there and asks a person.
+reason stops an item twice in a row, how it goes on is decided first.
+
+<a id="deciding"></a>
+**Deciding.** A run asks nobody anything. What an item cannot settle by itself goes to
+an agent that had no part in it, reads the branch and the evidence, and changes
+nothing: a choice a step may not take, the same obstacle twice in a row, a prerequisite
+that ended blocked, items that wait for each other, review problems that are left after the last
+attempt, and verified work without evidence or with effects a revert would not undo.
+Its answer is final and is one of these:
+
+| Answer | What happens |
+|---|---|
+| go on | the item is taken up again with the decision, without the prerequisites that ended; not offered to verified work whose attempts are used up |
+| accept | verified work merges as it is, and `audit` and the PR say why |
+| give up | the item is blocked with the reason, and its branch is kept |
+
+It may accept a speed below the target when the measurements show that the general path
+cannot reach it. Accuracy, tolerances and tests it may not loosen. To ask again after a
+decision counts as an attempt, so no item is decided for ever. When no agent answers, the
+item stays set aside and is decided when the run is carried on.
 
 <a id="backlog"></a>
 **A shared backlog.** By default the items are the run's own, in its ledger: right for

@@ -7,7 +7,7 @@ import type { Ask } from "./calls.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
-import { type Census, type Culprits, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
+import { type Census, type Culprits, type Decision, type Deliver, type Done, type Item, OWNER, type Retro, type Settled, type Suggestion, type Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask }) {
   const { oracle, mode, areas, deliver, ledger, branchPrefix, feedback } = settings;
@@ -52,10 +52,10 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
             ? "This run already took a census: workers are waiting for these items, so start from the ranked ## pending list, confirm in the source only the ones you pick, and look for new gaps only where the list runs out. "
             : "") +
           "List every gap first, then group the gaps that share one cause (the same missing kernel, interface or entry point) BEFORE picking: one item closes a group, with shared_cause and the ids of the others in closes. Set rounds on each item, how often its branch may be repaired and checked again before the run stops working on it: 1 for a small change with a clear reference, 2 for the usual item, 3 for a new algorithm, several backends or a changed public interface. Name each item's public entry_point, and in irreversible any effect a git revert would not undo. " +
-          `Entries of ## pending marked (review) are improvements an independent review left (kind refactor or perf): candidates whatever the mode, at most one for every four other picks, and only when they make the coming items cheaper or a hot path faster. A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over wait for a person: leave them until their branch is merged; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
+          `Entries of ## pending marked (review) are improvements an independent review left (kind refactor or perf): candidates whatever the mode, at most one for every four other picks, and only when they make the coming items cheaper or a hot path faster. A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over are verified work an earlier run held back, and nobody else takes them up: unless their branch is merged, return them in items the same way, with what was held against them as continue_why; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
           (mine.length ? `Being worked on right now, by this run: ${mine.map((task) => `${task.item.slug}${task.retry ? ` (branch ${task.retry.branch}: ${task.retry.why})` : ""}`).join("; ")}; leave them as in progress. ` : "") +
           (parked.length
-            ? `PREREQUISITES: ${parked.map(([slug, on]) => `${slug} stands still until ${on.join(" and ")}`).join("; ")}. Pick what they wait for before anything else, except "${OWNER}" and what the project's rules leave to a person. `
+            ? `PREREQUISITES: ${parked.map(([slug, on]) => `${slug} stands still until ${on.join(" and ")}`).join("; ")}. Pick what they wait for before anything else, except "${OWNER}": that is a decision, and it is being taken. `
             : "") +
           (everything !== undefined
             ? (everything.area
@@ -72,8 +72,8 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
         { label: `census-w${round}${everything?.name ? `-${everything.name}` : ""}`, phase: "Census", schema: schemas.census },
       ),
 
-    /** Bring green branches into the target branch together, or open their PRs; `held` ones only ever as drafts. */
-    deliver: ({ round, greens, held }: { round: number; greens: readonly Done[]; held: readonly Done[] }) =>
+    /** Bring green branches into the target branch together, or open their PRs. */
+    deliver: ({ round, greens }: { round: number; greens: readonly Done[] }) =>
       serve<Deliver>(
         law +
           (deliver === "merge"
@@ -87,8 +87,27 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
               "Then build once, only the touched targets (every backend that builds here), and run the complete test suite once: no step before this one did. " +
               `If that is red, find the culprit by halves: go back to ${branch} on ${branchPrefix}merge-queue (only there), merge half of the set, run the failed tests, and so on; leave the culprit out and list it in failed. The set you keep must have passed together, at the exact commit you deliver. ` +
               `Last, move ${branch} to that commit with git merge --ff-only in the checkout that has it; ${branch} never holds an untested commit and is never reset. If the project keeps a roadmap or status row for a merged item, flip those rows in one commit before the final build. Branches that are right alone can be wrong together. Before the build compare what they add, and what went into the target since each left it: when one adds an input, option, mask or state that all implementations of an interface must honour, and another adds or rewrites an implementation of it, read that code. If it neither honours nor refuses it, leave out the branch that is easier to correct and list it in failed, with the file and the test that is missing. Fix no product code here: for each failed slug give in reasons the conflict or the failing test, precise enough for its author. Push nothing unless PROJECT LAW says how ${branch} reaches its remote. Leave removing the items' worktrees to Cleanup.`
-            : `OPEN PULL REQUESTS, round ${round}: for each of ${JSON.stringify(greens)}, rebase nothing; push its branch to origin (this step may push those branches, never ${branch}) and open a PR into ${branch} with gh: title from the slug, body with the accuracy, speed and optimize notes given here and the backends that are build-only. List opened slugs in merged and their URLs in prs; a branch that would not push or open goes in failed.${held.length ? ` Also open each of ${JSON.stringify(held)} as a DRAFT PR, its why at the top of the body as what a person must check before merging.` : ""}`),
+            : `OPEN PULL REQUESTS, round ${round}: for each of ${JSON.stringify(greens)}, rebase nothing; push its branch to origin (this step may push those branches, never ${branch}) and open a PR into ${branch} with gh: title from the slug, body with the accuracy, speed and optimize notes given here and the backends that are build-only. List opened slugs in merged and their URLs in prs; a branch that would not push or open goes in failed. Where an entry has a decision, put that in the body too: what was held against the branch and why it is delivered all the same.`),
         { label: `deliver-w${round}`, phase: "Deliver", schema: schemas.deliver },
+      ),
+
+    /** What an item cannot settle by itself, for an agent that had no part in it. `choices`: what it may answer; `worktree`: where its branch is checked out. */
+    decide: ({ item, question, choices, branch: kept, worktree, evidence, attempts }: { item: Item; question: string; choices: readonly Decision["decision"][]; branch: string | undefined; worktree: string | undefined; evidence: readonly string[]; attempts: string }) =>
+      serve<Decision>(
+        law +
+          `DECIDE ${item.slug}. Nobody else is asked: this run has no person to turn to, and your answer is final. You had no part in the item, so take no summary for a fact before you have looked at what it rests on: the diff, the code around it, the evidence. ` +
+          `THE ITEM: ${JSON.stringify(item)}. ${kept ? `Its branch is ${kept}${worktree ? ` in ${worktree}` : ""}. ` : "It has no branch yet. "}${evidence.length ? `Its evidence: ${evidence.join(", ")}. ` : ""}${attempts} ` +
+          `WHAT IS TO BE DECIDED: ${question}. ` +
+          "Read only: change no file, commit nothing, move no branch, start no job. " +
+          (choices.includes("go_on")
+            ? "go_on: another agent takes the item up with your text. Settle every open choice in it, name the one approach to take, and say what is different from the attempts so far; between options that are equally good take the one that is easier to take back. Where the item waited for others that ended without a merge, it goes on without them: say what stands in for them. "
+            : "") +
+          (choices.includes("accept")
+            ? "accept: the branch is delivered as it is. Only when you have shown that what is held against it is wrong or does not touch the acceptance; proof that is missing is no detail. An effect that a git revert would not undo is accepted only when the acceptance cannot be met without it. "
+            : "") +
+          "give_up: the item ends as blocked with your reason, and its branch is kept. For what cannot be done now, or is not worth another attempt. " +
+          "PROJECT LAW stands: accuracy, tolerances, tests and what the acceptance asks for are not yours to loosen. The one gate you may set aside is a speed below its target, on a branch that is right in all else, and only when its measurements and the algorithm show that the general path cannot reach it: then answer go_on and write that this speed is accepted as it is, with the numbers.",
+        { label: `decide-${item.slug}`, phase: "Decide", item: item.slug, schema: schemas.decision(choices), readOnly: true },
       ),
 
     /** The target branch is red: which of the merges since the last green commit did it? */
@@ -141,7 +160,7 @@ export function office({ settings, schemas, ground, serve }: { settings: Setting
           `record ${JSON.stringify(blocked.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
           (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far and what it waits for), never under blocked, and out of ## done where one had got there: its merge was taken back; ` : "") +
           (merged.some(({ note }) => note.closes?.length) ? "remove from ## pending every gap a done item closes; " : "") +
-          (held.length ? `put ${JSON.stringify(held.map((h) => ({ slug: h.slug, branch: h.branch, why: h.why, evidence: h.evidence })))} under ## handed_over (waiting for a person) with the reason; ` : "") +
+          (held.length ? `put ${JSON.stringify(held.map((h) => ({ slug: h.slug, branch: h.branch, why: h.why, evidence: h.evidence })))} under ## handed_over with the reason; ` : "") +
           (followUps.length
             ? `add to ## pending, marked (review) and ranked by what they gain, these suggestions a review made on delivered items: ${JSON.stringify(followUps)}; merge the ones that say the same thing or are there already, leave out one whose not_taken reason shows it to be wrong, and add those of area fault without the mark, as ordinary gaps: they are bugs the target branch already has; `
             : "") +

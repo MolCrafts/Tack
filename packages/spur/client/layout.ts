@@ -9,12 +9,12 @@ export interface Dot<T extends Mark = Mark> {
   y: number;
 }
 
-/** What needs a person comes first, what is finished last. */
-export const ATTENTION: readonly SwarmTone[] = ["needs-user", "blocked", "working", "waiting", "merged"];
+/** What does not get on by itself comes first, what is finished last. */
+export const ATTENTION: readonly SwarmTone[] = ["blocked", "deciding", "working", "waiting", "merged"];
 export const byAttention = <T extends Pick<Mark, "tone">>(items: readonly T[]): T[] =>
   items.toSorted((a, b) => ATTENTION.indexOf(a.tone) - ATTENTION.indexOf(b.tone));
 
-/** One state, one shape, for who cannot tell the colours apart: a ring waits, a triangle needs you, a cross is blocked, a dot works or is merged. */
+/** One state, one shape, for who cannot tell the colours apart: a ring waits, a triangle is being decided, a cross is blocked, a dot works or is merged. */
 export function markPath(tone: SwarmTone, x: number, y: number, size: number): string {
   const r = size / 2;
   const at = (dx: number, dy: number) => `${(x + dx).toFixed(1)} ${(y + dy).toFixed(1)}`;
@@ -22,15 +22,13 @@ export function markPath(tone: SwarmTone, x: number, y: number, size: number): s
     const [ring, across] = [(r * 0.76).toFixed(1), (r * 1.52).toFixed(1)];
     return `M${at(-r * 0.76, 0)}a${ring} ${ring} 0 1 0 ${across} 0a${ring} ${ring} 0 1 0 -${across} 0`;
   }
-  if (tone === "needs-user") return `M${at(0, -r * 1.3)}L${at(r * 1.25, r * 0.9)}L${at(-r * 1.25, r * 0.9)}Z`;
+  if (tone === "deciding") return `M${at(0, -r * 1.3)}L${at(r * 1.25, r * 0.9)}L${at(-r * 1.25, r * 0.9)}Z`;
   if (tone === "blocked") return `M${at(-r * 0.9, -r * 0.9)}L${at(r * 0.9, r * 0.9)}M${at(r * 0.9, -r * 0.9)}L${at(-r * 0.9, r * 0.9)}`;
   return `M${at(0, 0)}h0`;
 }
 export const markWidth = (tone: SwarmTone, size: number): number => (tone === "working" || tone === "merged" ? size : Math.max(1.4, size * 0.3));
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
-const HALO = 7;
-const LEAST = 20;
 const EDGE = 8;
 /** A frame is given up for one whose marks would be this much larger. */
 const ROOMIER = 1.25;
@@ -38,11 +36,21 @@ const ROOMIER = 1.25;
 const NARROWEST = 5;
 /** Beside a circle in a run that flows down, in rem: its name, or the way back. */
 const BESIDE = 4.5;
-const DOWN_UNIT = 6;
-const DOWN_GAP = 14;
+const LARGEST_UNIT = 14;
+/** The marks of a run that flows down get no closer than this, or they could not be told apart: then its page scrolls. */
+const DOWN_UNIT = 2.8;
+/** The least height of a run that flows to the right. */
+const LEAST_HEIGHT = 210;
+
+/** How small a circle gets, the rim around its marks, and the room between two circles. */
+interface Spacing {
+  least: number;
+  halo: number;
+  gap: number;
+}
 
 /** Where the circles stand along the way of the run, to the right or down, and how far apart their marks are. */
-export interface Frame {
+export interface Frame extends Spacing {
   key: string;
   down: boolean;
   unit: number;
@@ -52,42 +60,58 @@ export interface Frame {
   middle: number;
 }
 
-const radius = (count: number, unit: number) => Math.max(LEAST, Math.sqrt(count) * unit) + HALO;
+const radius = (count: number, unit: number, { least, halo }: Spacing) => Math.max(least, Math.sqrt(count) * unit) + halo;
+const flowsDown = (stages: number, width: number, rem: number) => width < NARROWEST * rem * stages;
+/** Two lines of text stand beside a circle of a run that flows down, however small it is. */
+const spacing = (down: boolean, width: number, rem: number): Spacing => (down ? { least: Math.max(9, 0.9375 * rem - 7), halo: 4, gap: 6 } : { least: 20, halo: 7, gap: Math.max(20, width * 0.026) });
+const needed = (counts: readonly number[], unit: number, room: Spacing) => counts.reduce((sum, count) => sum + 2 * radius(count, unit, room), 2 * EDGE + room.gap * (counts.length - 1));
+const largestDown = (width: number, rem: number, { least, halo }: Spacing) => Math.max(least + halo, width / 2 - BESIDE * rem);
+/** The largest unit up to `most` at which every circle is within `largest` across and all of them within `length` along the way. */
+function unitFor(counts: readonly number[], room: Spacing, largest: number, length = Infinity, most = LARGEST_UNIT): number {
+  let unit = most;
+  while (unit > 0.5 && (needed(counts, unit, room) > length || counts.some((count) => radius(count, unit, room) > largest))) unit -= 0.1;
+  return unit;
+}
 
-function fits(counts: readonly number[], { unit, along, length }: Frame, largest: number): boolean {
-  const rs = counts.map((count) => radius(count, unit));
+/** The height the run takes at least at this width; with less of it, the page scrolls. */
+export function leastHeight(counts: readonly number[], width: number, rem: number): number {
+  if (!flowsDown(counts.length, width, rem)) return LEAST_HEIGHT;
+  const room = spacing(true, width, rem);
+  return Math.ceil(needed(counts, unitFor(counts, room, largestDown(width, rem, room), Infinity, DOWN_UNIT), room));
+}
+
+function fits(counts: readonly number[], { unit, along, length, ...room }: Frame, largest: number): boolean {
+  const rs = counts.map((count) => radius(count, unit, room));
   return rs.every((r, i) => r <= largest && along[i]! - r >= 0 && along[i]! + r <= length && (i === 0 || along[i]! - r > along[i - 1]! + rs[i - 1]!));
 }
 
 /**
- * To the right the circles share the width by their size, so the marks are as large as the room allows; down they take
- * the length they need. `held` stays while it does, so that nothing jumps when an item moves on.
+ * The circles share the way, which is the width or, where the run flows down, the height, by their size, so the marks
+ * are as large as the room allows. `held` stays while it does, so that nothing jumps when an item moves on.
  */
 export function layFrame(counts: readonly number[], width: number, height: number, rem: number, held?: Frame): Frame {
-  const down = width < NARROWEST * rem * counts.length;
-  const gap = down ? DOWN_GAP : Math.max(20, width * 0.026);
-  const largest = Math.max(LEAST + HALO, down ? width / 2 - BESIDE * rem : (height - 5.5 * rem) / 2);
-  const needed = (unit: number) => counts.reduce((sum, count) => sum + 2 * radius(count, unit), 2 * EDGE + gap * (counts.length - 1));
-  let unit = down ? DOWN_UNIT : 14;
-  while (unit > 0.5 && ((!down && needed(unit) > width) || counts.some((count) => radius(count, unit) > largest))) unit -= 0.1;
-  const key = [down, width, down ? "" : height, rem].join(" ");
+  const down = flowsDown(counts.length, width, rem);
+  const room = spacing(down, width, rem);
+  const length = down ? Math.max(height, leastHeight(counts, width, rem)) : width;
+  const largest = down ? largestDown(width, rem, room) : Math.max(room.least + room.halo, (height - 5.5 * rem) / 2);
+  const unit = unitFor(counts, room, largest, length);
+  const key = [down, width, length, height, rem].join(" ");
   if (held?.key === key && unit < held.unit * ROOMIER && fits(counts, held, largest)) return held;
-  const length = down ? needed(unit) : width;
-  const apart = gap + (counts.length > 1 ? (length - needed(unit)) / (counts.length - 1) : 0);
-  const along = counts.map((count, i) => EDGE + counts.slice(0, i).reduce((sum, one) => sum + 2 * radius(one, unit) + apart, 0) + radius(count, unit));
+  const apart = room.gap + (counts.length > 1 ? (length - needed(counts, unit, room)) / (counts.length - 1) : 0);
+  const along = counts.map((count, i) => EDGE + counts.slice(0, i).reduce((sum, one) => sum + 2 * radius(one, unit, room) + apart, 0) + radius(count, unit, room));
   // To the right, the names stand under the circles.
-  return { key, down, unit, length, along, middle: down ? width / 2 : Math.round((height - 0.875 * rem) / 2) };
+  return { key, down, unit, length, along, middle: down ? width / 2 : Math.round((height - 0.875 * rem) / 2), ...room };
 }
 
 export const markSize = (unit: number): number => Math.max(Math.min(4.5, unit * 1.5), Math.min(11, unit * 0.86));
 
-/** Further back in a stage is further out: newcomers join at the rim, and what needs somebody is always there. */
-export function clustersOf<T extends Mark, S extends { items: readonly T[] }>(stages: readonly S[], { down, unit, along, middle }: Frame): (S & { x: number; y: number; r: number; dots: Dot<T>[] })[] {
+/** Further back in a stage is further out: newcomers join at the rim, and what does not get on is always there. */
+export function clustersOf<T extends Mark, S extends { items: readonly T[] }>(stages: readonly S[], { down, unit, along, middle, ...room }: Frame): (S & { x: number; y: number; r: number; dots: Dot<T>[] })[] {
   return stages.map((stage, i) => {
     const { items } = stage;
     const [x, y] = down ? [middle, along[i]!] : [along[i]!, middle];
-    const r = radius(items.length, unit);
-    const apart = Math.min((r - HALO - markSize(unit) / 2) / Math.sqrt(Math.max(1, items.length)), unit);
+    const r = radius(items.length, unit, room);
+    const apart = Math.min((r - room.halo - markSize(unit) / 2) / Math.sqrt(Math.max(1, items.length)), unit);
     const outward = byAttention(items.toSorted((a, b) => b.movedAt.localeCompare(a.movedAt) || b.slug.localeCompare(a.slug))).reverse();
     const dots = outward.map((item, k) => {
       const [out, angle] = [items.length === 1 ? 0 : Math.sqrt(k + 0.5) * apart, k * GOLDEN_ANGLE];
@@ -116,7 +140,7 @@ export interface DependencyGraph<T extends Mark = Mark> {
   left: number;
 }
 
-/** The open items that come after others, and those others; what needs somebody first. */
+/** The open items that come after others, and those others; what does not get on first. */
 export function dependencyGraph<T extends Mark>(items: readonly T[]): DependencyGraph<T> {
   const bySlug = new Map(items.map((item) => [item.slug, item]));
   const needs = (item: T) => item.after.filter((slug) => bySlug.has(slug));

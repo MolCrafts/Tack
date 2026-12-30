@@ -13,7 +13,7 @@ export interface Rounds {
   closeRound(): Promise<void>;
 }
 
-export function dispatcher(run: Run, { researchTask, writeTask }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
+export function dispatcher(run: Run, { researchTask, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
   const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, resting, conflict, crowd, there, inFlight, affordable, wait, wake } = run;
   const { agents, ahead, mergeBatch, maxFailWaves, maxWaves, clusters, localOn } = settings;
 
@@ -68,6 +68,11 @@ export function dispatcher(run: Run, { researchTask, writeTask }: Lifecycle, { c
     if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.ceil(agents / 6))) spawn(closeRound());
     // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
     if (state.halt !== undefined || state.draining || state.refusal?.due === false) return;
+    // What cannot go on by itself is decided by an agent; nobody else is asked.
+    for (const slug of undecided()) {
+      if (!affordable()) break;
+      spawn(decide(slug));
+    }
     // Dynamic downstream backpressure: throttle brand-new work when mergeable queue is saturated, trunk is red, or all remote clusters are down.
     const mergePressure = readyMerges + reconciling.size >= Math.max(mergeBatch * 2, 4);
     const redPressure = knownRed.size > 0;

@@ -6,7 +6,7 @@ import type { Landings } from "./merged.js";
 import { MERGE_TRIES, type Queued, type Run } from "./run.js";
 import type { Deliver } from "./types.js";
 
-export function delivering(run: Run, { finish, giveBack }: Lifecycle, { holds, land, movedOn }: Landings) {
+export function delivering(run: Run, { giveBack }: Lifecycle, { holds, land, movedOn }: Landings) {
   const { state, settings, branch, calls, office, log, phase, begin, busy, mergeQueue, wake } = run;
   const { mergeBatch, deliver } = settings;
 
@@ -18,7 +18,7 @@ export function delivering(run: Run, { finish, giveBack }: Lifecycle, { holds, l
     try {
       for (const entry of state.merging) {
         // Cut off between the merge and its record: there is nothing left to do for this one.
-        if (entry.task.begun && entry.done.why === undefined && (await holds(entry.done))) land(entry, round);
+        if (entry.task.begun && (await holds(entry.done))) land(entry, round);
         else if (!(await movedOn(entry))) batch.push(entry);
       }
       state.merging = batch;
@@ -27,10 +27,9 @@ export function delivering(run: Run, { finish, giveBack }: Lifecycle, { holds, l
         mergeQueue.unshift(...batch);
         return;
       }
-      const greens = batch.filter((entry) => entry.done.why === undefined);
       let answer: Deliver | null;
       try {
-        answer = await office.deliver({ round, greens: greens.map((entry) => entry.done), held: batch.filter((entry) => entry.done.why !== undefined).map((entry) => entry.done) });
+        answer = await office.deliver({ round, greens: batch.map((entry) => entry.done) });
       } catch (error) {
         if (error instanceof FatalRunError) {
           mergeQueue.unshift(...batch);
@@ -46,16 +45,15 @@ export function delivering(run: Run, { finish, giveBack }: Lifecycle, { holds, l
       const breaks = answer === null && batch.length === 1 && state.mergesLost >= 2 * MERGE_TRIES && calls.silent < state.mergesLost;
       const lost = answer === null && !breaks;
       // The target branch says what landed, also when the step died after the merge; the step's word counts where git cannot tell.
-      const inTarget = new Map(await Promise.all(greens.map(async ({ done }) => [done.slug, await holds(done)] as const)));
+      const inTarget = new Map(await Promise.all(batch.map(async ({ done }) => [done.slug, await holds(done)] as const)));
       for (const entry of batch) {
         const { task, work, done } = entry;
         const { slug } = done;
         const reported = answer?.merged.includes(slug) ?? false;
         const inside = inTarget.get(slug);
-        if (done.why === undefined && (inside ?? reported)) land(entry, round);
+        if (inside ?? reported) land(entry, round);
         else if (lost) mergeQueue.push(entry);
-        else if (done.why !== undefined) finish(task, work, "handed_over", done);
-        else if (reported && done.why === undefined && (entry.doubted ?? 0) + 1 < MERGE_TRIES) {
+        else if (reported && (entry.doubted ?? 0) + 1 < MERGE_TRIES) {
           log(`deliver-w${round} calls ${slug} merged, but ${branch} does not hold ${done.branch}: it is merged again`);
           mergeQueue.push({ ...entry, doubted: (entry.doubted ?? 0) + 1 });
         } else giveBack(task, work, `${deliver === "merge" ? "merge" : "PR"} failed: ${why(answer, slug)}`);

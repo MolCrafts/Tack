@@ -99,7 +99,7 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
             attempt: i % 17 === 0 ? 2 : 1,
             speeds: state === "merged" ? [{ backend: "cuda", ratio: 2.5, than: "oracle" as const }] : [],
             needs: { cuda: 2 },
-            ...(i === 300 ? { asks: true, note: "Choose Lebedev-590 or Treutler grid?" } : {}),
+            ...(i === 300 ? { asks: true, note: "implement: Lebedev-590 or Treutler grid" } : {}),
           },
         ];
       }),
@@ -108,7 +108,7 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
   const bigModel = buildSpurModel({ ...runWithPace, facts: bigFacts, progress: { ...runWithPace.progress, items: [] } }, []);
   expect(bigModel.items).toHaveLength(640);
   expect(new Set(bigModel.items.map((item) => item.area)).size).toBe(6);
-  expect(bigModel.questions.map((item) => item.slug)).toEqual(["kernel-0300"]);
+  expect(bigModel.items.filter((item) => item.tone === "deciding").map((item) => item.slug)).toEqual(["kernel-0300"]);
 });
 
 it("builds Research Graph, Index metrics, Triage, and upstream/downstream lineage split", () => {

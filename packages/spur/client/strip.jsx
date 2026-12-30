@@ -1,13 +1,8 @@
-// What stands around the swarm: how the run goes, what waits for its owner, and what happened last.
-import { Field, IconButton } from "../../../scripts/plugin-viewers/parts.jsx";
+// What stands around the swarm: how the run goes, a target branch that fails, and what happened last.
 import { Mark } from "./marks.jsx";
 import { TONE_NAMES } from "./model.ts";
 
-const { useEffect, useRef } = React;
-
 const SLOT_BARS = 8;
-/** More questions than this are one line, or they would push the swarm off the screen. */
-const MOST_QUESTIONS = 3;
 const DAY = 24 * 3_600_000;
 /** The time of day, with the date once that is needed. */
 export const stamp = (at) =>
@@ -15,7 +10,7 @@ export const stamp = (at) =>
 
 function Slots({ agents: { now, places } }) {
   return (
-    <span className="ad-figure">
+    <span className="ad-figure" data-figure="slots">
       Slots
       <span className="ad-slots" aria-hidden="true">
         {Array.from({ length: SLOT_BARS }, (_, i) => (
@@ -81,7 +76,7 @@ export function Telemetry({ run, model, live, facet, onFacet }) {
         )}
       </div>
       <div className="ad-facets" role="group" aria-label="Filter items by state">
-        {["working", "waiting", "needs-user", "blocked", "merged"]
+        {["working", "waiting", "deciding", "blocked", "merged"]
           .filter((tone) => counts[tone] > 0 || tone === facet)
           .map((tone) => (
             <button key={tone} type="button" aria-pressed={facet === tone} onClick={() => onFacet(facet === tone ? "" : tone)}>
@@ -95,75 +90,17 @@ export function Telemetry({ run, model, live, facet, onFacet }) {
   );
 }
 
-/** The answer to the question of one item. `answering`: whether the run takes one now. The draft is kept by the panel, so it outlives both. */
-export function AnswerForm({ item, answering, draft, onDraft, onAnswer, busy }) {
-  if (answering !== "live")
-    return <span className="tv-meta">{answering === "resume" ? "This run has stopped. Resume it to answer." : "This run has ended and takes no answer."}</span>;
-  const text = draft.trim();
+/** Stands here only while it is so. */
+export function TrunkRed({ name, suite }) {
+  if (suite?.ok !== false) return null;
   return (
-    <form
-      className="ad-answer"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (text) onAnswer(item, text);
-      }}
-    >
-      <Field aria-label={`Decision for ${item.slug}: ${askedOf(item)}`} placeholder="Decision…" value={draft} onChange={(event) => onDraft(item.slug, event.target.value)} />
-      <button type="submit" className="tv-primary" aria-label={`Send the decision for ${item.slug}`} disabled={busy || !text}>
-        Send
-      </button>
-    </form>
-  );
-}
-export const askedOf = (item) => item.note || "The run asks for a decision and gave no reason. The logs may say more.";
-
-function Answered({ slug, text, onDismiss }) {
-  const dismiss = useRef(null);
-  // The form that had the focus is gone.
-  useEffect(() => dismiss.current.querySelector("button").focus(), []);
-  return (
-    <section ref={dismiss} className="ad-notice" data-tone="success" aria-label="Answer sent">
-      <Mark tone="merged" />
-      <b className="tv-mono">{slug}</b>
-      <p>Answer sent, it goes on: “{text}”</p>
-      <IconButton icon="close" label="Dismiss" onClick={onDismiss} />
+    <section className="ad-notice" data-tone="danger" aria-label="Trunk red">
+      <Mark tone="blocked" />
+      <b className="tv-mono">{suite.commit.slice(0, 7)}</b>
+      <p>
+        The complete suites failed on {name} at {stamp(suite.at)}.
+      </p>
     </section>
-  );
-}
-
-/** Only what is real stands here: a target branch that fails, questions, and the answer that was just sent. */
-export function Notices({ trunk, questions, answered, onDismiss, onItem, onQuestions, drafts, ...answer }) {
-  return (
-    <>
-      {trunk.suite?.ok === false && (
-        <section className="ad-notice" data-tone="danger" aria-label="Trunk red">
-          <Mark tone="blocked" />
-          <b className="tv-mono">{trunk.suite.commit.slice(0, 7)}</b>
-          <p>
-            The complete suites failed on {trunk.name} at {stamp(trunk.suite.at)}.
-          </p>
-        </section>
-      )}
-      {questions.slice(0, MOST_QUESTIONS).map((item) => (
-        <section key={item.slug} className="ad-notice" data-tone="warning" aria-label="Question for you">
-          <Mark tone="needs-user" />
-          <button type="button" className="tv-mono" onClick={() => onItem(item.slug)}>
-            {item.slug}
-          </button>
-          <p>{askedOf(item)}</p>
-          <AnswerForm item={item} draft={drafts[item.slug] ?? ""} {...answer} />
-        </section>
-      ))}
-      {questions.length > MOST_QUESTIONS && (
-        <section className="ad-notice" data-tone="warning" aria-label="More questions for you">
-          <Mark tone="needs-user" />
-          <button type="button" onClick={onQuestions}>
-            {questions.length - MOST_QUESTIONS} more questions
-          </button>
-        </section>
-      )}
-      {answered && <Answered key={answered.slug + answered.since} {...answered} onDismiss={onDismiss} />}
-    </>
   );
 }
 

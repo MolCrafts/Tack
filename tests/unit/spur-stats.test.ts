@@ -32,7 +32,7 @@ describe("spur run statistics", () => {
       facts: factsOf([[0, item("a", "queued")], [20, item("a", "merged")], [55, item("b", "merged")], [58, item("d", "green")], [59, item("e", "blocked")], [59, item("f", "later")]]),
     };
     expect(pulse(run, 64, 15, { running: 4, queued: 16 }, Date.parse(at(60)))).toBe(
-      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked, 0 for a person; GPU jobs: 4 running, 16 waiting",
+      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked; GPU jobs: 4 running, 16 waiting",
     );
   });
 

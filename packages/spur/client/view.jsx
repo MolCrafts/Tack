@@ -23,7 +23,7 @@ import { badgeOf, board, buildSpurModel } from "./model.ts";
 import { Charts } from "./charts.jsx";
 import { Series } from "./series.jsx";
 import { ChatReference, ItemDetail, ItemList, Logs, Sheet } from "./sheet.jsx";
-import { LiveBar, Notices, Telemetry, askedOf } from "./strip.jsx";
+import { LiveBar, Telemetry, TrunkRed } from "./strip.jsx";
 import { Swarm } from "./swarm.jsx";
 import chartsCss from "./charts.css";
 import swarmCss from "./swarm.css";
@@ -127,9 +127,6 @@ function Start({ data, sessionId, close, select, refresh }) {
   );
 }
 
-/** Every question at once has a list like a stage has one. */
-const QUESTIONS = "Needs You";
-
 /** What each way of stopping does (../src/runs.ts). */
 const stopChoices = ({ series, ending, stop }) => [
   ...(series || ending
@@ -184,8 +181,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   const [stage, setStage] = React.useState("");
   const [slug, setSlug] = React.useState("");
   const [facet, setFacet] = React.useState("");
-  const [drafts, setDrafts] = React.useState({});
-  const [answered, setAnswered] = React.useState(null);
   const [stopAnchor, setStopAnchor] = React.useState(null);
   /** The run that was asked to end after its steps; it says so itself only when it has. */
   const [ending, setEnding] = React.useState("");
@@ -218,12 +213,10 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   );
   const item = model?.items.find((one) => one.slug === slug);
   const phase = phases.find((one) => one.phase === focus);
-  const items = stage === QUESTIONS ? model?.questions : model?.stages.find((one) => one.name === stage)?.items;
+  const items = model?.stages.find((one) => one.name === stage)?.items;
   const sheet = (focus === "start" && list.data) || ((focus === "logs" || phase) && run) || item || items;
   const covered = Boolean(sheet) && width < COVERED * parseFloat(getComputedStyle(document.documentElement).fontSize);
   const open = useOpener(body, Boolean(sheet));
-  // An answer that was sent is still a question until the run has taken it.
-  const questions = (model?.questions ?? []).filter((one) => one.slug !== answered?.slug || one.since !== answered.since);
 
   const openPanel = (name) => {
     open();
@@ -254,16 +247,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
     else if (slug && items) setSlug("");
     else closeSheet();
   };
-  const dismiss = () => {
-    setAnswered(null);
-    body.current.querySelector(".ad-facets button")?.focus();
-  };
-  const answer = ({ slug, since }, text) =>
-    act({ action: "answer", run: run.id, item: slug, text }, () => {
-      closeSheet();
-      setAnswered({ slug, since, text });
-      setDrafts(({ [slug]: _, ...others }) => others);
-    });
   const stop = (action) => {
     stopAnchor.trigger.focus();
     stopping.current = true;
@@ -277,15 +260,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   }, [live]);
 
   const failure = list.error || detail.error || error || run?.error;
-  const badge = run && (model ? badgeOf(run, { ...model, questions }, ending === run.id) : null);
-  const answers = {
-    answering: run?.cancellable ? "live" : run?.resumable ? "resume" : "ended",
-    drafts,
-    onDraft: (name, text) => setDrafts((all) => ({ ...all, [name]: text })),
-    onAnswer: answer,
-    busy,
-  };
-
+  const badge = run && (model ? badgeOf(run, model, ending === run.id) : null);
   return (
     <Pane full={full} close={(stopAnchor || sheet) && stepBack}>
       <style>{swarmCss + chartsCss}</style>
@@ -302,7 +277,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                 select(id);
                 closeSheet();
                 setFacet("");
-                setAnswered(null);
               }}
             />
           )
@@ -355,36 +329,25 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                 <Telemetry run={run} model={model} live={live} facet={facet} onFacet={setFacet} />
                 {/* Read out when it changes, so it holds no number that changes by itself. */}
                 <div className="ad-said" role="status">
-                  {[
-                    model.trunk.suite?.ok === false && `The complete suites failed on ${model.trunk.name}.`,
-                    ...questions.map((one) => `Question for you about ${one.slug}: ${askedOf(one)}`),
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
+                  {model.trunk.suite?.ok === false && `The complete suites failed on ${model.trunk.name}.`}
                 </div>
                 <div className="ad-said" role="status">
-                  {answered ? `Answer sent. ${answered.slug} goes on.` : ending === run.id ? (live ? "The run ends after the current steps." : "The run has ended.") : ""}
+                  {ending === run.id ? (live ? "The run ends after the current steps." : "The run has ended.") : ""}
                 </div>
-                <Notices
-                  trunk={model.trunk}
-                  questions={questions}
-                  answered={answered}
-                  onDismiss={dismiss}
-                  onItem={(name) => openItem(name)}
-                  onQuestions={() => openStage(QUESTIONS)}
-                  {...answers}
-                />
-                <Swarm
-                  scene={run.id}
-                  stages={model.stages}
-                  sentBack={model.sentBack}
-                  live={live}
-                  facet={facet}
-                  selected={slug}
-                  onItem={(name, at) => openItem(name, { at })}
-                  onStage={openStage}
-                />
-                <Charts run={run} live={live} />
+                <TrunkRed {...model.trunk} />
+                <div className="ad-main">
+                  <Swarm
+                    scene={run.id}
+                    stages={model.stages}
+                    sentBack={model.sentBack}
+                    live={live}
+                    facet={facet}
+                    selected={slug}
+                    onItem={(name, at) => openItem(name, { at })}
+                    onStage={openStage}
+                  />
+                  <Charts run={run} live={live} />
+                </div>
                 <LiveBar latest={model.latest} live={live} provider={run.saved?.provider} total={model.items.length} />
               </div>
             </div>
@@ -414,7 +377,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
           </Sheet>
         ) : item ? (
           <Sheet title={item.slug} mono back={items && stage} onBack={stepBack} close={closeSheet} actions={<ChatReference slug={item.slug} inputActions={inputActions} />}>
-            <ItemDetail item={item} live={live} {...answers} />
+            <ItemDetail item={item} live={live} />
           </Sheet>
         ) : (
           items && (

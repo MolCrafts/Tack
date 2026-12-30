@@ -1,5 +1,7 @@
 /** What each agent has to answer, in the JSON Schema subset the engine accepts. */
 
+import type { Decision } from "./types.js";
+
 export type Schemas = ReturnType<typeof schemas>;
 
 export function schemas(areas: readonly { id: string; name: string }[]) {
@@ -142,7 +144,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   const waitsForSchema = {
     type: "array",
     items: { type: "string" },
-    description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision only a person may take; [] when another attempt can finish it now',
+    description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision that is not yours to take: an agent that had no part in the item takes it; [] when another attempt can finish it now',
   };
   const noOracleTime = { type: "string", description: "only when the oracle cannot run this calculation at all: what it lacks, and how you made sure; never because timing it is laborious. '' when t_oracle_s is given" };
   const oracleThreads = { type: "integer", description: "CPU threads that really computed in t_oracle_s, found the same way as threads: many programs stay on one until an option says otherwise; 0 without that time" };
@@ -246,7 +248,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       t_oracle_s: { type: "number" },
       oracle_threads: oracleThreads,
       backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" },
-      perf_exempt: { type: "boolean", description: "true only when the person this run works for DECIDED that the speed is accepted as it is" },
+      perf_exempt: { type: "boolean", description: "true only when it was DECIDED that the speed is accepted as it is" },
     },
   };
   const simplifySchema = {
@@ -359,6 +361,14 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       prs: { type: "array", items: { type: "string" }, description: "PR urls, when delivering as PRs" },
     },
   };
+  const decisionSchema = (choices: readonly Decision["decision"][]) => ({
+    type: "object",
+    required: ["decision", "text"],
+    properties: {
+      decision: { type: "string", enum: [...choices] },
+      text: { type: "string", description: "what is decided and why, complete in itself: whoever goes on with the item reads nothing else of yours" },
+    },
+  });
   const simpleSchema = {
     type: "object",
     required: ["status", "summary"],
@@ -384,6 +394,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     culprits: culpritsSchema,
     retro: retroSchema,
     deliver: deliverSchema,
+    decision: decisionSchema,
     simple: simpleSchema,
   };
 }

@@ -234,49 +234,41 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await page.keyboard.press("Enter");
   await sheet("Queue").getByText("src/scf/rhf.cpp is being changed").waitFor();
   await close();
-  // Questions, something handed over and a broken target branch, as the loop reports them.
+  // Something an agent decides about and a broken target branch, as the loop reports them. Nobody is asked anything.
   const { facts } = board.runs[0];
   const calm = structuredClone(facts);
   const since = new Date(Date.now() - 12 * 60000).toISOString();
   Object.assign(facts.items, {
-    "ccsd-t": { ...facts.items.casscf, slug: "ccsd-t", state: "parked", asks: true, since, note: "FP64 stays below the target. Accept it, or go on in TF32?", needs: { cuda: 2 }, speeds: [{ backend: "cuda", ratio: 1.7, than: "oracle" }] },
-    "ecp-grad": { ...facts.items.casscf, slug: "ecp-grad", state: "handed_over", since, note: "It loosens an existing tolerance." },
+    "ccsd-t": { ...facts.items.casscf, slug: "ccsd-t", state: "parked", asks: true, since, note: "speed gate: cuda 1.7x faster than oracle", needs: { cuda: 2 }, speeds: [{ backend: "cuda", ratio: 1.7, than: "oracle" }] },
+    "ecp-grad": { ...facts.items.casscf, slug: "ecp-grad", since, decision: "Go on without the shared grid." },
   });
   facts.suite = { commit: "c4e109b0a1d2", ok: false, at: since };
-  const asks = pane.getByRole("region", { name: "Question for you", exact: true });
-  await asks.waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement?.closest(".ad-notice") ?? null), null, "a question took the focus");
   await pane.getByRole("region", { name: "Trunk red", exact: true }).getByText("c4e109b", { exact: true }).waitFor();
   await pane.getByText("Trunk Red", { exact: true }).waitFor();
-  await pane.getByRole("button", { name: /^Needs You\s*2/ }).waitFor();
-  assert.equal(await asks.count(), 1, "what was handed over takes no answer");
-  await check("08-question");
-  // A run that is over takes no answer.
-  board.runs[0].cancellable = false;
-  await asks.getByRole("textbox").waitFor({ state: "detached" });
-  board.runs[0].cancellable = true;
-  await asks.getByRole("textbox").fill("Go on in TF32");
-  // The next refresh keeps the draft, and so does the change to a narrow pane.
-  facts.suite = { ...facts.suite, commit: "d5f210c0a1d2" };
-  await pane.getByText("d5f210c", { exact: true }).first().waitFor();
+  await pane.getByRole("button", { name: /^Deciding\s*1/ }).waitFor();
+  assert.equal(await pane.locator(".ad-page").getByRole("textbox").count(), 0, "the page asks for something");
+  await check("08-deciding");
   await button("Exit fullscreen").click();
   await button("Fullscreen").waitFor();
-  await pane.locator(".ad-swarm").waitFor();
-  assert.equal(await asks.getByRole("textbox").inputValue(), "Go on in TF32");
-  await check("08-question-sidebar");
+  await pane.locator(".ad-swarm-svg").waitFor();
+  const [shown, high] = await pane.locator(".ad-page").evaluate((el) => [el.clientHeight, el.scrollHeight]);
+  assert.ok(high <= Math.max(shown, 780), `beside the conversation the panel takes ${high} px of ${shown}`);
+  await check("08-deciding-sidebar");
   // In a narrow pane the inspector covers the page, which cannot be reached behind it.
-  await asks.getByRole("button", { name: "ccsd-t", exact: true }).click();
+  await pane.getByRole("button", { name: /^Queue: / }).focus();
+  await page.keyboard.press("Enter");
+  await sheet("Queue").getByRole("button", { name: /ccsd-t/ }).last().click();
   await focused("ccsd-t");
+  await sheet("ccsd-t").getByText("speed gate: cuda 1.7x faster than oracle", { exact: true }).waitFor();
   const [covered, narrow] = await pane.locator(".ad-page").evaluate((el) => [el.closest("[inert]") !== null, el.closest(".tv").clientWidth < 56 * 16]);
   assert.equal(covered, narrow, "the page can be reached exactly when the inspector stands beside it");
   await check("08-item-sidebar");
-  await sheet("ccsd-t").getByRole("textbox").press("Enter");
-  await pane.getByText(/Answer sent, it goes on/).waitFor();
-  assert.deepEqual(actions.at(-1), { action: "answer", run: board.runs[0].id, item: "ccsd-t", text: "Go on in TF32" });
-  assert.equal(await asks.count(), 0, "an answered question is still asked");
-  await focused("Dismiss");
-  await page.keyboard.press("Enter");
-  await pane.getByText(/Answer sent, it goes on/).waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  await focused("Queue");
+  await sheet("Queue").getByRole("button", { name: /ecp-grad/ }).last().click();
+  await sheet("ecp-grad").getByText("Go on without the shared grid.", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   board.runs[0].facts = calm;
   await pane.getByRole("region", { name: "Trunk red", exact: true }).waitFor({ state: "detached" });
   await button("Fullscreen").click();

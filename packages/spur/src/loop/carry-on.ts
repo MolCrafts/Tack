@@ -57,7 +57,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     });
   }
   if (early.length > 0) log(`verified in an earlier run, to be merged first: ${early.map((one) => one.slug).join(", ")}`);
-  for (const { item: one, round, retry, on = [], steps: done } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
+  for (const { item: one, round, retry, on = [], why, steps: done } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
     if (one.kind === "tooling" && !tooling) {
       log(`${one.slug}: left out: this run takes no tooling`);
       continue;
@@ -94,10 +94,10 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
       taken.add(one.slug);
       continue;
     }
-    if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn });
+    if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn, ...(why !== undefined && { why }) });
     else pool.push(task);
     const allDeps = depsGraph.prereqs(one.slug);
-    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(allDeps.length > 0 && { after: allDeps }), ...(retry !== undefined && { redo: retry.tune === undefined ? "failed" : "slow" }) });
+    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: why ?? retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(allDeps.length > 0 && { after: allDeps }), ...(retry !== undefined && { redo: retry.tune === undefined ? "failed" : "slow" }) });
     taken.add(one.slug);
   }
   for (const { slug } of settled) taken.add(slug);

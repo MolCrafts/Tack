@@ -88,13 +88,9 @@ export async function spurRequest(deps: WebDeps, request: Request): Promise<Resp
       if (typeof body.run !== "string" || !board.end(body.run)) return Response.json({ error: "Only a live run of the spur loop can end after its steps." }, { status: 409, headers: HEADERS });
       return Response.json({ ending: body.run }, { headers: HEADERS });
     }
-    if (body.action === "answer" || body.action === "add") {
+    if (body.action === "add") {
       if (typeof body.run !== "string") return Response.json({ error: "Name the run." }, { status: 400, headers: HEADERS });
       const text = (value: unknown) => typeof value === "string" && value.trim() !== "";
-      if (body.action === "answer") {
-        if (!text(body.item) || !text(body.text)) return Response.json({ error: "answer needs an item and a text" }, { status: 400, headers: HEADERS });
-        return Response.json({ said: board.tell(body.run, { kind: "answer", slug: body.item as string, text: (body.text as string).trim() }) }, { headers: HEADERS });
-      }
       const items = Array.isArray(body.items) ? body.items : [];
       if (items.length === 0 || !items.every((one) => isRecord(one) && /^[a-z0-9][a-z0-9-]*$/.test(String(one.slug)) && text(one.title) && text(one.acceptance) && ["capability", "backend", "perf", "refactor", "tooling"].includes(String(one.kind)))) return Response.json({ error: "items must be a list, each with a slug, kind, title and acceptance" }, { status: 400, headers: HEADERS });
       return Response.json({ said: board.tell(body.run, { kind: "add", items: items as unknown as Item[] }) }, { headers: HEADERS });
@@ -115,7 +111,7 @@ export async function spurRequest(deps: WebDeps, request: Request): Promise<Resp
       started.result.catch(() => undefined);
       return Response.json({ runId: started.runId, jobId: started.jobId ?? null, provider: started.provider, sessionId: started.sessionId }, { headers: HEADERS });
     }
-    if (body.action !== "run") return Response.json({ error: "action must be run, resume, answer, add, cancel or end" }, { status: 400, headers: HEADERS });
+    if (body.action !== "run") return Response.json({ error: "action must be run, resume, add, cancel or end" }, { status: 400, headers: HEADERS });
     const hasSession = typeof body.session === "string" && body.session !== "";
     const hasWorkspace = typeof body.workspace === "string" && body.workspace !== "";
     if (hasSession === hasWorkspace) return Response.json({ error: "Pick a conversation first (session), or name a workspace directory to open a new one in: the run belongs to its session." }, { status: 400, headers: HEADERS });

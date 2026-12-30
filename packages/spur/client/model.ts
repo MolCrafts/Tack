@@ -6,7 +6,7 @@ import type { RunAgent } from "../src/runs.ts";
 
 const steps = ITEM_STEPS;
 /** What the panel calls the states of an item; one at work or waiting for its merge is shown by its steps. */
-const NAMES = { merged: "merged", again: "continuing", parked: "continuing", handed_over: "needs-user", blocked: "blocked", unfinished: "unfinished" };
+const NAMES = { merged: "merged", again: "continuing", parked: "continuing", handed_over: "blocked", blocked: "blocked", unfinished: "unfinished" };
 
 export function speeds(item: Pick<ItemProgress, "speeds" | "needs">) {
   return item.speeds.map((speed) => {
@@ -18,7 +18,6 @@ export function speeds(item: Pick<ItemProgress, "speeds" | "needs">) {
 /** What one looks for first is on top; a long run has hundreds of items, most of them merged. */
 const GROUPS = [
   ["At work", ["running"]],
-  ["Needs a person", ["needs-user"]],
   ["Blocked", ["blocked"]],
   ["Waiting", ["pending", "continuing", "unfinished"]],
   ["Merged", ["merged"]],
@@ -40,11 +39,11 @@ export interface BoardRow {
 
 const HALTS: ReadonlySet<string> = new Set(["blocked", "handed_over", "parked", "again", "unfinished"]);
 
-/** The step an item stopped at: a gate, a question or the end of the run held it there. */
+/** The step an item stopped at: a gate, a decision or the end of the run held it there. */
 function haltedAt(state: string, calls: readonly RunAgent[]): string | undefined {
-  if (!HALTS.has(state) || calls.some((call) => call.outcome === "running")) return undefined;
-  const last = calls.at(-1)?.phase;
-  return steps.find((step) => step === last);
+  if (!HALTS.has(state) || calls.some((call) => call.outcome === "running" && steps.includes(call.phase ?? ""))) return undefined;
+  // Its last call may be the one that decides about it, which is no step.
+  return calls.findLast(({ phase }) => phase !== undefined && steps.includes(phase))?.phase;
 }
 
 export function board(progress: RunProgress, agents: RunAgent[]) {
@@ -103,10 +102,10 @@ export function board(progress: RunProgress, agents: RunAgent[]) {
  * High-Density Multi-Scale View Models (100 – 1,000+ Concurrent Agents)
  * -------------------------------------------------------------------------- */
 
-export type SwarmTone = "working" | "waiting" | "needs-user" | "blocked" | "merged";
+export type SwarmTone = "working" | "waiting" | "deciding" | "blocked" | "merged";
 
 /** What the panel calls the state a mark shows. */
-export const TONE_NAMES: Record<SwarmTone, string> = { working: "Working", waiting: "Waiting", "needs-user": "Needs You", blocked: "Blocked", merged: "Merged" };
+export const TONE_NAMES: Record<SwarmTone, string> = { working: "Working", waiting: "Waiting", deciding: "Deciding", blocked: "Blocked", merged: "Merged" };
 
 export const FLOW_STAGES = [
   "Queue",
@@ -134,7 +133,8 @@ export interface SwarmItem {
   note?: string;
   /** What it waits for, and since when. */
   wait?: { why: string; since: string; for?: string };
-  asks: boolean;
+  /** What was decided about it last, and is no longer open. */
+  decision?: string;
   since: string;
   /** When it came to its stage: what moved last is drawn last. */
   movedAt: string;
@@ -174,8 +174,8 @@ function stageOfItem(item: ItemProgress | ItemFact, state: string, calls: readon
 
 function toneOfItem(item: ItemProgress | ItemFact, row: BoardRow | undefined, waitReason: string | undefined, live: boolean): SwarmTone {
   if (item.state === "merged") return "merged";
-  if (item.asks || item.state === "handed_over") return "needs-user";
-  if (item.state === "blocked") return "blocked";
+  if (item.state === "blocked" || item.state === "handed_over") return "blocked";
+  if (live && item.asks) return "deciding";
   if (live && row?.trail.some((s) => s.status === "running")) return "working";
   if (waitReason || item.state === "queued" || item.state === "green" || item.state === "parked" || item.state === "again" || item.state === "later")
     return "waiting";
@@ -185,15 +185,13 @@ function toneOfItem(item: ItemProgress | ItemFact, row: BoardRow | undefined, wa
 /** A few words beside the name of an item. */
 function hintOf(item: ItemProgress | ItemFact, { tone, wait, open }: { tone: SwarmTone; wait?: SwarmItem["wait"]; open: string[] }): string {
   if (tone === "merged") return item.speeds.length > 0 ? `${Math.max(...item.speeds.map((speed) => speed.ratio)).toFixed(2)}×` : "";
-  if (item.state === "handed_over") return item.note ?? "handed over to you";
   if (wait?.for) return `${wait.for} is being changed`;
   if (open.length > 0) return `after ${open.join(", ")}`;
   return item.note ?? wait?.why ?? "";
 }
 
-function saidOf({ stage, tone, asks, from }: SwarmItem): string {
-  if (asks) return "waits for your answer";
-  if (tone === "needs-user") return "handed over to you";
+function saidOf({ stage, tone, from }: SwarmItem): string {
+  if (tone === "deciding") return "an agent decides how it goes on";
   if (tone === "blocked") return `blocked at ${stage}`;
   if (stage === "Queue") return "→ Queue";
   const before = stage === "Merged" ? "To merge" : stage === "To merge" ? "Verify" : (from ?? "Queue");
@@ -207,13 +205,13 @@ function latestOf(items: readonly SwarmItem[]) {
 }
 
 /** The state of the run in the toolbar: what somebody has to know first. */
-export function badgeOf({ status, interrupted }: { status: string; interrupted?: boolean }, { questions, trunk }: Pick<SpurModel, "questions" | "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
+export function badgeOf({ status, interrupted }: { status: string; interrupted?: boolean }, { trunk }: Pick<SpurModel, "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
   if (status === "cancelled") return { tone: "neutral", text: "Canceled" };
   if (status === "completed") return { tone: "success", text: "Completed" };
   if (status !== "running") return { tone: "danger", text: interrupted ? "Interrupted" : "Failed" };
   if (ending) return { tone: "neutral", text: "Ending" };
   if (trunk.suite?.ok === false) return { tone: "danger", text: "Trunk Red" };
-  return questions.length > 0 ? { tone: "warning", text: "Needs You" } : { tone: "accent", text: "Running" };
+  return { tone: "accent", text: "Running" };
 }
 
 export function buildSpurModel(
@@ -263,7 +261,7 @@ export function buildSpurModel(
         hint: hintOf(raw, { tone, wait, open }),
         note: raw.note,
         wait,
-        asks: Boolean(raw.asks),
+        decision: raw.asks ? undefined : raw.decision,
         since: raw.since,
         movedAt: last !== undefined && last.startedAt > raw.since ? last.startedAt : raw.since,
         after,
@@ -282,8 +280,6 @@ export function buildSpurModel(
     /** How many items are in each state. */
     counts: Object.fromEntries((Object.keys(TONE_NAMES) as SwarmTone[]).map((tone) => [tone, items.filter((item) => item.tone === tone).length])) as Record<SwarmTone, number>,
     stages: FLOW_STAGES.map((name): StageCluster => ({ name, items: items.filter((item) => item.stage === name) })),
-    /** A question holds its item until it is answered, the oldest first; what was handed over has left the run and takes no answer. */
-    questions: items.filter((item) => item.asks && item.tone === "needs-user").toSorted((a, b) => a.since.localeCompare(b.since)),
     /** Speed gates met, of those measured. */
     gates: { met: gates.filter((gate) => gate.met).length, measured: gates.length },
     sentBack: items.filter((item) => item.attempt > 1 && item.tone !== "merged").length,

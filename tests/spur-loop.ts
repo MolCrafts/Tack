@@ -112,6 +112,7 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
         ],
       };
     if (label.startsWith("optimize")) return { status: "green", summary: "", committed: true, commit: "abc", accuracy_ok: true, t_before_s: 4, t_after_s: 3, backend: "cpu" };
+    if (label.startsWith("decide")) return { decision: "give_up", text: "not worth another attempt" };
     if (label.startsWith("deliver")) return { status: "ok", summary: "", merged: ["df-mp2"], failed: [] };
     return { status: "ok", summary: "" };
   }

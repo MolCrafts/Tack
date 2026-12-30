@@ -4,7 +4,6 @@
  * finished step or a merge twice, a service that is down costs no item an
  * attempt, and the repository itself says what landed.
  */
-import type { Message } from "../../packages/spur/src/loop/types.ts";
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { schemas } from "../../packages/spur/src/loop/schemas.ts";
 import { strictSchema } from "../../packages/codex/src/strict-schema.ts";
@@ -231,16 +230,16 @@ describe("carrying a run on", () => {
     expect(rest.value.landed).toEqual(["a"]);
   });
 
-  it("keeps an item set aside across a restart until what it waits for is merged, and a question to a person until it is answered", async () => {
+  it("keeps an item set aside across a restart until what it waits for is merged, and one that was to be decided until it is", async () => {
     const dir = scratch();
     const w = world(["gw", "asks", "solver"]);
     const args = { ...ARGS, max_waves: 9, agents: 4 };
     let census = 0;
-    let after = false;
     const waiting: Reply = (prompt, label) => {
       if (label.startsWith("census-")) return { gaps_remaining: 1, summary: "", items: ((census += 1) === 1 ? ["gw", "asks"] : census === 2 ? ["solver"] : []).map((slug) => ({ ...ITEM, slug })) };
       const at = { branch: `spur/${label.slice(5)}`, worktree_path: `/w/${label.slice(5)}` };
-      if (label === "impl-asks" && !after) return { status: "blocked", summary: "name undecided", waits_for: ["owner"], ...at };
+      if (label === "decide-asks") return null;
+      if (label === "impl-asks" && !prompt.includes("DECIDED")) return { status: "blocked", summary: "name undecided", waits_for: ["owner"], ...at };
       if (label === "impl-gw" && !w.merges.includes("solver")) return { status: "blocked", summary: "needs the loop", waits_for: ["solver"], ...at };
       return w.reply(prompt, label);
     };
@@ -253,24 +252,19 @@ describe("carrying a run on", () => {
     };
     await expect(runSpur(args, cut, { journal: first, repository: w.git, signal: abort.signal })).rejects.toBe("restart");
     first.close();
-    after = true;
     const second = Journal.open("two", { dir, from: "one" });
     expect(second.past().open.map(({ item, on }) => [item.slug, on]).sort()).toEqual([["asks", ["owner"]], ["gw", ["solver"]], ["solver", undefined]]);
-    let tell!: (message: Message) => string;
     const asked: string[] = [];
     const answering: Reply = (prompt, label) => {
-      if (label === "impl-solver") {
-        expect(() => tell({ kind: "answer", slug: "gw", text: "x" })).toThrow("those that do: asks");
-        tell({ kind: "answer", slug: "asks", text: "call it mp2" });
-      }
+      if (label === "decide-asks") return { decision: "go_on", text: "call it mp2" };
       if (label === "impl-asks") asked.push(prompt);
       return waiting(prompt, label);
     };
-    const rest = await runSpur(args, answering, { journal: second, repository: w.git, receive: (listener) => (tell = listener) });
+    const rest = await runSpur(args, answering, { journal: second, repository: w.git });
     expect(second.past().open).toEqual([]);
     second.close();
-    // It goes on in the same run, and its agent reads the answer.
-    expect(asked[0]).toContain("DECIDED by the person this run works for: call it mp2");
+    // Its agent reads what was decided.
+    expect(asked[0]).toContain("DECIDED by an independent agent: call it mp2");
     expect(rest.logs).toContain("gw: goes on, solver merged");
     // Its research is not done again, the step that was set aside is; and waiting was no attempt.
     expect(rest.labels.filter((label) => label === "research-gw")).toEqual([]);
@@ -492,15 +486,14 @@ describe("what the repository says", () => {
 describe("carrying a run on after its last census", () => {
   const ARGS = { optimize_rounds: 0, max_waves: 1, agents: 3 };
 
-  it("gives an item that waited for a person its attempt when the answer is there", async () => {
+  it("gives an item its attempt when nobody had decided about it before", async () => {
     const dir = scratch();
-    const undecided = happy({ impl: () => ({ status: "blocked", summary: "name undecided", waits_for: ["owner"], worktree_path: "/w", branch: "spur/df-mp2" }) });
+    const undecided = happy({ impl: () => ({ status: "blocked", summary: "name undecided", waits_for: ["owner"], worktree_path: "/w", branch: "spur/df-mp2" }), decide: () => null });
     const first = Journal.open("one", { dir });
     expect((await runSpur(ARGS, undecided, { journal: first })).value).toMatchObject({ landed: [], unfinished: [{ slug: "df-mp2" }] });
-    first.write({ e: "decided", slug: "df-mp2", text: "mp2" });
     first.close();
     const second = Journal.open("two", { dir, from: "one" });
-    expect((await runSpur(ARGS, happy(), { journal: second })).value).toMatchObject({ landed: ["df-mp2"], unfinished: [] });
+    expect((await runSpur(ARGS, happy({ decide: () => ({ decision: "go_on", text: "mp2" }) }), { journal: second })).value).toMatchObject({ landed: ["df-mp2"], unfinished: [] });
     second.close();
   });
 
@@ -527,7 +520,7 @@ describe("carrying a run on after its last census", () => {
 
   it("gives it one attempt, not a new series of them", async () => {
     const dir = scratch();
-    const red = happy({ simplify: () => ({ status: "red", summary: "lint" }) });
+    const red = happy({ simplify: () => ({ status: "red", summary: "lint" }), decide: () => null });
     const first = Journal.open("one", { dir });
     expect((await runSpur(ARGS, red, { journal: first })).value.unfinished).toMatchObject([{ attempt: 1 }]);
     first.close();
@@ -554,7 +547,7 @@ describe("carrying a run on after its last census", () => {
     const dir = scratch();
     const areas = [{ id: "H", name: "DFT" }];
     const items = ["aa", "bb"].map((slug) => ({ ...ITEM, slug, area: "H" }));
-    const agents = happy({ deliver: () => ({ status: "ok", summary: "", merged: ["aa"], failed: [] }), "simplify-bb": () => ({ status: "red", summary: "lint" }) }, items);
+    const agents = happy({ deliver: () => ({ status: "ok", summary: "", merged: ["aa"], failed: [] }), "simplify-bb": () => ({ status: "red", summary: "lint" }), decide: () => null }, items);
     const first = Journal.open("one", { dir });
     await runSpur({ ...ARGS, areas }, agents, { journal: first });
     first.close();

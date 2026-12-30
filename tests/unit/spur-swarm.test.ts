@@ -1,6 +1,6 @@
 // Where the marks of the Spur panel's swarm stand, and its dependency graph.
 import { describe, expect, it } from "@rstest/core";
-import { clustersOf, dependencyGraph, layFrame, moved, type Mark } from "../../packages/spur/client/layout.ts";
+import { clustersOf, dependencyGraph, layFrame, leastHeight, markSize, moved, type Mark } from "../../packages/spur/client/layout.ts";
 
 const mark = (slug: string, tone: Mark["tone"] = "working", more: Partial<Mark> = {}): Mark => ({ slug, tone, stage: "Queue", after: [], movedAt: "", ...more });
 const stagesOf = (counts: number[]) => counts.map((count, i) => ({ name: `s${i}`, items: Array.from({ length: count }, (_, k) => mark(`${i}-${k}`)) }));
@@ -27,22 +27,30 @@ describe("the swarm", () => {
     [TEN, 240],
     [[2, 0, 0, 0, 0, 1, 2, 0, 0, 900], 300],
   ])("runs down a pane too narrow for the names, with room for them beside the circles, for %j at %i px", (counts, width) => {
-    const frame = layFrame(counts, width, 400, 16);
-    const clusters = clustersOf(stagesOf(counts), frame);
-    expect(new Set(clusters.map(({ x }) => x))).toEqual(new Set([width / 2]));
-    expect(clusters[0]!.y - clusters[0]!.r).toBeGreaterThanOrEqual(0);
-    expect(clusters.at(-1)!.y + clusters.at(-1)!.r).toBeLessThanOrEqual(frame.length);
-    for (const [i, next] of clusters.slice(1).entries()) expect(next.y - next.r).toBeGreaterThan(clusters[i]!.y + clusters[i]!.r);
-    for (const { x, y, r, dots } of clusters) {
-      expect(x - r).toBeGreaterThanOrEqual(4 * 16);
-      for (const dot of dots) expect(Math.hypot(dot.x - x, dot.y - y)).toBeLessThanOrEqual(r);
+    const least = leastHeight(counts, width, 16);
+    for (const height of [least, 700, 900]) {
+      const frame = layFrame(counts, width, height, 16);
+      const clusters = clustersOf(stagesOf(counts), frame);
+      expect(frame.length).toBe(Math.max(least, height));
+      expect(markSize(frame.unit)).toBeGreaterThan(1);
+      expect(new Set(clusters.map(({ x }) => x))).toEqual(new Set([width / 2]));
+      expect(clusters[0]!.y - clusters[0]!.r).toBeGreaterThanOrEqual(0);
+      expect(clusters.at(-1)!.y + clusters.at(-1)!.r).toBeLessThanOrEqual(frame.length);
+      for (const [i, next] of clusters.slice(1).entries()) expect(next.y - next.r).toBeGreaterThan(clusters[i]!.y + clusters[i]!.r);
+      for (const { x, y, r, dots } of clusters) {
+        expect(x - r).toBeGreaterThanOrEqual(4 * 16);
+        for (const dot of dots) expect(Math.hypot(dot.x - x, dot.y - y)).toBeLessThanOrEqual(r);
+      }
     }
   });
 
-  it("does not move when only the height of a narrow pane changes", () => {
-    const frame = layFrame(TEN, 300, 400, 16);
-    expect(layFrame(TEN, 300, 900, 16, frame)).toBe(frame);
-    expect(layFrame([26, 13, ...TEN.slice(2)], 300, 900, 16, frame)).toBe(frame);
+  it("fits a narrow pane of one screen, larger where there is more room, and leaves two lines of text beside every circle", () => {
+    expect(leastHeight(TEN, 280, 16)).toBeLessThan(410);
+    expect(layFrame(TEN, 280, 700, 16).unit).toBeGreaterThan(layFrame(TEN, 280, 450, 16).unit);
+    for (const rem of [16, 32]) {
+      const { along } = layFrame(Array(10).fill(0), 280, 0, rem);
+      for (const [i, y] of along.slice(1).entries()) expect(y - along[i]!).toBeGreaterThanOrEqual(1.875 * rem);
+    }
   });
 
   it("stands still while items move on, and is laid out again when they no longer fit or the pane changes", () => {
@@ -52,8 +60,8 @@ describe("the swarm", () => {
     expect(layFrame(TEN, 1000, 500, 16, frame)).not.toBe(frame);
   });
 
-  it("puts at the rim what needs somebody, then what came last", () => {
-    const items = [mark("asks", "needs-user", { movedAt: "1" }), mark("new", "working", { movedAt: "3" }), mark("old", "working", { movedAt: "2" }), mark("waits", "waiting", { movedAt: "9" })];
+  it("puts at the rim what does not get on, then what came last", () => {
+    const items = [mark("asks", "deciding", { movedAt: "1" }), mark("new", "working", { movedAt: "3" }), mark("old", "working", { movedAt: "2" }), mark("waits", "waiting", { movedAt: "9" })];
     const [cluster] = clustersOf([{ name: "Queue", items }], layFrame([4], 900, 400, 16));
     expect(cluster!.dots.map(({ item }) => item.slug)).toEqual(["waits", "old", "new", "asks"]);
   });

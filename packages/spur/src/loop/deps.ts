@@ -58,6 +58,14 @@ export class DepGraph {
     return { added, cycles };
   }
 
+  /** `slug` no longer waits for these. */
+  drop(slug: string, prereqs: readonly string[]): void {
+    for (const prereq of prereqs) {
+      this.forward.get(slug)?.delete(prereq);
+      this.reverse.get(prereq)?.delete(slug);
+    }
+  }
+
   /** Whether `from` transitively depends on `target`. */
   dependsOn(from: string, target: string): boolean {
     if (from === target) return true;

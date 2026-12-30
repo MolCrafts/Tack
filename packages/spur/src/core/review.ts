@@ -10,7 +10,7 @@ export interface Finding {
 }
 export interface Review {
   head_sha: string;
-  verdict: "clean" | "changes_requested" | "needs_human";
+  verdict: "clean" | "changes_requested";
   summary: string;
   findings: Finding[];
 }
@@ -24,7 +24,7 @@ export const REVIEW_SCHEMA = {
   required: ["head_sha", "verdict", "summary", "findings"],
   properties: {
     head_sha: { type: "string", description: "the full id of the commit read" },
-    verdict: { type: "string", enum: ["clean", "changes_requested", "needs_human"], description: "clean: nothing blocks it, suggestions may be left; changes_requested: a blocking finding; needs_human: only a person can decide, the summary says what" },
+    verdict: { type: "string", enum: ["clean", "changes_requested"], description: "clean: nothing blocks it, suggestions may be left; changes_requested: a blocking finding" },
     summary: { type: "string" },
     findings: {
       type: "array",
@@ -42,6 +42,7 @@ export function reviewPrompt({ checkout, base, head, goal, diff, earlier }: { ch
   return [
     `REVIEW commit ${head} of the repository ${checkout}, compared with ${base}. It is not checked out there: read it with git show, git diff and git grep, and leave the checkout as it is. An independent evaluator has built, tested and measured it; look for what that cannot show: wrong results on other inputs, limits, error paths, a shortcut that only suits the measured cases, broken compatibility, code in the wrong place or written twice.`,
     `GOAL: ${goal}`,
+    "Nobody else is asked: what the goal leaves open you decide yourself, by what the repository already does, and a finding says which way.",
     ...(earlier.length > 0 ? [`EARLIER REVIEWS, whose findings are said to be fixed: ${JSON.stringify(earlier)}`] : []),
     `THE CHANGE:\n${diff}`,
   ].join("\n\n");
@@ -49,7 +50,7 @@ export function reviewPrompt({ checkout, base, head, goal, diff, earlier }: { ch
 
 /** Whether a review is of this commit, and its verdict and findings agree. */
 export const accept = (head: string, { head_sha, verdict, findings }: Review): boolean =>
-  head_sha === head && (verdict === "clean" ? !findings.some((f) => f.severity === "blocking") : verdict === "needs_human" || findings.length > 0);
+  head_sha === head && (verdict === "clean" ? !findings.some((f) => f.severity === "blocking") : findings.length > 0);
 
 /** `ask` has a commit reviewed; `revise` answers with the verified commit that follows a review, or without one when it found none. */
 export async function reviewLoop(
@@ -64,7 +65,6 @@ export async function reviewLoop(
     if (!accept(head, review)) return { clean: false, reason: `The review does not hold for ${head}`, reviews };
     reviews.push(review);
     if (review.verdict === "clean") return { clean: true, reviews };
-    if (review.verdict === "needs_human") return { clean: false, reason: review.summary, reviews };
     if (round > REVIEW_ROUNDS) return { clean: false, reason: `Still not clean after ${REVIEW_ROUNDS} rounds of review`, reviews };
     const next = await revise(review, round);
     if (next === undefined || next === head) return { clean: false, reason: "No verified change answers the review", reviews };

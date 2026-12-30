@@ -23,8 +23,7 @@ export function pulse(run: RunView, agents: number, windowMin: number, gpu?: Gpu
     `${count("green")} wait for the merge, ${count("queued")} for a place, ${count("parked")} for something else`,
     ...(count("later") > 0 ? [`${count("later")} left to another run or for later`] : []),
     ...(run.facts?.suite === undefined ? [] : [`complete suites ${run.facts.suite.ok ? "passed" : "FAILED"} at ${run.facts.suite.commit.slice(0, 9)}, ${Math.round((now - Date.parse(run.facts.suite.at)) / MIN)} min ago`]),
-    ...(items.some((item) => item.asks && item.state === "parked") ? [`questions for you: ${items.filter((item) => item.asks && item.state === "parked").map((item) => item.slug).join(", ")} (tack spur questions)`] : []),
-    `${count("blocked")} blocked, ${count("handed_over")} for a person`,
+    `${count("blocked", "handed_over")} blocked`,
     ...(gpu === undefined ? [] : [`GPU jobs: ${gpu.running} running, ${gpu.queued} waiting`]),
   ].join("; ");
 }

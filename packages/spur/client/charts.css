@@ -86,13 +86,16 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 0 4px;
+  gap: 0 9px;
+}
+.tv .ad-river-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
 }
 .tv .ad-river-key i {
   width: 10px;
-}
-.tv .ad-river-key i:not(:first-child) {
-  margin-left: 5px;
 }
 .tv .ad-river-key [data-key="agents"] {
   height: 2px;
@@ -142,14 +145,48 @@
 @container ad-page (max-width: 58rem) {
   .tv .ad-charts {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
   }
-}
-@container ad-page (max-width: 30rem) {
+  .tv .ad-costs {
+    justify-content: space-evenly;
+  }
+  .tv .ad-bar {
+    height: 24px;
+  }
   .tv .ad-river-axis {
     flex-wrap: wrap;
   }
   .tv .ad-river-key {
     order: 1;
     flex: 1 0 100%;
+  }
+}
+/* One column: what the charts say in words over the time is in their tips. */
+@container ad-page (max-width: 34rem) {
+  .tv .ad-charts {
+    grid-template-rows: auto auto;
+    gap: 6px;
+  }
+  .tv .ad-river-box {
+    min-height: 44px;
+  }
+  .tv .ad-river {
+    padding: 8px 10px;
+  }
+  .tv .ad-river-axis {
+    justify-content: center;
+  }
+  .tv .ad-river-axis > span:not(.ad-river-key) {
+    display: none;
+  }
+  .tv .ad-costs {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .tv .ad-cost {
+    gap: 3px;
+  }
+  .tv .ad-bar {
+    height: 8px;
   }
 }

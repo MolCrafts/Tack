@@ -52,7 +52,7 @@ export interface LoopDeps {
 
 /** Merge rounds that may go wrong in a row, before the branches are merged one at a time to find the one that breaks them. */
 export const MERGE_TRIES = 3;
-/** Attempts at one item that may end because a step got no answer, before it is left for a person. */
+/** Attempts at one item that may end because a step got no answer, before it is given up. */
 export const SILENT_ATTEMPTS = 4;
 
 export interface Queued {
@@ -126,6 +126,15 @@ interface State {
   clusterOf: Map<string, string>;
   /** True while a bounded recovery watcher is waiting for remote compute clusters to return. */
   remoteWait: boolean;
+}
+
+export interface Parked {
+  task: Task;
+  on: string[];
+  /** What there is to decide, where the task does not say it. */
+  why?: string;
+  /** Its tests pass and something is held against it: it may be merged all the same. */
+  verified?: { task: Task; work: Work; done: Done };
 }
 
 export type Run = Extract<Awaited<ReturnType<typeof openRun>>, { state: State }>;
@@ -228,8 +237,10 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const reconciling = new Map<string, Queued>();
   /** Merged ones that broke the target branch, to be taken out of it. */
   const breakers: Breaker[] = [];
-  /** Unfinished items that cannot go on before the slugs in `on` are merged, or before a person decides (OWNER). */
-  const parked = new Map<string, { task: Task; on: string[] }>();
+  /** Unfinished items that cannot go on before the slugs in `on` are merged, or before it is decided how (OWNER). */
+  const parked = new Map<string, Parked>();
+  /** Those an agent was asked about: once, until it is decided. */
+  const deciding = new Set<string>();
   /** Dynamic dependency graph (`slug -> prerequisite slugs`) updated as items are taken or discover prerequisites. */
   const depsGraph = new DepGraph(past.deps);
   /** Slugs merged by another run on a shared backlog and already present on the target branch. */
@@ -363,7 +374,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal,
     ground, branch, usable, usableNames, where, verifier, proven, skillPath, verifyFp,
     gates, places, calls, office, trunk, item, demand,
-    pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits,
+    pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
     of, landed, tell, told, isTooling, isSplit, plain, held, there, conflict, crowd, resting, inHand, inFlight, affordable,
     running, spawn, withLedger, begin, next, wake,

@@ -1,12 +1,11 @@
 // Every item of the run at the stage it has reached: circles sized by how many are there, from left to right, or from top to bottom where the pane is narrow.
 import { useSize } from "../../../scripts/plugin-viewers/mission.jsx";
-import { ATTENTION, clustersOf, layFrame, markSize, moved } from "./layout.ts";
+import { ATTENTION, clustersOf, layFrame, leastHeight, markSize, moved } from "./layout.ts";
 import { Mark, Marks } from "./marks.jsx";
 import { TONE_NAMES } from "./model.ts";
 
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
-const LEAST_HEIGHT = 210;
 /** How near the pointer has to be to a mark, in px. */
 const REACH = 13;
 const MOST_FLIGHTS = 12;
@@ -127,13 +126,12 @@ function Flow({ width, height, stages, sentBack, live, facet, selected, scene, o
   const em = rem();
   const line = em * 0.875;
   const { frame, clusters, dots } = useMemo(() => {
-    const frame = layFrame(stages.map((stage) => stage.items.length), width, Math.max(LEAST_HEIGHT, height), em, held.current);
+    const frame = layFrame(stages.map((stage) => stage.items.length), width, height, em, held.current);
     held.current = frame;
     const clusters = clustersOf(stages, frame);
     return { frame, clusters, dots: clusters.flatMap((cluster) => cluster.dots) };
   }, [stages, width, height, em]);
   const { down } = frame;
-  const H = down ? frame.length : Math.max(LEAST_HEIGHT, height);
   const flights = useFlights(dots, frame, scene);
   const size = markSize(frame.unit);
   const chosen = dots.find(({ item }) => item.slug === selected);
@@ -151,8 +149,7 @@ function Flow({ width, height, stages, sentBack, live, facet, selected, scene, o
     <>
       <svg
         className="ad-swarm-svg"
-        viewBox={`0 0 ${width} ${H}`}
-        style={down ? { height: H } : undefined}
+        viewBox={`0 0 ${width} ${height}`}
         data-down={down || undefined}
         role="group"
         aria-label="Items by stage"
@@ -173,7 +170,7 @@ function Flow({ width, height, stages, sentBack, live, facet, selected, scene, o
           <SentBack count={sentBack} from={clusters[again]} to={clusters[back]} between={clusters.slice(back, again + 1)} down={down} line={line} live={live} />
         )}
         {clusters.map(({ name, items, x, y, r }) => {
-          const worst = ["needs-user", "blocked"].find((tone) => items.some((item) => item.tone === tone));
+          const worst = ["blocked", "deciding"].find((tone) => items.some((item) => item.tone === tone));
           const label = down ? { x: x - r - 10, textAnchor: "end" } : { x, textAnchor: "middle" };
           const under = down ? y - 3 : y + r + line + 4;
           return (
@@ -209,7 +206,7 @@ function Flow({ width, height, stages, sentBack, live, facet, selected, scene, o
       {near && (
         <div
           className="ad-tip"
-          style={{ ...(down ? { left: 0, right: 0, marginInline: "auto" } : near.x > width / 2 ? { right: width - near.x + 12 } : { left: near.x + 12 }), ...(near.y > 48 ? { bottom: H - near.y + 10 } : { top: near.y + 10 }) }}
+          style={{ ...(down ? { left: 0, right: 0, marginInline: "auto" } : near.x > width / 2 ? { right: width - near.x + 12 } : { left: near.x + 12 }), ...(near.y > 48 ? { bottom: height - near.y + 10 } : { top: near.y + 10 }) }}
         >
           <Mark tone={near.item.tone} />
           <b className="tv-mono">{near.item.slug}</b>
@@ -222,9 +219,12 @@ function Flow({ width, height, stages, sentBack, live, facet, selected, scene, o
 
 export function Swarm(props) {
   const [box, { width, height }] = useSize();
+  const least = leastHeight(props.stages.map(({ items }) => items.length), width, rem());
   return (
     <section className="ad-card ad-swarm" aria-label="Swarm">
-      <div ref={box}>{width > 0 && <Flow {...props} width={width} height={height} />}</div>
+      <div ref={box} style={{ minHeight: least }}>
+        {width > 0 && <Flow {...props} width={width} height={Math.max(least, height)} />}
+      </div>
     </section>
   );
 }

@@ -28,12 +28,19 @@ export interface Item {
   continue_why?: string;
   /** It starts when these items are merged. */
   after?: string[];
-  /** Human decision recorded when the item was parked before any branch/retry existed. */
+  /** What was decided about it before it had a branch. */
   decision?: string;
 }
 
 /** What a person tells a run that is going (./loop.ts `receive`). */
-export type Message = { kind: "answer"; slug: string; text: string } | { kind: "add"; items: Item[] };
+export type Message = { kind: "add"; items: Item[] };
+
+/** How an item goes on that could not by itself: what an agent that had no part in it says. */
+export interface Decision {
+  /** `accept`: verified work is merged as it is. */
+  decision: "go_on" | "accept" | "give_up";
+  text: string;
+}
 
 export interface Backend {
   name: string;
@@ -189,7 +196,7 @@ export interface Recheck {
   backends?: BackendResult[];
   /** The repair changed behaviour or much code: verify and review the whole branch again. */
   full_check: boolean;
-  /** A person decided that its speed is accepted as it is. */
+  /** It was decided that its speed is accepted as it is. */
   perf_exempt?: boolean;
 }
 
@@ -299,11 +306,11 @@ export interface Tune extends Pick<Work, "evidence" | "checked" | "faults"> {
   speed: Gate;
 }
 
-/** What an item waits for when a person must decide. */
+/** What an item waits for that needs a decision. Nobody is asked: an agent that had no part in it decides (./lifecycle.ts). */
 export const OWNER = "owner";
 
-export const DECIDED = " DECIDED by the person this run works for: ";
-/** The attempt goes on with what the person decided. */
+export const DECIDED = " DECIDED by an independent agent: ";
+/** The attempt goes on with what was decided. */
 export const decided = (retry: Retry, text: string): Retry => ({ ...retry, why: `${retry.why}${DECIDED}${text}` });
 
 /** Everything the steps of one attempt at an item have found so far. */
@@ -387,8 +394,10 @@ export interface Done {
   repairs?: number;
   evidence: string[];
   speed?: string;
-  /** Set on work a person must merge: why. */
+  /** Why it was held back, until that was decided. */
   why?: string;
+  /** Why it is merged although something was held against it. */
+  decision?: string;
   backends?: string[];
   accuracy?: string;
   /** What each optimize round came to. */

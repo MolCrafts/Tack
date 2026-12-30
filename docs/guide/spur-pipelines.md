@@ -40,9 +40,9 @@ or failed job exits 1. Read the result's `status` for the outcome.
 
 - `verified` retains `refs/tack/spur/RUN_ID` locally.
 - `pr_open` reports the open PR. With a review, its head passed it.
-- `needs_human` means the review was not settled: the commit is retained
-  locally, and no PR is opened.
-- `blocked` means a required verification or attempt budget stopped delivery.
+- `blocked` means a required verification, the review or the attempt budget
+  stopped delivery, and `reason` says which. After a review that was not settled
+  the commit is retained locally, and no PR is opened.
 
 For a PR, the operator must enable `publish: true` and the caller must specify
 `"deliver": "pr"`. The PR goes to the configured branch, once, with the
@@ -54,9 +54,9 @@ Add `"review": "rein"` to have [Rein](rein.md) read the verified commit before
 it is delivered, with `"deliver": "local"` as well. This is a local call; it
 needs neither a PR nor a GitHub App. When Rein asks for changes, Spur revises
 the commit, verifies and measures it again, and shows it to Rein again, at most
-three times. A review that does not name the commit it read, that is still not
-clean after three rounds, or that needs a person's decision ends the run with
-`needs_human`. The panel and the evidence record hold every review.
+three times. A review that does not name the commit it read, or that is still not
+clean after three rounds ends the run with `blocked`. Rein decides by itself what
+the goal leaves open; nobody is asked. The panel and the evidence record hold every review.
 
 ## Install an adapter
 

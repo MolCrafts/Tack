@@ -3,7 +3,6 @@
  * pass, how places are given, and what the run returns. Carrying a run on is
  * in spur-resume.test.ts.
  */
-import type { Message } from "../../packages/spur/src/loop/types.ts";
 import { describe, expect, it } from "@rstest/core";
 import { drive, EVIDENCE, happy, ITEM, NO_GIT, PROVEN, type Reply, runSpur } from "../spur-loop.ts";
 import { readSettings } from "../../packages/spur/src/loop/settings.ts";
@@ -215,35 +214,20 @@ describe("spur workflow", () => {
     expect(far.labels.filter((label) => label.startsWith("retime-"))).toEqual([]);
   });
 
-  it("asks a person when another attempt at the speed gained nothing, and takes the speed where they accept it", async () => {
-    const slow = (items: typeof cpuOnly) => happy({ simplify: () => pair(2), "optimize-df-mp2": () => round(2, 2, false), "verify-df-mp2": () => pair(2), recheck: (prompt) => ({ ...pair(2), perf_exempt: prompt.includes("Set perf_exempt when the person DECIDED") }), deliver: () => ({ status: "ok", summary: "", merged: ["df-mp2", "rpa"], failed: [] }) }, items);
-    const quiet = await runSpur({ max_waves: 3 }, slow(cpuOnly));
-    expect(quiet.facts.items["df-mp2"]).toMatchObject({ state: "parked", asks: true, redo: "slow", note: expect.stringContaining("twice in a row") });
-    // Nothing had changed, so nothing was checked.
-    expect(quiet.labels.filter((label) => /^(impl|verify|recheck)-/.test(label))).toEqual(["impl-df-mp2", "verify-df-mp2"]);
-
-    let tell!: (message: Message) => string;
-    const agents = slow([...cpuOnly, { ...ITEM, slug: "rpa", backends: ["cpu"] }]);
-    // While the other item is written, somebody answers.
-    const answered = async (): Promise<void> => {
-      for (;;) {
-        try {
-          return void tell({ kind: "answer", slug: "df-mp2", text: "that is fast enough" });
-        } catch {
-          await new Promise((next) => setTimeout(next, 1));
-        }
-      }
-    };
-    const asked = await runSpur({ max_waves: 3, agents: 2 }, (prompt, label) => (label === "impl-rpa" ? answered().then(() => ({ status: "green", summary: "", worktree_path: "/w/rpa", branch: "spur/rpa" })) : label === "simplify-rpa" ? pair(0.5) : agents(prompt, label)), { receive: (listener) => (tell = listener) });
-    expect(asked.value.landed).toContain("df-mp2");
-    expect(asked.calls.filter(({ label }) => label.startsWith("optimize-df-mp2-1")).at(-1)!.prompt).toContain("DECIDED by the person this run works for: that is fast enough");
-    expect(asked.labels.filter((label) => label === "recheck-df-mp2")).toHaveLength(1);
+  it("has it decided when another attempt at the speed gained nothing, and takes the speed where that is accepted", async () => {
+    const slow = happy({ simplify: () => pair(2), "optimize-df-mp2": () => round(2, 2, false), "verify-df-mp2": () => pair(2), recheck: (prompt) => ({ ...pair(2), perf_exempt: prompt.includes("Set perf_exempt when it was DECIDED") }), decide: () => ({ decision: "go_on", text: "this speed is accepted as it is" }) }, cpuOnly);
+    const run = await runSpur({ max_waves: 3 }, slow);
+    // Nothing had changed, so nothing was checked before that.
+    expect(run.labels.filter((label) => /^(impl|verify|recheck|decide)-/.test(label))).toEqual(["impl-df-mp2", "verify-df-mp2", "decide-df-mp2", "recheck-df-mp2"]);
+    expect(run.calls.find(({ label }) => label === "decide-df-mp2")!.prompt).toContain("twice in a row");
+    expect(run.calls.filter(({ label }) => label.startsWith("optimize-df-mp2-1")).at(-1)!.prompt).toContain("DECIDED by an independent agent: this speed is accepted as it is");
+    expect(run.value.landed).toEqual(["df-mp2"]);
   });
 
-  it("asks a person when the same thing stops the writing twice", async () => {
+  it("has it decided when the same thing stops the writing twice", async () => {
     const run = await runSpur({ max_waves: 3 }, happy({ impl: (prompt) => ({ status: "red", summary: prompt.includes("CONTINUE") ? "the solver is missing here as well" : "no solver", same_obstacle: prompt.includes("CONTINUE"), worktree_path: "/w/df", branch: "spur/df-mp2" }) }, cpuOnly));
-    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(2);
-    expect(run.facts.items["df-mp2"]).toMatchObject({ state: "parked", asks: true });
+    expect(run.labels.filter((label) => /^(impl|decide)-/.test(label))).toEqual(["impl-df-mp2", "impl-df-mp2", "decide-df-mp2"]);
+    expect(run.facts.items["df-mp2"]).toMatchObject({ state: "blocked", asks: false, decision: "not worth another attempt" });
   });
 
   it("applies the speed gates: capability CPU significantly faster than the oracle, GPU not slower than CPU", async () => {
@@ -354,12 +338,13 @@ describe("spur workflow", () => {
     let tries = 0;
     let census = 0;
     const base = happy({
-      deliver: (prompt) => ({ status: "ok", summary: "", merged: ["gw", "solver"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
+      deliver: (prompt) => ({ status: "ok", summary: "", merged: ["gw", "solver", "asks"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
       census: () => ({ gaps_remaining: 3, summary: "", items: ((census += 1) === 1 ? ["gw", "asks", "rpa"] : ["solver"]).map((slug) => ({ ...ITEM, slug })) }),
     });
     const run = await runSpur({ optimize_rounds: 0, max_waves: 9, max_item_attempts: 2 }, (prompt, label) => {
       const at = { branch: `spur/${label.slice(5)}`, worktree_path: `/w/${label.slice(5)}` };
-      if (label === "impl-asks") return { status: "blocked", summary: "public name undecided", waits_for: ["owner"], ...at };
+      if (label === "impl-asks" && !prompt.includes("DECIDED")) return { status: "blocked", summary: "public name undecided", waits_for: ["owner"], ...at };
+      if (label === "decide-asks") return { decision: "go_on", text: "call it mp2" };
       if (label === "impl-gw" && (tries += 1) === 1) return { status: "blocked", summary: "needs the device loop", waits_for: ["solver"], ...at };
       return label.startsWith("impl-") ? { ...(base(prompt, label) as object), ...at } : base(prompt, label);
     });
@@ -368,10 +353,8 @@ describe("spur workflow", () => {
     expect(run.logs).toContain("gw: goes on, solver merged");
     // Waiting was no attempt, and nobody tried again meanwhile.
     expect(run.calls.filter((c) => c.label === "impl-gw").map((c) => c.prompt.match(/attempt \d+/)?.[0])).toEqual([undefined, "attempt 1"]);
-    expect(run.labels.filter((label) => label === "impl-asks")).toHaveLength(1);
-    expect(run.value.landed).toEqual(expect.arrayContaining(["solver", "gw"]));
-    expect(run.value.blocked.map((entry: { slug: string }) => entry.slug)).not.toContain("asks");
-    expect(run.value.unfinished).toContainEqual({ slug: "asks", branch: "spur/asks", attempt: 0, why: "implement: public name undecided" });
+    expect(run.calls.filter((c) => c.label === "impl-asks").map((c) => c.prompt.match(/attempt \d+/)?.[0])).toEqual([undefined, "attempt 1"]);
+    expect(run.value.landed).toEqual(expect.arrayContaining(["solver", "gw", "asks"]));
   });
 
   it("continues unfinished work from an earlier run that the census returns with continue_branch", async () => {
@@ -451,7 +434,7 @@ describe("spur workflow", () => {
     expect(split.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2", why: "verify: cuda NaN" }] });
   });
 
-  it("never merges an item without public evidence, a negative control or a way back; it hands it over", async () => {
+  it("never merges an item without public evidence, a negative control or a way back, unless that is decided", async () => {
     const held = async (verify: object, args: Record<string, unknown> = {}, confirm = EVIDENCE.evidence) => {
       const report = { ...(happy()("", "verify-df-mp2") as object), evidence: confirm, ...verify };
       // The deliver stub claims the merge: a held item still does not count as landed.
@@ -459,12 +442,10 @@ describe("spur workflow", () => {
     };
     const internal = await held({}, {}, [drive("cpu"), drive("cuda", false)]);
     expect(internal.labels).not.toContain("deliver-w1");
-    expect(internal.value).toMatchObject({ landed: [], blocked: [], unfinished: [], audit: [], handed_over: [{ slug: "df-mp2", branch: "spur/df-mp2", why: "no public entry point evidence on cuda" }] });
-    expect(internal.calls.find((c) => c.label === "ledger-w1")!.prompt).toContain("under ## handed_over");
-    expect((await held({ negative_control: { command: "t", broke: "x", failed: false } })).value.handed_over[0]!.why).toBe("no negative control");
+    expect(internal.value).toMatchObject({ landed: [], unfinished: [], audit: [], handed_over: [], blocked: [{ slug: "df-mp2", branch: "spur/df-mp2", why: "no public entry point evidence on cuda (given up: not worth another attempt)" }] });
+    expect((await held({ negative_control: { command: "t", broke: "x", failed: false } })).value.blocked[0]!.why).toContain("no negative control");
     const pr = await held({ irreversible: "rewrites the checkpoint format" }, { deliver: "pr" });
-    expect(pr.value).toMatchObject({ landed: [], handed_over: [{ why: "irreversible: rewrites the checkpoint format" }] });
-    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR");
+    expect(pr.value).toMatchObject({ landed: [], blocked: [{ why: expect.stringContaining("irreversible: rewrites the checkpoint format") }] });
     expect(JSON.parse(JSON.stringify(pr.value))).toEqual(pr.value);
   });
 
@@ -596,7 +577,7 @@ describe("spur workflow", () => {
     expect(red.value.blocked[0]!.why).toContain("H2 fails");
   });
 
-  it("gives each problem the rounds the census gave the item, each attempt anew, and only then leaves the branch to a person", async () => {
+  it("gives each problem the rounds the census gave the item, each attempt anew, and only then has it decided", async () => {
     const still = { review: reviewOf(problem("odd electrons")), recheck: () => ({ status: "green", summary: "", problems: [problem("odd electrons")], full_check: false }) };
     const verified = { "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("odd electrons")] }), recheck: still.recheck };
     const rounds = async (n: number | undefined, args: object = {}, reply: Parameters<typeof happy>[0] = still) => runSpur({ ...QUICK, max_item_attempts: 1, ...args }, happy(reply, [{ ...ITEM, ...(n !== undefined && { rounds: n }) } as typeof ITEM]));
@@ -606,16 +587,16 @@ describe("spur workflow", () => {
     const hard = await rounds(3, {}, verified);
     expect(repairs(hard)).toBe(3);
     expect(hard.calls.filter((c) => c.prompt.includes("ATTACK THE PREMISE")).map((c) => c.label)).toEqual(["repair-df-mp2-3"]);
-    expect(hard.value).toMatchObject({ landed: [], blocked: [], unfinished: [], handed_over: [{ slug: "df-mp2", branch: "spur/df-mp2", why: "review: [bug] odd electrons (src/mp2.cpp:10) (after 3 repair rounds)" }] });
+    expect(hard.calls.find((c) => c.label === "decide-df-mp2")!.prompt).toContain("review: [bug] odd electrons (src/mp2.cpp:10) (after 3 repair rounds)");
+    expect(hard.value).toMatchObject({ landed: [], unfinished: [], handed_over: [], blocked: [{ slug: "df-mp2", branch: "spur/df-mp2" }] });
     expect(hard.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Set rounds on each item");
-    // A fresh agent first, a person after the last attempt.
+    // A fresh agent first, the decision after the last attempt: then only whether the branch is good as it is.
     const two = await rounds(1, { max_item_attempts: 2, max_waves: 3 }, verified);
     expect(two.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(2);
-    expect(two.value.handed_over).toHaveLength(1);
-    // As a PR it is a draft for that person.
-    const pr = await rounds(1, { deliver: "pr" }, verified);
-    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("as a DRAFT PR");
-    expect(pr.value).toMatchObject({ landed: [], handed_over: [{ slug: "df-mp2" }] });
+    expect(two.calls.find((c) => c.label === "decide-df-mp2")!.opts.schema).toMatchObject({ properties: { decision: { enum: ["accept", "give_up"] } } });
+    const pr = await rounds(1, { deliver: "pr" }, { ...verified, decide: () => ({ decision: "accept", text: "the problem is not in this branch" }) });
+    expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("the problem is not in this branch");
+    expect(pr.value).toMatchObject({ landed: ["df-mp2"], audit: [{ decision: "the problem is not in this branch" }] });
   });
 
   it("gives a problem found late its own rounds, whatever an earlier one used up", async () => {

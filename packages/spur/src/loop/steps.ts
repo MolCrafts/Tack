@@ -60,7 +60,7 @@ export function itemSteps(deps: StepsDeps) {
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
-  const run = <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass);
+  const run = <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean) => ask<T>(prompt, { ...call, item: item.slug }, stepKey(item.slug, retry, call.label), pass, reuse);
 
   const scopeOf = (item: Item): string =>
     (item.closes?.length ? `It closes a group of gaps with one cause (${item.shared_cause || "see the ledger"}): ${item.closes.join(", ")}; fix the cause, and cover every one of them. ` : "") +
@@ -124,6 +124,8 @@ export function itemSteps(deps: StepsDeps) {
         "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
         "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. If this item requires other unfinished items to be merged first, name their slugs in waits_for (otherwise []). Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle or it cannot proceed until waits_for is merged.",
       { label: `research-${item.slug}`, phase: "Research", schema: schemas.research, readOnly: true },
+      // What it could not settle was decided since.
+      ({ status }) => item.decision === undefined || status === "ok",
     );
     return { item, ...(retry !== undefined && { retry }), required, research: found };
   };
@@ -194,7 +196,7 @@ export function itemSteps(deps: StepsDeps) {
         (replay
           ? `4) Replay this evidence through the same public entry points and report it in evidence, saved under ${evidenceRoot}/${s.item.slug}/final/: ${JSON.stringify(s.verify?.evidence ?? [])}${tuned ? "" : `; where the repair could change the speed, ${timing}`}. `
           : "") +
-        (tuned && s.retry!.why.includes(DECIDED) ? "Set perf_exempt when the person DECIDED above that this speed is accepted as it is, else never. " : "") +
+        (tuned && s.retry!.why.includes(DECIDED) ? "Set perf_exempt when it was DECIDED above that this speed is accepted as it is, else never. " : "") +
         "Return in problems those still there, under the same title, and any new one. Set full_check when the repair changed behaviour beyond these problems, or so much code that the earlier check no longer describes the branch: then the whole branch is checked again and you need not go on. " +
         `status=red only if a test or that check fails. Fix nothing.${remoteNote} Report the commit you checked in head_sha.`,
       { label: `recheck-${s.item.slug}${suffix}`, phase: replay ? "Verify" : "Review", schema: schemas.recheck },
@@ -249,7 +251,7 @@ export function itemSteps(deps: StepsDeps) {
           checked: again.head_sha ?? work.checked,
           fault: again.status === "green" ? undefined : `recheck: ${again.summary}`,
           ...(again.evidence?.length && { evidence: again.evidence }),
-          ...((again.backends?.length || again.perf_exempt) && judged(work, { ...gates.finalTimings(work.verify!, again), ...(again.perf_exempt && { perf_exempt: true, perf_exempt_reason: "accepted by the person this run works for" }) })),
+          ...((again.backends?.length || again.perf_exempt) && judged(work, { ...gates.finalTimings(work.verify!, again), ...(again.perf_exempt && { perf_exempt: true, perf_exempt_reason: "accepted by an independent agent" }) })),
         };
         if (again.status === "blocked") return work;
       }
@@ -297,7 +299,7 @@ export function itemSteps(deps: StepsDeps) {
         s,
         law +
           (cont
-            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: a person is asked then. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
+            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: an agent that had no part in it decides then how it goes on. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
             : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
           (s.item.decision ? `DECISION: ${s.item.decision}. ` : "") +
           scopeOf(s.item) +
@@ -463,8 +465,8 @@ export function itemSteps(deps: StepsDeps) {
       // Each speed suggestion of the review gets a round of its own, within max_optimize_rounds. Beyond those, a branch known to be fast enough is left as it is; optimize_rounds is for one nobody can hold to a speed.
       const known = againstOracle(s.item) && Boolean(cpuT && tOracle);
       const planned = Math.max(known ? 0 : optimizeRounds, Math.min(ideas.length, maxOptimizeRounds));
-      // The last attempt missed the gate by its own times, or a person decided how to go on.
-      const tune = s.retry?.tune === undefined ? "" : `This branch is verified and only its speed is worked on. The last attempt stopped at: ${s.retry.why}. Tuning step by step did not reach it, so look for what makes it slow as a whole: compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching where that is it. ${s.retry.why.includes(DECIDED) ? "Follow what was DECIDED; where the person accepts this speed, change nothing and answer status=blocked without waits_for. " : ""}`;
+      // The last attempt missed the gate by its own times, or it was decided how to go on.
+      const tune = s.retry?.tune === undefined ? "" : `This branch is verified and only its speed is worked on. The last attempt stopped at: ${s.retry.why}. Tuning step by step did not reach it, so look for what makes it slow as a whole: compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching where that is it. ${s.retry.why.includes(DECIDED) ? "Follow what was DECIDED; where this speed is accepted, change nothing and answer status=blocked without waits_for. " : ""}`;
       for (let round = 1; s.item.kind !== "tooling" && (round <= planned || (behind() && round <= maxOptimizeRounds)) && !low(); round += 1) {
         const target =
           (cpuBehind()

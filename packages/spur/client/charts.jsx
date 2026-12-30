@@ -134,7 +134,7 @@ function Concurrency({ pace, live }) {
           {at !== null && <path className="ad-river-cursor" d={`M${x(at)} 4V${FLOOR}`} />}
           {slices.map((slice, i) => {
             const tall = (slice.merged / best) * 46;
-            return slice.merged > 0 && <rect key={i} className="ad-river-merged" x={x(i) - wide / 2} y={FLOOR - tall} width={wide} height={tall} rx="2" />;
+            return slice.merged > 0 && <rect key={i} className="ad-river-merged" x={x(i) - wide / 2} y={FLOOR - tall} width={wide} height={tall} rx="1" ry="0.5" />;
           })}
         </svg>
         {at !== null && slices[at] && (
@@ -149,12 +149,18 @@ function Concurrency({ pace, live }) {
       <div className="ad-river-axis">
         <span>{clock(pace, pace.from)}</span>
         <span className="ad-river-key">
-          <i data-key="agents" />
-          agents
-          <i data-key="merged" />
-          merged
-          <i data-key="limit" />
-          limit {agents.places}
+          <span>
+            <i data-key="agents" />
+            agents
+          </span>
+          <span>
+            <i data-key="merged" />
+            merged
+          </span>
+          <span>
+            <i data-key="limit" />
+            limit {agents.places}
+          </span>
         </span>
         <span>{clock(pace, pace.to)}</span>
       </div>

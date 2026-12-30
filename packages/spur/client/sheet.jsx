@@ -4,7 +4,7 @@ import { duration } from "../../../scripts/plugin-viewers/format.ts";
 import { byAttention, dependencyGraph } from "./layout.ts";
 import { Mark } from "./marks.jsx";
 import { TONE_NAMES } from "./model.ts";
-import { AnswerForm, askedOf, stamp } from "./strip.jsx";
+import { stamp } from "./strip.jsx";
 
 const { useLayoutEffect, useMemo, useRef, useState } = React;
 
@@ -54,7 +54,7 @@ function Paged({ items, children }) {
 }
 
 const NODE = { width: 114, height: 38, column: 134, row: 62, margin: 6 };
-const EDGE_TONES = { blocked: "blocked", "needs-user": "needs-user", merged: "merged" };
+const EDGE_TONES = { blocked: "blocked", deciding: "deciding", merged: "merged" };
 
 function Dependencies({ items, live, onItem }) {
   const { nodes, edges, left } = useMemo(() => dependencyGraph(items), [items]);
@@ -118,7 +118,6 @@ function Dependencies({ items, live, onItem }) {
   );
 }
 
-/** Also the list of every question, which is no stage. */
 export function ItemList({ name, items, all, live, onItem }) {
   return (
     <>
@@ -164,16 +163,10 @@ function StepChips({ trail }) {
   );
 }
 
-export function ItemDetail({ item, live, drafts, ...answer }) {
-  const { slug, tone, asks, wait, gates, note } = item;
+export function ItemDetail({ item, live }) {
+  const { tone, wait, gates, note, decision } = item;
   return (
     <>
-      {asks && (
-        <div className="ad-notice" data-tone="warning">
-          <p>{askedOf(item)}</p>
-          <AnswerForm item={item} draft={drafts[slug] ?? ""} {...answer} />
-        </div>
-      )}
       <Group>
         <Row label="State">
           <Mark tone={tone} />
@@ -197,7 +190,8 @@ export function ItemDetail({ item, live, drafts, ...answer }) {
             {target !== undefined && `, ${met ? "meets" : "below"} ${target}×`}
           </Row>
         ))}
-        {note && !asks && <Row label="Note">{note}</Row>}
+        {note && <Row label={tone === "deciding" ? "To decide" : "Note"}>{note}</Row>}
+        {decision && <Row label="Decision">{decision}</Row>}
       </Group>
       {item.trail.length > 0 && (
         <Group>

@@ -499,11 +499,11 @@ describe("Rein's review of a verified commit", () => {
     expect(pullBody(published[0]!)).not.toContain("unmeasured");
   });
 
-  it("needs no pull request, and holds back what a person has to decide", async () => {
+  it("needs no pull request, and holds back what it does not settle", async () => {
     const local = await run("local", (head) => review(head, nothing));
     expect(local.result).toMatchObject({ status: "verified", ref: "refs/tack/spur/pipeline", reviews: [{ verdict: "clean" }] });
-    const held = await run("pr", (head) => review(head, { verdict: "needs_human", summary: "Which convention?", findings: [] }));
-    expect(held.result).toMatchObject({ status: "needs_human", reason: "Which convention?", ref: "refs/tack/spur/pipeline" });
+    const held = await run("pr", (head) => review(head, { findings: [] }));
+    expect(held.result).toMatchObject({ status: "blocked", reason: expect.stringContaining("does not hold"), ref: "refs/tack/spur/pipeline" });
     expect(held.events).not.toContain("open");
   });
 

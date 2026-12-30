@@ -46,10 +46,6 @@ Commands:
                                With --args or --args-file the new args replace
                                the old ones for everything still to do. --gpus
                                sets molq's GPU budget again; without it that stays
-  questions [<run-id>...]      every decision an item waits for, in one list;
-                               without an id, of every run that is going
-  answer <run-id> <item> <text>
-                               decide one: the item goes on at once
   add <run-id> --args-file <file>
                                give a run more work: {"items": [{slug, kind,
                                title, acceptance, ...}]}
@@ -96,8 +92,6 @@ const OPTIONS: Record<string, readonly string[]> = {
   status: ["follow"],
   cancel: ["after-steps"],
   add: ["args", "args-file"],
-  answer: [],
-  questions: [],
   stats: [],
   report: ["window", "every", "out"],
   audit: ["contract", "sha256", "head"],
@@ -146,7 +140,7 @@ async function follow(deps: WebClientDeps, connection: WebConnection, runId: str
       }
       if (run.status !== "completed") return 1;
       const result = run.value as { pipeline?: unknown; status?: string } | undefined;
-      return Array.isArray(result?.pipeline) && ["blocked", "needs_human"].includes(result?.status ?? "") ? 2 : 0;
+      return Array.isArray(result?.pipeline) && result?.status === "blocked" ? 2 : 0;
     }
     await deps.sleep(5_000);
   }
@@ -241,7 +235,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       ctx.out(JSON.stringify(report, null, 2) + "\n");
       return report.ok ? 0 : 2;
     }
-    if (!["run", "stats", "report", "questions"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
+    if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass spur's args with --args or --args-file`);
     const connection = await connectWeb(ctx, deps, { probe: `${API}?session=none`, plugin: "@tack/spur", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
     if (command === "status") {
@@ -284,19 +278,10 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         stop?.();
       }
     }
-    if (command === "questions") {
-      const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
-      const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
-      const open = runs.flatMap((run) => Object.values(run.facts?.items ?? {}).filter(({ asks, state }) => asks && state === "parked").map(({ slug, note, since }) => ({ run: run.id, item: slug, question: note ?? "", since })));
-      ctx.out(json ? `${JSON.stringify(open, null, 2)}\n` : open.length === 0 ? "nothing waits for a decision\n" : `${open.map((one) => `${one.item} (run ${one.run}): ${one.question}`).join("\n")}\nAnswer one: tack spur answer <run-id> <item> "<text>"\n`);
-      return 0;
-    }
-    if (command === "answer" || command === "add") {
-      const [, , item, ...words] = positionals;
-      if (command === "answer" && (item === undefined || words.length === 0)) throw new CommandError("answer needs a run id, an item and the answer");
-      const items = command === "add" ? readArgs(values, deps.cwd)?.items : undefined;
-      if (command === "add" && !Array.isArray(items)) throw new CommandError('add needs --args or --args-file with {"items": [...]}');
-      const done = await webApi(deps, connection, API, { body: { action: command, run: target, ...(command === "answer" ? { item, text: words.join(" ") } : { items }) } });
+    if (command === "add") {
+      const items = readArgs(values, deps.cwd)?.items;
+      if (!Array.isArray(items)) throw new CommandError('add needs --args or --args-file with {"items": [...]}');
+      const done = await webApi(deps, connection, API, { body: { action: "add", run: target, items } });
       ctx.out(json ? `${JSON.stringify(done)}\n` : `${String(done.said)}\n`);
       return 0;
     }

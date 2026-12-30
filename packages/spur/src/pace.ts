@@ -63,7 +63,7 @@ function waitingOf(chain: readonly RunView[]): Waiting[] {
     if (state === "writing") return run.status !== "running" ? "In work when it ended" : busy.has(slug) ? undefined : "Its next step";
     if (state === "green") return "The merge";
     if (state === "again") return "Another attempt";
-    if (state === "parked") return asks ? "Your answer" : "Another item";
+    if (state === "parked") return asks ? "A decision" : "Another item";
     return undefined;
   };
   const known = Object.values(items);

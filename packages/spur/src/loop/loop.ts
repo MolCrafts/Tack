@@ -5,7 +5,7 @@
  * whether a number is within tolerance) is an agent's, returned through a
  * schema and then gated here.
  *
- * An item moves pool → ready → writing → merge queue → merged, or to a person,
+ * An item moves pool → ready → writing → merge queue → merged, or
  * to the ledger as blocked, or back to ready on its kept branch. What a run
  * knows is in ./run.ts; ./lifecycle.ts moves an item, and the rounds are
  * ./census.ts, ./merging.ts or ./delivering.ts, and ./closing.ts. `dispatch`
@@ -163,10 +163,10 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, verif
       })),
     ],
     gaps_remaining: state.lastGaps,
-    // For a person to read after the fact: the landed items that needed most repair first, then the newest.
+    // For a person to read after the fact: the landed items something was held against, those that needed most repair, then the newest.
     audit: of("merged")
-      .map(({ slug, wave, note }) => ({ slug, wave, branch: note.branch, closes: note.closes, repairs: note.repairs ?? 0, evidence: note.evidence, speed: note.speed }))
-      .sort((a, b) => b.repairs - a.repairs || b.wave - a.wave)
+      .map(({ slug, wave, note }) => ({ slug, wave, branch: note.branch, closes: note.closes, repairs: note.repairs ?? 0, evidence: note.evidence, speed: note.speed, ...(note.decision !== undefined && { decision: note.decision }) }))
+      .sort((a, b) => Number(b.decision !== undefined) - Number(a.decision !== undefined) || b.repairs - a.repairs || b.wave - a.wave)
       .slice(0, auditSample),
     verifier: { status: proven ? "proven" : skillPath ? "draft" : "missing", skill: verifier?.skill_dir ?? "", branch: verifier?.branch ?? "" },
     proposed,

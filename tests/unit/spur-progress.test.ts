@@ -163,20 +163,22 @@ describe("the panel", () => {
     return buildSpurModel({ status: "running", agents: [], progress, facts, saved: { args: run.args }, pace: { waiting: run.waiting ?? [] } as never }, []);
   };
 
-  it("asks what waits for an answer, the oldest first, and not what was handed over", () => {
-    const model = build([
-      { slug: "a", state: "handed_over", note: "gates weakened" },
-      { slug: "b", state: "parked", asks: true, since: "2026-12-28T02:00:00Z", note: "TF32 or FP64?" },
-      { slug: "c", state: "parked", asks: true, since: "2026-12-28T01:00:00Z", note: "Which grid?" },
-    ]);
-    expect(model.questions.map(({ slug }) => slug)).toEqual(["c", "b"]);
-    expect(model.counts["needs-user"]).toBe(3);
+  it("shows what an agent decides about, and asks the reader nothing", () => {
+    const items = [
+      { slug: "a", state: "handed_over" as const, note: "gates weakened" },
+      { slug: "b", state: "parked" as const, asks: true, note: "TF32 or FP64" },
+      { slug: "c", state: "writing" as const, asks: false, decision: "FP64" },
+    ];
+    const model = build(items);
+    expect(model.items.map(({ slug, tone, decision }) => [slug, tone, decision])).toEqual([["a", "blocked", undefined], ["b", "deciding", undefined], ["c", "working", "FP64"]]);
+    expect(model.latest?.said).not.toMatch(/you/i);
+    expect(badgeOf({ status: "running" }, model, false).text).toBe("Running");
   });
 
-  it("leaves an item at the step it stopped at, whether it asks, broke or was canceled", () => {
+  it("leaves an item at the step it stopped at, whether that is being decided, it broke or was canceled", () => {
     const call = (item: string, phase: string, outcome: string) => ({ seq: 1, item, phase, outcome, label: phase, startedAt: "2026-12-28T01:00:00Z" }) as never;
     const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };
-    const agents = [call("parked", "Implement", "completed"), call("parked", "Optimize", "completed"), call("blocked", "Verify", "completed"), call("writing", "Implement", "cancelled"), call("green", "Verify", "completed")];
+    const agents = [call("parked", "Implement", "completed"), call("parked", "Optimize", "completed"), call("parked", "Decide", "running"), call("blocked", "Verify", "completed"), call("writing", "Implement", "cancelled"), call("green", "Verify", "completed")];
     const run = { status: "cancelled", agents, facts, phases: [], lines: [] } as never;
     const progress = runProgress(run);
     const model = buildSpurModel({ ...(run as object), progress } as never, board(progress, agents).items);
@@ -221,10 +223,10 @@ describe("the panel", () => {
   });
 
   it("shows on the run what somebody has to know first", () => {
-    const [calm, asking] = [build([]), build([{ slug: "c", state: "parked", asks: true }])];
-    const red = build([{ slug: "c", state: "parked", asks: true }], { suite: { commit: "c4e109b0a1", at: "", ok: false } });
+    const calm = build([]);
+    const red = build([], { suite: { commit: "c4e109b0a1", at: "", ok: false } });
     const text = (status: string, model: typeof calm, ending = false, interrupted = false) => badgeOf({ status, interrupted }, model, ending).text;
-    expect([text("running", calm), text("running", asking), text("running", red), text("running", red, true)]).toEqual(["Running", "Needs You", "Trunk Red", "Ending"]);
-    expect([text("cancelled", red, true), text("completed", asking), text("error", calm), text("error", calm, false, true)]).toEqual(["Canceled", "Completed", "Failed", "Interrupted"]);
+    expect([text("running", calm), text("running", red), text("running", red, true)]).toEqual(["Running", "Trunk Red", "Ending"]);
+    expect([text("cancelled", red, true), text("completed", calm), text("error", calm), text("error", calm, false, true)]).toEqual(["Canceled", "Completed", "Failed", "Interrupted"]);
   });
 });

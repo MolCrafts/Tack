@@ -11,7 +11,7 @@ export interface Speed {
   than: "oracle" | "cpu";
 }
 
-/** `again`: it goes on from its kept branch. `parked`: it waits for another item or a person. `later`: this run does not begin it. */
+/** `again`: it goes on from its kept branch. `parked`: it waits for another item or a decision. `later`: this run does not begin it. */
 export type ItemState = "queued" | "writing" | "green" | "merged" | "handed_over" | "blocked" | "again" | "parked" | "later";
 
 /** Why an item is worked on again: it was too slow, or a step failed. */
@@ -34,8 +34,10 @@ export interface ItemFact {
   redo?: Redo;
   /** Why it is in this state. */
   note?: string;
-  /** It waits for a person's decision, and `note` says which. */
+  /** An agent that had no part in it decides how it goes on, and `note` says what there is to decide. */
   asks?: boolean;
+  /** What was decided last. */
+  decision?: string;
   /** Prerequisite item slugs in the dynamic dependency graph. */
   after?: string[];
   speeds: Speed[];

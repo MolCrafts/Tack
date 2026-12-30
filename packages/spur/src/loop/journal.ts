@@ -39,8 +39,8 @@ export type Entry =
   | { e: "round"; office: Office; round: number }
   /** Another run has this item: it is not this one's any more. */
   | { e: "left"; slug: string }
-  /** A person answered what this item waited for. */
-  | { e: "decided"; slug: string; text: string }
+  /** What this item waited for was decided; `without`: prerequisites it goes on without. */
+  | { e: "decided"; slug: string; text: string; without?: string[] }
   /** Item was parked before any branch/retry existed (e.g. Research waits_for OWNER or cycle). */
   | { e: "parked"; slug: string; on: string[]; why: string }
   /** Dynamic prerequisite edges discovered for `slug`. */
@@ -63,7 +63,7 @@ type Written = Entry & { at: string };
 /** What an earlier part of the run left: read once, when it is carried on. */
 export interface Past {
   /** Items taken and not finished, those whose steps came furthest first. */
-  open: { item: Item; round: number; retry?: Retry; on?: string[]; steps: number }[];
+  open: { item: Item; round: number; retry?: Retry; on?: string[]; why?: string; steps: number }[];
   settled: Settled[];
   /** Every item the run ever took. */
   taken: Record<string, { item: Item; round: number }>;
@@ -236,13 +236,17 @@ export class Journal {
       }
       else if (entry.e === "parked") {
         const open = items.get(entry.slug);
-        if (open !== undefined) open.on = entry.on;
+        if (open !== undefined) [open.on, open.why] = [entry.on, entry.why];
       } else if (entry.e === "decided") {
-        const open = items.get(entry.slug);
+        const { slug, text, without = [] } = entry;
+        const open = items.get(slug);
+        if (past.deps[slug] !== undefined) past.deps[slug] = past.deps[slug].filter((one) => !without.includes(one));
         if (open !== undefined) {
-          if (open.retry !== undefined) open.retry = decided(open.retry, entry.text);
-          else open.item = { ...open.item, decision: entry.text };
-          open.on = open.on?.filter((one) => one !== OWNER);
+          if (open.retry !== undefined) open.retry = decided(open.retry, text);
+          else open.item = { ...open.item, decision: text };
+          open.item = { ...open.item, after: open.item.after?.filter((one) => !without.includes(one)) };
+          open.on = open.on?.filter((one) => one !== OWNER && !without.includes(one));
+          delete open.why;
         }
       } else if (entry.e === "deps") {
         past.deps[entry.slug] = [...new Set([...(past.deps[entry.slug] ?? []), ...entry.after])];

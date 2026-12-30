@@ -16,7 +16,8 @@ const labels = {
   needs_evaluator: "Install an independent evaluator",
   verified: "Verified",
   pr_open: "PR opened",
-  needs_human: "Needs human review",
+  // Of runs before a review had to decide by itself.
+  needs_human: "Review not settled",
   blocked: "Blocked",
 };
 
