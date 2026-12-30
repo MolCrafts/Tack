@@ -532,7 +532,16 @@ research, and the worker is told where the last attempt stopped. The ledger list
 `max_item_attempts` attempts (default 4) it is blocked. An item that says it
 waits for another one (`waits_for`), or for a decision, is set aside
 without using up an attempt; the census then picks what it waits for first, and
-the item goes on when that is merged. Only items with no
+the item goes on when that is merged.
+
+**A missing prerequisite is found before the work.** The census looks for each item whether what it builds on is in the
+tree, and names in `after` what is not. Such an item is skipped: it gets no worktree, no agent and no attempt, and takes
+none of the census's picks. An author looks once more before it writes, and stops there when something is missing. The
+next census gets the list of what is missing, the one that holds up the most items first, and brings each in before other
+work; when it is merged, the items that waited go on. When the run ends first, its result names them under `skipped` with
+what they wait for, and the ledger keeps them, marked `(after: …)`, for the census of the next run.
+
+Only items with no
 branch (research blocked or failed) are blocked at once. The next run's census
 returns `## in_progress` entries first with `continue_branch` so work can
 continue across runs.

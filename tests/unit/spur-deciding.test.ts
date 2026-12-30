@@ -5,7 +5,7 @@ import { happy, ITEM, type Reply, runSpur } from "../spur-loop.ts";
 const RUN = { optimize_rounds: 0, max_waves: 1, max_item_attempts: 2, agents: 2 };
 const merged = (prompt: string) => ({ status: "ok", summary: "", merged: [...prompt.matchAll(/"slug":"([^"]+)"/g)].map(([, slug]) => slug!), failed: [] });
 const at = (label: string) => ({ branch: `spur/${label.slice(5)}`, worktree_path: `/w/${label.slice(5)}` });
-const items = (...all: (Partial<typeof ITEM> & { slug: string; after?: string[] })[]) => all.map((one) => ({ ...ITEM, ...one }));
+const items = (...all: (Partial<typeof ITEM> & { slug: string; after?: string[]; closes?: string[] })[]) => all.map((one) => ({ ...ITEM, ...one }));
 
 describe("deciding", () => {
   it("starts an item that needed a decision before it had a branch with that decision, and asks its research no more", async () => {
@@ -90,6 +90,45 @@ describe("deciding", () => {
   it("takes up what an earlier run left to a person", async () => {
     const run = await runSpur(RUN, happy());
     expect(run.calls.find(({ label }) => label === "census-w1")!.prompt).toContain("entries under ## handed_over are verified work an earlier run held back, and nobody else takes them up");
+  });
+
+  it("skips an item whose prerequisite nobody brings, and the next census brings that in before all else", async () => {
+    let census = 0;
+    const base = happy({
+      deliver: merged,
+      census: () => ({ gaps_remaining: 5, summary: "", items: (census += 1) === 1 ? items({ slug: "q", after: ["t"] }, { slug: "r", after: ["t"] }, { slug: "s", after: ["u"] }, { slug: "x" }) : items({ slug: "y" }, { slug: "v", closes: ["u"] }, { slug: "t" }) }),
+    });
+    const run = await runSpur({ ...RUN, agents: 1, research_ahead: 1, max_waves: 2 }, (prompt, label) => (label.startsWith("impl-") ? { status: "green", summary: "", ...at(label) } : base(prompt, label)));
+    expect(run.logs).toContain("census w1: skipped until a census brings what they build on: q, r (no t); s (no u)");
+    const asked = run.calls.find(({ label }) => label === "census-w2")!.prompt;
+    expect(asked).toContain("MISSING PREREQUISITES, the one that holds up the most first: t (q, r wait for it); u (s waits for it).");
+    // What was skipped took no agent before its prerequisite was merged.
+    const wrote = run.labels.filter((label) => label.startsWith("impl-")).map((label) => label.slice(5));
+    expect(wrote.slice(0, 2)).toEqual(["x", "t"]);
+    expect(wrote.indexOf("s")).toBeGreaterThan(wrote.indexOf("v"));
+    expect([...run.value.landed].sort()).toEqual(expect.arrayContaining(["q", "r", "s", "t", "v", "x"]));
+    expect(run.value).not.toHaveProperty("skipped");
+  });
+
+  it("names at the end what was skipped and for what, and has the ledger keep it", async () => {
+    const base = happy({ deliver: merged }, items({ slug: "q", after: ["t"] }, { slug: "x" }));
+    const run = await runSpur({ ...RUN, max_waves: 1 }, (prompt, label) => (label.startsWith("impl-") ? { status: "green", summary: "", ...at(label) } : base(prompt, label)));
+    expect(run.value).toMatchObject({ landed: ["x"], skipped: [{ slug: "q", after: ["t"] }], unfinished: [{ slug: "q", attempt: 0 }] });
+    expect(run.calls.find(({ label }) => label.startsWith("ledger-"))!.prompt).toContain('keep each of [{"slug":"q","after":["t"]}] under ## pending, marked (after: …)');
+  });
+
+  it("stops an author before it writes when a prerequisite is missing, at the cost of no attempt", async () => {
+    let census = 0;
+    const base = happy({ deliver: merged, census: () => ({ gaps_remaining: 5, summary: "", items: items({ slug: (census += 1) === 1 ? "q" : "t" }) }) });
+    let asked = 0;
+    const run = await runSpur({ ...RUN, max_waves: 2, max_item_attempts: 1 }, (prompt, label) => {
+      if (label === "impl-q" && (asked += 1) === 1) return { status: "blocked", summary: "there is no t", waits_for: ["t"] };
+      return label.startsWith("impl-") ? { status: "green", summary: "", ...at(label) } : base(prompt, label);
+    });
+    expect(run.logs).toContain("q: parked before a line was written until t");
+    expect(run.calls.find(({ label }) => label === "impl-q")!.prompt).toContain("LOOK FIRST, before you create or write anything");
+    expect(run.calls.filter(({ label }) => label === "impl-q").map(({ prompt }) => prompt.includes("CONTINUE"))).toEqual([false, false]);
+    expect(run.value.landed).toEqual(["t", "q"]);
   });
 
   it("keeps an item set aside when nobody decides", async () => {

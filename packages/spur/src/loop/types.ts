@@ -382,6 +382,12 @@ export interface Gate {
   needs?: Record<string, number>;
 }
 
+/** A prerequisite that no item brings yet, and the items that wait for it. */
+export interface Needed {
+  slug: string;
+  by: string[];
+}
+
 /** An unfinished item's next attempt: the branch it goes on with and what stopped the last one. */
 export interface Retry {
   branch: string;

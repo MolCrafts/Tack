@@ -157,7 +157,7 @@ function pace({ deps, state, settings: { agents }, places, calls, journal, log, 
 }
 
 /** What the run says at its end. */
-function resultOf({ state, settings, ground, trunk, branch, usable, where, calls, rounds, pool, ready, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed }: Run) {
+function resultOf({ state, settings, ground, trunk, branch, usable, where, calls, rounds, pool, ready, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed, skipped }: Run) {
   const { deliver, auditSample } = settings;
   const dependencies = depsGraph.snapshot();
   return {
@@ -192,6 +192,8 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, calls
         why: task.retry?.why ?? (task.work === undefined ? "not started" : "researched, not started"),
       })),
     ],
+    /** Nobody began these: what they build on is not merged. The next census brings that in first. */
+    ...(skipped().length > 0 && { skipped: skipped() }),
     gaps_remaining: state.lastGaps,
     // For a person to read after the fact: the landed items something was held against, those that needed most repair, then the newest.
     audit: of("merged")

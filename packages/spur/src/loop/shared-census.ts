@@ -15,7 +15,7 @@ const LOOK_MS = 20_000;
 const TURN_MS = 60_000;
 
 export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => number) {
-  const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, demand, repository, branch, usableNames, wake } = run;
+  const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, needed, demand, repository, branch, usableNames, wake } = run;
   const { areas, tooling, maxWaves, stallWaves } = settings;
   let looked = 0;
   let elsewhere = 0;
@@ -119,7 +119,7 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
             wanted: Infinity,
             known: [...known].filter((slug) => area === undefined || (areaOf.get(slug) ?? area.id) === area.id),
             mine: mine(held()),
-            parked: [...parked].map(([slug, { on }]) => [slug, on] as const),
+            needed: needed(known),
             taken: [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))],
             level: "",
             everything: { others: mine(others).map(({ item, state: its }) => `${item.slug}: ${item.title} (${its})`), name: [area?.id, part > 1 ? part : undefined].filter((one) => one !== undefined).join("-"), ...(area && { area }) },

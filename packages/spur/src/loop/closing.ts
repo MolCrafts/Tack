@@ -7,7 +7,7 @@ import type { Chief } from "./chief.js";
 import type { Run } from "./run.js";
 
 export function closing(run: Run, chief: Chief, { owed, finishItems }: Lastly) {
-  const { state, settings, calls, journal, office, briefs, leads, log, phase, begin, busy, withLedger, untested, settled, areaOf, sightings, proposed, regressions, of, inHand, wake } = run;
+  const { state, settings, calls, journal, office, briefs, leads, log, phase, begin, busy, withLedger, untested, settled, areaOf, sightings, proposed, regressions, of, inHand, skipped, wake } = run;
   const { deliver } = settings;
 
   /** `look`: the chief looks over the run first; with `last`, it reports. */
@@ -42,7 +42,7 @@ export function closing(run: Run, chief: Chief, { owed, finishItems }: Lastly) {
       const book = (lead: Worker | undefined) =>
         withLedger(() => {
           phase("Ledger");
-          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), held: handed, followUps, durable, learnt, lead });
+          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), skipped: skipped(), held: handed, followUps, durable, learnt, lead });
         });
       const its = new Set(batch.map(({ slug }) => areaOf.get(slug)));
       let tried = 0;

@@ -209,6 +209,15 @@ export function lifecycle(run: Run) {
     }
   }
 
+  /** An item without a branch waits for others: that costs it no attempt. */
+  function skip(task: Task, on: string[], why: string, when: string): void {
+    const { slug } = task.item;
+    parked.set(slug, { task, on, why });
+    journal.write({ e: "parked", slug, on, why });
+    tell(slug, { state: "parked", note: why, asks: on.includes(OWNER), after: depsGraph.prereqs(slug) });
+    log(`${slug}: parked ${when} until ${on.join(", ")}`);
+  }
+
   async function researchTask(task: Task): Promise<void> {
     if (demand.shared && !(await demand.claim(task.item))) {
       researching.delete(task.item.slug);
@@ -248,11 +257,7 @@ export function lifecycle(run: Run) {
               changes: gates.claimOf(work.research.changes),
             }
           : { ...task, work: undefined };
-        parked.set(task.item.slug, { task: nextTask, on: waitOn, why });
-        journal.write({ e: "parked", slug: task.item.slug, on: waitOn, why });
-        tell(task.item.slug, { state: "parked", note: why, asks: waitOn.includes(OWNER), after: depsGraph.prereqs(task.item.slug) });
-        log(`${task.item.slug}: parked after Research until ${waitOn.join(", ")}`);
-        return;
+        return skip(nextTask, waitOn, why, "after Research");
       }
     }
     if (work.research?.status !== "ok") return settle(task, work);
@@ -348,6 +353,14 @@ export function lifecycle(run: Run) {
   /** Judge what an item's steps returned: merge queue, a decision, another attempt on its kept branch, or blocked. */
   function settle(task: Task, work: Work): void {
     const { slug } = task.item;
+    // Its author looked before it wrote: what the item builds on is not there. After a decision it is not asked again.
+    const lacks = work.impl?.status === "blocked" && !work.impl.branch && task.retry === undefined && !decidedOnce(task) ? (work.impl.waits_for ?? []).filter((one) => one !== OWNER && one !== slug && !there().has(one)) : [];
+    if (lacks.length > 0) {
+      const { unresolved, cycles } = linkDeps(task, lacks, { syncCard: true, note: `Depends on prerequisite(s): ${lacks.join(", ")}` });
+      const on = [...unresolved, ...(cycles.length > 0 ? [OWNER] : [])];
+      claims.delete(slug);
+      return skip({ ...task, work: { item: task.item, required: work.required, research: work.research } }, on, cycles.length > 0 ? `dependency cycle with ${cycles.join(", ")}: how to order them` : `after ${on.join(", ")}: ${work.impl!.summary}`, "before a line was written");
+    }
     const why = failure(work);
     if (why !== undefined) {
       const on = waitsFor(task, work);

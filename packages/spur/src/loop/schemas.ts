@@ -65,7 +65,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   };
   const itemSchema = {
     type: "object",
-    required: ["slug", "kind", "title", "acceptance", "rounds", "theory", ...(areas.length ? ["area"] : [])],
+    required: ["slug", "kind", "title", "acceptance", "rounds", "theory", "after", ...(areas.length ? ["area"] : [])],
     properties: {
       ...(areas.length ? { area: { type: "string", enum: areas.map(({ id }) => id), description: "the area this item moves forward" } } : {}),
       slug: { type: "string", description: "kebab-case id, stable across waves" },
@@ -86,7 +86,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
       theory: { type: "boolean", description: "false when what to change is clear from this item and the code (a rule to enforce, a wrong bound, a missing check): the worker who writes then begins at once, so acceptance, rationale and files must say all it needs. true when an algorithm has to be understood, derived or designed first" },
       touches: { type: "array", items: { type: "string" }, description: "with theory=false: the existing files this item edits, as repository-relative paths; [] otherwise" },
-      after: { type: "array", items: { type: "string" }, description: "slugs of prerequisite items that must be merged before this item starts" },
+      after: { type: "array", items: { type: "string" }, description: "slugs of the items that bring what this one builds on and the tree does not have; it is not begun before they are merged. [] when you looked and all of it is there" },
     },
   };
   const handoverSchema = {

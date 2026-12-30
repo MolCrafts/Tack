@@ -31,7 +31,7 @@ import { itemSteps } from "./steps.js";
 import { Talk } from "./talk.js";
 import { type ClusterStatus, firstSize, look, type Traffic } from "./throttle.js";
 import type { Direct, JobSizes, Trunk } from "./trunk.js";
-import type { Done, Item, Outcome, PauseMode, Report, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
+import { type Done, type Item, type Needed, type Outcome, OWNER, type PauseMode, type Report, type ResourceLogEntry, type Settled, type StopPolicy, type Task, type Work } from "./types.js";
 
 export interface LoopDeps {
   /** The run's arguments, read (./settings.ts). */
@@ -394,6 +394,15 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   /** Every gap the target branch no longer has. */
   const there = () => new Set([...of("merged").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]), ...remoteMerged]);
 
+  /** What items set aside wait for and nobody brings, the one that holds up the most of them first. `known`: what is at work or ended. */
+  const needed = (known: ReadonlySet<string>): Needed[] => {
+    const here = there();
+    const missing = new Set([...parked.values()].flatMap(({ on }) => on).filter((one) => one !== OWNER && !known.has(one) && !here.has(one)));
+    return [...missing].map((slug) => ({ slug, by: depsGraph.allDependents(slug).filter((one) => parked.has(one)) })).sort((a, b) => b.by.length - a.by.length);
+  };
+  /** Items nobody has begun, because what they build on is not merged. */
+  const skipped = () => [...parked].flatMap(([slug, { task, on }]) => (task.retry === undefined && !task.begun && !on.includes(OWNER) ? [{ slug, after: on }] : []));
+
   /** Where the items of an area stand, a line each: those at work, and the last that ended. */
   const standing = (area: string): string[] => {
     const its = (slug: string) => (areaOf.get(slug) ?? settings.fields[0]!.id) === area;
@@ -544,7 +553,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     gates, places, calls, office, briefs, leads, trunk, item, demand,
     pool, ready, researching, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
-    of, landed, tell, told, isTooling, isSplit, plain, placed, held, there, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,
+    of, landed, tell, told, isTooling, isSplit, plain, placed, held, there, needed, skipped, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,
     running, spawn, withLedger, begin, next, wake,
   };
 }

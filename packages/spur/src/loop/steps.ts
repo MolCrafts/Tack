@@ -568,7 +568,7 @@ export function itemSteps(deps: StepsDeps) {
           given(s.item) +
           (cont
             ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: an agent that had no part in it decides then how it goes on. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
-            : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
+            : `LOOK FIRST, before you create or write anything: is everything this item builds on in ${base(s.item)} (the energy before its forces, the interface before its backends)? When something is missing that another item has to bring, stop there: no worktree, no branch, no code. Return status=blocked with waits_for naming that item, and leave branch out. This costs the item no attempt. What belongs to this item is no prerequisite. Else: IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
           (s.item.decision ? `DECISION: ${s.item.decision}. ` : "") +
           scopeOf(s.item) +
           `${s.research.plan ? `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research.algorithm}. Oracle sources: ${s.research.oracle_files}. Plan: ${s.research.plan}. Make it fast from the start: ${s.research.optimizations ?? "follow the oracle's layout"}. ` : "There is no plan: what to change is clear from the item, so begin at its files. Where that turns out wrong, ask. "}${s.research.lead ? `THE LEAD ORDERS: ${s.research.lead} ` : ""}` +
@@ -586,6 +586,8 @@ export function itemSteps(deps: StepsDeps) {
           "Return worktree_path, branch and head_sha." +
           clusterNote(s.item.slug, "build", "cpu"),
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: schemas.stage, worktree: !cont?.worktree },
+        // It stopped for something that is there now.
+        ({ status, branch: its, waits_for = [] }) => status !== "blocked" || Boolean(its) || waits_for.length === 0 || (s.item.decision === undefined && missing(waits_for).length > 0),
       );
       return { ...s, impl, author: worker(keyOf(s, `impl-${s.item.slug}`)) };
     },

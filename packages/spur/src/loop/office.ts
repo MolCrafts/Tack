@@ -11,7 +11,7 @@ import type { Handed } from "./handover.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
-import { type Booked, type Census, type Culprits, type Decision, type Deliver, type Done, type Item, OWNER, type Settled, type Suggestion, type Task } from "./types.js";
+import { type Booked, type Census, type Culprits, type Decision, type Deliver, type Done, type Item, type Needed, OWNER, type Settled, type Suggestion, type Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve, briefs }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask; briefs: Briefs }) {
   const { oracle, mode, areas, deliver, ledger, branchPrefix, feedback } = settings;
@@ -27,13 +27,13 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
     );
   };
   return {
-    /** The gaps to take next. `known` are not to be named again, `mine` are at work, `parked` wait for others, `taken` are files being restructured. */
+    /** The gaps to take next. `known` are not to be named again, `mine` are at work, `needed` is what items set aside wait for, `taken` are files being restructured. */
     census: ({
       round,
       wanted,
       known,
       mine,
-      parked,
+      needed,
       taken,
       level,
       everything,
@@ -42,7 +42,7 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       wanted: number;
       known: readonly string[];
       mine: readonly Task[];
-      parked: readonly (readonly [slug: string, on: readonly string[]])[];
+      needed: readonly Needed[];
       taken: readonly string[];
       level: string;
       /** Every gap, of one area where there are several, for a backlog that others take from too; `others` is what is on it. */
@@ -66,8 +66,9 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
           `Entries of ## pending marked (review) are improvements an independent review left (kind refactor or perf): candidates whatever the mode, at most one for every four other picks, and only when they make the coming items cheaper or a hot path faster. A foothold is not a closed capability. Read ${ledger}: its pending and blocked entries are candidates; entries under ## in_progress are unfinished work from an earlier run: return them in items first (they count toward your picks), with continue_branch (the kept branch) and continue_why (where it stopped); ${round === 1 ? `so is every branch under ${branchPrefix} with commits that ${branch} lacks and that no section mentions (a run that was cut off; not ${branchPrefix}verification or ${branchPrefix}merge-queue); ` : ""}entries under ## handed_over are verified work an earlier run held back, and nobody else takes them up: unless their branch is merged, return them in items the same way, with what was held against them as continue_why; do not repeat: ${known.length ? [...new Set(known)].join(", ") : "none"}. ` +
           briefNote(everything?.area?.id) +
           (mine.length ? `Being worked on right now, by this run: ${mine.map((task) => `${task.item.slug}${task.retry ? ` (branch ${task.retry.branch}: ${task.retry.why})` : ""}`).join("; ")}; leave them as in progress. ` : "") +
-          (parked.length
-            ? `PREREQUISITES: ${parked.map(([slug, on]) => `${slug} stands still until ${on.join(" and ")}`).join("; ")}. Pick what they wait for before anything else, except "${OWNER}": that is a decision, and it is being taken. `
+          "PREREQUISITES: before you return an item, look in the tree whether everything it builds on is there (the energy before its forces, the interface before its backends, the base method before its variants). Name in after what is not, by the slug of the item that brings it, and return that item too; where the ledger has none, make one. An item that has to wait is written down and skipped until those are merged: nobody begins it, and it does not count toward your picks. An entry of ## pending marked (after: …) waits for what is named there; keep these marks when you write the list, and add them. " +
+          (needed.length
+            ? `MISSING PREREQUISITES, the one that holds up the most first: ${needed.map(({ slug, by }) => `${slug} (${by.join(", ")} ${by.length === 1 ? "waits" : "wait"} for it)`).join("; ")}. Bring in every one of them now, before anything else and beyond your picks: as an item with exactly that slug, or, when another item delivers it, with that slug in its closes. `
             : "") +
           (everything !== undefined
             ? (everything.area
@@ -148,6 +149,7 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       merged,
       blocked,
       again,
+      skipped,
       held,
       followUps,
       durable,
@@ -158,6 +160,8 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       merged: readonly Settled[];
       blocked: readonly Settled[];
       again: readonly Settled[];
+      /** Items nobody has begun, and what they wait for. */
+      skipped: readonly { slug: string; after: string[] }[];
       held: readonly Settled["note"][];
       followUps: readonly (Suggestion & { from: string })[];
       durable: Item | undefined;
@@ -170,6 +174,7 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
           `LEDGER round ${round}. Update ${ledger}: move ${JSON.stringify(merged.map((entry) => entry.slug))} to ## done with the date and their notes ${JSON.stringify(merged.map(({ note: g }) => ({ slug: g.slug, closes: g.closes, evidence: g.evidence, backends: g.backends, speed: g.speed, accuracy: g.accuracy, optimize: g.optimize })))}; ` +
           `record ${JSON.stringify(blocked.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## blocked with the reason and the kept branch; ` +
           (again.length ? `put ${JSON.stringify(again.map((entry) => ({ slug: entry.slug, ...entry.note })))} under ## in_progress (unfinished, continued on the kept branch, with the numbers so far and what it waits for), never under blocked, and out of ## done where one had got there: its merge was taken back; ` : "") +
+          (skipped.length ? `keep each of ${JSON.stringify(skipped)} under ## pending, marked (after: …) with what it waits for; ` : "") +
           (merged.some(({ note }) => note.closes?.length) ? "remove from ## pending every gap a done item closes; " : "") +
           (held.length ? `put ${JSON.stringify(held.map((h) => ({ slug: h.slug, branch: h.branch, why: h.why, evidence: h.evidence })))} under ## handed_over with the reason; ` : "") +
           (followUps.length

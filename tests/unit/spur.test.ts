@@ -350,7 +350,7 @@ describe("spur workflow", () => {
       return label.startsWith("impl-") ? { ...(base(prompt, label) as object), ...at } : base(prompt, label);
     });
     expect(run.logs).toContain("gw: set aside until solver: implement: needs the device loop");
-    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("gw stands still until solver");
+    expect(run.calls.find((c) => c.label === "census-w2")!.prompt).toContain("solver (gw waits for it)");
     expect(run.logs).toContain("gw: goes on, solver merged");
     // Waiting was no attempt, and nobody tried again meanwhile.
     expect(run.calls.filter((c) => c.label === "impl-gw").map((c) => c.prompt.match(/attempt \d+/)?.[0])).toEqual([undefined, "attempt 1"]);
