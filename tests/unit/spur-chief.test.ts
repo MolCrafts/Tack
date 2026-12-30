@@ -146,6 +146,16 @@ describe("the chief", () => {
     expect(run.value.report).toMatch(/^done\nMerged although something was held against it: df-mp2: .*the parser refuses them.*merged all the same: closed shells only/s);
   });
 
+  it("names what it did in the report, also what it did at an earlier look and no longer remembers", async () => {
+    const journal = Journal.open("told");
+    journal.write({ e: "chief", upto: 0, covered: 0, shares: {}, first: [], holdNew: false, words: [], decided: ["new items begin again. Why: two of three places stood empty"] });
+    const run = await runSpur({ ...ARGS, areas: ["A"] }, happy({ chief: gives({ report: "I changed nothing.", why: "one area carries the goal", shares: [{ area: "A", share: 2 }] }) }, [{ ...ITEM, area: "A" }]), { journal });
+    expect(run.calls.find(({ label }) => label === "chief-1")!.prompt).toContain("YOU DECIDED, and no report has told it yet: new items begin again");
+    expect(run.value.report).toContain("- new items begin again. Why: two of three places stood empty");
+    expect(run.value.report).toContain("- places among the areas: A 2. Why: one area carries the goal");
+    expect(journal.past().chief!.decided).toBeUndefined();
+  });
+
   it("does not stop the run when it gives no answer", async () => {
     const run = await runSpur(ARGS, happy({ chief: () => null }));
     expect(run.value.landed).toEqual(["df-mp2"]);

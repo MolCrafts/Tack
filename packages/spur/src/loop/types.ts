@@ -349,6 +349,8 @@ export interface Retro {
 
 /** What the chief of staff answers (./chief.ts): what it learnt, the levers it pulls, and its report. */
 export interface Steering extends Retro {
+  /** Why it pulled the levers it pulled. */
+  why?: string;
   report?: string;
   shares?: { area: string; share: number }[];
   first?: string[];

@@ -234,7 +234,7 @@ when the run is carried on. It writes no code and starts no job, and accuracy, t
 its to loosen.
 
 Its report says what was merged, what limits the run, what it decided and why, and what comes next. Tack adds
-every branch that was merged although something was held against it, with the reason. The report is in the log of the run's
+what the chief did since the last report, as it was carried out and with the reason, and every branch that was merged although something was held against it, with the reason. The report is in the log of the run's
 session, and the last one is `report` in the result.
 
 <a id="what-an-agent-knows"></a>

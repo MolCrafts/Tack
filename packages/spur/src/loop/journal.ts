@@ -35,7 +35,7 @@ export type Entry =
   | { e: "refused"; key: string }
   | { e: "answer"; key: string; value: unknown }
   /** The chief looked at everything settled up to here; what it left in force; its reports cover the first `covered`. */
-  | { e: "chief"; upto: number; covered: number; shares: Record<string, number>; first: string[]; holdNew: boolean; words: { area: string; text: string }[]; report?: Report }
+  | { e: "chief"; upto: number; covered: number; shares: Record<string, number>; first: string[]; holdNew: boolean; words: { area: string; text: string }[]; /** What no report has told yet. */ decided?: string[]; report?: Report }
   /** A part of an area has a lead of its own from here on. */
   | ({ e: "area" } & NewArea)
   /** Verified green item waiting in the merge queue, restorable directly on restart. */

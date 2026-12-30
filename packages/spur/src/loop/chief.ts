@@ -101,6 +101,7 @@ export function chief(run: Run, { take }: Lifecycle) {
         `${deps.measures?.() ? `NUMBERS: ${deps.measures()}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
         `AREAS and their items now:\n${lines.join("\n")}\n` +
         `LEVERS in force: ${state.holdNew ? "no new item begins; " : ""}first: ${state.first.join(", ") || "none"}.\n` +
+        `${state.decided.length > 0 ? `YOU DECIDED, and no report has told it yet: ${state.decided.join(" | ")}\n` : ""}` +
         `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
         office.findings(look, proposed) +
         "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines). " +
@@ -120,14 +121,15 @@ export function chief(run: Run, { take }: Lifecycle) {
       const durable = steer(answer);
       if (report || answer.report?.trim()) {
         const overruled = against(settled.slice(covered, upto));
-        const text = [answer.report?.trim() || answer.summary, ...(overruled.length > 0 ? [`Merged although something was held against it: ${overruled.join("; ")}`] : [])].join("\n");
+        const text = [answer.report?.trim() || answer.summary, ...(state.decided.length > 0 ? [`Decided since the last report: ${state.decided.join("\n- ").replace(/^/, "\n- ")}`] : []), ...(overruled.length > 0 ? [`Merged although something was held against it: ${overruled.join("; ")}`] : [])].join("\n");
         covered = upto;
+        state.decided = [];
         state.report = { at: new Date().toISOString(), text };
         reported = Date.now();
         fact({ fact: "report", text });
         log(`REPORT: ${text}`);
       }
-      journal.write({ e: "chief", upto, covered, shares: Object.fromEntries(state.shares), first: state.first, holdNew: state.holdNew, words: leads.unheard(), ...(state.report && { report: state.report }) });
+      journal.write({ e: "chief", upto, covered, shares: Object.fromEntries(state.shares), first: state.first, holdNew: state.holdNew, words: leads.unheard(), ...(state.decided.length > 0 && { decided: state.decided }), ...(state.report && { report: state.report }) });
       return durable;
     } finally {
       busy.chief = false;
@@ -137,48 +139,56 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** Pulls the levers; returns the one durable fix against what recurs, where there is a new one. */
   function steer(answer: Steering): Item | undefined {
+    const done: string[] = [];
+    const did = (what: string) => {
+      log(`chief: ${what}`);
+      done.push(what);
+    };
     const known = new Set(settings.fields.map(({ id }) => id));
     for (const { id, name, from, items } of answer.areas ?? []) {
       if (!/^[\w.-]+$/.test(id) || known.has(id) || !known.has(from)) continue;
       const slugs = items.filter((slug) => held().some(({ item }) => item.slug === slug));
       addArea({ id, name, from, slugs });
       known.add(id);
-      log(`chief: ${id} (${name}) has a lead of its own now, with ${slugs.join(", ") || "no item yet"}`);
+      did(`${id} (${name}) has a lead of its own now, with ${slugs.join(", ") || "no item yet"}`);
     }
     if (answer.shares !== undefined && answer.shares.length > 0) {
       state.shares = new Map(answer.shares.filter(({ area, share }) => known.has(area) && share > 0).map(({ area, share }) => [area, Math.min(share, 10)]));
-      log(`chief: places among the areas: ${[...state.shares].map(([area, share]) => `${area} ${share}`).join(", ")}`);
+      did(`places among the areas: ${[...state.shares].map(([area, share]) => `${area} ${share}`).join(", ")}`);
     }
     if (answer.first !== undefined) {
       state.first = answer.first.filter((slug) => held().some(({ item }) => item.slug === slug));
-      if (state.first.length > 0) log(`chief: first ${state.first.join(", ")}`);
+      if (state.first.length > 0) did(`first ${state.first.join(", ")}`);
     }
     if (answer.hold_new !== undefined && answer.hold_new !== state.holdNew) {
       state.holdNew = answer.hold_new;
-      log(`chief: ${state.holdNew ? "no new item begins until what was begun is through" : "new items begin again"}`);
+      did(`${state.holdNew ? "no new item begins until what was begun is through" : "new items begin again"}`);
     }
     for (const { area, text } of answer.words ?? [])
       if (known.has(area)) {
         leads.tell(area, text);
-        log(`chief to the lead of ${area}: ${text}`);
+        did(`to the lead of ${area}: ${text}`);
       }
     // Winding down, nothing new begins: what it wants is in its report and, as findings, in the ledger.
     const open = state.dry === undefined && rounds.census < maxWaves;
     for (const item of (answer.items ?? []).slice(0, MOST_ITEMS)) {
       if (!open || run.taken.has(item.slug)) continue;
       take({ item, round: rounds.census, touches: [], rewrites: [] }, true);
-      log(`chief: ${item.slug} (${item.kind}) queued: ${item.title}`);
+      did(`${item.slug} (${item.kind}) queued: ${item.title}`);
     }
     for (const line of briefs.put(answer.briefs)) log(line);
     for (const finding of answer.findings ?? []) sightings[finding.key] = Math.max((sightings[finding.key] ?? 0) + 1, finding.count ?? 1);
     regressions.push(...(answer.regressions ?? []));
     const next = gates.durableItem(answer, sightings, [...proposed, ...landed()]);
     // One tooling item at a time, beside the work the goal asks for.
-    if (next === undefined || !tooling || [...pool, ...ready, ...researching.values(), ...writing.values(), ...approving.values()].some(isTooling)) return undefined;
-    proposed.push(next.slug);
-    if (open) take({ item: next, round: rounds.census, touches: [], rewrites: [] }, true);
-    log(`chief: ${next.shared_cause} recurs, ${next.slug} queued`);
-    return next;
+    const durable = next !== undefined && tooling && ![...pool, ...ready, ...researching.values(), ...writing.values(), ...approving.values()].some(isTooling) ? next : undefined;
+    if (durable !== undefined) {
+      proposed.push(durable.slug);
+      if (open) take({ item: durable, round: rounds.census, touches: [], rewrites: [] }, true);
+      did(`${durable.shared_cause} recurs, ${durable.slug} ${open ? "queued" : "proposed"}`);
+    }
+    if (done.length > 0) state.decided.push(`${done.join("; ")}${answer.why?.trim() ? `. Why: ${answer.why.trim()}` : ""}`);
+    return durable;
   }
 
   const ROLE =
@@ -188,15 +198,16 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   // What an earlier part of the run left in force.
   if (past.chief !== undefined) {
-    const { upto, covered: before, shares, first, holdNew, words, report } = past.chief;
+    const { upto, covered: before, shares, first, holdNew, words, decided = [], report } = past.chief;
     for (const { area, text } of words) leads.tell(area, text);
     state.reviewed = Math.min(upto, past.settled.length);
     covered = Math.min(before, state.reviewed);
     state.shares = new Map(Object.entries(shares));
     state.first = first;
     state.holdNew = holdNew;
+    state.decided = [...decided];
     if (report !== undefined) state.report = report;
   }
 
-  return { round, watch, mind: () => every(1, () => Promise.resolve(watch())), };
+  return { round, watch, mind: () => every(1, () => Promise.resolve(watch())) };
 }

@@ -142,6 +142,8 @@ interface State {
   shares: Map<string, number>;
   first: string[];
   holdNew: boolean;
+  /** What it did since its last report, as Tack carried it out: the report says it, whatever the chief remembers. */
+  decided: string[];
   /** Its last report. */
   report: Report | undefined;
   /** What the last stage could not remove, and why. */
@@ -299,6 +301,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     shares: new Map(),
     first: [],
     holdNew: false,
+    decided: [],
     report: undefined,
     unswept: [],
     clusterLoad: new Map(),

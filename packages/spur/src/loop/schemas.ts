@@ -420,6 +420,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     properties: {
       ...retroSchema.properties,
       report: { type: "string", description: "for the person who started the run, when the step asks for it; '' otherwise" },
+      why: { type: "string", description: "one or two sentences: why you pulled the levers you pulled now; '' when you pulled none" },
       shares: {
         type: "array",
         description: "how the places are divided among the areas: 1 is the usual share, 2 twice as much. An area left out has 1. [] leaves it as it is",

@@ -165,6 +165,7 @@ export function lifecycle(run: Run) {
     const { text } = answer;
     const decision = choices.includes(answer.decision) ? answer.decision : "give_up";
     log(`${slug}: decided, ${decision.replace("_", " ")}: ${text}`);
+    state.decided.push(`${slug}: ${decision.replace("_", " ")}: ${text}`);
     tell(slug, { decision: text });
     if (decision === "give_up") {
       parked.delete(slug);
