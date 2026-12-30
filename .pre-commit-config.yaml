@@ -1,0 +1,52 @@
+# Layered, speed-budgeted git hooks for Tack (mirrors .githooks/ and CI).
+# - pre-commit / pre-merge-commit (<= 5s): fast static checks scoped to touched files.
+# - pre-push (<= 45s): affected-only workspace build + affected unit test subset (never full suite / browser).
+# Evolution rule: promote a CI failure here only after >= 2 occurrences AND only if deterministic and < 2s;
+# prefer enabling an existing linter rule over adding a new hook process, and retire stale hooks regularly.
+default_install_hook_types: [pre-commit, pre-merge-commit, pre-push]
+default_stages: [pre-commit, pre-merge-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c
+    hooks:
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-json
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: end-of-file-fixer
+        exclude: '^package-lock\.json$'
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        exclude: '^package-lock\.json$'
+
+  - repo: local
+    hooks:
+      - id: hygiene
+        name: staged hygiene & workflow policy
+        entry: node scripts/check-hygiene.ts
+        language: system
+        pass_filenames: true
+
+      - id: lint
+        name: rslint + neutral check
+        entry: npm run -s lint
+        language: system
+        pass_filenames: false
+        files: '\.(?:ts|tsx|js|jsx|mjs|cjs)$|^rslint\.config\.ts$'
+
+      - id: typecheck
+        name: tsc + client check
+        entry: npm run -s typecheck
+        language: system
+        pass_filenames: false
+        files: '\.(?:ts|tsx|js|jsx|mjs)$|^tsconfig.*\.json$'
+
+      - id: affected-tests
+        name: affected packages build & unit tests
+        entry: node scripts/check-affected.ts
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
