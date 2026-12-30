@@ -9,11 +9,13 @@
  * is the branch `<prefix>green`: new work starts there, and only it may be published.
  */
 import { execFile } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { runProcess } from "@tack/devkit";
+import { joinAdditions } from "./additions.js";
+import { namesIn, pathsIn } from "./complaints.js";
 
 export interface Ran {
   ok: boolean;
@@ -32,12 +34,19 @@ export interface Refused {
   output: string;
 }
 
+/** A commit on the target branch that this run did not bring there. */
+export interface Direct {
+  commit: string;
+  author: string;
+  subject: string;
+}
+
 /** What became of the target branch: it took the commit, somebody moved it meanwhile, or git would not move it and said why. */
 export type Landing = "landed" | "moved" | { refused: string };
 
 export interface Trunk {
-  /** Put the merge worktree on the target branch and merge these into it, one after another. `inside` were in it before. */
-  gather(branches: readonly string[]): Promise<{ merged: { branch: string; commit: string }[]; inside: string[]; refused: Refused[] }>;
+  /** Put the merge worktree on the target branch and merge these into it, one after another. `inside` were in it before; `joined`: shared files in which both sides only added, and both additions were kept. */
+  gather(branches: readonly string[]): Promise<{ merged: { branch: string; commit: string; joined?: string[] }[]; inside: string[]; refused: Refused[] }>;
   /** The merge commit that brought this branch, as it is now, into the target branch. */
   mergeOf(branch: string): Promise<string | undefined>;
   /** The commit of the target branch that took this merge out of it again. */
@@ -46,6 +55,10 @@ export interface Trunk {
   revert(merge: string): Promise<Refused | undefined>;
   /** The quick check: of the merge worktree, or of an item's own. */
   check(worktree?: string): Promise<Ran>;
+  /** Which one of these merges a failed check speaks of: most of the files and names in its errors are in no other. */
+  suspect(output: string, merges: readonly string[]): Promise<string | undefined>;
+  /** What others put on the target branch since this commit, newest first. */
+  direct(since: string): Promise<Direct[]>;
   /** Move the target branch to what the merge worktree holds. */
   land(): Promise<Landing>;
   /** What decides whether git moves the target branch: another answer says that it is worth trying again. */
@@ -85,8 +98,10 @@ const failed = (command: string, path: string): string => {
   return `${last}\n$ ${command}\n${said}`;
 };
 
-export function trunk(cwd: string, commands: MergeCommands, names: { target: string; prefix: string }, signal: AbortSignal): Trunk {
-  const { target, prefix } = names;
+export function trunk(cwd: string, commands: MergeCommands, names: { target: string; prefix: string; shared?: readonly string[] }, signal: AbortSignal): Trunk {
+  const { target, prefix, shared = [] } = names;
+  /** Commits of the target branch that this run put there. */
+  const landed = new Set<string>();
   const git = (dir: string, ...args: string[]) =>
     new Promise<{ code: number; out: string }>((resolve) => {
       execFile("git", ["-C", dir, ...args], { timeout: 1_800_000, maxBuffer: 64 * 1024 * 1024 }, (error, out, err) => resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : -1, out: out + (error === null ? "" : err) }));
@@ -140,12 +155,33 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     return { branch, files, standing, output: output.slice(-TAIL) };
   };
 
+  /** Settle a merge that stopped, where all that is in conflict are shared files and both sides only added to them. */
+  const join3 = async (dir: string): Promise<string[] | undefined> => {
+    const stages = new Map<string, number>();
+    for (const line of (await must(dir, "ls-files", "-u", "-z")).split("\0").filter(Boolean)) {
+      const path = line.slice(line.indexOf("\t") + 1);
+      stages.set(path, (stages.get(path) ?? 0) + 1);
+    }
+    const files = [...stages.keys()];
+    // Without three versions one side added, removed or renamed the file itself.
+    if (files.length === 0 || [...stages].some(([path, versions]) => versions !== 3 || !shared.includes(path))) return undefined;
+    const settled: [string, string][] = [];
+    for (const path of files) {
+      const text = joinAdditions(readFileSync(join(dir, path), "utf8"));
+      if (text === undefined) return undefined;
+      settled.push([path, text]);
+    }
+    for (const [path, text] of settled) writeFileSync(join(dir, path), text);
+    await must(dir, "add", "--", ...files);
+    return (await git(dir, "commit", "--no-edit")).code === 0 ? files : undefined;
+  };
+
   return {
     async gather(branches) {
       const dir = await own("merge-queue");
       await must(dir, "reset", "--hard", target);
       const start = await must(dir, "rev-parse", "HEAD");
-      const merged: { branch: string; commit: string }[] = [];
+      const merged: { branch: string; commit: string; joined?: string[] }[] = [];
       const inside: string[] = [];
       const refused: Refused[] = [];
       for (const branch of branches) {
@@ -154,8 +190,9 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
           continue;
         }
         const before = await must(dir, "rev-parse", "HEAD");
-        const { code, out } = await git(dir, "merge", "--no-ff", "-m", `Merge branch '${branch}' into ${target}`, branch);
-        if (code === 0) merged.push({ branch, commit: await must(dir, "rev-parse", "HEAD") });
+        const { code, out } = await git(dir, "-c", "merge.conflictStyle=diff3", "merge", "--no-ff", "-m", `Merge branch '${branch}' into ${target}`, branch);
+        const joined = code === 0 ? [] : await join3(dir);
+        if (joined !== undefined) merged.push({ branch, commit: await must(dir, "rev-parse", "HEAD"), ...(joined.length > 0 && { joined }) });
         else {
           refused.push(await refusal(dir, branch, out));
           await must(dir, "reset", "--hard", before);
@@ -179,6 +216,28 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
       const base = await must(dir, "merge-base", target, "HEAD");
       return run(commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
     },
+    async suspect(output, merges) {
+      const votes = new Map<string, number>();
+      const brought = await Promise.all(
+        merges.map(async (merge) => {
+          const files = (await must(cwd, "diff", "--name-only", `${merge}^1`, merge)).split("\n").filter(Boolean);
+          const added = (await must(cwd, "diff", "-U0", `${merge}^1`, merge)).split("\n").filter((line) => line.startsWith("+")).join("\n");
+          return { merge, files, words: new Set(added.match(/\w{8,}/g) ?? []) };
+        }),
+      );
+      const vote = (has: (one: (typeof brought)[number]) => boolean) => {
+        const [one, ...more] = brought.filter(has);
+        if (one !== undefined && more.length === 0) votes.set(one.merge, (votes.get(one.merge) ?? 0) + 1);
+      };
+      for (const path of pathsIn(output)) vote(({ files }) => files.some((file) => path === file || path.endsWith(`/${file}`)));
+      for (const name of namesIn(output)) vote(({ words }) => words.has(name));
+      const [first, second] = [...votes].sort(([, a], [, b]) => b - a);
+      return first !== undefined && first[1] !== second?.[1] ? first[0] : undefined;
+    },
+    async direct(since) {
+      const said = await must(cwd, "log", "--first-parent", "--format=%H%x09%an%x09%s", `${since}..${target}`);
+      return said.split("\n").filter(Boolean).map((line) => line.split("\t")).filter(([commit]) => !landed.has(commit!)).map(([commit, author = "", ...subject]) => ({ commit: commit!, author, subject: subject.join(" ") }));
+    },
     async mergeOf(branch) {
       const tip = await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
       if (tip.code !== 0) return undefined;
@@ -191,9 +250,13 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     },
     async land() {
       const commit = await must(await own("merge-queue"), "rev-parse", "HEAD");
+      const mine = await must(cwd, "rev-list", "--first-parent", `${target}..${commit}`);
       const home = await treeOf(target);
       const { code, out } = home === undefined ? await git(cwd, "fetch", ".", `${commit}:refs/heads/${target}`) : await git(home, "merge", "--ff-only", commit);
-      if (code === 0) return "landed";
+      if (code === 0) {
+        for (const one of mine.split("\n")) landed.add(one);
+        return "landed";
+      }
       // Built on the newest commit there, it could have gone in: then something else is in the way.
       return (await contains(commit, target)) ? { refused: out.trim().slice(-TAIL) || `git ended with code ${code}` } : "moved";
     },

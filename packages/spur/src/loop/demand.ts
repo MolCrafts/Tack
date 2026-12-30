@@ -13,6 +13,9 @@ import type { Item } from "./types.js";
 const RETRY_MS = 60_000;
 /** Minutes between two signs that the items of this run are still at work: several fit in a lease. */
 export const RENEW_MIN = 20;
+/** After a cancel the run's own waiting is over at once; what is being written still gets this long. */
+const CANCELLED_MS = 10_000;
+const late = (ms: number) => new Promise<void>((resolve) => void setTimeout(resolve, Math.min(ms, CANCELLED_MS)).unref());
 /** The end of a run waits for what is still to be written, as long as it gets less in this time. */
 export const FLUSH_MS = 5 * 60_000;
 
@@ -28,6 +31,8 @@ export function demand(backlog: Backlog, { log, wait }: { log(line: string): voi
   let showing: Promise<void> | undefined;
   let ending: Promise<void> | undefined;
   let away = false;
+  /** The run is cancelled: what cannot be written now is not tried again. */
+  let cancelled = false;
 
   async function insist<T>(what: string, work: () => Promise<T>): Promise<T> {
     for (;;) {
@@ -58,9 +63,9 @@ export function demand(backlog: Backlog, { log, wait }: { log(line: string): voi
 
   /** Has written what people are to see, at the pace the backlog takes it. */
   function show(): void {
-    if (showing !== undefined || backlog.unshown() === 0) return;
+    if (cancelled || showing !== undefined || backlog.unshown() === 0) return;
     showing = insist("what people see is behind", () => backlog.show())
-      .catch(() => undefined)
+      .catch(() => void (cancelled = true))
       .finally(() => {
         showing = undefined;
         show();
@@ -73,8 +78,8 @@ export function demand(backlog: Backlog, { log, wait }: { log(line: string): voi
     for (let before = left(); before > 0; before = left()) {
       show();
       let over = false;
-      await Promise.race([Promise.all([...chains.values(), showing, ending]).then(() => (over = true)), wait(ms)]);
-      if (!over && left() >= before) break;
+      await Promise.race([Promise.all([...chains.values(), showing, ending]).then(() => (over = true)), wait(ms).catch(() => late(ms))]);
+      if (cancelled || (!over && left() >= before)) break;
     }
     return left();
   }

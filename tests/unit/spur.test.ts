@@ -4,7 +4,8 @@
  * in spur-resume.test.ts.
  */
 import { describe, expect, it } from "@rstest/core";
-import { drive, EVIDENCE, happy, ITEM, NO_GIT, PROVEN, type Reply, runSpur } from "../spur-loop.ts";
+import { workerPrompt } from "../../packages/spur/src/core/prompt.ts";
+import { drive, EVIDENCE, happy, ITEM, NO_GIT, type Reply, runSpur } from "../spur-loop.ts";
 import { readSettings } from "../../packages/spur/src/loop/settings.ts";
 
 describe("spur workflow", () => {
@@ -54,7 +55,7 @@ describe("spur workflow", () => {
   it("takes a gap through every stage, ports to a remote GPU backend through molq, merges and stops when no gaps remain", async () => {
     const run = await runSpur({ target: "Atomiverse", oracle: "PySCF", optimize_rounds: 1 }, happy());
     expect(run.labels).toEqual([
-      "bootstrap", "verifier", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "review-df-mp2", "simplify-df-mp2", "optimize-df-mp2-1", "verify-df-mp2",
+      "bootstrap", "census-w1", "research-df-mp2", "impl-df-mp2", "port-df-mp2-cuda", "review-df-mp2", "simplify-df-mp2", "optimize-df-mp2-1", "verify-df-mp2",
       "deliver-w1", "retro-w1", "census-w2", "ledger-w1",
     ]);
     expect(run.value).toMatchObject({ status: "no_gaps", landed: ["df-mp2"], blocked: [], backends: [{ name: "cpu", where: "remote" }, { name: "cuda", where: "remote" }], compute: { cluster: "lavas" } });
@@ -715,12 +716,6 @@ describe("spur workflow", () => {
     expect(run.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("Branches that are right alone can be wrong together.");
   });
 
-  it("proves the verification skill on a backend that runs here, so that the run does not wait in a cluster's queue", async () => {
-    const verifier = async (args: object) => (await runSpur({ max_waves: 1, ...args }, happy())).calls.find((c) => c.label === "verifier")!.prompt;
-    expect(await verifier({ compute: { local: true } })).toContain("Drive it on cpu, which runs here at once");
-    expect(await verifier({})).not.toContain("runs here at once");
-  });
-
   it("asks for a representative benchmark also when speed is no gate", async () => {
     const run = await runSpur({ require_perf: false, max_waves: 1, benchmark_rule: "about 50,000 atoms" }, happy());
     const prompt = run.calls.find((c) => c.label === "verify-df-mp2")!.prompt;
@@ -905,29 +900,51 @@ describe("spur workflow", () => {
     expect(run.value.agents_used).toBeLessThanOrEqual(60);
   });
 
-  it("trusts a verification skill only once it has driven a feature", async () => {
-    const run = await runSpur({ target: "Atomiverse", max_waves: 1, verification: { skill: ".agents/skills/verify-atomiverse" } }, happy());
-    expect(run.value).toMatchObject({ verifier: { status: "proven", skill: ".agents/skills/verify-atomiverse" } });
-    expect(run.calls.find((c) => c.label === "verifier")!.prompt).toContain("It is .agents/skills/verify-atomiverse.");
-    expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("Follow it instead of rediscovering those steps");
-
-    // Generated, called proven, but with no drive behind it: a draft.
-    const draft = await runSpur({ max_waves: 1 }, happy({ verifier: () => ({ ...PROVEN, generated: true, worktree_path: "/w/v", branch: "spur/verification", proof: undefined }) }));
-    expect(draft.value).toMatchObject({ verifier: { status: "draft", skill: ".agents/skills/verify-atomiverse", branch: "spur/verification" } });
-    expect(draft.logs).toContain("verifier: draft, not trusted");
-    const impl = draft.calls.find((c) => c.label === "impl-df-mp2")!.prompt;
-    expect(impl).toContain("is a DRAFT that has not driven anything");
-    expect(impl).not.toContain("Follow it instead of rediscovering");
-
-    const none = await runSpur({ max_waves: 1, verification: { create: false } }, happy({ verifier: () => ({ status: "missing", summary: "" }) }));
-    expect(none.calls.find((c) => c.label === "verifier")!.prompt).toContain("write nothing");
-    expect(none.value).toMatchObject({ verifier: { status: "missing", skill: "" }, landed: ["df-mp2"] });
+  it("tells every worker where the rules end and its own step begins, and that it starts no run", async () => {
+    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy());
+    for (const { prompt, opts } of run.calls) {
+      const whole = workerPrompt({ ...opts, prompt });
+      expect(whole.split("## YOUR STEP\n\n")).toHaveLength(2);
+      expect(whole).toMatch(/^You are one worker of a Spur run/);
+      expect(whole).toContain("start no run");
+    }
+    expect(workerPrompt({ prompt: "x" })).not.toContain("Spur run");
   });
 
-  it("keeps map upkeep inside the skill and reports regressions", async () => {
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy({ retro: () => ({ summary: "", findings: [], map_files: [".agents/skills/verify-atomiverse/features/mp2.md", "src/mp2.cpp"], regressions: ["rhf on cuda no longer converges"] }) }));
-    expect(run.logs.join("\n")).toMatch(/outside the skill, review spur\/verification: src\/mp2\.cpp$/m);
+  it("says who runs the check before a merge, what a job is looked at for, and how a common function grows", async () => {
+    const prompts = async (args: object) => (await runSpur({ optimize_rounds: 0, max_waves: 1, ...args }, happy())).calls;
+    const [plain, merging] = [await prompts({}), await prompts({ merge: { check: "true", suites: ["true"] } })];
+    const impl = (calls: typeof plain) => calls.find((c) => c.label === "impl-df-mp2")!.prompt;
+    expect(impl(merging)).toContain("is run by Tack itself on this machine");
+    expect(impl(plain)).not.toContain("is run by Tack itself on this machine");
+    expect(impl(plain)).toContain("run bash -n on the script");
+    expect(impl(plain)).toContain("give it a default");
+    expect(impl(plain)).toContain("that is there and not in your branch");
+    const census = plain.find((c) => c.label === "census-w1")!.prompt;
+    expect(census).toContain("give a relative one an absolute floor");
+    expect(census).toContain("A gap without any is no item yet");
+  });
+
+  it("follows a verification skill the arguments name, and has no step that looks for one", async () => {
+    const run = await runSpur({ target: "Atomiverse", max_waves: 1, verification: { skill: ".agents/skills/verify-atomiverse" } }, happy());
+    expect(run.labels).not.toContain("verifier");
+    expect(run.calls.find((c) => c.label === "impl-df-mp2")!.prompt).toContain("VERIFICATION SKILL: .agents/skills/verify-atomiverse says how to launch");
+    expect((await runSpur({ max_waves: 1 }, happy())).calls[0]!.prompt).not.toContain("VERIFICATION SKILL");
+  });
+
+  it("leaves the harness to people: no step writes a skill, and every worker is told so", async () => {
+    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy({ retro: () => ({ summary: "", findings: [], regressions: ["rhf on cuda no longer converges"] }) }));
+    for (const { prompt } of run.calls) expect(prompt).toContain("never add, change or delete AGENTS.md");
     expect(run.value).toMatchObject({ regressions: ["rhf on cuda no longer converges"] });
+  });
+
+  it("keeps the evidence of the whole check when a small recheck adds a note of its own", async () => {
+    const note = { backend: "cpu", entry_point: "git diff", public: false, command: "git diff", action: "read", state: "one row", path: "/tmp/note.txt" };
+    const run = await runSpur(QUICK, happy({
+      "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("the guide still says 2 threads", { kind: "docs" })] }),
+      recheck: () => ({ status: "green", summary: "", problems: [], full_check: false, evidence: [note] }),
+    }));
+    expect(run.value).toMatchObject({ landed: ["df-mp2"], handed_over: [] });
   });
 
   it("keeps the declared areas level, whatever order the census lists its items in", async () => {

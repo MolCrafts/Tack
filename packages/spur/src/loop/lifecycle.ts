@@ -141,12 +141,15 @@ export function lifecycle(run: Run) {
     tell(slug, { state: "parked", note: question, asks: true });
     // An attempt that is left, or verified work that was cut off before this was decided.
     const choices: Decision["decision"][] = [...((retry?.attempt ?? 0) < maxItemAttempts || verified === undefined ? (["go_on"] as const) : []), ...(verified ? (["accept"] as const) : []), "give_up"];
+    const kept = retry?.branch ?? task.item.continue_branch;
+    const moved = kept === undefined ? undefined : await repository.changed(kept, branch);
     const answer = await calls.insist(() =>
       office.decide({
         item: task.item,
         question,
         choices,
-        branch: retry?.branch ?? task.item.continue_branch,
+        branch: kept,
+        ...(moved !== undefined && { moved }),
         worktree: retry?.worktree,
         evidence: verified?.done.evidence ?? [],
         attempts: `Attempts so far: ${retry?.attempt ?? 0} of ${maxItemAttempts}.${retry === undefined || question.startsWith(retry.why) ? "" : ` The last one stopped at: ${retry.why}.`}`,
@@ -180,7 +183,9 @@ export function lifecycle(run: Run) {
       task: { ...now.task, item, carried: true, ...(next && { retry: next }), ...(now.task.work && { work: { ...now.task.work, item, ...(next && { retry: next }) } }) },
       on: now.on.filter((one) => one !== OWNER && !without.includes(one)),
     });
-    if (without.length > 0) tell(slug, { after: depsGraph.prereqs(slug) });
+    const left = parked.get(slug)!.on;
+    // Answered: what it may still wait for is another item.
+    tell(slug, { asks: false, ...(left.length > 0 && { note: `after ${left.join(", ")}` }), ...(without.length > 0 && { after: depsGraph.prereqs(slug) }) });
     unpark();
   }
 

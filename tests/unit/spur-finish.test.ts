@@ -206,8 +206,8 @@ describe("the last stage in the loop", () => {
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.some((label) => label.startsWith("cleanup"))).toBe(false);
     expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine-0a1b2c3d", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: true }] });
-    expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/verification", "spur/suite", "spur/green"]);
-    expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue", "verification"]);
+    expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/suite", "spur/green"]);
+    expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
     expect(prompt).toContain("goes in /tmp/tack-work/engine-0a1b2c3d/<slug>/ and nowhere else");
     expect(prompt).toContain("never a file per case");
@@ -217,7 +217,7 @@ describe("the last stage in the loop", () => {
     const { it, asked } = recorder(({ items }) => items.filter(({ slug }) => slug === "df-mp2").map(({ slug }) => ({ slug, why: "locked" })));
     const run = await runSpur(args, happy(), { finisher: it });
     expect(asked).toHaveLength(2);
-    expect(asked[1]!.items.map(({ slug }) => slug)).toEqual(["df-mp2", "merge-queue", "verification"]);
+    expect(asked[1]!.items.map(({ slug }) => slug)).toEqual(["df-mp2", "merge-queue"]);
     expect((run.value as unknown as { left_on_disk: unknown }).left_on_disk).toEqual([{ slug: "df-mp2", why: "locked" }]);
   });
 

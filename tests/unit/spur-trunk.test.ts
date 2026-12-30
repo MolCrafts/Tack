@@ -3,7 +3,7 @@
  * on a real repository with stubbed agents that commit: clean merges, conflicts,
  * a set that fails together, and a merge the complete suites find out later.
  */
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { Places } from "../../packages/spur/src/loop/places.ts";
 import { firstSize, nextSize } from "../../packages/spur/src/loop/throttle.ts";
 import type { Message } from "../../packages/spur/src/loop/types.ts";
 import { happy, ITEM, runSpur } from "../spur-loop.ts";
-import { clearWorlds, world, worlds } from "../spur-world.ts";
+import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
 
@@ -67,6 +67,206 @@ describe("merging first and testing afterwards", () => {
     expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
     expect(run.calls.filter((c) => c.label.startsWith("merge-")).map((c) => c.prompt.includes("left and right clash"))).toEqual([true]);
     expect(w.inDev().filter((name) => name.endsWith("2"))).toHaveLength(1);
+  });
+
+  it("checks every branch of a set that failed, also one whose settled merge needed no check", async () => {
+    // Both are written before dev moves, and both merges are settled at the same time: they come back as one set.
+    const meet = () => {
+      let here = 0;
+      let open!: () => void;
+      const both = new Promise<void>((resolve) => { open = resolve; });
+      return () => { if ((here += 1) === 2) open(); return both; };
+    };
+    const [written, settled] = [meet(), meet()];
+    const w = world({ b: {}, c: {} }, {
+      "impl-": async (tree) => {
+        const slug = tree.at(-1)!;
+        w.git("worktree", "add", "-q", "-b", `spur/${slug}`, tree, "dev");
+        w.commit(slug, slug === "b" ? { one: "b", right: "1" } : { two: "c" });
+        await written();
+        if (slug === "b") {
+          for (const name of ["one", "two"]) writeFileSync(join(w.dir, name), "dev");
+          w.git("add", "one", "two");
+          w.git("commit", "-qm", "dev moves");
+        }
+        return { status: "green", summary: "", worktree_path: tree, branch: `spur/${slug}` };
+      },
+      "merge-": async (tree, prompt) => {
+        const slug = tree.at(-1)!;
+        if (prompt.includes("quick check fails")) {
+          w.at(tree, "rm", "-q", "left");
+          w.commit(slug, {}, "repair");
+          return { status: "green", summary: "", rerun: "quick", why: "left is gone" };
+        }
+        expect(() => w.at(tree, "merge", "dev")).toThrow();
+        w.commit(slug, slug === "b" ? { one: "both", left: "1" } : { two: "both" }, "merge dev");
+        const head_sha = w.git("rev-parse", `spur/${slug}`);
+        await settled();
+        return { status: "green", summary: "", rerun: slug === "b" ? "nothing" : "quick", why: "both kept", head_sha };
+      },
+    });
+    const run = await w.run();
+    expect([...run.value.landed].sort()).toEqual(["b", "c"]);
+    expect(run.logs.some((line) => line.includes("each half by itself"))).toBe(true);
+    expect(run.calls.some((c) => c.label.startsWith("merge-b") && c.prompt.includes("left and right clash"))).toBe(true);
+    expect(w.inDev()).not.toContain("left");
+  });
+
+  it("puts aside the branch that the errors of a failed set name, and merges the others together", async () => {
+    // Right alone, wrong beside a.
+    const check = "! { test -f broken.txt && test -f a; } || { echo 'FAILED Images.ForEachTranslates'; exit 1; }";
+    const w = world({ a: { a: "1" }, b: { b: "1" }, c: { "broken.txt": "TEST(Images, ForEachTranslates)" }, d: { d: "1" } }, {
+      "merge-": (tree) => {
+        w.at(tree, "merge", "-q", "--no-edit", "dev");
+        w.at(tree, "mv", "broken.txt", "sound.txt");
+        w.commit(tree.at(-1)!, {}, "repair");
+        return { status: "green", summary: "", rerun: "quick", why: "repaired" };
+      },
+    }, { ...MERGE, check });
+    for (const slug of ["a", "b", "c", "d"]) {
+      w.git("worktree", "add", "-q", "-b", `spur/${slug}`, w.treeOf(slug), "dev");
+      w.commit(slug, slug === "c" ? { "broken.txt": "TEST(Images, ForEachTranslates)" } : { [slug]: "1" });
+    }
+    const { merged } = await w.trunk.gather(["spur/a", "spur/b", "spur/c", "spur/d"]);
+    const ran = await w.trunk.check();
+    expect(ran.ok).toBe(false);
+    const commits = merged.map(({ commit }) => commit);
+    expect(await w.trunk.suspect(ran.output, commits)).toBe(commits[2]);
+    // Words that two of them brought, or none, say nothing.
+    expect(await w.trunk.suspect("error: something else", commits)).toBeUndefined();
+    const run = await w.run({ agents: 8 });
+    expect([...run.value.landed].sort()).toEqual(["a", "b", "c", "d"]);
+    // Whichever of a and c came second is settled.
+    expect(run.calls.filter((c) => c.label.startsWith("merge-"))).toHaveLength(1);
+    // The errors name what c brought: every failed set that has it puts it aside.
+    for (const line of run.logs.filter((one) => /fails for .*\bc\b.* together/.test(one))) expect(line).toContain("name what only c has");
+  });
+
+  it("tests a commit that somebody made on the target branch before it looks for who broke the one before", async () => {
+    const w = world({ a: { a: "1", bad: "1" } }, { "culprits-": () => { throw new Error("nobody has to look"); } }, {
+      ...MERGE,
+      // Somebody repairs it while the suites run.
+      suites: ["test ! -f bad || { git -C ../../.. rm -q bad && git -C ../../.. commit -qm repaired; echo 'test_total FAILED'; exit 1; }"],
+    });
+    const run = await w.run();
+    expect(run.labels.filter((label) => label.startsWith("culprits-"))).toEqual([]);
+    expect(run.logs.some((line) => line.includes("tested again first"))).toBe(true);
+    expect(run.value.landed).toEqual(["a"]);
+    expect(w.git("rev-parse", "spur/green")).toBe(w.git("rev-parse", "dev"));
+  });
+
+  it("takes no merge out when somebody repaired the target branch during the search for who broke it", async () => {
+    const w = world({ a: { a: "1", bad: "1" } }, {
+      "culprits-": () => {
+        w.git("rm", "-q", "bad");
+        w.git("commit", "-qm", "repaired");
+        return { cause: "branches", summary: "a breaks test_total", culprits: [{ slug: "a", why: "test_total: remove bad" }] };
+      },
+    }, { ...MERGE, suites: ["test ! -f bad || { echo 'test_total FAILED'; exit 1; }"] });
+    const run = await w.run();
+    expect(run.labels.filter((label) => label.startsWith("culprits-"))).toHaveLength(1);
+    expect(run.logs.some((line) => line.includes("tested again first"))).toBe(true);
+    expect(run.logs.some((line) => line.includes("taken out"))).toBe(false);
+    expect(run.value.landed).toEqual(["a"]);
+    expect(w.inDev()).toContain("a");
+    expect(w.git("rev-parse", "spur/green")).toBe(w.git("rev-parse", "dev"));
+  });
+
+  it("looks for nobody when the target was broken before the run merged anything, and tests it again once it is repaired", async () => {
+    const w: ReturnType<typeof world> = world({ a: { a: "1" } }, {
+      "impl-a": () => {
+        w.git("rm", "-q", "bad-b");
+        w.git("commit", "-qm", "repaired by somebody else");
+        w.git("worktree", "add", "-q", "-b", "spur/a", w.treeOf("a"), "dev");
+        w.commit("a", { a: "1" });
+        return { status: "green", summary: "", worktree_path: w.treeOf("a"), branch: "spur/a" };
+      },
+    }, { check: "true", suites: ["test ! -f bad-b"] });
+    writeFileSync(join(w.dir, "bad-b"), "1");
+    w.git("add", "bad-b");
+    w.git("commit", "-qm", "b");
+    const run = await w.run();
+    expect(run.logs.filter((line) => line.includes("nothing that this run merged is in it"))).not.toEqual([]);
+    expect(run.labels.filter((l) => l.startsWith("culprits-"))).toEqual([]);
+    expect(run.value.landed).toEqual(["a"]);
+    expect(w.git("rev-parse", "spur/green")).toBe(w.git("rev-parse", "dev"));
+  });
+
+  it("keeps the lines two branches added to a shared file without an agent, and still runs the quick check on them", async () => {
+    const files = { a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } };
+    const w = world(files, {}, { ...MERGE, check: "test $(wc -l < list) -le 3" }, ["list"]);
+    const run = await w.run({ merge_batch: 2, shared_files: ["list"] });
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
+    expect(run.labels.filter((label) => label.startsWith("merge-"))).toEqual([]);
+    expect(run.logs.some((line) => line.endsWith("both sides only added to list: both kept"))).toBe(true);
+    expect(w.git("show", "dev:list").split("\n").sort()).toEqual(["one", "three", "two"]);
+    expect(w.git("log", "--format=%s", "--merges", "dev").split("\n").sort()).toEqual(["Merge branch 'spur/a' into dev", "Merge branch 'spur/b' into dev"]);
+
+    // What the program joined and the check refuses goes to an agent.
+    const strict = world(files, { "merge-": (tree) => {
+      try {
+        strict.at(tree, "merge", "dev");
+      } catch {
+        strict.commit(tree.at(-1)!, { list: "one\nboth\n" }, "merge dev");
+      }
+      return { status: "green", summary: "", rerun: "quick", why: "one line for both" };
+    } }, { ...MERGE, check: "test $(wc -l < list) -le 2" }, ["list"]);
+    const other = await strict.run({ merge_batch: 2, shared_files: ["list"] });
+    expect([...other.value.landed].sort()).toEqual(["a", "b"]);
+    expect(other.labels.filter((label) => label.startsWith("merge-"))).toHaveLength(1);
+    expect(strict.git("show", "dev:list")).toBe("one\nboth");
+  });
+
+  it("says what others commit to the target branch, and by whom, and not what it did there itself", async () => {
+    const w: ReturnType<typeof world> = world({ a: { a: "1" }, b: { b: "1" } }, {
+      "impl-b": (tree) => {
+        writeFileSync(join(w.dir, "theirs"), "1");
+        w.git("add", "theirs");
+        w.git("commit", "-qm", "straight to dev", "--author", "Somebody Else <s@e>");
+        w.git("worktree", "add", "-q", "-b", "spur/b", tree, "dev");
+        w.commit("b", { b: "1" });
+        return { status: "green", summary: "", worktree_path: tree, branch: "spur/b" };
+      },
+    });
+    const run = await w.run();
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
+    const theirs = [{ commit: expect.any(String), author: "Somebody Else", subject: "straight to dev" }];
+    expect(run.facts.outside).toEqual(theirs);
+    expect(run.value).toMatchObject({ outside: theirs });
+    expect(run.logs.filter((line) => line.includes("this run did not make"))).toHaveLength(1);
+  });
+
+  it("makes one item of a failure that stops one branch after another", async () => {
+    // Right by itself, every feature fails the check once it is merged, until it has its own way around the cause.
+    const slugs = ["a", "b", "c"];
+    const w = world(Object.fromEntries(slugs.map((slug) => [slug, { [`f_${slug}`]: "1" }])), {
+      "merge-": (tree) => {
+        w.at(tree, "merge", "-q", "--no-edit", "dev");
+        w.commit(tree.at(-1)!, { [`ok_${tree.at(-1)!}`]: "1" }, "around it");
+        return { status: "green", summary: "", rerun: "quick", why: "split its own part" };
+      },
+    }, { ...MERGE, check: "[ $(basename $PWD) = merge-queue ] || exit 0; for f in f_*; do test -f ok_${f#f_} || { echo 'failing: bind_potentials is too complex'; exit 1; }; done" });
+    const run = await w.run({ merge_batch: 1 });
+    expect(run.logs.filter((line) => line.includes("its cause is repaired once"))).toHaveLength(1);
+    expect(run.facts.items["cause-bind-potentials-is-too-complex"]).toBeDefined();
+    expect(run.calls.find(({ label }) => label === "research-cause-bind-potentials-is-too-complex")!.prompt).toContain("no limit, check or test is loosened");
+  });
+
+  it("says so when the complete suites take much longer than at first", async () => {
+    const real = Date.now;
+    let ahead = 0;
+    const clock = rs.spyOn(Date, "now").mockImplementation(() => real() + ahead);
+    try {
+      const w = world({ a: { a: "1" } });
+      const journal = Journal.open("slow");
+      journal.write({ e: "suite", commit: "0", ok: true, reds: 0, minutes: 10 });
+      const own = { ...w.trunk, test: async (commit: string) => ((ahead += 29 * 60_000), w.trunk.test(commit)) };
+      const run = await w.run({}, { journal, trunk: own });
+      expect(run.logs.filter((line) => line.startsWith("the complete suites take 29 min, 10 at first"))).toHaveLength(1);
+      expect(run.facts.suite).toMatchObject({ minutes: 29 });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("takes a merge out again when the suites fail on it, and has its author bring the changes back", async () => {
@@ -341,6 +541,29 @@ describe("what keeps branches from meeting", () => {
     expect(run.labels.filter((label) => label.endsWith("-tool"))).toEqual([]);
   });
 
+  it("reads no further ahead than research_ahead while items wait to be written", async () => {
+    const slugs = ["a", "b", "c", "d", "e", "f"];
+    const release = Promise.withResolvers<undefined>();
+    let read = 0;
+    const seen: number[] = [];
+    const base = happy({
+      research: () => ((read += 1), { status: "ok", algorithm: "a", oracle_files: "f", plan: "p", touches: ["x"], rewrites: ["x"] }),
+      deliver: (prompt) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
+    }, slugs.map((slug) => ({ ...ITEM, slug })));
+    // All of them restructure one file, so one is written at a time and places stay free.
+    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 4, research_ahead: 2, backends: ["cpu"] }, async (prompt, label) => {
+      if (label.startsWith("impl-")) {
+        if (seen.length === 0) setTimeout(() => (seen.push(read), release.resolve(undefined)), 200);
+        await release.promise;
+        return { status: "green", summary: "", worktree_path: `/w/${label}`, branch: `spur/${label.slice(5)}` };
+      }
+      return base(prompt, label);
+    });
+    // The one being written, two ahead, and at most what was under way when the second was ready.
+    expect(seen[0]).toBeLessThan(6);
+    expect([...run.value.landed].sort()).toEqual(slugs);
+  });
+
   it("finishes what was begun before it starts anything new", async () => {
     const journal = Journal.open("unfinished");
     for (const slug of ["new-1", "new-2", "old-1", "old-2"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
@@ -367,7 +590,7 @@ describe("what keeps branches from meeting", () => {
     const journal = Journal.open("last");
     const slugs = ["a", "b"];
     for (const slug of slugs) {
-      journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
+      journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug, continue_branch: `spur/${slug}` }, round: 1 });
       journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p", touches: ["src/hf.py"], changes: ["src/hf.py#run_scf"] } });
     }
     const both = Promise.withResolvers<undefined>();
@@ -385,14 +608,16 @@ describe("what keeps branches from meeting", () => {
 
   it("with new_items off finishes what was begun, starts nothing else and ends", async () => {
     const journal = Journal.open("closing");
-    for (const slug of ["old", "new"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
+    for (const slug of ["old", "read", "new"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
     journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug: "branch", continue_branch: "spur/branch" }, round: 1 });
-    journal.write({ e: "answer", key: "old/0/research-old", value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p" } });
+    for (const slug of ["old", "read"]) journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p" } });
+    journal.write({ e: "answer", key: "old/0/impl-old", value: { status: "green", summary: "", worktree_path: "/wt/old", branch: "spur/old" } });
     const run = await runSpur({ optimize_rounds: 0, agents: 4, new_items: false, cpu_first: true }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["old", "branch"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }), { journal });
     expect([...run.value.landed].sort()).toEqual(["branch", "old"]);
     expect(run.logs).toContain("new: left for later: nobody has begun it");
-    expect(run.facts.items.new).toMatchObject({ state: "later" });
-    expect(run.labels.filter((label) => /^census|-new$/.test(label))).toEqual([]);
+    expect(run.logs).toContain("read: left for later: nobody has begun it");
+    for (const slug of ["new", "read"]) expect(run.facts.items[slug]).toMatchObject({ state: "later" });
+    expect(run.labels.filter((label) => /^census|-(new|read)$/.test(label))).toEqual([]);
     expect(run.value.status).toBe("finished_begun");
   });
 });
@@ -410,6 +635,19 @@ describe("how many agents work at once", () => {
     expect([40, 50, 54, 63, 64].map((size) => nextSize({ ...at, size, crowded: 64 }))).toEqual([44, 54, 55, 64, 64]);
     expect(nextSize({ ...at, size: 40, lost: 35 })).toBe(40);
     expect(nextSize({ ...at, served: 1, lost: 9 })).toBe(64);
+  });
+
+  it("goes on with as many as before when it is carried on, and never with more than it may", async () => {
+    const traffic = () => ({ served: 0, lost: 0 });
+    const sizes = async (journal: Journal | undefined, agents: number) => (await runSpur({ optimize_rounds: 0, max_waves: 1, agents }, happy(), { traffic, ...(journal && { journal }) })).facts.places?.map(({ size }) => size);
+    const kept = () => {
+      const journal = Journal.open("kept");
+      journal.write({ e: "places", size: 14 });
+      return journal;
+    };
+    expect(await sizes(undefined, 16)).toEqual([8]);
+    expect(await sizes(kept(), 16)).toEqual([14]);
+    expect(await sizes(kept(), 10)).toBeUndefined();
   });
 
   it("gives the next free place to what repairs the target branch", async () => {

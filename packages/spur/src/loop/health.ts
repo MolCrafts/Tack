@@ -26,7 +26,7 @@ export interface HealthOptions {
 
 /** Run one deterministic health & drift check pass. */
 export async function runHealthCheck(run: Run, last: Lastly, options: HealthOptions = {}): Promise<void> {
-  const { state, deps, repository, trunk, branch, log, wake } = run;
+  const { state, deps, repository, trunk, branch, log, fact, wake } = run;
   if (state.halt === "fatal_env" || state.draining || state.paused) return;
 
   const soft = options.softFreeBytes ?? SOFT_FREE_BYTES;
@@ -84,6 +84,8 @@ export async function runHealthCheck(run: Run, last: Lastly, options: HealthOpti
       const wasDown = state.clusterLoad.size > 0 && [...state.clusterLoad.values()].every((c) => !c.open);
       state.clusterLoad.clear();
       for (const [name, info] of Object.entries(snapshot)) state.clusterLoad.set(name, info);
+      const total = (key: "running" | "queued") => Object.values(snapshot).reduce((sum, info) => sum + info[key], 0);
+      fact({ fact: "jobs", running: total("running"), queued: total("queued") });
       const nowUp = [...state.clusterLoad.values()].some((c) => c.open);
       if (wasDown && nowUp) wake();
     }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { apply, type Fact, noFacts } from "../../packages/spur/src/facts.ts";
 import type { RunView } from "../../packages/spur/src/runs.ts";
 import { cost } from "../../packages/spur/src/cost.ts";
+import { placesUse } from "../../packages/spur/src/limit.ts";
 import { chainOf, pace } from "../../packages/spur/src/pace.ts";
 import { pulse } from "../../packages/spur/src/pulse.ts";
 import { machineLoad, readLoad } from "../../packages/spur/src/load.ts";
@@ -32,8 +33,34 @@ describe("spur run statistics", () => {
       facts: factsOf([[0, item("a", "queued")], [20, item("a", "merged")], [55, item("b", "merged")], [58, item("d", "green")], [59, item("e", "blocked")], [59, item("f", "later")]]),
     };
     expect(pulse(run, 64, 15, { running: 4, queued: 16 }, Date.parse(at(60)))).toBe(
-      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked; GPU jobs: 4 running, 16 waiting",
+      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked; jobs: 4 running, 16 waiting for a machine; limited by the supply of work: places stood empty (92% of the places' time)",
     );
+  });
+
+  it("names the machines as the limit when agents wait for them, whatever the median wait is", () => {
+    const run = (facts: [number, Fact][], busy = 10): RunView => ({
+      id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0), lines: [], saved: { provider: "codex", sessionId: "s", cwd: "/", args: { agents: 10 } },
+      agents: Array.from({ length: busy }, (_, seq) => ({ seq, label: `impl-i${seq}`, item: `i${seq}`, childId: `c${seq}`, startedAt: at(0), outcome: "running" as const })),
+      facts: factsOf(facts),
+    });
+    const of = (view: RunView, from = 0) => placesUse(view, Date.parse(at(from)), Date.parse(at(60)))!;
+    // For half of the time four of ten waited: a fifth of all agent time.
+    const queue = of(run([[0, { fact: "jobs", running: 5, queued: 4 }], [30, { fact: "jobs", running: 5, queued: 0 }]]));
+    expect(queue.queued).toBeCloseTo(0.2);
+    expect(queue.running).toBeCloseTo(0.5);
+    expect(queue.limit).toMatch(/^the compute machines: .* \(20% of the places' time\)$/);
+    // Later on nobody waits any more.
+    expect(of(run([[0, { fact: "jobs", running: 5, queued: 4 }], [30, { fact: "jobs", running: 5, queued: 0 }]]), 30).limit).toMatch(/^the work itself/);
+    const held = of(run([[0, { fact: "places", size: 5 }]], 5));
+    expect(held.held).toBeCloseTo(0.5);
+    expect(held.empty).toBeCloseTo(0);
+    expect(held.limit).toMatch(/^the model service/);
+    expect(of(run([[0, { fact: "waiting", slug: "x", path: "src/a.rs" }]], 5)).limit).toMatch(/^the supply of work: places stood empty, and 1 items wait for a file/);
+    const text = renderReport(runReport(run([[0, { fact: "jobs", running: 5, queued: 4 }], [5, { fact: "outside", commits: [{ commit: "0123456789abc", author: "Ann", subject: "hotfix" }] }]]), [], 30, Date.parse(at(60))), "spur r");
+    expect(text).toContain("Limited by the compute machines");
+    expect(text).toContain("  012345678 Ann: hotfix");
+    // Of several runs together no place count is known.
+    expect(runReport(together([run([]), run([])]), [], 30, Date.parse(at(60))).use).toBeUndefined();
   });
 
   it("counts a run that was carried on as one, and says what its open items wait for and since when", () => {

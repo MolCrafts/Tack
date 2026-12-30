@@ -1,7 +1,7 @@
 /** The judgements that are the loop's own: pure, over what the agents answered. */
 import type { Speed } from "../facts.js";
 import type { Settings } from "./settings.js";
-import { type BackendResult, DECIDED, type Evidence, type Gate, type Item, type Optimize, type Problem, type Retro, type Simplify, type Verifier, type Verify } from "./types.js";
+import { type BackendResult, DECIDED, type Evidence, type Gate, type Item, type Optimize, type Problem, type Retro, type Simplify, type Verify } from "./types.js";
 
 export type Gates = ReturnType<typeof gates>;
 
@@ -68,9 +68,6 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return { open: shown.filter((problem) => !problem.pre_existing), elsewhere: shown.filter((problem) => problem.pre_existing), unproven: problems.filter((problem) => !problem.evidence?.trim()) };
   }
 
-  /** A verification skill is trusted only once it has driven a feature and left evidence. */
-  const provenSkill = (v: Verifier | null): boolean => v?.status === "proven" && Boolean(v.skill_dir && v.proof?.command && v.proof?.evidence);
-
   /** A path as the claims compare it: repository-relative, no glob tail, no trailing slash. */
   const pathOf = (raw: string): string => String(raw).trim().replace(/^\.\//, "").replace(/\*.*$/, "").replace(/\/+$/, "");
 
@@ -123,7 +120,7 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   /** The durable fix a retro proposed, as an ordinary item, once its finding has been seen twice. */
   function durableItem(retro: Retro | null, sightings: Readonly<Record<string, number>>, done: readonly string[]): Item | undefined {
     const fix = retro?.proposal;
-    if (!fix || !["tool", "check", "skill"].includes(fix.fix) || (sightings[fix.finding] ?? 0) < 2) return undefined;
+    if (!fix || !["tool", "check"].includes(fix.fix) || (sightings[fix.finding] ?? 0) < 2) return undefined;
     const slug = `fix-${String(fix.finding)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")}`;
@@ -227,5 +224,5 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return gain >= minRoundGain ? { keep: true, revert: false, note: `${gain.toFixed(2)}x on ${o.backend ?? "?"}` } : { keep: false, revert: true, note: `only ${gain.toFixed(2)}x` };
   }
 
-  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, provenSkill, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, againstOracle, unlike, speedVerdict, sameReason, roundKept };
+  return { usedForbidden, blocking, accuracyVerdict, evidenceVerdict, holdReason, verifyFault, claimOf, overlap, groupByCause, evenly, durableItem, pace, finalTimings, againstOracle, unlike, speedVerdict, sameReason, roundKept };
 }

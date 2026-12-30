@@ -1,18 +1,21 @@
 /**
  * What a run says by itself every few minutes, in one line of its log: how many
- * agents are at work, what was merged and how fast, what waits, the GPU jobs.
+ * agents are at work, what was merged and how fast, what waits, the jobs, and what limits it.
  */
+import { placesUse } from "./limit.js";
 import type { RunView } from "./runs.js";
 import { runStats } from "./stats.js";
 
 const MIN = 60_000;
 
-export interface GpuJobs {
+/** Jobs on the run's clusters, with GPUs or without. */
+export interface ClusterJobs {
   running: number;
   queued: number;
 }
 
-export function pulse(run: RunView, agents: number, windowMin: number, gpu?: GpuJobs, now: number = Date.now()): string {
+export function pulse(run: RunView, agents: number, windowMin: number, jobs?: ClusterJobs, now: number = Date.now()): string {
+  const use = placesUse(run, Math.max(Date.parse(run.startedAt), now - windowMin * MIN), now);
   const whole = runStats(run, now);
   const recent = runStats(run, now, now - windowMin * MIN);
   const items = Object.values(run.facts?.items ?? {});
@@ -24,7 +27,9 @@ export function pulse(run: RunView, agents: number, windowMin: number, gpu?: Gpu
     ...(count("later") > 0 ? [`${count("later")} left to another run or for later`] : []),
     ...(run.facts?.suite === undefined ? [] : [`complete suites ${run.facts.suite.ok ? "passed" : "FAILED"} at ${run.facts.suite.commit.slice(0, 9)}, ${Math.round((now - Date.parse(run.facts.suite.at)) / MIN)} min ago`]),
     `${count("blocked", "handed_over")} blocked`,
-    ...(gpu === undefined ? [] : [`GPU jobs: ${gpu.running} running, ${gpu.queued} waiting`]),
+    ...(jobs === undefined ? [] : [`jobs: ${jobs.running} running, ${jobs.queued} waiting for a machine`]),
+    ...(run.facts?.outside === undefined ? [] : [`${run.facts.outside.length} commits on the target branch are not the run's`]),
+    ...(use === undefined ? [] : [`limited by ${use.limit}`]),
   ].join("; ");
 }
 

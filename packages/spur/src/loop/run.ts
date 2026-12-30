@@ -26,7 +26,7 @@ import type { Settings } from "./settings.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
 import { type ClusterStatus, firstSize, type Traffic } from "./throttle.js";
-import type { Trunk } from "./trunk.js";
+import type { Direct, Trunk } from "./trunk.js";
 import type { Done, Item, Outcome, PauseMode, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
 
 export interface LoopDeps {
@@ -41,7 +41,7 @@ export interface LoopDeps {
   /** Removes what items that ended left on disk. */
   finisher?: Finisher;
   /** The target branch, where the run was given the commands to merge by (./trunk.ts). */
-  trunk?(names: { target: string; prefix: string }): Trunk;
+  trunk?(names: { target: string; prefix: string; shared: readonly string[] }): Trunk;
   /** Model requests of the workers since the start: how many were served, how many got no answer. Returns undefined when multiple runs share a single provider counter. */
   traffic?(): Traffic | undefined;
   /** Optional periodic probe returning live queue depth & availability per compute cluster. */
@@ -118,6 +118,8 @@ interface State {
   tested: string | undefined;
   head: string | undefined;
   reds: number;
+  /** What others committed to the target branch themselves while the run went. */
+  outside: Direct[];
   /** Whether the last complete suites passed. */
   passed: boolean | undefined;
   /** Merges in a row during whose check the target branch moved. */
@@ -162,7 +164,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     ...(deps.cwd !== undefined && { logPath: join(deps.cwd, ".tack", "spur", "resources.jsonl") }),
     onRecord: (sample: ResourceObservation) => journal.write({ e: "resource", sample }),
   });
-  const places = new Places(deps.traffic === undefined ? agents : firstSize(agents));
+  const places = new Places(deps.traffic === undefined ? agents : Math.min(past.places ?? firstSize(agents), agents));
   const wait = (ms: number): Promise<void> => deps.wait(ms, signal);
   const demand = demandOf(deps.backlog ?? local, { log, wait });
   /** The tests that fail on the target branch because of a merge that could not be taken out, by item. */
@@ -222,16 +224,17 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   let ground;
   try {
-    ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
+    ground = await setUp({ settings, schemas, ask: calls.step, phase, log });
   } catch (error) {
     if (error instanceof FatalRunError) return { stopped: { status: "fatal_env", fatal_error: error.message } };
     throw error;
   }
   if (ground.stopped !== undefined) return ground;
-  const { branch, usable, usableNames, where, verifier, proven, skillPath } = ground;
+  const { branch, usable, usableNames, where } = ground;
   fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
+  if (places.size < agents) fact({ fact: "places", size: places.size });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve });
-  const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix });
+  const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix, shared: settings.sharedFiles });
   const greenAt = await trunk?.green();
   const head = trunk !== undefined ? await trunk.head() : await repository.head(branch);
   const reuseSuite = head !== undefined && past.lastSuite?.commit === head && (past.lastSuite.ok || past.lastSuite.onlyKnown === true || past.lastSuite.reds >= 3);
@@ -261,6 +264,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     tested: reuseSuite ? head : greenAt,
     head,
     reds: reuseSuite ? past.lastSuite!.reds : 0,
+    outside: [],
     passed: reuseSuite ? past.lastSuite!.ok : undefined,
     moves: 0,
     refusal: undefined,
@@ -323,12 +327,15 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   /** Every gap the target branch no longer has. */
   const there = () => new Set([...of("merged").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]), ...remoteMerged]);
 
+  /** Enough is read and not yet written: more would be out of date before anybody comes to it. */
+  const readAhead = () => plain(ready.filter((task) => task.retry === undefined && !task.begun)) >= settings.ahead;
+
   // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
   const conflict = (task: Task) => {
     // A branch that goes on has its edits already: waiting would spare no conflict.
     if (task.retry !== undefined || task.item.continue_branch) return undefined;
     // Waiting for a function spares a conflict while others use the place. With nobody left to use it, settling the conflict is quicker.
-    const last = state.dry !== undefined && pool.length === 0;
+    const last = pool.length === 0 ? state.dry !== undefined : readAhead();
     for (const [slug, other] of claims) {
       const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches) ?? (last ? undefined : task.changes?.find((one) => other.changes.includes(one))));
       if (path !== undefined) return { slug, path };
@@ -440,11 +447,11 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   return {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
-    ground, branch, usable, usableNames, where, verifier, proven, skillPath, verifyFp,
+    ground, branch, usable, usableNames, where, verifyFp,
     gates, places, calls, office, trunk, item, demand,
     pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
-    of, landed, tell, told, isTooling, isSplit, plain, held, there, conflict, crowd, resting, inHand, inFlight, affordable,
+    of, landed, tell, told, isTooling, isSplit, plain, held, there, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,
     running, spawn, withLedger, begin, next, wake,
   };
 }

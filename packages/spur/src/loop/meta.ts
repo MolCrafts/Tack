@@ -13,8 +13,7 @@ export const LOOP: WorkflowMeta = {
   whenToUse: "Unattended development of a code base that has a reference implementation (Atomiverse vs PySCF, CP2K, LAMMPS, MetalWalls...). Pass target, goal and oracle; backends default to cpu plus whatever GPU toolchain the machine has.",
   phases: [
     { title: "Bootstrap", detail: "branch, ledger, backends this machine can build and run" },
-    { title: "Verifier", detail: "the target's verification skill and feature map: found or generated, then proven by driving one feature" },
-    { title: "Census", detail: "capability, backend and speed gaps vs the oracle and the feature map, plus feedback, grouped by cause and ranked" },
+    { title: "Census", detail: "capability, backend and speed gaps vs the oracle, plus feedback, grouped by cause and ranked" },
     { title: "Research", detail: "the oracle's algorithm or a better one of our own, its cost, how to make it fast per backend" },
     { title: "Implement", detail: "own worktree: the CPU path first, with its tests and documentation" },
     { title: "Port", detail: "each further backend in the same worktree" },
@@ -24,7 +23,7 @@ export const LOOP: WorkflowMeta = {
     { title: "Verify", detail: "once, on the final code: a fresh agent drives the public entry point: tests, accuracy, evidence, documented examples, negative control, timings; repaired and checked again as often as the item's rounds allow" },
     { title: "Decide", detail: "an agent that had no part in the item settles what it cannot by itself: a choice, the same obstacle twice, a review it could not satisfy, unproven or irreversible work" },
     { title: "Deliver", detail: "merge into the target branch and test it there, or a PR; conflicts are settled in the item's worktree" },
-    { title: "Retro", detail: "findings, one durable fix for what recurs, feature map upkeep" },
+    { title: "Retro", detail: "findings, one durable fix for what recurs" },
     { title: "Finish", detail: "Tack itself: jobs, worktrees, merged branches and builds of ended items" },
     { title: "Ledger", detail: "done / blocked / pending, with numbers" },
   ],

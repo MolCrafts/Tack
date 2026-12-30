@@ -19,7 +19,7 @@ export function lastly(run: Run) {
     journal.write({ e: "owed", items });
   }
   /** The branches the run itself works on. */
-  const own = [`${branchPrefix}merge-queue`, `${branchPrefix}verification`, `${branchPrefix}suite`, `${branchPrefix}green`];
+  const own = [`${branchPrefix}merge-queue`, `${branchPrefix}suite`, `${branchPrefix}green`];
 
   /** Serialize concurrent `finishItems` triggers (closeRound, suite-green, health disk-low). */
   let finishing: Promise<void> = Promise.resolve();
@@ -52,9 +52,8 @@ export function lastly(run: Run) {
     if (deps.finisher === undefined) return;
     for (const { item: one, retry } of held()) if (!owed.has(one.slug)) owed.set(one.slug, { slug: one.slug, branch: retry?.branch ?? one.continue_branch, worktree: retry?.worktree, unfinished: true });
     if (deliver === "merge") owed.set("merge-queue", { slug: "merge-queue", branch: own[0], merged: true, ephemeral: true });
-    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[2], merged: true, ephemeral: true });
-    owed.set("verification", { slug: "verification", branch: own[1], unfinished: true });
-    await finishItems("run", [branch, own[3]!]);
+    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[1], merged: true, ephemeral: true });
+    await finishItems("run", [branch, own[2]!]);
     const { removed, left } = await deps.finisher.sweep(before, settings.intermediates);
     if (removed.length > 0) log(`finish run: removed from the checkout ${removed.join(", ")}`);
     if (left.length > 0) log(`finish run: new in the checkout and left there: ${left.join(", ")}`);
@@ -73,8 +72,8 @@ export function lastly(run: Run) {
     await demand.close(10_000).catch(() => undefined);
     if (deps.finisher === undefined) return;
     if (deliver === "merge") owed.set("merge-queue", { slug: "merge-queue", branch: own[0], merged: true, ephemeral: true });
-    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[2], merged: true, ephemeral: true });
-    await finishItems("interrupted", [branch, own[1]!, own[3]!]).catch(() => undefined);
+    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[1], merged: true, ephemeral: true });
+    await finishItems("interrupted", [branch, own[2]!]).catch(() => undefined);
     await deps.finisher.sweep(before, settings.intermediates).catch(() => undefined);
   }
 

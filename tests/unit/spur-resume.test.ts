@@ -505,17 +505,15 @@ describe("carrying a run on after its last census", () => {
       n += 1;
       const { labels } = await runSpur({ ...ARGS, ...args }, reply, { journal });
       journal.close();
-      return labels.filter((label) => label === "bootstrap" || label === "verifier");
+      return labels.filter((label) => label === "bootstrap");
     };
     const down = { status: "blocked", summary: "the cluster is down", branch: "dev", backends: [] };
     expect(await part({}, happy({ bootstrap: () => down }))).toEqual(["bootstrap"]);
     // The same arguments: it was the cluster that failed.
-    expect(await part({}, happy({ verifier: () => ({ status: "draft", summary: "it did not start", skill_dir: "s" }) }))).toEqual(["bootstrap", "verifier"]);
-    expect(await part({}, happy())).toEqual(["verifier"]);
+    expect(await part({}, happy())).toEqual(["bootstrap"]);
     expect(await part({}, happy())).toEqual([]);
     expect(await part({ goal: "another", agents: 5 }, happy())).toEqual([]);
     expect(await part({ compute: { cluster: "other" } }, happy())).toEqual(["bootstrap"]);
-    expect(await part({ compute: { cluster: "other" }, verification: { skill: "skills/mine" } }, happy())).toEqual(["verifier"]);
   });
 
   it("gives it one attempt, not a new series of them", async () => {

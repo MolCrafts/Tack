@@ -14,7 +14,7 @@ export interface Rounds {
 }
 
 export function dispatcher(run: Run, { researchTask, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
-  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, resting, conflict, crowd, there, inFlight, affordable, wait, wake } = run;
+  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, resting, conflict, crowd, there, readAhead, inFlight, affordable, wait, wake } = run;
   const { agents, ahead, mergeBatch, maxFailWaves, maxWaves, clusters, localOn } = settings;
 
   /** Bounded recovery watcher when all remote compute clusters are temporarily closed/unreachable. */
@@ -70,7 +70,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
     if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
     const onlyStarted = state.stopPolicy === "after_items";
-    const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || task.work !== undefined || Boolean(task.item.continue_branch);
+    const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || Boolean(task.item.continue_branch);
     // What cannot go on by itself is decided by an agent; nobody else is asked.
     for (const slug of undecided()) {
       if (onlyStarted && !itemStarted(parked.get(slug)!.task)) continue;
@@ -141,7 +141,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
       spawn(writeTask(task));
     }
 
-    // Research takes every place writing leaves: an item that is read is written next, so this never runs far ahead.
+    // Research takes the places writing leaves, until `research_ahead` items are read and not written: code changes, and a plan gets old.
     // Pause brand-new research under merge queue saturation or when all remote compute clusters are down.
     if (!mergePressure && !remoteDown) {
       const highPriority = pool.filter((one) => one.item.continue_branch || goesOn(one)).sort((a, b) => depScore(b) - depScore(a));
@@ -154,6 +154,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
       ]) {
         if (onlyStarted && !itemStarted(task)) continue;
         if (!isTooling(task) && open() <= 0) continue;
+        if (!isTooling(task) && !task.item.continue_branch && !goesOn(task) && readAhead()) continue;
         const missingDeps = depsGraph.unresolved(task.item.slug, doneNow);
         if (missingDeps.length > 0) {
           pool.splice(pool.indexOf(task), 1);

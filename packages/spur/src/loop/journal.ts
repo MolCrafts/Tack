@@ -36,7 +36,7 @@ export type Entry =
   /** Verified green item waiting in the merge queue, restorable directly on restart. */
   | { e: "verified"; slug: string; fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }
   /** Complete suites finished on this target commit. `onlyKnown` is true when every failure was already accounted for in `knownRed`. */
-  | { e: "suite"; commit: string; ok: boolean; reds: number; onlyKnown?: boolean }
+  | { e: "suite"; commit: string; ok: boolean; reds: number; onlyKnown?: boolean; minutes?: number }
   | { e: "queued"; item: Item; round: number }
   | { e: "census"; round: number; gaps: number }
   | { e: "round"; office: Office; round: number }
@@ -56,6 +56,10 @@ export type Entry =
   | { e: "broken"; slug: string; tests: string[]; why: string }
   /** The complete suites passed again. */
   | { e: "mended" }
+  /** How many agents work at once from here on. */
+  | { e: "places"; size: number }
+  /** These failures of the quick check stopped this item at its merge. */
+  | { e: "tripped"; slug: string; over: string[] }
   /** What the last stage still has to remove, all of it, each time that changes. */
   | { e: "owed"; items: Ended[] }
   /** An attempt at an item ended. With `retry` the item goes on; with `on`, not before those are merged. */
@@ -67,8 +71,8 @@ type Written = Entry & { at: string };
 
 /** What an earlier part of the run left: read once, when it is carried on. */
 export interface Past {
-  /** Items taken and not finished, those whose steps came furthest first. */
-  open: { item: Item; round: number; retry?: Retry; on?: string[]; why?: string; steps: number }[];
+  /** Items taken and not finished, those whose steps came furthest first. `written`: an agent has reported code for it. */
+  open: { item: Item; round: number; retry?: Retry; on?: string[]; why?: string; steps: number; written?: boolean }[];
   settled: Settled[];
   /** Every item the run ever took. */
   taken: Record<string, { item: Item; round: number }>;
@@ -81,6 +85,8 @@ export interface Past {
   regressions: string[];
   /** Conflicts per file. */
   clashes: Record<string, number>;
+  /** The items each failure of the quick check stopped at their merge. */
+  tripped: Record<string, string[]>;
   /** The tests that fail on the target branch until these items are repaired. */
   broken: Record<string, { tests: string[]; why: string }>;
   /** Green items already verified and queued for merge before the run stopped. */
@@ -91,6 +97,10 @@ export interface Past {
   resources: ResourceObservation[];
   /** Most recent complete suite result recorded in the journal. */
   lastSuite?: { commit: string; ok: boolean; reds: number; onlyKnown?: boolean };
+  /** How long the complete suites took when they passed first. */
+  suiteMinutes?: number;
+  /** How many agents worked at once at the end. */
+  places?: number;
   /** Ended items that left something to remove. */
   owed: Ended[];
   /** Agent calls made. */
@@ -241,7 +251,7 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, ...(this.versionUpgrade !== undefined && { versionUpgrade: this.versionUpgrade }) };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, ...(this.versionUpgrade !== undefined && { versionUpgrade: this.versionUpgrade }) };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
@@ -257,6 +267,7 @@ export class Journal {
         };
       } else if (entry.e === "suite") {
         past.lastSuite = { commit: entry.commit, ok: entry.ok, reds: entry.reds, ...(entry.onlyKnown !== undefined && { onlyKnown: entry.onlyKnown }) };
+        if (entry.ok) past.suiteMinutes ??= entry.minutes;
       } else if (entry.e === "begin") past.calls += 1;
       else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
@@ -304,6 +315,8 @@ export class Journal {
       else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
       else if (entry.e === "mended") past.broken = {};
       else if (entry.e === "owed") past.owed = entry.items;
+      else if (entry.e === "places") past.places = entry.size;
+      else if (entry.e === "tripped") for (const one of entry.over) past.tripped[one] = [...new Set([...(past.tripped[one] ?? []), entry.slug])];
       else if (entry.e === "closed") {
         past.closed = entry.upto;
         past.sightings = entry.sightings;
@@ -313,7 +326,11 @@ export class Journal {
     }
     for (const open of items.values()) {
       const prefix = stepKey(open.item.slug, open.retry, "");
-      for (const key of this.answers.keys()) if (key.startsWith(prefix)) open.steps += 1;
+      for (const key of this.answers.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        open.steps += 1;
+        if (key.startsWith(`${prefix}impl-`)) open.written = true;
+      }
     }
     past.open = [...items.values()].sort((a, b) => b.steps - a.steps);
     return past;

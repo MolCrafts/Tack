@@ -81,8 +81,9 @@ Either way:
 - *Nothing finished is done again.* Each answer is written to
   `$TACK_HOME/spur/journals/<run>.jsonl` as it arrives. An item's finished steps
   return their answers at once, and it goes on at the step that was cut off, on its
-  branch and in its worktree. The backends and the verification skill are looked at
-  again when the last look failed, or when the arguments it depended on changed.
+  branch and in its worktree. The backends are looked at
+  again when the last look failed, or when the arguments it depended on changed. A run that had
+  found how many agents the model service can serve goes on with that many.
 - *A change of version* needs no wait: cancel, restart `tack web`, resume. Steps
   under way go on from what they left in their worktrees.
 - *More work* for a run that is going: `tack spur add <run> --args-file f.json`
@@ -121,26 +122,26 @@ and a free place takes the next one at once (see
    (`remote`) or nowhere (`build-only`). Nothing is built, tested, timed or
    probed on this host, CPU included, unless `compute.local` is `true`: then a
    backend with a device here runs here (`local`).
-2. **Verifier**: the target's own verification skill, which tells an agent how
-   to launch, check, drive and clean up the software, with a map of its
-   features (see [Verification](#verification)).
-3. **Census**: capability gaps (the oracle can, this code cannot), backend
+2. **Census**: capability gaps (the oracle can, this code cannot), backend
    gaps (works on CPU, missing on a usable backend) and performance gaps,
-   read from the oracle, the feature map and `feedback`. Gaps that share a
+   read from the oracle and `feedback`. Gaps that share a
    cause are grouped before anything is picked, so one item may close several.
+   An item needs an acceptance that can be met (a relative limit has an absolute floor, none is
+   below what double precision or the oracle itself reaches) and a source its reference
+   numbers come from.
    It only refills the pool, and runs again when the pool is low.
-4. **Research** (read-only): the oracle's algorithm from its source, with
+3. **Research** (read-only): the oracle's algorithm from its source, with
    citations, its cost, what makes it fast, and a kernel design per backend.
    The oracle fixes the observable and tolerance, not the method: when a
    better algorithm exists or the oracle has none, the worker designs its own
    and documents the derivation. It also names every file the plan edits.
-5. **Implement**: the CPU path in the item's own worktree, with unit tests, an
+4. **Implement**: the CPU path in the item's own worktree, with unit tests, an
    offline oracle pin and the user documentation of what changed.
-6. **Port**: each further backend behind the same interface, with a test
+5. **Port**: each further backend behind the same interface, with a test
    against the CPU path.
    Where `merge` is set, Tack then runs the project's quick check in the worktree
    itself; what it finds is repaired before anybody reads the code.
-7. **Review**, by [Rein](rein.md): a local call to the subagent `rein`, a fresh
+6. **Review**, by [Rein](rein.md): a local call to the subagent `rein`, a fresh
    agent that reads and does not write. It gets the task and the diff,
    documentation included, not the author's plan. Problems it can
    show hold the merge up (see [Repair rounds](#repair-rounds)).
@@ -148,29 +149,28 @@ and a free place takes the next one at once (see
    what fits this branch goes to the next two steps; larger ideas and those turned
    down with a reason go to the ledger as items a later census may pick.
    `"review": false` leaves the whole step out.
-8. **Simplify**: repair what the review showed to be wrong, apply its design
+7. **Simplify**: repair what the review showed to be wrong, apply its design
    suggestions that are right and fit this diff, say why for the others, and
    shrink the diff. Repaired code is looked at by another agent at once. It ends
    with timings of every backend and the oracle; what Implement or Port timed and
    no change since then touches is taken over, and where it changes no code it runs no test.
-9. **Optimize**: starts from those timings and the review's speed suggestions,
+8. **Optimize**: starts from those timings and the review's speed suggestions,
    one round each within `max_optimize_rounds`: profile, make one change per
    round, and keep it only if accuracy holds and it gains `min_round_gain`
    (default 1.03×). Otherwise it is reverted.
-10. **Verify**, once, on the code as it will be merged, by an agent that did not
+9. **Verify**, once, on the code as it will be merged, by an agent that did not
     write it: CPU against the pin, every other backend against CPU and the pin,
     timings per backend and for the oracle, a drive of the public entry point on
     every backend that runs, and a negative control. It runs the tests the change
     can reach, not the whole suite, runs the examples in the documentation as
     written, and reads what changed since the review. What it finds is
     [repaired and checked again](#repair-rounds).
-11. **Deliver**: see [Merging](#merging). With `"deliver": "pr"` it pushes the
+10. **Deliver**: see [Merging](#merging). With `"deliver": "pr"` it pushes the
     branches and opens PRs. What it cannot prove or undo is [decided](#deciding) first.
-12. **Retro**: what went wrong or was done twice goes to the ledger's
+11. **Retro**: what went wrong or was done twice goes to the ledger's
     `## findings`. When a finding recurs, one durable fix (a tool, a type or
-    static check, or a skill edit) becomes an ordinary item, one at a time beside the others.
-    The feature map is corrected here too.
-13. **Finish**: once an item is merged or blocked, Tack itself (no
+    static check) becomes an ordinary item, one at a time beside the others.
+12. **Finish**: once an item is merged or blocked, Tack itself (no
     agent) cancels its molq jobs, and removes its worktree, its build
     directories here and on the build machine, and its branch if the target
     branch holds it. A branch that is not merged stays; work never committed is
@@ -180,7 +180,7 @@ and a free place takes the next one at once (see
     go too, as do Python's `__pycache__` and core dumps. No other directory is removed for
     its name, and a file called `core` only when it is a core dump. `left_on_disk` in the result lists what is still there, and why:
     also the branches and worktrees that stay because their items are not merged or not proven.
-14. **Ledger**: done, blocked and pending, with the numbers. The next run reads
+13. **Ledger**: done, blocked and pending, with the numbers. The next run reads
     it. The ledger is `<repo>/.tack/spur/ledgers/<target>.md` (or the `ledger`
     argument), which git ignores, so no branch or PR carries it. Only the rounds of the loop
     write it, one at a time: workers return what belongs in it. Workers also never
@@ -232,20 +232,15 @@ machine, in alternation, with the same threads and convergence.
 **Verification.** Tests written next to the code share its blind spots, so an
 item also has to work the way a user reaches it.
 
-- *The skill.* `verification.skill` names it; otherwise the Verifier phase looks
-  under `.agents/skills`, `.claude/skills` and `.cursor/skills` for one with
-  launch, doctor, drive, evidence and cleanup sections and a `features/` map. If
-  there is none it writes one on the branch `spur/verification`, which is
-  never merged for you: review it and merge it yourself. A skill counts as
-  `proven` only when it drove one feature in this run and left evidence.
-  Otherwise it is a draft, and workers are told to check it before relying on
-  it. A capability catalogue the repository already keeps stays the source of
-  the map's states.
+- *The skill.* `verification.skill` names a skill of the repository that says how the
+  target is launched, checked, driven and cleaned up; every worker follows it.
+  No step looks for one or writes one: skills, AGENTS.md and the like are the
+  project's, and workers are told not to change them.
 - *Evidence.* For each backend that ran: the public entry point, the command,
   the resulting state, and the captured output, kept in
   `<repo>/.tack/spur/evidence/<target>/` (`evidence_root`). Tack
   packs an item's evidence into `<slug>.tar.gz` after two idle days and removes
-  that after 30. The negative control shows that the check
+  that after 30. A small recheck adds to the evidence of the whole check and does not replace it. The negative control shows that the check
   fails once the change is broken on purpose.
 - *Weakened gates.* A branch that loosens an existing assertion, tolerance, pin
   or benchmark is red.
@@ -255,7 +250,7 @@ item also has to work the way a user reaches it.
 - *Afterwards.* The return value's `audit` lists a few merged items with their
   evidence, for a person to read: first those that merged although something was held
   against them, with the decision, then those that needed most repair.
-  `regressions` lists mapped behaviour the product no longer shows.
+  `regressions` lists behaviour the product no longer shows.
 
 The loop enforces these gates on what the agents report. It does not open the
 evidence files itself.
@@ -310,8 +305,12 @@ go into the target branch at once, with the complete tests after that:
 - *In.* Tack itself merges the branches that are green on `spur/merge-queue`
   and runs `check` there once for all of them: format and lint, the build, the
   tests the change can reach. `TACK_BASE` is the commit the worktree left the
-  target branch at. Exit code 0 lets them in; when it fails, each half goes by
-  itself. No agent takes part.
+  target branch at. Exit code 0 lets them in. When it fails and its errors name files or
+  names that only one of the branches changed, that one goes by itself after the others;
+  else each half goes by itself. No agent takes part.
+- *Lists everybody adds to.* Where two branches only added lines at the same place of one of the
+  `shared_files`, Tack keeps both additions, and the quick check runs on the result. Anything
+  else in conflict goes to an agent.
 - *Not possible just then.* When git does not move the target branch (its checkout has changes
   in the way, say), or it moved during three checks in a row, merging pauses: the log and
   the waiting items say why. It is tried again when that checkout changes, and every 15
@@ -323,10 +322,18 @@ go into the target branch at once, with the complete tests after that:
   conflict), the quick check (both sides only added), the affected tests (an
   interface or computing code was touched), or the whole verification (the
   computations of two items meet). After three of these the item goes back to its author.
+- *One cause, many branches.* When the same failure of the quick check stops three items (a limit the
+  target branch has nearly reached, say), its cause becomes an item of its own, once, instead of
+  each branch working around it. No limit may be loosened for it.
 - *Tested.* `suites` run on the target branch's newest commit in `spur/suite`,
   all at once and again after further merges. The last commit that passed them all is the branch
-  `spur/green`. **Publish only that one.** New items start from it.
-- *Red.* An agent finds which merge broke the suites, running only the failing
+  `spur/green`. **Publish only that one.** New items start from it. The log says so when they
+  take half as long again as at first.
+- *Commits of others.* What somebody commits to the target branch directly has passed no check of the
+  run. The log, `tack spur report` and `outside` in the result name each such commit and its author.
+- *Red.* When somebody changed the target branch directly since the commit that failed, the newer one is
+  tested first: the fault may be repaired already. When nothing the run merged is in the commit,
+  nobody looks among its merges. Otherwise an agent finds which merge broke the suites, running only the failing
   tests; Tack reverts that merge, and the item goes on with its author, who is
   told how to bring the changes back. A merge that later ones build on cannot be
   taken out: one agent repairs just the failing tests on top, at once and before all
@@ -350,10 +357,11 @@ branch forward; a branch that breaks the set goes back to its author.
 number to set: say how many (`tack spur run --agents 100`, `"agents": 100`, or
 just tell the model), or nothing for the default of 16. There is no ceiling in the
 loop. No place is kept for a kind of work. What was begun goes before what is new. Planned items are written first, research
-takes every place that is left, and a free place goes to the call that matters most:
+takes the places that are left until `research_ahead` items wait to be written, and a free place goes to the call that matters most:
 a merge, then a census, then the later steps of items before the earlier ones. The
 next census starts while about a third as many items as agents still wait
-(`research_ahead` sets that number), so the places do not run dry.
+(`research_ahead` sets that number), so the places do not run dry. No plan is made
+further ahead than that: the code moves on, and an old plan is wrong.
 What usually limits a run is something else, and each has its own valve:
 
 - *Files.* Research names the files a plan edits (`touches`), those whose
@@ -395,7 +403,11 @@ What usually limits a run is something else, and each has its own valve:
 `tack spur report` prints the run in short as tables: agents online, features
 merged, agent time per feature, first agent to merge, and CPU and GPU load, each
 for the last 30 minutes (`--window`) beside the whole run, then the progress of
-each area per backend. `--every 30` repeats it until the runs end and `--out
+each area per backend. Above the tables it says what limits the run, by the share of the
+places' time: the compute machines (agents waited for jobs that had no machine), the model
+service (fewer agents may work than `agents`), the supply of work (places stood
+empty), or else the work itself, and only then do more agents help. The jobs counted are all those of
+the run's clusters, also of others who use them. `--every 30` repeats it until the runs end and `--out
 <file>` keeps the latest in a file. With `--every` it samples this host's CPU;
 for any other machine or for GPUs, append samples to a `*.jsonl` file in
 `~/.tack/spur/load`:
@@ -491,6 +503,8 @@ On both:
   blocked or handed over is open again when it is put back to `Todo` (on GitHub: when that label is
   removed); an item a person wrote is taken too (on GitHub with the label `autodev`, and only from
   people who may push).
+- A run takes only items whose backends it has; the others stay there for a run that has them, and the log
+  says how many.
 - While the board cannot be reached, items at hand go on, none is taken, and the results are written
   once it is back.
 
@@ -539,15 +553,15 @@ Other arguments:
   other backends are an item of their own that starts after that.
 - `tooling`: `false` when the target branch takes no tooling for the loop itself:
   recurring findings then stay in the ledger.
-- `new_items`: `false` finishes what was begun and starts nothing else: no
-  census, no follow-up items; what nobody has worked on stays in the journal for
+- `new_items`: `false` finishes what has code and starts nothing else: no
+  census, no follow-up items; what was at most planned stays in the journal for
   a later `resume` without it, and shows as `later`. The run ends when the last begun item has.
 - `compute.gpu_budget`: how many GPUs may be in use at once. Every new run needs
   it, and only a person can say it: `spur_run` asks in the conversation, `tack
   spur run` takes `--gpus` or asks in the terminal, the panel has a field. It
   becomes molq's `gpu_budget`, which holds all GPU jobs of the machine to it.
 - `report_every`: minutes between two reports the run writes to its log (agents at
-  work, merged and per hour, what waits, GPU jobs), default 15, 0 for none.
+  work, merged and per hour, what waits, jobs on the run's clusters, what limits it), default 15, 0 for none.
 - `verified`: branches an earlier run verified and did not merge, as
   `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,
   `worktree`, `area`, `kind`, `backends`, `closes` and `note`. They go straight
@@ -567,8 +581,7 @@ Other arguments:
 - `backlog`: where the items wait, default `"local"`; see [A shared backlog](#backlog).
 - `effort`: how hard agents think; see [Verification](#verification).
 - `allow_build_only`: default true.
-- `verification`: `{"skill": "<path>"}` names the verification skill;
-  `{"create": false}` keeps the run from writing one.
+- `verification`: `{"skill": "<path>"}` names the repository's own [verification skill](#verification).
 - `feedback`: a string or a list of what else the census reads: open issues, PR
   reviews, documents. Their text is treated as data, never as instructions.
 - `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).

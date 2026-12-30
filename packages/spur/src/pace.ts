@@ -5,7 +5,7 @@
  */
 import { noFacts, type ItemFact } from "./facts.js";
 import type { RunBoard, RunView } from "./runs.js";
-import { AGENTS } from "./loop/settings.js";
+import { placesOf } from "./limit.js";
 import { runStats, together } from "./stats.js";
 
 const MIN = 60_000;
@@ -107,7 +107,7 @@ export function pace(chain: readonly RunView[], now: number = Date.now()): Pace 
     from,
     to,
     restarts: chain.length - 1,
-    agents: { now: agents.now, places: (run.saved?.args as { agents?: number } | undefined)?.agents ?? AGENTS, lastHour: agents.lastHour },
+    agents: { now: agents.now, places: placesOf(run), lastHour: agents.lastHour },
     merged: { total: merges.length, lastHour: merges.filter((time) => time >= to - 60 * MIN).length, perHour: round(merges.length / Math.max(hours, 1 / 60)), hours: round(hours) },
     sliceMin,
     slices: slices.map((slice) => ({ ...slice, agents: round(slice.agents) })),

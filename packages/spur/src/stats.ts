@@ -72,7 +72,7 @@ function spread(minutes: readonly number[]): WaitStats {
 }
 
 /** Several runs as one, for what the machine as a whole achieves. An item keeps the name of its run: two runs may take the same one. */
-export function together(runs: readonly RunView[]): RunView {
+export function together(runs: readonly RunView[]): RunView & { several: true } {
   const ended = runs.map((run) => run.endedAt);
   const named = (run: RunView, slug: string) => `${slug} (${run.id.slice(0, 8)})`;
   const facts = runs.map((run): RunFacts => {
@@ -95,7 +95,8 @@ export function together(runs: readonly RunView[]): RunView {
       waits: facts.flatMap((own) => own.waits),
       retries: facts.flatMap((own) => own.retries),
     },
-  } as RunView;
+    several: true,
+  } as RunView & { several: true };
 }
 
 function featureStats(spans: readonly { item?: string; from: number; to: number; outcome: string }[], mergedAt: ReadonlyMap<string, number>, since: number): FeatureStats {

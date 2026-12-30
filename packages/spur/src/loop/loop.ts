@@ -128,7 +128,7 @@ function endWhenAsked({ state, busy, trunk, places, signal, log, wait, deps }: R
 }
 
 /** Fits the number of agents to what the model service can serve; returns how to stop that. */
-function pace({ deps, state, settings: { agents }, places, calls, log, wake }: Run): () => void {
+function pace({ deps, state, settings: { agents }, places, calls, journal, log, fact, wake }: Run): () => void {
   // The run's own number of agents is a ceiling: when the model service cannot serve them all, fewer get more done.
   // Falls back to per-run step-level counters when the provider does not emit `tack/model-request`.
   const sample = () => deps.traffic?.() ?? calls.traffic();
@@ -144,12 +144,14 @@ function pace({ deps, state, settings: { agents }, places, calls, log, wake }: R
     if (size < places.size) crowded = places.size;
     log(`agents at once: ${places.size} → ${size} of at most ${agents} (${window.lost} of ${window.lost + window.served} model requests got no answer in ${WINDOW_MIN} min, ${window.finished} steps finished)`);
     places.resize(size);
+    journal.write({ e: "places", size });
+    fact({ fact: "places", size });
     wake();
   });
 }
 
 /** What the run says at its end. */
-function resultOf({ state, settings, ground, trunk, branch, usable, where, verifier, proven, skillPath, calls, rounds, pool, ready, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed }: Run) {
+function resultOf({ state, settings, ground, trunk, branch, usable, where, calls, rounds, pool, ready, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed }: Run) {
   const { deliver, auditSample } = settings;
   const dependencies = depsGraph.snapshot();
   return {
@@ -169,6 +171,8 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, verif
     ...(state.refusal !== undefined && mergeQueue.length + breakers.length > 0 && { merge_refused: state.refusal.why }),
     /** What the complete suites say: the last commit that passed them all, how the target branch stands, and what is merged and unproven. */
     suites: trunk === undefined ? null : { last_green: state.greenAt ?? null, target: state.head === state.greenAt ? "green" : state.passed === false || knownRed.size > 0 ? "red" : "untested", unproven: [...untested.keys()] },
+    /** What others committed to the target branch themselves meanwhile: nothing here had checked it. */
+    ...(state.outside.length > 0 && { outside: state.outside }),
     handed_over: of("handed_over").map(({ slug, wave, note }) => ({ slug, wave, branch: note.branch, why: note.why, closes: note.closes, evidence: note.evidence })),
     blocked: of("blocked").map(({ slug, wave, note }) => ({ slug, wave, why: note.why, branch: note.branch })),
     unfinished: [
@@ -186,7 +190,6 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, verif
       .map(({ slug, wave, note }) => ({ slug, wave, branch: note.branch, closes: note.closes, repairs: note.repairs ?? 0, evidence: note.evidence, speed: note.speed, ...(note.decision !== undefined && { decision: note.decision }) }))
       .sort((a, b) => Number(b.decision !== undefined) - Number(a.decision !== undefined) || b.repairs - a.repairs || b.wave - a.wave)
       .slice(0, auditSample),
-    verifier: { status: proven ? "proven" : skillPath ? "draft" : "missing", skill: verifier?.skill_dir ?? "", branch: verifier?.branch ?? "" },
     proposed,
     regressions,
     agents_used: calls.used,

@@ -6,7 +6,7 @@ import { type Queued, type Run, stateOf } from "./run.js";
 import { type Done, type Item, OWNER, type Task } from "./types.js";
 
 export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { takenOut }: Landings, { mend }: Merging): Promise<void> {
-  const { state, settings, past, journal, repository, trunk, usableNames, verifyFp, log, fact, tell, told, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
+  const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
   settled.push(...past.settled);
   state.booked = past.closed;
@@ -57,17 +57,19 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     });
   }
   if (early.length > 0) log(`verified in an earlier run, to be merged first: ${early.map((one) => one.slug).join(", ")}`);
-  for (const { item: one, round, retry, on = [], why, steps: done } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
+  for (const { item: one, round, retry, on = [], why, steps: done, written } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
     if (one.kind === "tooling" && !tooling) {
       log(`${one.slug}: left out: this run takes no tooling`);
       continue;
     }
-    if (!newItems && retry === undefined && done === 0 && one.continue_branch === undefined) {
+    // Research alone is no beginning: many items are read ahead of those that are written.
+    const code = retry !== undefined || one.continue_branch !== undefined || written === true || (done > 0 && ((await repository.changed(branch, `${branchPrefix}${one.slug}`)) ?? []).length > 0);
+    if (!newItems && !code) {
       log(`${one.slug}: left for later: nobody has begun it`);
       tell(one.slug, { ...told(one, round), state: "later", note: "nobody has begun it, and new_items is off" });
       continue;
     }
-    const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
+    const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(code && { begun: true }) };
     const graphDeps = [...new Set([...(one.after ?? []), ...on.filter((dep) => dep !== OWNER)])];
     if (graphDeps.length > 0) depsGraph.add(one.slug, graphDeps);
     const waitsOn = [...new Set([...on, ...depsGraph.prereqs(one.slug)])];

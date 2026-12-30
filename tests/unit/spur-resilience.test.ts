@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_ORDER, type AgentOrder } from "../../packages/devkit/src/index.ts";
+import type { Fact } from "../../packages/spur/src/facts.ts";
 import { Evaluator } from "../../packages/spur/src/benchmark/execute.ts";
 import { SeriesEvents } from "../../packages/spur/src/core/engine.ts";
 import { classifyCiFailure, diagnoseCiChecks, shouldProposePreCommitRule } from "../../packages/spur/src/loop/ci.ts";
@@ -479,6 +480,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
   it("H1 & H2: periodic health probe triggers disk cleanup, hard-floor halt, external head sync, and diverged greenAt reset", async () => {
     let cleaned = 0;
     let wakes = 0;
+    const facts: Fact[] = [];
     const logs: string[] = [];
     const baseRun = {
       state: {
@@ -497,6 +499,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
       trunk: { head: async () => "2222222222222222222222222222222222222222" },
       branch: "dev",
       log: (m: string) => void logs.push(m),
+      fact: (one: Fact) => void facts.push(one),
       wake: () => void (wakes += 1),
     };
     const last = { finishItems: async () => void (cleaned += 1) };
@@ -512,6 +515,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
     expect(baseRun.state.head).toBe("2222222222222222222222222222222222222222");
     expect(baseRun.state.greenAt).toBeUndefined();
     expect(baseRun.state.clusterLoad.get("gpu-a")).toEqual({ running: 1, queued: 2, open: true });
+    expect(facts).toEqual([{ fact: "jobs", running: 1, queued: 2 }]);
     expect(wakes).toBeGreaterThanOrEqual(2);
 
     // 2) Below hard floor halts immediately with fatal_env.

@@ -6,8 +6,8 @@ import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 
 export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: Lastly) {
-  const { state, settings, verifier, gates, calls, journal, office, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
-  const { tooling, maxWaves, branchPrefix, deliver } = settings;
+  const { state, settings, gates, calls, journal, office, pareto, log, phase, begin, busy, withLedger, pool, ready, researching, writing, untested, settled, sightings, proposed, regressions, rounds, of, landed, isTooling, inHand, wake } = run;
+  const { tooling, maxWaves, deliver } = settings;
 
   async function closeRound(): Promise<void> {
     const round = begin("close");
@@ -47,8 +47,6 @@ export function closing(run: Run, { take }: Lifecycle, { owed, finishItems }: La
         if (state.dry === undefined && rounds.census < maxWaves) take({ item: durable, round: rounds.census, touches: [], rewrites: [] }, true);
         log(`retro w${round}: ${durable.shared_cause} recurs, ${durable.slug} queued`);
       }
-      const stray = (retro?.map_files ?? []).filter((file) => !file.startsWith(`${verifier?.skill_dir}/`));
-      if (stray.length > 0) log(`retro w${round}: map upkeep touched files outside the skill, review ${branchPrefix}verification: ${stray.join(", ")}`);
       regressions.push(...(retro?.regressions ?? []));
 
       // An item that goes on keeps its worktree and its build; everything else goes, now that Retro has looked at it.

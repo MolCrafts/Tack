@@ -15,9 +15,13 @@ const LOOK_MS = 20_000;
 const TURN_MS = 60_000;
 
 export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => number) {
-  const { state, settings, gates, calls, journal, office, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, demand, repository, branch, wake } = run;
+  const { state, settings, gates, calls, journal, office, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, demand, repository, branch, usableNames, wake } = run;
   const { areas, tooling, maxWaves, stallWaves } = settings;
   let looked = 0;
+  let elsewhere = 0;
+
+  /** Whether this run has every backend the item must deliver: one for a card it lacks waits for a run that has it. */
+  const fits = ({ backends = [] }: Item): boolean => backends.every((name) => name === "cpu" || usableNames.includes(name));
 
   /** Items there that nobody has and this run could begin. */
   async function waiting(entries: readonly Entry[]): Promise<Item[]> {
@@ -33,7 +37,7 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
       }
     }
     if (unblocked) unpark();
-    const free = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug));
+    const free = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug) && fits(item));
     const here = there();
     const out: Item[] = [];
     for (const { item } of free) {
@@ -43,7 +47,11 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
         const { state: its, commit } = all.get(slug) ?? {};
         if (!here.has(slug) && !(its === "merged" && commit !== undefined && (await repository.contains(branch, commit)))) after.push(slug);
       }
-      if (after.every((slug) => taken.has(slug) || all.get(slug)?.state === "open")) out.push({ ...item, after });
+      const comes = (slug: string): boolean => {
+        const other = all.get(slug);
+        return taken.has(slug) || (other?.state === "open" && fits(other.item));
+      };
+      if (after.every(comes)) out.push({ ...item, after });
     }
     // Runs that look at the same time go for different ones.
     for (let i = out.length - 1; i > 0; i--) {
@@ -54,7 +62,7 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
   }
 
   const fill = (items: readonly Item[]): Item[] => {
-    const some = gates.evenly(items.map((item) => ({ item })), held()).slice(0, Math.max(room(), 1)).map(({ item }) => item);
+    const some = gates.evenly(items.filter(fits).map((item) => ({ item })), held()).slice(0, Math.max(room(), 1)).map(({ item }) => item);
     for (const item of some) take({ item, round: rounds.census, touches: [], rewrites: [] });
     if (some.length > 0) wake();
     return some;
@@ -74,6 +82,9 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
   async function pull(): Promise<{ got: number; entries: Entry[]; waitingClaimed: boolean }> {
     const entries = await demand.list();
     const items = await waiting(entries);
+    const unfit = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug) && !fits(item)).length;
+    if (unfit > 0 && unfit !== elsewhere) log(`backlog: ${unfit} waiting items are for backends this run does not have (it has ${usableNames.join(", ")}); they stay there`);
+    elsewhere = unfit;
     const some = fill(items);
     state.lastFresh = some.length;
     state.lastFull = items.length > some.length;
@@ -124,7 +135,7 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
           demand.offer(item);
         }
         published += fresh.length;
-        const left = room() > 0 ? fresh.length - fill(fresh).length : fresh.length;
+        const left = fresh.filter(fits).length - (room() > 0 ? fill(fresh).length : 0);
         state.lastFresh += fresh.length;
         state.lastFull ||= left > 0;
         log(`census w${round}${area ? ` ${area.id}` : ""}: ${found.summary} (${fresh.length} items put on the backlog${found.gaps_remaining > 0 ? `, ${found.gaps_remaining} gaps still to be described` : ""})`);

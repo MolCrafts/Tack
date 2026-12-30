@@ -67,7 +67,13 @@ export interface RunFacts {
   items: Record<string, ItemFact>;
   waits: Wait[];
   /** The last complete test of the target branch. */
-  suite?: { commit: string; ok: boolean; at: string };
+  suite?: { commit: string; ok: boolean; at: string; minutes?: number };
+  /** Commits on the target branch that the run did not make. */
+  outside?: { commit: string; author: string; subject: string }[];
+  /** How many agents may work at once, each time that changed: fewer than the run was given while the model service cannot serve more. */
+  places?: { at: string; size: number }[];
+  /** Jobs of the run's clusters, looked at every few minutes: with a machine, and waiting for one. */
+  jobs?: { at: string; running: number; queued: number }[];
   /** When a further attempt at an item began. */
   retries: string[];
   /** Live dynamic dependency graph (`slug -> prerequisite slugs`), present once dependencies exist. */
@@ -86,7 +92,12 @@ export type Fact =
   /** It could be written, but another item is changing `path`. */
   | { fact: "waiting"; slug: string; path: string }
   /** The complete suites ran on this commit of the target branch. */
-  | { fact: "suite"; commit: string; ok: boolean }
+  | { fact: "suite"; commit: string; ok: boolean; minutes?: number }
+  /** Others committed to the target branch. */
+  | { fact: "outside"; commits: NonNullable<RunFacts["outside"]> }
+  /** So many agents may work at once from now on. */
+  | { fact: "places"; size: number }
+  | { fact: "jobs"; running: number; queued: number }
   /** Its next step waits for a free place. */
   | { fact: "next"; slug: string; phase: string }
   /** Live run control state changed (paused / resumed / stop policy). */
@@ -94,6 +105,9 @@ export type Fact =
 
 /** The states in which no step of the item is going on. */
 export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed_over", "blocked", "again", "parked"]);
+
+/** Samples of the jobs a run keeps: two days of them at least. */
+const JOB_SAMPLES = 1000;
 
 export const noFacts = (): RunFacts => ({ backends: [], areas: [], round: 0, items: {}, waits: [], retries: [] });
 
@@ -114,8 +128,19 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
       if (said.stopPolicy !== undefined) facts.stopPolicy = said.stopPolicy;
       return;
     case "suite":
-      facts.suite = { commit: said.commit, ok: said.ok, at };
+      facts.suite = { commit: said.commit, ok: said.ok, at, ...(said.minutes !== undefined && { minutes: said.minutes }) };
       return;
+    case "outside":
+      facts.outside = [...(facts.outside ?? []), ...said.commits];
+      return;
+    case "places":
+      facts.places = [...(facts.places ?? []), { at, size: said.size }];
+      return;
+    case "jobs": {
+      const last = facts.jobs?.at(-1);
+      if (last?.running !== said.running || last.queued !== said.queued) facts.jobs = [...(facts.jobs ?? []), { at, running: said.running, queued: said.queued }].slice(-JOB_SAMPLES);
+      return;
+    }
     case "waiting":
       facts.waits.push({ kind: "file", slug: said.slug, path: said.path, from: at });
       return;

@@ -15,7 +15,7 @@ export const clearWorlds = (): void => {
 /** The quick check fails where left and right are together; the complete suite where the file `bad` is. */
 export const MERGE = { check: "! { test -f left && test -f right; } || { echo left and right clash; exit 1; }", suites: ["test ! -f bad || { echo 'test_total FAILED'; exit 1; }", "true"] };
 
-export function world(files: Record<string, Record<string, string>>, answers: Record<string, (tree: string, prompt: string) => unknown> = {}, merge = MERGE) {
+export function world(files: Record<string, Record<string, string>>, answers: Record<string, (tree: string, prompt: string) => unknown> = {}, merge = MERGE, shared: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "spur-trunk-"));
   worlds.push(dir);
   const git = (at: string, ...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
@@ -49,7 +49,7 @@ export function world(files: Record<string, Record<string, string>>, answers: Re
     return base(prompt, label);
   };
   const signal = new AbortController().signal;
-  const its = trunk(dir, merge, { target: "dev", prefix: "spur/" }, signal);
+  const its = trunk(dir, merge, { target: "dev", prefix: "spur/", shared }, signal);
   const run = (args: object = {}, more: Parameters<typeof runSpur>[2] = {}) => runSpur({ optimize_rounds: 0, max_waves: 1, agents: 4, backends: ["cpu"], merge, target_branch: "dev", ...args }, reply, { repository: repository(dir), trunk: its, ...more });
   const inDev = () => git(dir, "ls-tree", "--name-only", "dev").split("\n");
   return { dir, git: (...args: string[]) => git(dir, ...args), at: git, commit, treeOf, run, inDev, trunk: its };

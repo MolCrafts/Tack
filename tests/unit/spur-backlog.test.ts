@@ -1,5 +1,5 @@
 /** A backlog several runs share: who gets an item, what people see of it, and how the loop goes by it. */
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { Backlog } from "../../packages/spur/src/backlog/backlog.ts";
 import { openBacklog } from "../../packages/spur/src/backlog/backlog.ts";
 import { LEASE_MS } from "../../packages/spur/src/backlog/leased.ts";
@@ -147,6 +147,45 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
     expect(run.calls.find(({ label }) => label.startsWith("census"))!.prompt).toContain("pb: PB (claimed)");
     expect(await states(other)).toEqual({ pb: "claimed", "pb-cuda": "open", irc: "merged" });
   });
+
+  it("leaves an item for a backend this run lacks to a run that has it, with what builds on it, also when its own census finds it", async () => {
+    const hub = tracker();
+    const other = await hub.join("bo", "m2");
+    for (const one of [item("gw", { backends: ["cuda"] }), item("gw-next", { backends: ["cpu"], after: ["gw"] }), item("irc", { backends: ["cpu"] })]) await other.add(one);
+    await other.show();
+    const run = await runSpur({ target: "A", oracle: "B", optimize_rounds: 0, agents: 4, max_waves: 1, backends: ["cpu"] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "cc", backends: ["cuda"] }], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
+    expect(run.value.landed).toEqual(["irc"]);
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-irc"]);
+    expect(run.logs.join("\n")).toContain("1 waiting items are for backends this run does not have");
+    expect(await states(other)).toEqual({ gw: "open", "gw-next": "open", irc: "merged", cc: "open" });
+  }, 60_000);
+});
+
+it("stops writing cards when the run is cancelled while the tracker is away", async () => {
+  let tries = 0;
+  const backlog = { name: "away", unshown: () => 1, add: async () => {}, show: async () => Promise.reject(new Error(`away ${(tries += 1)}`)) } as unknown as Backlog;
+  demand(backlog, { log: () => {}, wait: () => (tries < 50 ? Promise.reject(new Error("cancelled")) : new Promise(() => {})) }).offer(ITEM as Item);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(tries).toBe(1);
+});
+
+it("a run that is cancelled during its census ends", async () => {
+  const cancelled = () => Promise.reject(new Error("cancelled"));
+  const backlog = { unshown: () => 1, show: cancelled, add: async () => {}, endCensus: cancelled } as unknown as Backlog;
+  const here = demand(backlog, { log: () => {}, wait: cancelled });
+  // An endless wait would never let a timer run: it is cut off by its calls.
+  const all = Promise.all.bind(Promise);
+  let calls = 0;
+  const spy = rs.spyOn(Promise, "all").mockImplementation(((values: Iterable<unknown>) => {
+    if ((calls += 1) > 1000) throw new Error("waits for ever");
+    return all(values);
+  }) as typeof Promise.all);
+  here.offer(ITEM as Item);
+  await new Promise((next) => setTimeout(next, 10));
+  here.endCensus();
+  await new Promise((next) => setTimeout(next, 10));
+  spy.mockRestore();
+  expect(calls).toBeLessThan(10);
 });
 
 describe("at scale", () => {

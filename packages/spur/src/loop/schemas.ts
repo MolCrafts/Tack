@@ -28,24 +28,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       backends: { type: "array", items: backendSchema },
     },
   };
-  const verifierSchema = {
-    type: "object",
-    required: ["status", "summary"],
-    properties: {
-      status: { type: "string", enum: ["proven", "draft", "missing"], description: "proven only if this step launched, checked and drove one mapped feature with it; written or found but not driven = draft" },
-      summary: { type: "string" },
-      skill_dir: { type: "string", description: "the skill's directory, relative to the repository root" },
-      generated: { type: "boolean" },
-      worktree_path: { type: "string" },
-      branch: { type: "string" },
-      catalogue: { type: "string", description: "the repository's own machine-readable capability catalogue, when it has one: the map's status source" },
-      proof: {
-        type: "object",
-        required: ["feature", "command", "evidence"],
-        properties: { feature: { type: "string" }, command: { type: "string" }, evidence: { type: "string", description: "path of the captured evidence, checked to exist after cleanup" } },
-      },
-    },
-  };
   const evidenceSchema = {
     type: "array",
     items: {
@@ -90,14 +72,14 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       kind: { type: "string", enum: ["capability", "backend", "perf", "refactor", "tooling"], description: "refactor: a better structure with unchanged behaviour, only for an entry a review left in the ledger" },
       title: { type: "string" },
       rationale: { type: "string" },
-      oracle_ref: { type: "string", description: "oracle files/functions that define the behaviour" },
+      oracle_ref: { type: "string", description: "oracle files/functions that define the behaviour, and where the reference numbers come from: the program that computes them here, or the publication or data set with its table" },
       files: { type: "string", description: "files in this repo likely to change" },
       backends: { type: "array", items: { type: "string" }, description: "backends this item must deliver (backend items: the missing ones)" },
       entry_point: { type: "string", description: "the public entry point a user reaches it through" },
       shared_cause: { type: "string", description: "the one cause behind every gap this item closes ('' when it closes one)" },
       closes: { type: "array", items: { type: "string" }, description: "ids of the other gaps (map, ledger, feedback) this item closes" },
       irreversible: { type: "string", description: "effects a git revert would not undo (data migration, published format, external writes); '' when none" },
-      acceptance: { type: "string", description: "observable + tolerance, and the benchmark + target speedup" },
+      acceptance: { type: "string", description: "observable + tolerance (absolute or relative; a relative one with the absolute floor under which it does not count), and the benchmark + target speedup" },
       benchmark: { type: "string", description: "the representative system (per BENCHMARK, not a correctness deck) and command timed against the oracle" },
       rounds: { type: "integer", description: "1 to 3: how often its branch may be repaired and checked again. 1 small change, clear reference; 2 usual; 3 new algorithm, several backends or a changed public interface" },
       continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
@@ -366,14 +348,13 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         required: ["finding", "fix", "title", "acceptance"],
         properties: {
           finding: { type: "string", description: "key of the recurring finding it ends" },
-          fix: { type: "string", enum: ["tool", "check", "skill"] },
+          fix: { type: "string", enum: ["tool", "check"] },
           title: { type: "string" },
           files: { type: "string" },
           acceptance: { type: "string", description: "how to see that the finding can no longer happen unnoticed" },
         },
       },
-      map_files: { type: "array", items: { type: "string" }, description: "files the map upkeep changed, relative to the repository root" },
-      regressions: { type: "array", items: { type: "string" }, description: "mapped behaviour the product no longer shows" },
+      regressions: { type: "array", items: { type: "string" }, description: "what the product did before and no longer does" },
     },
   };
   const deliverSchema = {
@@ -410,7 +391,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   return {
     backend: backendSchema,
     boot: bootSchema,
-    verifier: verifierSchema,
     evidence: evidenceSchema,
     item: itemSchema,
     census: censusSchema,

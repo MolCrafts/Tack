@@ -198,9 +198,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               if (backlog !== local) steps.log(`backlog: ${backlog.name}`);
               quiet = every(reportEvery, async () => {
                 const states = (["running", "queued"] as const).map(async (state) => (await Promise.all(clusters.map((cluster) => machine.jobs(cluster, state)))).reduce((sum, n) => sum + n, 0));
-                const gpu = clusters.length === 0 ? undefined : await Promise.all(states).then(([running, queued]) => ({ running: running!, queued: queued! }), () => undefined);
+                const jobs = clusters.length === 0 ? undefined : await Promise.all(states).then(([running, queued]) => ({ running: running!, queued: queued! }), () => undefined);
                 const view = board.get(steps.runId);
-                if (view !== undefined) steps.log(pulse(view, agents, reportEvery, gpu));
+                if (view !== undefined) steps.log(pulse(view, agents, reportEvery, jobs));
               });
               const clusterLoad =
                 clusters.length === 0
@@ -225,7 +225,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 cwd,
                 repository: repository(cwd),
                 finisher: finisher(cwd, molq),
-                ...(merge && { trunk: (names: { target: string; prefix: string }) => trunk(cwd, merge, names, steps.signal) }),
+                ...(merge && { trunk: (names: { target: string; prefix: string; shared: readonly string[] }) => trunk(cwd, merge, names, steps.signal) }),
                 ...(reportsTraffic(provider) && { traffic: () => (activeTraffic.size === 1 ? { ...runTraffic } : undefined) }),
                 ...(clusterLoad !== undefined && { clusterLoad }),
                 maxCalls: config.maxTotalAgents,

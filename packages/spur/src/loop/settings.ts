@@ -79,7 +79,8 @@ export interface Args {
     time_limit_seconds?: number;
   };
   intermediates?: string[];
-  verification?: { skill?: string; create?: boolean };
+  /** The repository's own skill that says how the target is launched, driven and checked. */
+  verification?: { skill?: string };
   evidence_root?: string;
   verifiers?: number;
   review?: boolean;
@@ -209,10 +210,6 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
       ? a.intermediates
       : ["perf.data*", "*.nsys-rep", "*.ncu-rep", "*.qdrep", "gmon.out", "callgrind.out.*", "massif.out.*", "*.prof"];
 
-  // Verification: the project-local skill that says how to launch, check, drive and clean up the
-  // target, with a feature map. `verification.skill` names it; else it is discovered or generated.
-  const verificationSkill = a.verification?.skill ?? "";
-  const createSkill = a.verification?.create !== false;
   // Evidence outlives worktrees and run directories, so it lives beside the ledger, not in them.
   const evidenceRoot = a.evidence_root ?? `<repo>/.tack/spur/evidence/${targetSlug}`;
   const verifiers = Math.min(Math.max(a.verifiers ?? 1, 1), 3);
@@ -247,13 +244,15 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `;
   if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `;
   if (a.backend_commands) law += `PER-BACKEND BUILD/TEST: ${JSON.stringify(a.backend_commands)}. `;
+  if (a.verification?.skill) law += `VERIFICATION SKILL: ${a.verification.skill} says how to launch, check, drive and clean up this target. Follow it instead of finding those steps out again, and check a state it lists before you rely on it. `;
   if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. A green that ran one of these is rejected. `;
   law +=
     "Never commit run logs, Tack job ids, host paths, timing tables, speed verdicts or the spur ledger to the repository: evidence kept in the repo follows the project's own rules for where results, runners and benchmarks live (put timings and job ids in your summary instead). ";
   law +=
-    "TESTS OF A STEP: run only the tests the change can reach: its own, and those of code that includes or calls what changed. The complete suite runs " + (merge ? "on the target branch after the merges, by Tack," : "once per merge round") + " and in no other step. ";
+    "TESTS OF A STEP: run only the tests the change can reach: its own, and those of code that includes or calls what changed. The complete suite runs " + (merge ? "on the target branch after the merges, by Tack," : "once per merge round") + " and in no other step. " +
+    (merge ? "THE CHECK BEFORE A MERGE, whatever command or script the project's rules name for it, is run by Tack itself on this machine: no step has to, whoever those rules ask to, and none is blocked because it cannot; to repair what it found, run the part of it that failed. " : "");
   law +=
-    "GIT: an item is one branch in one worktree for its whole life. Never add a second worktree or a clone for a step; a scratch copy for a negative control or a baseline is the one exception, removed when the step ends. Bring the target branch in with git merge " + (merge ? "only when the step asks for it: Tack merges finished branches and says when one conflicts" : "at the start of an attempt and at no other time") + ". Never rebase, reset, stash, or switch the worktree to another branch or commit: that rewrites files, and everything compiles again. Commit before you build what a later step or job will use. ";
+    "GIT: an item is one branch in one worktree for its whole life. Never add a second worktree or a clone for a step; a scratch copy for a negative control or a baseline is the one exception, removed when the step ends. Bring the target branch in with git merge " + (merge ? "only when the step asks for it (Tack merges finished branches and says when one conflicts), or when the item needs something" : "at the start of an attempt, or when the item needs something") + " that is there and not in your branch (a file, a table every feature is entered in, a rule that is newer than your branch): that is no reason to stop, so merge and go on. Never rebase, reset, stash, or switch the worktree to another branch or commit: that rewrites files, and everything compiles again. Commit before you build what a later step or job will use. ";
   law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. ";
   law +=
     "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. ";
@@ -264,6 +263,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     "DOCUMENTATION is part of the change, not a later step: a branch that adds or changes behaviour a user sees also updates what users read about it (guide pages, API docs and docstrings, examples, help text), where and in the language the project keeps them: what it does, how to call it, its limits and the backends it runs on, with an example that runs as written. A branch that changes nothing a user sees leaves the docs alone. ";
   law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. ";
   law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
+  law += "THE HARNESS IS NOT YOURS: never add, change or delete AGENTS.md, CLAUDE.md, or anything under .agents, .claude, .codex or .cursor, and never write a skill, unless the item itself asks for that. When one of them is wrong, say so in your summary. ";
   law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
   law +=
 `DISK: every build directory, environment (venv, node_modules) and scratch file of an item goes in ${workRoot}/<slug>/ and nowhere else, or in ${jobRoot}/tmp/<slug>/ when another machine must see it; never in the repository, beside it or in a home directory. Tack deletes both, the worktree and everything uncommitted in it the moment the item ends: what must stay is committed or is evidence. Keep them small: one build directory per configuration, named after the configuration and never after a step, commit or attempt. Every step of the item, verification too, builds on in it, and none cleans or removes it: a new directory compiles everything again; no debug info and no incremental state unless you are debugging (CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0; CMake: no -g). ` +
@@ -289,6 +289,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
           },
         ),
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
+      `LOOK BEFORE YOU SUBMIT: run bash -n on the script, and let its first lines check what it needs (command -v for each program that is not in a plain system, test -e for each file) and end at once naming what is missing: a job that waited an hour for its place and then finds no such command is lost. ` +
       `Leave accelerators out of a job that needs no device (builds, unit tests, CPU checks): it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
       (spread
         ? slots
@@ -307,7 +308,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   if (localOn)
     law +=
       "USE THE CORES: an idle core is lost time. Build with --parallel $(nproc), run test suites with all their workers, and run every step that does not need another's result AT THE SAME TIME (lint, unit tests, binding tests, docs, builds of different targets, each with a build directory and environment of its own), never one after another in a loop. When a command runs long at one core, look what it waits for: a lock, a serial compiler setting, one worker. Report it, with the cause, as a finding. ";
-  law += `PARALLEL WORK: other agents are changing this repository in their own worktrees right now, sometimes the same files, and every branch is merged with git. Change only the lines your item needs, put new code in files of its own where the layout allows, and never reorder, reformat or tidy code you did not have to change.${sharedFiles.length ? ` SHARED FILES (${sharedFiles.join(", ")}): only add the lines your item needs, next to related ones; never reorder, reformat or rewrite them, because others add to them too.` : ""} `;
+  law += `PARALLEL WORK: other agents are changing this repository in their own worktrees right now, sometimes the same files, and every branch is merged with git. Change only the lines your item needs, put new code in files of its own where the layout allows, and never reorder, reformat or tidy code you did not have to change. COMMON FUNCTIONS: when you add a parameter to a function that others call (test and benchmark helpers too), give it a default, so that the calls in branches that are not merged yet still build and mean what they did.${sharedFiles.length ? ` SHARED FILES (${sharedFiles.join(", ")}): only add the lines your item needs, next to related ones; never reorder, reformat or rewrite them, because others add to them too.` : ""} `;
   law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. ";
 
   /** Backends named in the arguments are part of the goal. */
@@ -352,8 +353,6 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     localOn,
     compute,
     intermediates,
-    verificationSkill,
-    createSkill,
     evidenceRoot,
     jobRoot,
     workRoot,

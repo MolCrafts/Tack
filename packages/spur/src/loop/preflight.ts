@@ -1,6 +1,6 @@
 /**
  * Fast deterministic preflight checks run by the host before spending any LLM
- * or compute tokens (Bootstrap / Verifier / Census).
+ * or compute tokens (Bootstrap / Census).
  */
 import { existsSync, statfsSync } from "node:fs";
 import { join } from "node:path";

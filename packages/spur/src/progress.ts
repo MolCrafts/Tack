@@ -44,6 +44,7 @@ export interface RunProgress {
 export const ITEM_STEPS: readonly string[] = ["Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify"];
 /** Steps an item may take again (another backend, another round): only a later step says it is through. */
 const REPEATED = new Set(["Port", "Verify", "Review", "Optimize"]);
+/** Runs of before had a phase Verifier. */
 const ONCE = new Set(["Bootstrap", "Verifier"]);
 const OVER: ReadonlySet<ItemFact["state"]> = new Set(["merged", "handed_over", "blocked"]);
 

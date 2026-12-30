@@ -69,16 +69,6 @@ export interface Boot {
   backends: Backend[];
 }
 
-export interface Verifier {
-  status: "proven" | "draft" | "missing";
-  summary: string;
-  skill_dir?: string;
-  worktree_path?: string;
-  branch?: string;
-  catalogue?: string;
-  proof?: { feature: string; command: string; evidence: string };
-}
-
 export interface Research {
   status: "ok" | "blocked";
   algorithm: string;
@@ -306,7 +296,6 @@ export interface Retro {
   summary: string;
   findings: { key: string; detail: string; count: number }[];
   proposal?: { finding: string; fix: string; title: string; files?: string; acceptance: string };
-  map_files?: string[];
   regressions?: string[];
 }
 

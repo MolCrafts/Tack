@@ -79,7 +79,6 @@ export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark"
 export const drive = (backend: string, entry = true) => ({ backend, entry_point: "atomiverse run mp2.toml", public: entry, command: "atomiverse run mp2.toml", action: "DF-MP2 on water", state: "E within 1e-8", path: `/ev/df-mp2/${backend}.log` });
 /** What a verifier that drove the public entry point reports, unless a test says otherwise. */
 export const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")], negative_control: { command: "ctest -R dfmp2", broke: "sign of K", failed: true } };
-export const PROVEN = { status: "proven", summary: "", skill_dir: ".agents/skills/verify-atomiverse", generated: false, proof: { feature: "rhf", command: "atomiverse run rhf.toml", evidence: "/ev/verifier/rhf.log" } };
 
 export function happy(overrides: Record<string, (prompt: string) => unknown> = {}, census = [ITEM]): Reply {
   let waves = 0;
@@ -95,11 +94,10 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
         status: "ok", summary: "", branch: "dev",
         backends: [{ name: "cpu", toolchain: true, device: true }, { name: "cuda", toolchain: true, device: false, remote: true }],
       };
-    if (label === "verifier") return PROVEN;
     if (label.startsWith("review")) return { summary: "sound", problems: [], suggestions: [] };
     if (label.startsWith("recheck")) return { status: "green", summary: "", problems: [], full_check: false };
     if (label.startsWith("confirm")) return { status: "green", summary: "", evidence: EVIDENCE.evidence, problems: [] };
-    if (label.startsWith("retro")) return { summary: "", findings: [], map_files: [], regressions: [] };
+    if (label.startsWith("retro")) return { summary: "", findings: [], regressions: [] };
     if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
     if (label.startsWith("research")) return { status: "ok", algorithm: "DF", oracle_files: "pyscf/mp/dfmp2.py", plan: "p" };
     if (label.startsWith("impl")) return { status: "green", summary: "", worktree_path: "/w/df", branch: "spur/df-mp2" };

@@ -5,6 +5,7 @@
  * of the item ./loop.ts's.
  */
 import type { AgentCall } from "../core/engine.js";
+import { STEP } from "../core/prompt.js";
 import type { Ask } from "./calls.js";
 import { byName, type Gates, green } from "./gates.js";
 import { stepKey } from "./journal.js";
@@ -57,7 +58,7 @@ const TURNS = 8;
 export function itemSteps(deps: StepsDeps) {
   const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low } = deps;
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
-  const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary. `;
+  const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary.${STEP}`;
   const clusterNote = (slug: string, taskClass: ResourceClass = "custom", backend?: string): string => {
     const hint = resourceHint?.(slug, taskClass, backend);
     if (hint) return ` ${hint}`;
@@ -136,7 +137,7 @@ export function itemSteps(deps: StepsDeps) {
         `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
         "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
         "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
-        "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. If this item requires other unfinished items to be merged first, name their slugs in waits_for (otherwise []). Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle or it cannot proceed until waits_for is merged.",
+        `Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. Look in ${branch} as it is now for everything the item builds on: what is missing there and belongs to another item is a prerequisite, and nobody begins this one before it is merged. Name the slugs of those items in waits_for (otherwise []). Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle or it cannot proceed until waits_for is merged.`,
       { label: `research-${item.slug}`, phase: "Research", schema: schemas.research, readOnly: true },
       // What it could not settle was decided since.
       ({ status }) => item.decision === undefined || status === "ok",
@@ -265,7 +266,8 @@ export function itemSteps(deps: StepsDeps) {
           faults: found.faults,
           checked: again.head_sha ?? work.checked,
           fault: again.status === "green" ? undefined : `recheck: ${again.summary}`,
-          ...(again.evidence?.length && { evidence: again.evidence }),
+          // Asked for no evidence, it may still show some of its own: that stands for its own check, not for the whole branch.
+          ...(replay && again.evidence?.length && { evidence: again.evidence }),
           ...((again.backends?.length || again.perf_exempt) && judged(work, { ...gates.finalTimings(work.verify!, again), ...(again.perf_exempt && { perf_exempt: true, perf_exempt_reason: "accepted by an independent agent" }) })),
         };
         if (again.status === "blocked") return work;
