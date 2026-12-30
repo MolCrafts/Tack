@@ -60,6 +60,8 @@ export interface Args {
   gpu_min_speedup?: number;
   optimize_rounds?: number;
   max_optimize_rounds?: number;
+  /** An item held to a speed goes the short way too: verified and timed while it is read, and made faster by its author. */
+  speed_beside?: boolean;
   min_round_gain?: number;
   stall_waves?: number;
   max_fail_waves?: number;
@@ -353,6 +355,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     minSpeedup,
     gpuMinSpeedup,
     optimizeRounds,
+    speedBeside: a.speed_beside ?? false,
     maxOptimizeRounds,
     minRoundGain,
     stallWaves,

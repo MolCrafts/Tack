@@ -206,7 +206,10 @@ cause no round of their own: the author gets them with a repair, else they go to
 again what the author and the quick check ran on the same commit.
 
 This way take tooling, refactors, and with `"require_perf": false` every item except performance work, as long as
-`optimize_rounds` is 0 and no GPU has to beat the CPU (`gpu_min_speedup`).
+`optimize_rounds` is 0 and no GPU has to beat the CPU (`gpu_min_speedup`). With `"speed_beside": true` (default
+false, being measured) an item held to a speed takes it too: its author answers for the speed from the first version, the verifier times
+it while Rein reads, and a speed it misses goes back to the author like any other problem, up to `max_optimize_rounds`
+times. The lead has no say in that one. What was repaired is timed again before the merge.
 
 <a id="leads"></a>
 **Leads.** Each of the `areas` has a lead (without `areas`, one for the whole target): an

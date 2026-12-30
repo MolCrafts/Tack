@@ -65,6 +65,8 @@ export interface StepsDeps {
 const DOUBTFUL = 2;
 /** Checks and repairs one step may go through, whatever they find. */
 const TURNS = 8;
+/** The title of a speed an item missed, among the problems its author repairs. */
+const SLOW = "slower than it must be";
 /** Questions one step may put to its lead. */
 const QUESTIONS = 3;
 
@@ -78,7 +80,7 @@ export function itemSteps(deps: StepsDeps) {
     const picked = clusterFor?.(slug, taskClass, backend);
     return picked === undefined ? "" : ` ASSIGNED CLUSTER: use cluster ${picked} for every molq job of this item (chosen by lowest queue load; sticky so incremental builds are reused). `;
   };
-  const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
+  const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, speedBeside, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
   const run = async <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean): Promise<T | null> => {
@@ -126,7 +128,7 @@ export function itemSteps(deps: StepsDeps) {
   /** How often one attempt may work on the same problem: as often as the census gave it, up to the run's own limit. */
   const roundsOf = (item: Item): number => Math.min(Math.max(Math.round(item.rounds ?? 2), 1), maxRepairRounds);
   /** One of these was worked on as often as it may: a fresh agent goes on with the item. */
-  const usedUp = (s: Work, titles: readonly string[]): boolean => titles.some((title) => (s.tried?.[title] ?? 0) >= roundsOf(s.item));
+  const usedUp = (s: Work, titles: readonly string[]): boolean => titles.some((title) => (s.tried?.[title] ?? 0) >= (title === SLOW ? maxOptimizeRounds : roundsOf(s.item)));
   /** A wrong text costs a small check; wrong code costs a repair round. */
   const inCode = (problem: Problem): boolean => problem.kind === "bug" || problem.kind === "gate";
   const testsOf = (s: Work): string => s.verify?.test_commands || s.simplify?.test_commands || s.impl?.test_commands || "the tests this branch added or changed, and those of what it touches";
@@ -137,6 +139,13 @@ export function itemSteps(deps: StepsDeps) {
   const plain = (s: Pick<Work, "item" | "required" | "retry">): boolean =>
     s.retry?.tune === undefined &&
     (s.item.kind === "tooling" || (s.item.kind !== "perf" && !againstOracle(s.item) && (s.item.kind === "refactor" || optimizeRounds === 0) && !(gpuMinSpeedup > 0 && s.required.some((n) => n !== "cpu"))));
+  /** The short way: written, then read and verified at once, and changed again only by its author. With `speed_beside` an item held to a speed goes it too: Verify times it, and a speed it misses is one more thing for its author to repair. */
+  const short = (s: Pick<Work, "item" | "required" | "retry">): boolean => plain(s) || (speedBeside && s.retry?.tune === undefined);
+  /** Slower than it must be, by times that compare: what its author has to repair. */
+  const tooSlow = (s: Work): Problem[] =>
+    plain(s) || s.speed === undefined || s.speed.ok || s.speed.unfair || !s.speed.speeds?.length
+      ? []
+      : [{ title: SLOW, kind: "gate", where: s.item.benchmark ?? "the item's benchmark", evidence: s.speed.note, expected: `the speed it needs, with the same accuracy. Profile first, compare the hot part with what ${oracle} does there, and change the algorithm, the data layout or the batching where that is it; time both programs before and after in one job, by turns, with the same threads and input`, pre_existing: false }];
   const keyOf = (s: Work, label: string): string => stepKey(s.item.slug, s.retry, label);
   /** Goes on in the conversation of an agent that knows the matter; where it cannot be opened, a new one gets the whole prompt. */
   const goingOn = (who: Worker | undefined, say: string): Pick<AgentCall, "resume"> => (who === undefined ? {} : { resume: { ...who, say } });
@@ -408,14 +417,16 @@ export function itemSteps(deps: StepsDeps) {
 
   /** What the author of a plain item may take along when something has to be repaired anyway. */
   const offered = (s: Work): string => {
-    const now = plain(s) && s.mended === undefined ? (s.suggestions ?? []).filter((x) => x.when === "now") : [];
+    const now = short(s) && s.mended === undefined ? (s.suggestions ?? []).filter((x) => x.when === "now") : [];
     return now.length === 0 ? "" : ` The review also suggests, and holds nothing up for it: ${JSON.stringify(now)}. Take what is right and small and stays inside this diff, and say in the summary why not the others.`;
   };
   /** Repairs what a check found, or says that this attempt is over. */
   const mended = async (s: Work, open: readonly Problem[], phase: string, turn: number, mark = ""): Promise<{ work: Work; stop: boolean }> => {
     const red = s.fault !== undefined;
     const titles = red ? [`failed: ${s.fault!.split(":")[0]}`] : open.map((problem) => problem.title);
-    const held = { ...(!red && { unresolved: [...open] }) };
+    // A speed it missed is no fault of the code: the next attempt works on that alone.
+    const wrong = open.filter(({ title }) => title !== SLOW);
+    const held = { ...(!red && wrong.length > 0 && { unresolved: wrong }) };
     const spent = usedUp(s, titles) || turn >= TURNS;
     if (spent || low()) return { work: { ...s, spent, ...held }, stop: true };
     // Words alone use up no repair round.
@@ -452,7 +463,7 @@ export function itemSteps(deps: StepsDeps) {
   };
 
   /**
-   * The whole way of a plain item behind its code: one agent reads it while another one runs it. Its author repairs what they
+   * The short way of an item, behind its code: one agent reads it while another one runs it. Its author repairs what they
    * found, and each of the two looks again at its own findings.
    */
   const bothChecked = async (s: Work): Promise<Work> => {
@@ -465,11 +476,17 @@ export function itemSteps(deps: StepsDeps) {
       const { verify } = work;
       // Repair is for red code: a verifier that died, was blocked or broke the rules says nothing about it.
       if (!verify || verify.status === "blocked" || usedForbidden(verify.test_commands)) return work;
-      work = { ...work, evidence: work.evidence ?? verify.evidence ?? [], ...judged(work, verify), faults: [...(work.faults ?? []), ...[...read.elsewhere, ...seen.elsewhere].map(asFault)] };
-      const rule = await ruled(work, `checks${turn > 0 ? `-r${turn}` : ""}`, [...read.open, ...seen.open], [...read.elsewhere, ...seen.elsewhere]);
+      work = { ...work, evidence: work.evidence ?? verify.evidence ?? [], ...(work.timed === undefined && judged(work, verify)), faults: [...(work.faults ?? []), ...[...read.elsewhere, ...seen.elsewhere].map(asFault)] };
+      // A lead has no say in the speed: it is measured against what the run asks for.
+      const said = (list: readonly Problem[]) => list.filter(({ title }) => title !== SLOW);
+      const rule = await ruled(work, `checks${turn > 0 ? `-r${turn}` : ""}`, said([...read.open, ...seen.open]), [...read.elsewhere, ...seen.elsewhere]);
       work = rule.work;
-      if (rule.stop || (work.fault === undefined && rule.open.length === 0)) return work;
-      const fixed = await mended(work, rule.open, "Verify", turn);
+      if (rule.stop) return work;
+      if (!plain(s) && work.fault === undefined && rule.open.length === 0 && (work.speed?.unfair || work.speed?.close) && !low()) work = await timedAlike(work, turn > 0 ? `-r${turn}` : "");
+      const slow = work.fault === undefined ? tooSlow(work) : [];
+      const open = [...rule.open, ...slow];
+      if (work.fault === undefined && open.length === 0) return work;
+      const fixed = await mended(work, open, "Verify", turn);
       work = fixed.work;
       if (fixed.stop) return work;
       const suffix = `-r${turn + 1}`;
@@ -483,7 +500,9 @@ export function itemSteps(deps: StepsDeps) {
       }
       work = { ...work, fault: undefined };
       const its = (from: typeof read) => rule.open.filter(({ title }) => [...from.open, ...from.elsewhere].some((one) => one.title === title));
-      const [toRead, toRun] = [its(read), its(seen)];
+      const [toRead, toRun] = [its(read), [...its(seen), ...slow]];
+      // Its times and numbers are those of the code before the repair.
+      const outdated = !plain(s) && rule.open.some(inCode);
       const [reader, runner] = await atOnce(
         work,
         async (now) => {
@@ -494,16 +513,17 @@ export function itemSteps(deps: StepsDeps) {
         async (now): Promise<{ again?: Recheck; whole?: Awaited<ReturnType<typeof verified>> }> => {
           // Red tests outdate the verification: after their repair its report is made anew.
           if (red !== undefined) return { whole: await verified(now, suffix, toRun, { again: verifier }) };
-          if (toRun.length === 0) return {};
-          const again = await rechecked(now, suffix, toRun, undefined, toRun.some(inCode), { finder: verifier, mark: "-verify" });
+          if (toRun.length === 0 && !outdated) return {};
+          const again = await rechecked(now, suffix, toRun.length > 0 ? toRun : rule.open, undefined, outdated || toRun.some(inCode), { finder: verifier, mark: "-verify" });
           return again.full_check ? { whole: await verified(now, suffix, toRun) } : { again };
         },
       );
       const { again, whole } = runner;
       if (whole !== undefined) {
         verifier = whole.by;
-        work = { ...work, verify: whole.verify, fault: whole.fault, evidence: whole.verify?.evidence ?? [] };
-      } else if (again?.evidence?.length) work = { ...work, evidence: again.evidence };
+        work = { ...work, verify: whole.verify, timed: undefined, fault: whole.fault, evidence: whole.verify?.evidence ?? [] };
+      } else if (again !== undefined)
+        work = { ...work, ...(again.evidence?.length && { evidence: again.evidence }), ...(!plain(s) && again.backends?.length && judged(work, gates.finalTimings(work.timed ?? work.verify!, again))) };
       read = sift(work, "review", reader?.problems);
       seen = sift(work, "verification", reviewOn ? (whole?.verify?.problems ?? again?.problems) : []);
       const failed = [reader, again].find((one) => one !== undefined && one.status !== "green");
@@ -516,7 +536,7 @@ export function itemSteps(deps: StepsDeps) {
   /** Where the worktree of an item is made. */
   const treeOf = (item: Item): string => `<repo>/.tack/worktrees/${item.slug}`;
 
-  const unlessPlain = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (plain(s) ? s : step(s));
+  const unlessShort = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (short(s) ? s : step(s));
   /** A step that an attempt at the speed alone leaves out: what it would do was done and checked. */
   const unlessTuned = (step: (s: Work) => Promise<Work>) => async (s: Work): Promise<Work> => (s.retry?.tune === undefined ? step(s) : s);
 
@@ -544,9 +564,10 @@ export function itemSteps(deps: StepsDeps) {
           "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. " +
           (s.item.kind === "refactor" || plain(s)
             ? ""
-            : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (or a smaller case of the same kind; a few minutes at most, no repeats). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; small shortfalls are left to Optimize. `) +
+            : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (or a smaller case of the same kind; a few minutes at most, no repeats). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; ${short(s) ? `no later step works on the speed, so do not return before it is ${oracleSpeedup("cpu")}x as fast as ${oracle} or better, unless you can say what makes that impossible` : "small shortfalls are left to Optimize"}. `) +
           "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. " +
-          (plain(s) ? "Report in test_commands the exact commands of the tests you ran at the final head. " : "If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. ") +
+          (short(s) ? "Report in test_commands the exact commands of the tests you ran at the final head. " : "") +
+          (plain(s) ? "" : "If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. ") +
           "Return worktree_path, branch and head_sha." +
           clusterNote(s.item.slug, "build", "cpu"),
         { label: `impl-${s.item.slug}`, phase: "Implement", schema: schemas.stage, worktree: !cont?.worktree },
@@ -607,7 +628,7 @@ export function itemSteps(deps: StepsDeps) {
     // A second pair of eyes, before anything is made fast or verified: it may still change how the item is built.
     unlessTuned(async (s) => {
       if (over(s)) return s;
-      if (plain(s)) {
+      if (short(s)) {
         const work = await bothChecked(s);
         const now = work.suggestions!.filter((x) => x.when === "now").map((x) => ({ ...x, not_taken: work.mended === undefined ? "nothing had to be repaired, so the branch stayed as it was" : `offered with the repair, whose author says: ${work.mended}` }));
         return { ...work, followUps: [...(work.faults ?? []), ...work.suggestions!.filter((x) => x.when === "later"), ...now] };
@@ -618,7 +639,7 @@ export function itemSteps(deps: StepsDeps) {
       const rule = await ruled({ ...s, faults, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha, reviewed: review.summary }, "review", open, elsewhere);
       return { ...rule.work, carried: rule.open };
     }),
-    unlessPlain(unlessTuned(async (s) => {
+    unlessShort(unlessTuned(async (s) => {
       if (over(s)) return s;
       const design = s.suggestions!.filter((x) => x.area === "architecture" && x.when === "now");
       const found = s.carried ?? [];
@@ -676,7 +697,7 @@ export function itemSteps(deps: StepsDeps) {
       }
       return { ...work, carried: words };
     })),
-    unlessPlain(async (s) => {
+    unlessShort(async (s) => {
       if (over(s)) return { ...s, rounds: [] };
       const rounds: NonNullable<Work["rounds"]> = [];
       const ideas = s.suggestions!.filter((x) => x.area === "performance" && x.when === "now");
@@ -753,7 +774,7 @@ export function itemSteps(deps: StepsDeps) {
       if (s.retry?.tune !== undefined && rounds.length > 0 && !answered) throw new Error("no answer at optimize");
       return { ...s, rounds, waits, untried: ideas.slice(rounds.length) };
     }),
-    unlessPlain(async (s) => {
+    unlessShort(async (s) => {
       if (over(s)) return s;
       let work: Work;
       if (s.retry?.tune === undefined) work = await checked(s);

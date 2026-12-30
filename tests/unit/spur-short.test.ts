@@ -165,3 +165,48 @@ describe("an item nobody holds to a speed", () => {
     expect(steps(run.labels)).toEqual(["impl-a", "review-a", "verify-a", "repair-a-1", "repair-a-review-1-r1", "recheck-a-review-r1"]);
   });
 });
+
+describe("an item held to a speed, with speed_beside", () => {
+  const FAST = { ...PLAIN, require_perf: true, speed_beside: true, max_optimize_rounds: 3, max_item_attempts: 1 };
+  const timed = (t_s: number, more: object = {}) => ({ ...verdict(more), backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s, threads: 8 }], t_oracle_s: 1, oracle_threads: 8 });
+  const times = (t_s: number, more: object = {}) => ({ ...good(more), backends: [{ backend: "cpu", ran: true, t_s, threads: 8 }], t_oracle_s: 1, oracle_threads: 8, evidence: [drive("cpu")] });
+
+  it("is read, verified and timed at once, and that is all when it is fast enough", async () => {
+    const run = await runSpur(FAST, happy({ verify: () => timed(0.5) }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2"]);
+    const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
+    expect(prompt("impl-df-mp2")).toContain("no later step works on the speed");
+    expect(prompt("verify-df-mp2")).toContain("decide the speed gate");
+  });
+
+  it("is made faster by its author, and timed again by the verifier, until it is fast enough", async () => {
+    const run = await runSpur(FAST, happy({ verify: () => timed(4), recheck: inTurn(times(2), times(0.8)) }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-verify-r1", "repair-df-mp2-2", "recheck-df-mp2-verify-r2"]);
+    const repairs = run.calls.filter((call) => call.label.startsWith("repair-"));
+    expect(repairs.map((call) => call.opts.resume?.child)).toEqual(["impl-df-mp2", "impl-df-mp2"]);
+    expect(repairs[1]!.prompt).toContain("2.00x slower");
+    expect(run.calls.find((call) => call.label === "recheck-df-mp2-verify-r1")!.opts.resume).toMatchObject({ child: "verify-df-mp2" });
+    // Its lead is not asked about a speed that was measured.
+    expect(run.calls.filter((call) => call.label.startsWith("lead-") && call.prompt.includes("slower than it must be"))).toEqual([]);
+  });
+
+  it("is not merged when it stays too slow, after as many repairs as the run allows", async () => {
+    const run = await runSpur(FAST, happy({ verify: () => timed(4), recheck: () => times(4) }));
+    expect(run.value.landed).toEqual([]);
+    expect(run.labels.filter((label) => label.startsWith("repair-"))).toHaveLength(3);
+  });
+
+  it("is timed again when wrong code was repaired, though only the reader had found it", async () => {
+    const run = await runSpur(FAST, happy({ review: () => ({ summary: "", problems: [problem("null entries")], suggestions: [] }), verify: () => timed(0.5), recheck: () => times(0.8) }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(steps(run.labels)).toEqual(expect.arrayContaining(["recheck-df-mp2-review-r1", "recheck-df-mp2-verify-r1"]));
+    expect(run.value).toMatchObject({ audit: [{ speed: expect.stringContaining("1.25x") }] });
+  });
+
+  it("goes on as before without the setting", async () => {
+    const run = await runSpur({ ...FAST, speed_beside: false }, happy({ verify: () => timed(0.5) }));
+    expect(run.labels).toContain("simplify-df-mp2");
+  });
+});
