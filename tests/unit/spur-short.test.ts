@@ -178,6 +178,25 @@ describe("an item held to a speed, with speed_beside", () => {
     const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
     expect(prompt("impl-df-mp2")).toContain("no later step works on the speed");
     expect(prompt("verify-df-mp2")).toContain("decide the speed gate");
+    // How often is decided by what the pairs say: no step asks for a number of runs.
+    expect(prompt("impl-df-mp2")).toContain("The whole benchmark is timed by Verify, not here");
+    for (const label of ["impl-df-mp2", "verify-df-mp2"]) {
+      expect(prompt(label)).toContain("Stop as soon as every pair lies on the same side of the speed that is asked for");
+      expect(prompt(label)).not.toMatch(/best of \d/);
+    }
+  });
+
+  it("tells who writes next what the reviews of other branches found, and never of its own", async () => {
+    const second = { ...ITEM, slug: "df-mp3", title: "DF-MP3", after: ["df-mp2"] };
+    const said = () => ({ summary: "", problems: [problem("a new test runs a whole SCF")], suggestions: [] });
+    const deliver = (prompt: string) => ({ status: "ok", summary: "", merged: ["df-mp2", "df-mp3"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] });
+    const base = happy({ deliver, verify: () => timed(0.5), recheck: () => times(0.5) }, [ITEM, second]);
+    const run = await runSpur({ ...FAST, max_waves: 2 }, (prompt, label) => (label === "review-df-mp2" ? said() : base(prompt, label)));
+    const wrote = (slug: string) => run.calls.find((call) => call.label === `impl-${slug}`)!.prompt;
+    expect(run.value.landed).toEqual(["df-mp2", "df-mp3"]);
+    expect(wrote("df-mp2")).toContain("BEFORE YOU RETURN read your whole diff once");
+    expect(wrote("df-mp2")).not.toContain("REVIEWS OF OTHER BRANCHES");
+    expect(wrote("df-mp3")).toContain("REVIEWS OF OTHER BRANCHES IN THIS RUN FOUND: a new test runs a whole SCF.");
   });
 
   it("is made faster by its author, and timed again by the verifier, until it is fast enough", async () => {

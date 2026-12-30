@@ -211,6 +211,12 @@ false, being measured) an item held to a speed takes it too: its author answers 
 it while Rein reads, and a speed it misses goes back to the author like any other problem, up to `max_optimize_rounds`
 times. The lead has no say in that one. What was repaired is timed again before the merge.
 
+**How much is timed.** Both programs run by turns, pair by pair, and the timing stops as soon as every pair gives the
+same answer by more than the pairs differ from each other. Only a result near the speed that is asked for takes more, up
+to the repeats the project sets. The author times a small case, and the reference program once per case; the whole
+benchmark is timed by the verifier. Before it returns, the author reads its own diff beside the project's rules, and it
+is told what the reviews of other branches of this run found.
+
 <a id="leads"></a>
 **Leads.** Each of the `areas` has a lead (without `areas`, one for the whole target): an
 agent that answers for the items there. Set `areas` so that each has about ten agents. It

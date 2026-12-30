@@ -61,6 +61,8 @@ export interface StepsDeps {
   low(): boolean;
 }
 
+/** As many problems of other branches an author is told of, the latest ones. */
+const FAULTS_TOLD = 20;
 /** A fault that was repaired this often and is still there: the repairs share a wrong idea. */
 const DOUBTFUL = 2;
 /** Checks and repairs one step may go through, whatever they find. */
@@ -158,6 +160,13 @@ export function itemSteps(deps: StepsDeps) {
   /** The speed gate, by the newest times. */
   const judged = (s: Work, timed: Verify): Pick<Work, "timed" | "speed"> => ({ timed, speed: gates.speedVerdict(s.item, s.required, timed) });
 
+  /** What reviews of this run held against other branches: who writes next need not make the same mistake. */
+  const faulted = new Map<string, string>();
+  const othersFaults = (slug: string): string => {
+    const others = [...faulted].filter(([, from]) => from !== slug).map(([title]) => title);
+    return others.length === 0 ? "" : `REVIEWS OF OTHER BRANCHES IN THIS RUN FOUND: ${others.slice(-FAULTS_TOLD).join("; ")}. Do not make these mistakes here. `;
+  };
+
   const PROBLEMS =
     "PROBLEMS are what must be fixed before this branch may merge, and only these four. bug: a wrong result, or a failure a user would meet; its evidence is the exact command you ran and the output it printed. " +
     "gate: a test, tolerance, pin, benchmark or check that was loosened, skipped or removed, or a new one that passes also where the rule it is there for is broken; its evidence is what was loosened, or the broken code it lets through. rule: the code, a test or a text breaks a rule the project wrote down about how these must be; its evidence is the rule's own words and its file. Rules about how work is published are not among them. " +
@@ -189,6 +198,7 @@ export function itemSteps(deps: StepsDeps) {
   /** The problems of an answer that hold the branch up; the target branch's own faults are kept for the ledger. */
   const sift = (s: Work, by: string, problems: readonly Problem[] | undefined): { open: Problem[]; elsewhere: Problem[]; faults: Suggestion[] } => {
     const { open, elsewhere, unproven } = blocking(problems);
+    for (const { title } of open) faulted.set(title, s.item.slug);
     if (open.length > 0) log(`${s.item.slug}: ${by} found ${open.map((problem) => `[${problem.kind}] ${problem.title}`).join("; ")}`);
     if (unproven.length > 0) log(`${s.item.slug}: ${by} gave no evidence for ${unproven.map((problem) => problem.title).join("; ")}: dropped`);
     return { open, elsewhere, faults: [...(s.faults ?? []), ...elsewhere.map(asFault)] };
@@ -273,7 +283,7 @@ export function itemSteps(deps: StepsDeps) {
         (s.item.kind === "tooling"
           ? `2) Check the acceptance (${s.item.acceptance}): the tool or check catches the finding it is for and passes on the clean tree; report that as accuracy_ok on cpu. 3) Do not time it. `
           : `2) Accuracy: CPU against the offline ${oracle} pin; every other backend that ran against the CPU path and the pin; within the tolerance already used for that observable (${s.item.acceptance}); report max_error per backend and the tolerance. ` +
-            (plain(s) ? "3) Nothing holds this item to a speed: do not time it. " : `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} in one job, by turns, with the same threads and input (best of 3, warm); report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `)) +
+            (plain(s) ? "3) Nothing holds this item to a speed: do not time it. " : `3) Speed: on ${s.item.benchmark ?? "the item's benchmark"}, time every backend that ran and ${oracle} in one job, by turns, with the same threads and input, as often as TIMING says; report t_s per backend and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}. Where ${oracle} cannot run this calculation at all, say so in no_oracle_time and time the backends all the same. perf_exempt only when timing cannot mean anything on any backend (say why). `)) +
         `4) Drive it as a user would, on every backend that runs, through the public entry point (${s.item.entry_point || "find it: the public API, command or input file"}), not an internal setter, a test hook or the unit test${s.item.kind === "refactor" ? "; where the change is only to files of tests, benchmarks or tools, the command that runs those files is their public entry point" : ""}. For each backend save the command, its output and the resulting state under ${evidenceRoot}/${s.item.slug}/ (copy a remote job's results there) and report it in evidence with the path, checked to exist. If no public entry point reaches it, report no evidence and say so. Run the examples of the documentation this branch added or changed exactly as written: one that does not do what the text says makes the head red. ` +
         "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
         "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
@@ -331,7 +341,7 @@ export function itemSteps(deps: StepsDeps) {
 
   /** A small repair needs a small check: what it was for, and what it changed. `replay`: the branch was verified before, and the repair may have changed what that said. `tuned`: only its speed was worked on since. `finder` found the problems and looks again in its own conversation. */
   const rechecked = async (s: Work, suffix: string, problems: readonly Problem[], fault: string | undefined, replay: boolean, { tuned = false, finder, mark = "", by }: { tuned?: boolean; finder?: Worker; mark?: string; by?: "rein" } = {}): Promise<Recheck> => {
-    const timing = `time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) again on every backend that runs and ${oracle}, in one job, by turns, same threads and input, best of 3 warm, and report backends and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}; slow timings never make it red`;
+    const timing = `time the benchmark (${s.item.benchmark ?? "the item's benchmark"}) again on every backend that runs and ${oracle}, in one job, by turns, same threads and input, as often as TIMING says, and report backends and t_oracle_s${s.item.kind === "perf" ? `, and t_before_s per backend on ${branch} built the same way` : ""}; slow timings never make it red`;
     // A reviewer only reads: the tests of a repair are its author's, and Tack's quick check.
     const tests = by === undefined || check === undefined;
     const step =
@@ -567,9 +577,11 @@ export function itemSteps(deps: StepsDeps) {
           "structure the code so the other backends plug in behind the same interface, build only the targets you touched, and commit on the branch. " +
           (s.item.kind === "refactor" || plain(s)
             ? ""
-            : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (or a smaller case of the same kind; a few minutes at most, no repeats). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; ${short(s) ? `no later step works on the speed, so do not return before it is ${oracleSpeedup("cpu")}x as fast as ${oracle} or better, unless you can say what makes that impossible` : "small shortfalls are left to Optimize"}. `) +
+            : `TIME IT EARLY: as soon as the first version gives right numbers, before the remaining tests and the documentation, time the CPU path and ${oracle} once on the item's benchmark (${short(s) ? `better a smaller case of the same kind, the smallest whose time stands clear of the noise. Time ${oracle} once per case and keep that time: while you work on the code only your own path is timed again. The whole benchmark is timed by Verify, not here` : "or a smaller case of the same kind; a few minutes at most, no repeats"}). Where it is clearly slower than it must be, change the algorithm or the data layout now, while little depends on it; ${short(s) ? `no later step works on the speed, so do not return before it is ${oracleSpeedup("cpu")}x as fast as ${oracle} or better, unless you can say what makes that impossible` : "small shortfalls are left to Optimize"}. `) +
           "status=green only if that scoped build succeeded (speed does not decide status here); put the exact build command in build_command. Say in docs what you wrote for users, or why nothing was needed. " +
-          (short(s) ? "Report in test_commands the exact commands of the tests you ran at the final head. " : "") +
+          (short(s)
+            ? `BEFORE YOU RETURN read your whole diff once as its reviewer will, beside the project's written rules for each kind of file in it (code, tests, benchmarks, documentation). Mend what breaks a rule, every text of the repository that this change makes untrue, and every new test or benchmark that would also pass with the thing it checks left out or wrong. ${othersFaults(s.item.slug)}Report in test_commands the exact commands of the tests you ran at the final head. `
+            : "") +
           (plain(s) ? "" : "If you timed the benchmark at the final head, report those times in backends and t_oracle_s: they are not taken again before Verify. ") +
           "Return worktree_path, branch and head_sha." +
           clusterNote(s.item.slug, "build", "cpu"),
@@ -668,7 +680,7 @@ export function itemSteps(deps: StepsDeps) {
           (timed.length > 0
             ? `Timed already, each at the commit in head_sha: ${JSON.stringify(timed)}. Look at git diff of that commit against the head: a time still holds when no code that the benchmark runs on that backend changed since; report it as it is and do not take it again. Then time only what is missing or no longer holds. `
             : "") +
-          `${timed.length > 0 ? "To time" : "Last, time"} the benchmark on every backend that runs and ${oracle}: same threads and input, best of 3 warm. Report backends (t_s each) and t_oracle_s, or in no_oracle_time why ${oracle} cannot run it at all. Optimize starts from these numbers. Report the branch head in head_sha.`,
+          `${timed.length > 0 ? "To time" : "Last, time"} the benchmark on every backend that runs and ${oracle}: same threads and input, as often as TIMING says. Report backends (t_s each) and t_oracle_s, or in no_oracle_time why ${oracle} cannot run it at all. Optimize starts from these numbers. Report the branch head in head_sha.`,
         { label: `simplify-${s.item.slug}`, phase: "Simplify", schema: schemas.simplify },
       );
       // What the branch did not take goes to the ledger with the reason; the ledger step drops what the reason refutes.
@@ -746,7 +758,7 @@ export function itemSteps(deps: StepsDeps) {
             given(s.item) +
             `OPTIMIZE ${s.item.slug} round ${round} in worktree ${s.impl!.worktree_path}; cd there. Backends that run here: ${s.required.filter((n) => runnable.includes(n)).join(", ")}. ${tune}${target}` +
             `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (${ideas[round - 1] ? `an independent review suggests this one, check it against the profile first: ${JSON.stringify(ideas[round - 1])}` : `ideas: ${s.research!.optimizations ?? "the oracle's own tricks"}`}). ` +
-            `${remoteNote}${clusterNote(s.item.slug, "bench", s.required.find((n) => n !== "cpu") ?? "cpu")} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend${againstOracle(s.item) ? ` and ${oracle}, all in one job and by turns, on the same threads and input` : ""} (best of 3, warm); a branch is held to its speed right after this, so the times must be ones another job would repeat. ` +
+            `${remoteNote}${clusterNote(s.item.slug, "bench", s.required.find((n) => n !== "cpu") ?? "cpu")} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend${againstOracle(s.item) ? ` and ${oracle}, all in one job and by turns, on the same threads and input` : ""} (as often as TIMING says); a branch is held to its speed right after this, so the times must be ones another job would repeat. ` +
             `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, threads, backend, accuracy_ok${againstOracle(s.item) ? ", t_oracle_s, oracle_threads" : ""}. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
           { label: optLabel, phase: "Optimize", schema: schemas.optimize },
         );
