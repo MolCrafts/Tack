@@ -1305,4 +1305,19 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     expect(told[0]).toMatchObject({ kind: "build", cpus: 7 });
     expect(told[0]!.output).toContain("asked for 7 cores, 21 GiB");
   });
+
+  it("sizes the very first jobs by the machine molq describes, shared among the items at work", async () => {
+    const prompts: string[] = [];
+    const items = ["one", "two"].map((slug) => ({ slug, kind: "capability", title: slug, acceptance: "ok" }));
+    await runSpur(
+      { optimize_rounds: 0, max_waves: 1, agents: 4, backends: ["cpu"], compute: { clusters: ["m"] } },
+      happy({
+        census: () => ({ gaps_remaining: 0, summary: "", items }),
+        impl: (prompt) => (prompts.push(prompt), { status: "green", summary: "", worktree_path: "/w/x", branch: "spur/x" }),
+      }),
+      { clusterLoad: async () => ({ m: { running: 0, queued: 0, open: true, cpus: 90, memoryGib: 180 } }) },
+    );
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) expect(prompt).toMatch(/use \[cluster=m, cpus=45, memory_gib=90,/);
+  });
 });

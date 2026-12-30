@@ -2,6 +2,7 @@
 import type { Census } from "./census.js";
 import type { Lifecycle } from "./lifecycle.js";
 import type { Merging } from "./merging.js";
+import { look } from "./throttle.js";
 import type { Run } from "./run.js";
 import type { Task } from "./types.js";
 
@@ -30,14 +31,9 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
       for (let waited = 0; waited < MAX_WAIT_MS; waited += POLL_MS) {
         if (state.halt !== undefined || state.draining) return;
         await wait(POLL_MS);
-        const snapshot = await deps.clusterLoad?.().catch(() => undefined);
-        if (snapshot !== undefined) {
-          state.clusterLoad.clear();
-          for (const [name, info] of Object.entries(snapshot)) state.clusterLoad.set(name, info);
-          if (clusters.some((name) => state.clusterLoad.get(name)?.open !== false)) {
-            log("remote compute cluster recovered: resuming dispatch");
-            return;
-          }
+        if ((await look(state.clusterLoad, deps.clusterLoad)) && clusters.some((name) => state.clusterLoad.get(name)?.open !== false)) {
+          log("remote compute cluster recovered: resuming dispatch");
+          return;
         }
       }
       if (state.halt === undefined && !state.draining) {

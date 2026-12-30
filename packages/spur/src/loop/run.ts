@@ -29,7 +29,7 @@ import type { Settings } from "./settings.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
 import { Talk } from "./talk.js";
-import { type ClusterStatus, firstSize, type Traffic } from "./throttle.js";
+import { type ClusterStatus, firstSize, look, type Traffic } from "./throttle.js";
 import type { Direct, JobSizes, Trunk } from "./trunk.js";
 import type { Done, Item, Outcome, PauseMode, Report, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
 
@@ -262,6 +262,9 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
   const sizing = (slug: string, taskClass: ResourceClass, backend?: string): ParetoQuery => {
     const at = state.clusterOf.get(slug);
+    // Those that begin in the same moment count too, though they have no job yet.
+    const soon = Math.min(places.size, writing.size + ready.length + pool.length);
+    const here = [...writing.keys()].filter((one) => state.clusterOf.get(one) === at).length;
     return {
       slug,
       taskClass,
@@ -269,7 +272,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
       clusters: settings.clusters,
       clusterLoad: state.clusterLoad,
       stickyCluster: at,
-      items: [...writing.keys()].filter((one) => settings.clusters.length < 2 || state.clusterOf.get(one) === at).length,
+      items: settings.clusters.length < 2 ? soon : Math.max(here, Math.ceil(soon / settings.clusters.length)),
       defaults: settings.compute,
     };
   };
@@ -334,6 +337,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     clusterOf: new Map(),
     remoteWait: false,
   };
+  // The first jobs are sized by it: before anything begins, not at the first health check.
+  await look(state.clusterLoad, deps.clusterLoad);
   liveControl.state = state;
 
   // Found by a census, not yet read; read, waiting for a place; and at work.

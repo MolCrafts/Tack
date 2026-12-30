@@ -9,6 +9,7 @@ import { every } from "../pulse.js";
 import { FatalRunError } from "./errors.js";
 import type { Lastly } from "./lastly.js";
 import { freeBytes } from "./preflight.js";
+import { look } from "./throttle.js";
 import type { Run } from "./run.js";
 
 /** Default periodic health check interval in minutes. */
@@ -79,12 +80,9 @@ export async function runHealthCheck(run: Run, last: Lastly, options: HealthOpti
 
   // L3: Refresh remote cluster queue depth & open state.
   if (deps.clusterLoad !== undefined) {
-    const snapshot = await deps.clusterLoad().catch(() => undefined);
-    if (snapshot !== undefined) {
-      const wasDown = state.clusterLoad.size > 0 && [...state.clusterLoad.values()].every((c) => !c.open);
-      state.clusterLoad.clear();
-      for (const [name, info] of Object.entries(snapshot)) state.clusterLoad.set(name, info);
-      const total = (key: "running" | "queued") => Object.values(snapshot).reduce((sum, info) => sum + info[key], 0);
+    const wasDown = state.clusterLoad.size > 0 && [...state.clusterLoad.values()].every((c) => !c.open);
+    if (await look(state.clusterLoad, deps.clusterLoad)) {
+      const total = (key: "running" | "queued") => [...state.clusterLoad.values()].reduce((sum, info) => sum + info[key], 0);
       fact({ fact: "jobs", running: total("running"), queued: total("queued") });
       const nowUp = [...state.clusterLoad.values()].some((c) => c.open);
       if (wasDown && nowUp) wake();

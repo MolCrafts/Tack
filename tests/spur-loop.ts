@@ -10,6 +10,7 @@ import { runLoop } from "../packages/spur/src/loop/loop.ts";
 import { type Args, readSettings } from "../packages/spur/src/loop/settings.ts";
 import type { Finisher } from "../packages/spur/src/loop/finish.ts";
 import type { Trunk } from "../packages/spur/src/loop/trunk.ts";
+import type { ClusterStatus } from "../packages/spur/src/loop/throttle.ts";
 import type { Message } from "../packages/spur/src/loop/types.ts";
 
 export type Reply = (prompt: string, label: string) => unknown;
@@ -26,7 +27,7 @@ export interface Value {
   agents_used: number;
 }
 
-export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, impatient = false }: { conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, clusterLoad, impatient = false }: { conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -61,6 +62,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
       ...(finisher && { finisher }),
       ...(trunk && { trunk: () => trunk }),
       ...(traffic && { traffic }),
+      ...(clusterLoad && { clusterLoad }),
       wait: async (ms, until) => {
         // How long an ending run waits for its steps, which ends when they are done; no test waits for the clock.
         if (until !== signal && !impatient) return new Promise((_, stop) => until.addEventListener("abort", () => stop(new Error("not needed any more")), { once: true }));

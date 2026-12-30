@@ -20,6 +20,15 @@ export interface ClusterStatus {
   memoryGib?: number;
 }
 
+/** Put into `load` how big the clusters are and what is on them now; false when nobody could say, and `load` stays as it was. */
+export async function look(load: Map<string, ClusterStatus>, ask: (() => Promise<Record<string, ClusterStatus> | undefined>) | undefined): Promise<boolean> {
+  const snapshot = await ask?.().catch(() => undefined);
+  if (snapshot === undefined) return false;
+  load.clear();
+  for (const [name, info] of Object.entries(snapshot)) load.set(name, info);
+  return true;
+}
+
 /** How full each cluster is: the jobs there now and the items it was given, which have none yet when many begin at once, by its size. */
 export function pressures(clusters: readonly string[], load: ReadonlyMap<string, ClusterStatus>, assigned: ReadonlyMap<string, string>): Map<string, number> {
   const sizes = clusters.map((name) => load.get(name)?.cpus);
