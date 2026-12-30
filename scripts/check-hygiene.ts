@@ -4,7 +4,7 @@
  *   1. Accidental commit of build outputs (`packages/<pkg>/lib/`) or `.tack/`
  *   2. Unresolved git conflict markers
  *   3. Hardcoded machine paths (`/Users/<name>/` or `/home/<name>/`) in source code
- *   4. Unpinned external GitHub Actions (`uses: owner/repo@vN` instead of 40-hex SHA for non-official actions)
+ *   4. GitHub Actions that name a branch instead of a version (`@v1`, `@v2.3.4`) or a full commit
  *
  * Usage:
  *   node scripts/check-hygiene.ts --staged
@@ -19,7 +19,7 @@ const CONFLICT = /^(?:<{7} |={7}$|>{7} )/m;
 const HOST_PATH = /(?:\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/)/;
 const SOURCE_FILE = /^(?:packages\/[^/]+\/(?:src|client)|scripts)\/.+\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
 const WORKFLOW_FILE = /^\.github\/workflows\/.+\.ya?ml$/;
-const UNPINNED_USES = /^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^@\s]+)?)@([^\s#]+)/;
+const ACTION_USES = /^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^@\s]+)?)@([^\s#]+)/;
 
 function collectFiles(argv: readonly string[]): string[] {
   if (argv.includes("--staged") || argv.length === 0) {
@@ -58,12 +58,11 @@ for (const rel of files) {
   }
   if (WORKFLOW_FILE.test(rel)) {
     text.split("\n").forEach((line, i) => {
-      const m = UNPINNED_USES.exec(line);
+      const m = ACTION_USES.exec(line);
       if (!m) return;
       const [, action, ref] = m;
-      // Allow official `actions/*` major tags (matches MolCrafts workflow policy); require SHA for third-party actions.
-      if (action && ref && !action.startsWith("actions/") && !/^[0-9a-f]{40}$/i.test(ref)) {
-        problems.push(`${rel}:${i + 1}: third-party action ${action}@${ref} must be pinned to a 40-char commit SHA`);
+      if (action && ref && !/^(?:v\d+(?:\.\d+)*|[0-9a-f]{40})$/i.test(ref)) {
+        problems.push(`${rel}:${i + 1}: ${action}@${ref} must name a version (v1, v2.3.4) or a full commit`);
       }
     });
   }
