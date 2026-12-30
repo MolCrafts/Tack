@@ -206,7 +206,8 @@ agent that answers for the items there. Set `areas` so that each has about ten a
   It gives up its place meanwhile, and goes on in the same conversation with the answer (another
   provider than Codex: a new agent, with the handover and the answer). After three questions in one step the item is [decided](#deciding);
 - *reads the reports* of the reviewer and the verifiers before anything is repaired. What it
-  refuses to have repaired needs a reason, which stays on record with the merge;
+  refuses to have repaired needs a reason, which stays on record with the merge. Of the faults that the
+  target branch has too it takes those the item must repair as well; the others go to the ledger;
 - *approves every merge*, or sends the branch back with what is to be done. Without its word nothing is
   merged; what it cannot settle, or something still held against a branch it does not accept, is [decided](#deciding) by the chief of staff.
 

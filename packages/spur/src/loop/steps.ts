@@ -163,11 +163,11 @@ export function itemSteps(deps: StepsDeps) {
   const counted = (s: Work, titles: readonly string[]): Record<string, number> => ({ ...s.tried, ...Object.fromEntries(titles.map((title) => [title, (s.tried?.[title] ?? 0) + 1])) });
   const asked = (problems: readonly Problem[]): string => `An independent review found what must be fixed before this branch may merge: ${JSON.stringify(problems)}.`;
   /** The problems of an answer that hold the branch up; the target branch's own faults are kept for the ledger. */
-  const sift = (s: Work, by: string, problems: readonly Problem[] | undefined): { open: Problem[]; faults: Suggestion[] } => {
+  const sift = (s: Work, by: string, problems: readonly Problem[] | undefined): { open: Problem[]; elsewhere: Problem[]; faults: Suggestion[] } => {
     const { open, elsewhere, unproven } = blocking(problems);
     if (open.length > 0) log(`${s.item.slug}: ${by} found ${open.map((problem) => `[${problem.kind}] ${problem.title}`).join("; ")}`);
     if (unproven.length > 0) log(`${s.item.slug}: ${by} gave no evidence for ${unproven.map((problem) => problem.title).join("; ")}: dropped`);
-    return { open, faults: [...(s.faults ?? []), ...elsewhere.map(asFault)] };
+    return { open, elsewhere, faults: [...(s.faults ?? []), ...elsewhere.map(asFault)] };
   };
 
   /** Read once per item: a later attempt gets the same answer. */
@@ -215,16 +215,22 @@ export function itemSteps(deps: StepsDeps) {
     return { item, ...(retry !== undefined && { retry }), required, research: found && { ...found, waits_for: waits, ...(checked?.text && { lead: checked.text }) } };
   };
 
-  /** The lead reads what was found before anybody repairs it: what it refuses, with a reason, is not repaired. */
-  const ruled = async (s: Work, by: string, open: readonly Problem[]): Promise<{ work: Work; open: Problem[]; stop: boolean }> => {
+  /**
+   * The lead reads what was found before anybody repairs it: what it refuses, with a reason, is not repaired. Of `elsewhere`,
+   * faults that the target branch has too, it takes what the item has to repair as well; left to the merge, that costs an attempt.
+   */
+  const ruled = async (s: Work, by: string, open: readonly Problem[], elsewhere: readonly Problem[] = []): Promise<{ work: Work; open: Problem[]; stop: boolean }> => {
     const refused = new Set((s.refused ?? []).map(({ title }) => title));
     const left = open.filter(({ title }) => !refused.has(title));
-    if (left.length === 0) return { work: { ...s, guidance: undefined }, open: [], stop: false };
-    const ruling = await lead(s.item, { kind: "report", key: stepKey(s.item.slug, s.retry, `report-${by}`), pass: s.pass, text: `${s.item.slug}, in worktree ${s.impl!.worktree_path}, branch ${s.impl!.branch}, against ${branch}. Found: ${JSON.stringify(left)}` });
+    if (left.length + elsewhere.length === 0) return { work: { ...s, guidance: undefined }, open: [], stop: false };
+    const ruling = await lead(s.item, { kind: "report", key: stepKey(s.item.slug, s.retry, `report-${by}`), pass: s.pass, text: `${s.item.slug}, in worktree ${s.impl!.worktree_path}, branch ${s.impl!.branch}, against ${branch}. Found: ${JSON.stringify(left)}${elsewhere.length > 0 ? `. ${branch} HAS THESE TOO, and they are not repaired here unless you take them: ${JSON.stringify(elsewhere)}` : ""}` });
     if (ruling === null) return { work: { ...s, guidance: undefined }, open: left, stop: false };
     if (ruling.decision === "give_up") return { work: { ...s, spent: true, unresolved: left, guidance: ruling.text }, open: left, stop: true };
     const no = (ruling.refused ?? []).filter(({ title, why }) => why.trim() !== "" && left.some((problem) => problem.title === title));
-    return { work: { ...s, guidance: ruling.text, ...(no.length > 0 && { refused: [...(s.refused ?? []), ...no] }) }, open: left.filter(({ title }) => !no.some((one) => one.title === title)), stop: false };
+    const taken = elsewhere.filter(({ title }) => ruling.take?.includes(title));
+    if (taken.length > 0) log(`${s.item.slug}: its lead has it repair as well: ${taken.map(({ title }) => title).join("; ")}`);
+    const faults = s.faults?.filter(({ title }) => !taken.some((one) => one.title === title));
+    return { work: { ...s, faults, guidance: ruling.text, ...(no.length > 0 && { refused: [...(s.refused ?? []), ...no] }) }, open: [...left.filter(({ title }) => !no.some((one) => one.title === title)), ...taken.map((problem) => ({ ...problem, pre_existing: false }))], stop: false };
   };
 
   /** Independent verifiers, one after another in the same worktree; the first fault ends the round. */
@@ -490,8 +496,8 @@ export function itemSteps(deps: StepsDeps) {
     unlessTuned(async (s) => {
       if (over(s) || !reviewOn) return s;
       const review = await reviewed(s, "", []);
-      const { open, faults } = sift(s, "review", review.problems);
-      const rule = await ruled({ ...s, faults, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha, reviewed: review.summary }, "review", open);
+      const { open, elsewhere, faults } = sift(s, "review", review.problems);
+      const rule = await ruled({ ...s, faults, suggestions: review.suggestions.slice(0, 6), checked: review.head_sha ?? s.impl!.head_sha, reviewed: review.summary }, "review", open, elsewhere);
       return { ...rule.work, carried: rule.open };
     }),
     unlessTuned(async (s) => {

@@ -145,6 +145,25 @@ describe("a report", () => {
   });
 });
 
+describe("a fault that the target branch has too", () => {
+  const old = { title: "null rows are read", kind: "bug", where: "a.c:9", evidence: "ran it: a null row decides", expected: "refused", pre_existing: true };
+  const review = () => ({ summary: "one old defect", problems: [old], suggestions: [] });
+
+  it("is repaired with the item where the lead takes it, before the branch is verified", async () => {
+    const run = await runSpur(ARGS, led(({ kind }) => (kind === "report" ? { text: "same rule", take: [old.title] } : undefined), { review }));
+    expect(at(run, "simplify-df-mp2").prompt).toContain(old.title);
+    expect(run.labels.filter((label) => label === "impl-df-mp2")).toHaveLength(1);
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(at(run, "ledger-w1").prompt).not.toContain(old.title);
+  });
+
+  it("goes to the ledger where the lead leaves it", async () => {
+    const run = await runSpur(ARGS, led(() => undefined, { review }));
+    expect(at(run, "simplify-df-mp2").prompt).not.toContain(old.title);
+    expect(at(run, "ledger-w1").prompt).toContain(old.title);
+  });
+});
+
 describe("a merge", () => {
   it("is held until the lead accepts it: sent back, the item goes on with its words", async () => {
     let seen = 0;

@@ -492,6 +492,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
             theory: { type: "boolean", description: "order only" },
             touches: { type: "array", items: { type: "string" }, description: "order with theory=false only: the existing files it edits, as repository-relative paths" },
             waits_for: { type: "array", items: { type: "string" }, description: "order and plan only: slugs of the items that must be merged before this one; [] when none" },
+            take: { type: "array", items: { type: "string" }, description: "report only: titles, copied exactly, of the faults the target branch has too that this item must repair as well; [] when none" },
             refused: {
               type: "array",
               description: "report only: the problems that are not repaired; [] when all are",

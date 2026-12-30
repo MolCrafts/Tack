@@ -67,6 +67,8 @@ export interface Ruling {
   waits_for?: string[];
   /** Problems of a review that are not repaired, by their title. */
   refused?: { title: string; why: string }[];
+  /** Faults that the target branch has too and this item repairs all the same, by their title. */
+  take?: string[];
 }
 
 export interface Rulings {
