@@ -15,6 +15,8 @@ export interface WorkflowsConfig {
   persist: boolean;
   /** Carry on by itself each run that Tack's stop or an error cut off (same args, provider and session); on unless set to false or `persist` is off. */
   resumeOnStart: boolean;
+  /** Interrupt a worker agent that emits no activity for this many ms (0 disables; default 15 min). */
+  stallTimeoutMs?: number;
 }
 
 export function parseConfig(raw: unknown): WorkflowsConfig {
@@ -26,7 +28,8 @@ export function parseConfig(raw: unknown): WorkflowsConfig {
   if (value.resumeOnStart !== undefined && typeof value.resumeOnStart !== "boolean") throw new Error("tack-spur: resumeOnStart must be a boolean");
   const resumeOnStart = (value.resumeOnStart as boolean | undefined) ?? persist;
   if (resumeOnStart && !persist) throw new Error("tack-spur: resumeOnStart needs persist (the board is what remembers the runs)");
-  return { provider, maxResultChars, persist, resumeOnStart, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
+  const stallTimeoutMs = typeof value.stallTimeoutMs === "number" && Number.isFinite(value.stallTimeoutMs) && value.stallTimeoutMs >= 0 ? Math.floor(value.stallTimeoutMs) : 15 * 60_000;
+  return { provider, maxResultChars, persist, resumeOnStart, stallTimeoutMs, ...(maxTotalAgents !== undefined && { maxTotalAgents }) };
 }
 
 interface SubagentRuntime {

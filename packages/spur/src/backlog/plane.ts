@@ -6,8 +6,9 @@
  * What is in a state of the group `backlog` is an idea: it is taken once a
  * person moves it to Todo.
  */
+import type { Item } from "../loop/types.js";
 import type { Backlog, Place } from "./backlog.js";
-import { type Card, type Column, facts, leased, packed, titled, type Tracker, unpacked } from "./leased.js";
+import { type Card, type Column, facts, formatDeps, leased, packed, titled, type Tracker, unpacked } from "./leased.js";
 import { type Git, gitIn, Leases, paced } from "./leases.js";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -131,17 +132,41 @@ export async function plane(options: PlaneOptions, place: Place, world: World = 
     const group = states.find(({ id }) => id === state)?.group;
     return group === "completed" || group === "cancelled" ? "done" : group === "started" ? "claimed" : group === "unstarted" ? "open" : "idea";
   };
-  const cardOf = (one: WorkItem): Card => {
+  type PlaneCard = Card & { own: boolean; html: string };
+  const cardOf = (one: WorkItem): PlaneCard => {
     const html = one.description_html ?? "";
     const own = one.external_source === SOURCE && one.external_id !== null;
     const json = own ? /<code[^>]*>\s*(\{[\s\S]*?\})\s*<\/code>/.exec(html)?.[1] : undefined;
     return {
       id: one.id,
+      ref: `${wanted}-${one.sequence_id}`,
+      own,
+      html,
       item: unpacked(json === undefined ? undefined : plain(json), { slug: own ? one.external_id! : `${wanted.toLowerCase()}-${one.sequence_id}`, title: one.name, text: plain(html.replace(/<(?:br|\/p|\/li|\/h\d)[^>]*>/g, "\n").replace(/<[^>]*>/g, "")) }),
       column: columnOf(one.state),
       assigned: one.assignees.length > 0,
       updated: Date.parse(one.updated_at),
     };
+  };
+
+  const renderHtml = (item: Item, refs?: ReadonlyMap<string, string>) =>
+    `${facts(item, refs).map(([name, value]) => `<p><strong>${name}</strong>: ${value}</p>`).join("")}<pre><code>${packed(item)}</code></pre>`;
+
+  const mergeHumanHtml = (html: string, item: Item, refs?: ReadonlyMap<string, string>) => {
+    const deps = formatDeps(item.after, refs);
+    const cleaned = html
+      .replace(/<p><strong>Depends on<\/strong>:[\s\S]*?<\/p>/g, "")
+      // Strip only previously appended autodev metadata `<pre><code>{...}</code></pre>`, never user code blocks.
+      .replace(/<pre><code>(\{[\s\S]*?\})<\/code><\/pre>/g, (match, json: string) => {
+        try {
+          const parsed = JSON.parse(plain(json)) as { slug?: unknown; kind?: unknown; acceptance?: unknown };
+          return typeof parsed.slug === "string" && typeof parsed.kind === "string" && typeof parsed.acceptance === "string" ? "" : match;
+        } catch {
+          return match;
+        }
+      })
+      .trim();
+    return `${cleaned}${deps ? `<p><strong>Depends on</strong>: ${deps}</p>` : ""}<pre><code>${packed(item)}</code></pre>`;
   };
 
   const items = `${at}work-items/`;
@@ -151,14 +176,14 @@ export async function plane(options: PlaneOptions, place: Place, world: World = 
     finds: true,
     // The last changed come first.
     cards: async (since = 0) => (await all<WorkItem>(`${items}?order_by=-updated_at`, (last) => Date.parse(last.updated_at) >= since)).sort((a, b) => a.sequence_id - b.sequence_id).map(cardOf),
-    async create(item, column) {
+    async create(item, column, refs) {
       const made = await api<WorkItem | { error: string; id: string }>(
         "POST",
         items,
         {
           name: titled(item),
           // `facts` are escaped already.
-          description_html: `${facts(item).map(([name, value]) => `<p><strong>${name}</strong>: ${value}</p>`).join("")}<pre><code>${packed(item)}</code></pre>`,
+          description_html: renderHtml(item, refs),
           state: stateOf[column as keyof typeof STATES],
           assignees: column === "claimed" || column === "merged" ? [me.id] : [],
           external_id: item.slug,
@@ -168,9 +193,16 @@ export async function plane(options: PlaneOptions, place: Place, world: World = 
       );
       if (!("error" in made)) return cardOf(made);
       // Another run has written it a moment ago.
-      const card: Card = { id: made.id, item, column, assigned: false, updated: 0 };
+      const card: PlaneCard = { id: made.id, own: true, html: renderHtml(item, refs), item, column, assigned: false, updated: 0 };
       await this.move(card, column);
       return card;
+    },
+    async update(card, item, refs) {
+      const pcard = card as PlaneCard;
+      const html = pcard.own ? renderHtml(item, refs) : mergeHumanHtml(pcard.html ?? "", item, refs);
+      const answer = await api<{ error?: string }>("PATCH", `${items}${card.id}/`, { description_html: html }, 404);
+      if (answer.error === undefined) pcard.html = html;
+      return answer.error === undefined;
     },
     move: async ({ id }, column) => {
       const assignees = column === "claimed" || column === "merged" ? [me.id] : column === "done" ? undefined : [];

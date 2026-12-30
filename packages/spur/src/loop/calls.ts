@@ -4,6 +4,7 @@
  * about the service, nothing about the item.
  */
 import type { AgentCall } from "../core/engine.js";
+import { classifyError, errorText, FatalRunError } from "./errors.js";
 import type { Journal, Kept } from "./journal.js";
 import { type Places, rankOf } from "./places.js";
 
@@ -27,6 +28,8 @@ export interface CallsDeps {
   queued?(slug: string, phase: string): void;
   /** Whether this item goes before all others: the target branch is red until it is done. */
   first?(slug: string): boolean;
+  /** Called immediately on an unrecoverable environment failure (auth, quota, disk full). */
+  onFatal?(error: FatalRunError): void;
 }
 
 export const CUT_OFF =
@@ -47,9 +50,17 @@ export class Calls {
   silent = 0;
   /** Calls that had an answer. */
   finished = 0;
+  /** Per-run fallback traffic counters for non-Codex providers that do not emit `tack/model-request`. */
+  private stepServed = 0;
+  private stepLost = 0;
 
   constructor(private readonly deps: CallsDeps) {
     this.used = deps.journal.past().calls;
+  }
+
+  /** Per-run step-level traffic snapshot. */
+  traffic(): { served: number; lost: number } {
+    return { served: this.stepServed, lost: this.stepLost };
   }
 
   /** A step whose answer is kept under `key`: asked again when it gave none, and null when it still gives none. In a `pass`, an answer older than the one before it judged other code and does not count. */
@@ -67,6 +78,12 @@ export class Calls {
       const resume = journal.cutOffWorker(key);
       const answer = await this.once<T>(text, resume === undefined ? call : { ...call, resume }, key).catch((error: unknown) => {
         this.deps.signal.throwIfAborted();
+        if (classifyError(error) === "fatal") {
+          const fatal = error instanceof FatalRunError ? error : new FatalRunError(errorText(error), { cause: error });
+          log(`${call.label} fatal environment error (stopping run): ${firstLine(fatal)}`);
+          this.deps.onFatal?.(fatal);
+          throw fatal;
+        }
         log(`${call.label} broke off: ${firstLine(error)}`);
         return null;
       });
@@ -84,6 +101,12 @@ export class Calls {
   readonly serve: Ask = async <T>(prompt: string, call: Omit<AgentCall, "prompt">): Promise<T | null> =>
     this.once<T>(prompt, call, call.label).catch((error: unknown) => {
       this.deps.signal.throwIfAborted();
+      if (classifyError(error) === "fatal") {
+        const fatal = error instanceof FatalRunError ? error : new FatalRunError(errorText(error), { cause: error });
+        this.deps.log(`${call.label} fatal environment error (stopping run): ${firstLine(fatal)}`);
+        this.deps.onFatal?.(fatal);
+        throw fatal;
+      }
       this.deps.log(`${call.label} broke off: ${firstLine(error)}`);
       return null;
     });
@@ -114,12 +137,17 @@ export class Calls {
         // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
         if (answer === null) signal.throwIfAborted();
         this.silent = answer === null ? this.silent + 1 : 0;
-        if (answer !== null) this.finished += 1;
+        if (answer !== null) {
+          this.finished += 1;
+          this.stepServed += 1;
+        } else this.stepLost += 1;
         return answer;
       } catch (error) {
         // The host takes fewer agents than the run was given: wait and ask again, as in a queue.
-        if (signal.aborted || !/limit reached/.test(String(error))) {
+        // Match only local subagent concurrency refusal — never provider quota/usage limit errors.
+        if (signal.aborted || !/\b(?:subagent limit reached|active child limit)\b/i.test(String(error))) {
           this.silent += 1;
+          this.stepLost += 1;
           throw error;
         }
         this.used -= 1;

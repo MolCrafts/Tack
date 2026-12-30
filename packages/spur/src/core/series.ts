@@ -77,6 +77,7 @@ export async function runSeries(
   }
   const timing = pipeline.at(-1) === "opt";
   const delivery = services.delivery ?? new GitHub(repo);
+  const checkRemote = publish && services.delivery === undefined;
   const strategies = services.strategies ?? { dev, opt };
   const study = await (services.open ?? openStudy)(
     adapter,
@@ -186,6 +187,7 @@ export async function runSeries(
       let profiled = head;
       for (let i = 1; i <= adapter.attempts; i++) {
         signal.throwIfAborted();
+        if (checkRemote && (i > 1 || kind === "opt")) await repo.checkBranch(base);
         if (kind === "opt" && profiled !== head) {
           phase("Profile");
           profile = await study.profile(head);
@@ -218,6 +220,8 @@ export async function runSeries(
     }
 
     phase("Verify");
+    // Fail fast if origin/<branch> moved while Dev/Opt was running, before running Final Verify and Review.
+    if (checkRemote) await repo.checkBranch(base);
     // Re-evaluate the exact deliverable, including every accepted edit.
     // A failed final run never inherits an earlier green verdict.
     measured = await study.measure(baseline, head, timing, "final");

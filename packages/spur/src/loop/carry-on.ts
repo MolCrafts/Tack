@@ -6,7 +6,7 @@ import { type Queued, type Run, stateOf } from "./run.js";
 import { type Done, type Item, OWNER, type Task } from "./types.js";
 
 export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { takenOut }: Landings, { mend }: Merging): Promise<void> {
-  const { state, settings, past, journal, repository, trunk, usableNames, log, fact, tell, told, spawn, pool, mergeQueue, parked, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
+  const { state, settings, past, journal, repository, trunk, usableNames, verifyFp, log, fact, tell, told, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
   settled.push(...past.settled);
   state.booked = past.closed;
@@ -68,10 +68,36 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
       continue;
     }
     const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(done > 0 && { begun: true }) };
-    const waitsOn = [...new Set([...on, ...(retry === undefined ? (one.after ?? []) : [])])];
+    const graphDeps = [...new Set([...(one.after ?? []), ...on.filter((dep) => dep !== OWNER)])];
+    if (graphDeps.length > 0) depsGraph.add(one.slug, graphDeps);
+    const waitsOn = [...new Set([...on, ...depsGraph.prereqs(one.slug)])];
+    const cached = waitsOn.length === 0 ? past.verified[one.slug] : undefined;
+    // In non-trunk (agent-merge) mode, if target branch moved since verification, fall back to replay/re-verify instead of blind merge.
+    const targetAligned = trunk !== undefined || cached?.targetHead === undefined || state.head === undefined || state.head === cached.targetHead;
+    const stillAtHead = targetAligned && cached !== undefined && cached.fp === verifyFp && (cached.done.verified_commit === undefined || !cached.done.branch || ((await repository.head(cached.done.branch)) ?? cached.done.verified_commit).startsWith(cached.done.verified_commit));
+    if (stillAtHead && cached !== undefined) {
+      const required = cached.done.backends ?? one.backends ?? usableNames;
+      mergeQueue.push({
+        task: { ...task, begun: true },
+        work: {
+          item: one,
+          required,
+          research: null,
+          impl: { status: "green", summary: "verified before restart", branch: cached.done.branch, worktree_path: cached.done.worktree },
+          earlier: true,
+        },
+        done: cached.done,
+        ...(cached.settledTimes !== undefined && { settledTimes: cached.settledTimes }),
+        ...(cached.unchecked !== undefined && { unchecked: cached.unchecked }),
+      });
+      tell(one.slug, { state: "green", attempt: (retry?.attempt ?? 0) + 1, note: cached.done.speed });
+      taken.add(one.slug);
+      continue;
+    }
     if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn });
     else pool.push(task);
-    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(retry !== undefined && { redo: retry.tune === undefined ? "failed" : "slow" }) });
+    const allDeps = depsGraph.prereqs(one.slug);
+    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(allDeps.length > 0 && { after: allDeps }), ...(retry !== undefined && { redo: retry.tune === undefined ? "failed" : "slow" }) });
     taken.add(one.slug);
   }
   for (const { slug } of settled) taken.add(slug);

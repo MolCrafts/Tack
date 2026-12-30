@@ -100,6 +100,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       rounds: { type: "integer", description: "1 to 3: how often its branch may be repaired and checked again. 1 small change, clear reference; 2 usual; 3 new algorithm, several backends or a changed public interface" },
       continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
       continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
+      after: { type: "array", items: { type: "string" }, description: "slugs of prerequisite items that must be merged before this item starts" },
     },
   };
   const censusSchema = {
@@ -129,6 +130,11 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
         type: "array",
         items: { type: "string" },
         description: "existing functions, classes or kernels whose own lines the plan changes, each as path#name; not those it only calls or adds beside, nor one that only registers things and gets a few lines more from every item. Two items that change the same one are done one after the other",
+      },
+      waits_for: {
+        type: "array",
+        items: { type: "string" },
+        description: "slugs of prerequisite items that must be merged before this item can be implemented; [] when none",
       },
       risks: { type: "string" },
     },

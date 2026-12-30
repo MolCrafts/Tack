@@ -1,4 +1,5 @@
 /** Refills the pool: how much the run could take on, and the round that asks for it. */
+import { FatalRunError } from "./errors.js";
 import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 import { sharedCensus } from "./shared-census.js";
@@ -11,7 +12,7 @@ export type Census = ReturnType<typeof census>;
 
 export function census(run: Run, items: Lifecycle) {
   const { take } = items;
-  const { state, settings, usableNames, gates, places, calls, journal, office, log, phase, fact, begin, busy, withLedger, pool, ready, researching, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, isTooling, resting, conflict } = run;
+  const { state, settings, usableNames, gates, places, calls, journal, office, log, phase, fact, begin, busy, withLedger, pool, ready, researching, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, isTooling, resting, conflict, wake } = run;
   const { areas, ahead, tooling, stallWaves } = settings;
 
   /** Items planned or being planned that could be written now. */
@@ -36,8 +37,16 @@ export function census(run: Run, items: Lifecycle) {
       const level = areas.map(({ id, name }) => `${id} (${name}): ${mine.filter((task) => task.item.area === id).length} now, ${merged.filter((slug) => areaOf.get(slug) === id).length} merged`).join("; ");
       return office.census({ round, wanted, known: [...known], mine, parked: [...parked].map(([slug, { on }]) => [slug, on] as const), taken: [...rewritten], level });
     };
-    const found = await calls.insist(() => withLedger(ask));
-    busy.census = false;
+    let found;
+    try {
+      found = await calls.insist(() => withLedger(ask));
+    } catch (error) {
+      if (error instanceof FatalRunError) return;
+      throw error;
+    } finally {
+      busy.census = false;
+      wake();
+    }
     if (found === null) {
       log(`census w${round}: census failed (gaps ${state.lastGaps}, taking none)`);
       state.dry = "census_failed";

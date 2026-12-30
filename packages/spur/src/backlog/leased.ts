@@ -23,6 +23,8 @@ export type Column = EntryState | "done" | "idea";
 
 export interface Card {
   id: string;
+  /** Human-readable tracker reference (e.g. `#42` on GitHub, `ATV-12` on Plane). */
+  ref?: string;
   item: Item;
   column: Column;
   /** Somebody's name is on it. */
@@ -41,7 +43,9 @@ export interface Tracker {
   /** `create` finds the card that another run has just written. */
   finds: boolean;
   /** Writes a card into a column. */
-  create(item: Item, column: Column): Promise<Card>;
+  create(item: Item, column: Column, refs?: ReadonlyMap<string, string>): Promise<Card>;
+  /** Updates a card's description/body (e.g. newly discovered prerequisites) while preserving human prose. */
+  update?(card: Card, item: Item, refs?: ReadonlyMap<string, string>): Promise<boolean>;
   /** Moves a card; in `claimed` and `merged` it has this account's name on it, in `open`, `blocked` and `handed_over` nobody's. false: a person has deleted it. */
   move(card: Card, column: Column): Promise<boolean>;
   comment(card: Card, text: string): Promise<void>;
@@ -64,19 +68,36 @@ export const shown = (text: string): string => prose(placeless(text));
 /** A title is plain text everywhere: nothing in it is escaped. */
 export const titled = ({ title, slug }: Item): string => placeless(title).replace(/[@\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200) || slug;
 
+/** Format prerequisite slugs for human readers, attaching validated tracker card refs (`#42`, `ATV-12`) when known. */
+export const formatDeps = (after: readonly string[] | undefined, refs?: ReadonlyMap<string, string>): string | undefined =>
+  after && after.length > 0
+    ? after
+        .map((slug) => {
+          const ref = refs?.get(slug);
+          const safeRef = ref !== undefined && /^(?:#\d+|[A-Za-z0-9]+-\d+)$/.test(ref) ? ref : undefined;
+          return safeRef ? `${shown(slug)} (${safeRef})` : shown(slug);
+        })
+        .join(", ")
+    : undefined;
+
 /** What a card says to people, by heading. */
-export const facts = (item: Item): [name: string, value: string][] =>
-  (
-    [
-      ["Why", item.rationale],
-      ["Done when", item.acceptance],
-      ["Reference", item.oracle_ref],
-      ["Entry point", item.entry_point],
-      ["Benchmark", item.benchmark],
-      ["Backends", item.backends?.join(", ")],
-      ["Also closes", item.closes?.join(", ")],
-    ] as const
-  ).flatMap(([name, value]) => (value ? [[name, shown(value)] as [string, string]] : []));
+export const facts = (item: Item, refs?: ReadonlyMap<string, string>): [name: string, value: string][] => {
+  const deps = formatDeps(item.after, refs);
+  return [
+    ...(deps ? ([["Depends on", deps]] as [string, string][]) : []),
+    ...(
+      [
+        ["Why", item.rationale],
+        ["Done when", item.acceptance],
+        ["Reference", item.oracle_ref],
+        ["Entry point", item.entry_point],
+        ["Benchmark", item.benchmark],
+        ["Backends", item.backends?.join(", ")],
+        ["Also closes", item.closes?.join(", ")],
+      ] as const
+    ).flatMap(([name, value]) => (value ? [[name, shown(value)] as [string, string]] : [])),
+  ];
+};
 
 /** The item for the card to keep, as JSON without a character that means something in HTML, Markdown or a mention. */
 export function packed(item: Item): string {
@@ -104,6 +125,7 @@ export function unpacked(json: string | undefined, card: { slug: string; title: 
 interface Pending {
   item: Item;
   column?: Column | undefined;
+  refresh?: boolean;
   notes: string[];
 }
 
@@ -149,24 +171,36 @@ export function leased(tracker: Tracker, leases: Leases, place: Place, now: () =
   }
 
   /** Has a card written, behind everything that waits already. */
-  function show(item: Item, column: Column | undefined, note?: string): void {
+  function show(item: Item, column: Column | undefined, note?: string, refresh = false): void {
     const job: Pending = pending.get(item.slug) ?? { item, notes: [] };
+    job.item = item;
     if (column !== undefined) job.column = column;
+    if (refresh) job.refresh = true;
     if (note) job.notes.push(note);
     pending.set(item.slug, job);
   }
 
+  const cardRefs = (): Map<string, string> => {
+    const refs = new Map<string, string>();
+    for (const [slug, card] of cards) if (card.ref !== undefined) refs.set(slug, card.ref);
+    return refs;
+  };
+
   async function write(slug: string, job: Pending): Promise<void> {
     const { column } = job;
     const lease = leaseOf(slug);
-    if (column !== undefined && lease !== undefined && lease.by !== me && lease.until > now()) {
+    const ownedElsewhere = lease !== undefined && lease.by !== me && lease.until > now();
+    if (column !== undefined && ownedElsewhere) {
       // Another run has taken it since, and writes its card.
       job.column = undefined;
     } else if (column !== undefined) {
       if (newest === undefined || (!tracker.finds && !cards.has(slug))) await readCards();
       const card = cards.get(slug);
-      if (card === undefined) cards.set(slug, await tracker.create(job.item, column));
-      else if (await tracker.move(card, column)) cards.set(slug, { ...card, column, assigned: column === "claimed" || column === "merged" || (card.assigned && column === "done") });
+      const item = job.item;
+      if (card === undefined) {
+        cards.set(slug, await tracker.create(item, column, cardRefs()));
+        if (job.item === item) job.refresh = false;
+      } else if (await tracker.move(card, column)) cards.set(slug, { ...card, column, assigned: column === "claimed" || column === "merged" || (card.assigned && column === "done") });
       // Written anew meanwhile: that is still to come.
       if (job.column === column) job.column = undefined;
       const mark = leases.move(claims(slug), (its) => (its !== undefined && its.column === column && its.shown !== true ? { ...its, shown: true } : undefined));
@@ -174,12 +208,31 @@ export function leased(tracker: Tracker, leases: Leases, place: Place, now: () =
       mark.catch(() => undefined);
       written.push(mark);
     }
+    if (job.refresh) {
+      if (ownedElsewhere) {
+        job.refresh = false;
+      } else {
+        if (newest === undefined || !cards.has(slug)) await readCards();
+        const card = cards.get(slug);
+        const item = job.item;
+        if (card !== undefined && tracker.update !== undefined) {
+          if (await tracker.update(card, item, cardRefs())) cards.set(slug, { ...card, item });
+        } else if (card === undefined && lease?.by === me) {
+          const targetCol = (lease.column as Column | undefined) ?? "open";
+          cards.set(slug, await tracker.create(item, targetCol, cardRefs()));
+          const mark = leases.move(claims(slug), (its) => (its !== undefined && its.column === targetCol && its.shown !== true ? { ...its, shown: true } : undefined));
+          mark.catch(() => undefined);
+          written.push(mark);
+        }
+        if (job.item === item) job.refresh = false;
+      }
+    }
     while (job.notes.length > 0) {
       const card = cards.get(slug);
       if (card !== undefined) await tracker.comment(card, shown(job.notes[0]!));
       job.notes.shift();
     }
-    if (job.column === undefined && job.notes.length === 0) pending.delete(slug);
+    if (job.column === undefined && !job.refresh && job.notes.length === 0) pending.delete(slug);
   }
   let written: Promise<unknown>[] = [];
 
@@ -249,6 +302,11 @@ export function leased(tracker: Tracker, leases: Leases, place: Place, now: () =
         state !== "merged" && lease !== undefined && lease.by !== me && lease.until > now() ? undefined : { by: me, until: state === "claimed" ? now() + LEASE_MS : 0, column: state, at: now(), ...(commit !== undefined && { commit }) },
       );
       if (done) show(item, state, note);
+    },
+
+    async update(item, note) {
+      if (!usable(item.slug)) return;
+      show(item, undefined, note, true);
     },
 
     async beginCensus() {

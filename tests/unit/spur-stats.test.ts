@@ -101,6 +101,30 @@ describe("spur run statistics", () => {
     expect(all).toMatchObject({ items: 2, minutes: 19, tokens: 19000, spent: { first: 32, cut: 10, slow: 4, failed: 10, repair: 2 } });
     expect(all.cached).toBeCloseTo(0.9);
     expect(cost([first], Date.parse(at(20)))).toMatchObject({ items: 0, minutes: 0, spent: { cut: 30 } });
+
+    // Real providers generate a fresh childId on restart while keeping the same thread/conversation id.
+    const resumedFirst: RunView = {
+      ...first,
+      agents: [call("uuid-1", "impl-a", "Implement", 0, 20, { outcome: "cancelled", conversation: "thr-a" })],
+    };
+    const resumedSecond: RunView = {
+      ...base,
+      id: "second-thr",
+      status: "completed",
+      startedAt: at(30),
+      endedAt: at(40),
+      facts: factsOf([[40, item("a", "merged")]]),
+      agents: [call("uuid-2", "impl-a", "Implement", 30, 35, { conversation: "thr-a" })],
+    };
+    expect(cost([resumedFirst, resumedSecond], Date.parse(at(40)))).toMatchObject({ items: 1, minutes: 25, spent: { first: 25, cut: 0 } });
+
+    // Answering a parked item clears `asks` once it moves back to queued/writing.
+    const answered = factsOf([
+      [1, { fact: "item", slug: "x", state: "parked", asks: true, note: "pick one" }],
+      [2, { fact: "item", slug: "x", state: "queued", note: undefined }],
+    ]);
+    expect(answered.items.x).toMatchObject({ state: "queued" });
+    expect(answered.items.x!.asks).toBeUndefined();
   });
 
   it("reports agents at once, time per step, and what items waited for", () => {

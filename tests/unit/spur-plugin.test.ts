@@ -599,13 +599,20 @@ describe("Spur pipeline execution on DSH", () => {
       await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "other" } });
       // Rein's step, and the conversation of another provider is not for it either.
       await call({ ...step, phase: "Review", by: "rein", resume: { child: "thread-3", engine: "codex" } });
+      await call({ ...step, phase: "Research", readOnly: true });
     });
     const run = engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex", args: { effort: { code: "xhigh" } } });
     expect((await run.result).stopReason).toBe("completed");
-    expect(orders.map((order) => [order?.effort, order?.resume?.conversation])).toEqual([["medium", undefined], ["xhigh", "thread-3"], ["xhigh", undefined], ["xhigh", undefined]]);
-    expect(asked).toEqual(["codex", "codex", "codex", "rein"]);
-    expect(heard).toEqual(["codex", "codex", "codex", "rein"].map((engine) => ({ child: "thread-7", engine })));
-    expect(board.get(String(run.id))!.agents.map(({ tokens }) => tokens)).toEqual(Array(4).fill({ input: 10, cached: 8, output: 2 }));
+    expect(orders.map((order) => [order?.effort, order?.resume?.conversation, order?.readOnly])).toEqual([
+      ["medium", undefined, undefined],
+      ["xhigh", "thread-3", undefined],
+      ["xhigh", undefined, undefined],
+      ["xhigh", undefined, true],
+      ["xhigh", undefined, true],
+    ]);
+    expect(asked).toEqual(["codex", "codex", "codex", "rein", "codex"]);
+    expect(heard).toEqual(["codex", "codex", "codex", "rein", "codex"].map((engine) => ({ child: "thread-7", engine })));
+    expect(board.get(String(run.id))!.agents.map(({ tokens, conversation }) => [tokens, conversation])).toEqual(Array(5).fill([{ input: 10, cached: 8, output: 2 }, "thread-7"]));
     expect(asks("somebody else's child 1")).toBeUndefined();
     // The label is DSH's, so a new version of it has to be looked at.
     expect(readFileSync(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-workflow-ptc"), "utf8")).toContain("label: `${this.meta.name} child ${callId}`");

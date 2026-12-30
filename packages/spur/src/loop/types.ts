@@ -28,6 +28,8 @@ export interface Item {
   continue_why?: string;
   /** It starts when these items are merged. */
   after?: string[];
+  /** Human decision recorded when the item was parked before any branch/retry existed. */
+  decision?: string;
 }
 
 /** What a person tells a run that is going (./loop.ts `receive`). */
@@ -72,6 +74,8 @@ export interface Research {
   touches?: string[];
   rewrites?: string[];
   changes?: string[];
+  /** Prerequisite item slugs discovered during Research that must be merged before this item can be implemented. */
+  waits_for?: string[];
   risks?: string;
 }
 

@@ -139,7 +139,12 @@ export class Leases {
   }
 
   private async send(batch: Change[]): Promise<void> {
-    this.tree ??= this.git(["hash-object", "-t", "tree", "-w", "--stdin"], "").then((out) => out.trim());
+    this.tree ??= this.git(["hash-object", "-t", "tree", "-w", "--stdin"], "")
+      .then((out) => out.trim())
+      .catch((error: unknown) => {
+        this.tree = undefined;
+        throw error;
+      });
     const tree = await this.tree;
     const oids: string[] = [];
     for (let i = 0; i < batch.length; i += 16) oids.push(...(await Promise.all(batch.slice(i, i + 16).map(async ({ lease }) => (await this.git(["commit-tree", tree], JSON.stringify(lease))).trim()))));
@@ -152,10 +157,16 @@ export class Leases {
     } catch (error) {
       // Some were refused, or the answer was lost: where the refs are now says which.
       await this.refresh();
+      const contended =
+        /stale info|reference already exists|cannot lock ref|failed to lock/i.test(String(error)) ||
+        batch.some(({ name, expected }, i) => {
+          const now = this.known!.get(name)?.oid;
+          return now === oids[i] || now !== expected;
+        });
       batch.forEach(({ name, expected, settle }, i) => {
         const now = this.known!.get(name)?.oid;
         if (now === oids[i]) settle.resolve(true);
-        else if (now !== expected) settle.resolve(false);
+        else if (now !== expected || contended) settle.resolve(false);
         else settle.reject(error);
       });
     }

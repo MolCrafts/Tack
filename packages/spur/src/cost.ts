@@ -35,10 +35,12 @@ export interface Cost {
   spent: Record<Spent, number>;
 }
 
+const threadOf = (agent: RunAgent): string => agent.conversation ?? agent.childId;
+
 function kindOf(agent: RunAgent, last: ReadonlyMap<string, RunAgent>): Spent {
-  const { childId, item, label, outcome, phase, redo } = agent;
+  const { item, label, outcome, phase, redo } = agent;
   // A conversation that went on later lost nothing.
-  if ((outcome === "cancelled" || outcome === "failed") && last.get(childId) === agent) return "cut";
+  if ((outcome === "cancelled" || outcome === "failed") && last.get(threadOf(agent)) === agent) return "cut";
   if (item === undefined || !ITEM_STEPS.includes(phase ?? "")) return "first";
   if (redo !== undefined) return redo;
   return /^(?:repair|recheck|retime|revert)-/.test(label) ? "repair" : "first";
@@ -46,7 +48,7 @@ function kindOf(agent: RunAgent, last: ReadonlyMap<string, RunAgent>): Spent {
 
 export function cost(chain: readonly RunView[], now: number = Date.now()): Cost {
   const calls = chain.flatMap((run) => run.agents.map((agent) => ({ agent, minutes: (Date.parse(agent.endedAt ?? run.endedAt ?? new Date(now).toISOString()) - Date.parse(agent.startedAt)) / MIN })));
-  const last = new Map(calls.map(({ agent }) => [agent.childId, agent]));
+  const last = new Map(calls.map(({ agent }) => [threadOf(agent), agent]));
   const spent: Cost["spent"] = { first: 0, cut: 0, slow: 0, failed: 0, repair: 0 };
   const kinds = new Map(calls.map(({ agent }) => [agent, kindOf(agent, last)]));
   for (const { agent, minutes } of calls) spent[kinds.get(agent)!] += minutes;

@@ -36,6 +36,8 @@ export interface ItemFact {
   note?: string;
   /** It waits for a person's decision, and `note` says which. */
   asks?: boolean;
+  /** Prerequisite item slugs in the dynamic dependency graph. */
+  after?: string[];
   speeds: Speed[];
   /** The speedup over the oracle each backend needed. */
   needs: Record<string, number>;
@@ -65,6 +67,8 @@ export interface RunFacts {
   suite?: { commit: string; ok: boolean; at: string };
   /** When a further attempt at an item began. */
   retries: string[];
+  /** Live dynamic dependency graph (`slug -> prerequisite slugs`), present once dependencies exist. */
+  deps?: Record<string, string[]>;
 }
 
 export type Fact =
@@ -106,7 +110,13 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
       const item: ItemFact = { ...old, ...change, ...(change.state !== undefined && { since: at }) };
       // Taken out of the target branch again: it is not merged any more.
       if (change.state !== undefined && change.state !== "merged") delete item.mergedAt;
+      // Moving off `parked` without explicitly asking again clears any prior question flag.
+      if (change.state !== undefined && change.state !== "parked" && change.asks === undefined) delete item.asks;
       facts.items[slug] = item;
+      if (change.after !== undefined) {
+        if (change.after.length > 0) (facts.deps ??= {})[slug] = [...change.after];
+        else if (facts.deps !== undefined) delete facts.deps[slug];
+      }
       if (change.state === "writing") {
         const wait = facts.waits.findLast((one) => one.kind === "file" && one.slug === slug && one.to === undefined);
         if (wait !== undefined) wait.to = at;

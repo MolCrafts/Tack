@@ -8,6 +8,7 @@ export const local: Backlog = {
   claim: async () => true,
   renew: async () => [],
   settle: async () => undefined,
+  update: async () => undefined,
   beginCensus: async () => true,
   endCensus: async () => undefined,
   unshown: () => 0,

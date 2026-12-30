@@ -40,7 +40,8 @@ export async function setUp({ settings, schemas, gates, ask, phase, log }: { set
       " from earlier runs (do not remove them). Return status, summary, branch, backends.",
     { label: "bootstrap", phase: "Bootstrap", schema: schemas.boot },
     // Carried on with other arguments, a run looks again whether they work here; and so it does when it could not start.
-    `bootstrap:${JSON.stringify([requestedBackends, targetBranch, localOn, remoteOn, settings.clusters, ledger])}`,
+    // Decoupled from `ledger` so changing the ledger path does not re-run Bootstrap/molq smoke jobs.
+    `bootstrap:${JSON.stringify([requestedBackends, targetBranch, localOn, remoteOn, settings.clusters])}`,
     undefined,
     (kept) => kept.status !== "blocked" && absentIn(usableOf(kept)).length === 0,
   );

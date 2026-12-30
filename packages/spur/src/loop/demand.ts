@@ -69,7 +69,7 @@ export function demand(backlog: Backlog, { log, wait }: { log(line: string): voi
 
   /** Until everything is written, or for `ms` nothing was. */
   async function settled(ms: number): Promise<number> {
-    const left = () => chains.size + backlog.unshown() + (ending === undefined ? 0 : 1);
+    const left = () => chains.size + backlog.unshown() + (showing === undefined ? 0 : 1) + (ending === undefined ? 0 : 1);
     for (let before = left(); before > 0; before = left()) {
       show();
       let over = false;
@@ -121,6 +121,13 @@ export function demand(backlog: Backlog, { log, wait }: { log(line: string): voi
       later(slug, `not marked ${outcome.state}`, () => backlog.settle(item, outcome));
     },
 
+    /** Updates external card details (e.g. newly discovered prerequisite items) without releasing the claim. */
+    syncDeps(item: Item, note?: string): void {
+      if (item.kind === "tooling" || backlog.update === undefined) return;
+      if (held.has(item.slug)) held.set(item.slug, item);
+      later(item.slug, "dependencies not updated", () => backlog.update!(item, note));
+    },
+
     /** Gives back what this run took and did not finish. */
     release(item: Item, note: string): void {
       if (held.delete(item.slug)) later(item.slug, "not given back", () => backlog.settle(item, { state: "open", note }));
@@ -149,8 +156,8 @@ export function demand(backlog: Backlog, { log, wait }: { log(line: string): voi
     },
 
     /** At the end of the run: waits for what is still to be written, but not for ever. */
-    async close(): Promise<void> {
-      const left = await settled(FLUSH_MS);
+    async close(timeoutMs = FLUSH_MS): Promise<void> {
+      const left = await settled(timeoutMs);
       if (left > 0) log(`backlog: ${left} changes were not written; carry this run on to write them`);
     },
   };

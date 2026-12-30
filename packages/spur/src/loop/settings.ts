@@ -257,7 +257,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. ";
   law +=
     "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. ";
-  law += "Before a step that changed files reports green, run the project's own formatter and linter on them exactly as its merge gate does, and commit the result: a branch that fails there comes back from the merge queue. ";
+  law += "Before a step that changed files reports green, run the project's own formatter and linter on them exactly as its merge gate does, and commit the result (never pass --no-verify to git commit or git push): a branch that fails there comes back from the merge queue. ";
   law +=
     "When a step cannot finish because another item must be merged first, or because a person must decide, finish and commit all the rest, and return blocked with the reason in summary and waits_for naming it: the item is set aside without using up an attempt. ";
   law +=

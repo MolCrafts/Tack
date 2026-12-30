@@ -4,6 +4,7 @@
  * breaks them is taken out again and goes back to its author.
  */
 import { firstLine, LONGEST_PAUSE } from "./calls.js";
+import { FatalRunError } from "./errors.js";
 import type { Lastly } from "./lastly.js";
 import type { Lifecycle } from "./lifecycle.js";
 import type { Landings } from "./merged.js";
@@ -20,8 +21,8 @@ const RED_TRIES = 3;
 
 export type Merging = ReturnType<typeof merging>;
 
-export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land, movedOn, takenOut }: Landings, { owed, keepOwed }: Lastly) {
-  const { state, settings, branch, gates, journal, repository, office, signal, log, phase, fact, tell, begin, busy, spawn, item, writing, mergeQueue, reconciling, breakers, knownRed, untested, clashes, settled, taken, rounds, inHand, inFlight, wait } = run;
+export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land, movedOn, takenOut }: Landings, { owed, keepOwed, finishItems }: Lastly) {
+  const { state, settings, branch, verifyFp, gates, journal, repository, office, signal, log, phase, fact, tell, begin, busy, spawn, item, writing, mergeQueue, reconciling, breakers, knownRed, untested, clashes, settled, taken, rounds, inHand, inFlight, wait, wake } = run;
   const { mergeBatch, newItems, splitAfter } = settings;
 
   /** Those that may go in now, repairs of the target branch first: what failed on its own newest commit waits for another. */
@@ -46,6 +47,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     } finally {
       state.merging = [];
       busy.merge = false;
+      wake();
     }
   }
 
@@ -159,8 +161,19 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     tell(slug, { state: "green", note: `merge to settle: ${firstLine(found)}` });
     log(`${slug}: ${firstLine(found)}`);
     const at = state.head ?? "";
-    const answer = times > MERGE_TRIES ? null : await item.reconcile(work, found, times, at);
-    reconciling.delete(slug);
+    let answer;
+    try {
+      answer = times > MERGE_TRIES ? null : await item.reconcile(work, found, times, at);
+    } catch (error) {
+      if (error instanceof FatalRunError) {
+        mergeQueue.push(entry);
+        return;
+      }
+      throw error;
+    } finally {
+      reconciling.delete(slug);
+      wake();
+    }
     if (answer === null) return giveBack(task, work, `merge failed ${times > MERGE_TRIES ? `${MERGE_TRIES} times` : "and nobody settled it"}: ${found}`);
     if (answer.elsewhere) {
       log(`${slug}: ${branch} fails without it as well: it waits for the next commit there`);
@@ -168,15 +181,35 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     }
     if (answer.status !== "green") return giveBack(task, work, `merge failed: ${answer.summary}`);
     log(`${slug}: merge settled, to check again: ${answer.rerun} (${answer.why})`);
-    if (answer.rerun !== "all" || entry.mends) return void mergeQueue.push({ ...entry, settledTimes: times, unchecked: answer.rerun === "nothing", notOn: undefined });
+    if (answer.rerun !== "all" || entry.mends) {
+      const unchecked = answer.rerun === "nothing";
+      const freshSha =
+        answer.head_sha && /^[0-9a-f]{7,40}$/i.test(answer.head_sha)
+          ? answer.head_sha
+          : done.branch
+            ? await repository.head(done.branch)
+            : undefined;
+      const nextDone = { ...done, verified_commit: freshSha };
+      journal.write({ e: "verified", slug, fp: verifyFp, done: nextDone, settledTimes: times, unchecked });
+      return void mergeQueue.push({ ...entry, done: nextDone, settledTimes: times, unchecked, notOn: undefined });
+    }
     const again: Task = { ...task, merges: times };
     writing.set(slug, again);
     tell(slug, { state: "writing", note: `verified again after a merge: ${answer.why}` });
-    const checked = await item.checkAgain({ ...work, pass: undefined, fault: undefined, unresolved: undefined }, times).catch((error: unknown): Work => {
+    let checked: Work;
+    try {
+      checked = await item.checkAgain({ ...work, pass: undefined, fault: undefined, unresolved: undefined }, times);
+    } catch (error) {
       signal.throwIfAborted();
-      return { ...work, crashed: firstLine(error) };
-    });
-    writing.delete(slug);
+      if (error instanceof FatalRunError) {
+        mergeQueue.push(entry);
+        return;
+      }
+      checked = { ...work, crashed: firstLine(error) };
+    } finally {
+      writing.delete(slug);
+      wake();
+    }
     settle(again, checked);
   }
 
@@ -185,57 +218,95 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     const { task, work, done } = entry;
     writing.set(done.slug, task);
     tell(done.slug, { state: "writing", note: `repairs ${branch}: ${reason}` });
-    const answer = await item.mend(work, reason, tests, done.merge!);
-    writing.delete(done.slug);
+    let answer;
+    try {
+      answer = await item.mend(work, reason, tests, done.merge!);
+    } catch (error) {
+      if (error instanceof FatalRunError) return;
+      throw error;
+    } finally {
+      writing.delete(done.slug);
+      wake();
+    }
     if (answer?.status !== "green") return giveBack(task, work, `it was merged and the complete suites failed on ${branch}: ${reason}. It is still in ${branch}: merge ${branch} into the branch and repair the fault there.${answer ? ` An agent tried: ${answer.summary}` : ""}`, false, true);
+    const freshSha =
+      answer.head_sha && /^[0-9a-f]{7,40}$/i.test(answer.head_sha)
+        ? answer.head_sha
+        : done.branch
+          ? await repository.head(done.branch)
+          : undefined;
+    const nextDone = { ...done, verified_commit: freshSha };
     log(`${done.slug}: ${branch} is repaired, to be merged first: ${answer.why}`);
     tell(done.slug, { state: "green", note: `repairs ${branch}` });
-    mergeQueue.push({ task, work, done, mends: answer.rerun === "all" ? { again: `${answer.summary} (${answer.why})` } : {} });
+    mergeQueue.push({ task, work, done: nextDone, mends: answer.rerun === "all" ? { again: `${answer.summary} (${answer.why})` } : {} });
   }
 
   /** The complete suites on the target branch's newest commit; merges go on meanwhile. */
   async function suiteRound(own: Trunk): Promise<void> {
     state.testing = true;
     const among = [...untested];
+    const amongMap = new Map(among);
     const commit = await own.head();
     const before = Object.fromEntries(knownRed);
     const from = Date.now();
-    const ran = await own.test(commit);
-    signal.throwIfAborted();
-    state.tested = commit;
-    state.passed = ran.ok;
-    fact({ fact: "suite", commit, ok: ran.ok });
-    log(`complete suites ${ran.ok ? "passed" : "FAILED"} at ${branch} ${commit.slice(0, 9)} after ${Math.round((Date.now() - from) / 60_000)} min${ran.ok ? `: ${among.length} more merges are proven` : `: ${firstLine(ran.output)}`}`);
-    if (ran.ok) {
-      state.greenAt = commit;
-      state.reds = 0;
-      state.testing = false;
-      if (knownRed.size > 0) journal.write({ e: "mended" });
-      knownRed.clear();
-      for (const [slug, { done, task, work }] of among) {
-        untested.delete(slug);
-        // Now nobody needs its branch or its build any more.
-        if (!inHand(slug)) owed.set(slug, { slug, branch: done.branch, worktree: work.impl?.worktree_path ?? task.retry?.worktree, merged: true });
+    try {
+      const ran = await own.test(commit);
+      signal.throwIfAborted();
+      state.tested = commit;
+      state.passed = ran.ok;
+      fact({ fact: "suite", commit, ok: ran.ok });
+      log(`complete suites ${ran.ok ? "passed" : "FAILED"} at ${branch} ${commit.slice(0, 9)} after ${Math.round((Date.now() - from) / 60_000)} min${ran.ok ? `: ${among.length} more merges are proven` : `: ${firstLine(ran.output)}`}`);
+      if (ran.ok) {
+        state.greenAt = commit;
+        state.reds = 0;
+        journal.write({ e: "suite", commit, ok: true, reds: 0 });
+        if (knownRed.size > 0) journal.write({ e: "mended" });
+        knownRed.clear();
+        for (const [slug, { done, task, work }] of among) {
+          untested.delete(slug);
+          // Now nobody needs its branch or its build any more.
+          if (!inHand(slug)) owed.set(slug, { slug, branch: done.branch, worktree: work.impl?.worktree_path ?? task.retry?.worktree, merged: true });
+        }
+        keepOwed();
+        if (owed.size > 0) spawn(finishItems("suite-green"));
+        return;
       }
-      keepOwed();
-      return;
-    }
-    // When the branch moved during the test, what was repaired since is in no commit but the newer one.
-    const known = (await own.head()) === commit ? Object.fromEntries(knownRed) : before;
-    const fresh = ran.failing?.filter((name) => !Object.values(known).flat().includes(name));
-    if (fresh?.length === 0) {
-      log(`${branch} fails only what is known, broken by ${Object.keys(known).join(", ")}: nobody looks for it again`);
+      // When the branch moved during the test, what was repaired since is in no commit but the newer one.
+      const known = (await own.head()) === commit ? Object.fromEntries(knownRed) : before;
+      const fresh = ran.failing?.filter((name) => !Object.values(known).flat().includes(name));
+      if (fresh?.length === 0) {
+        log(`${branch} fails only what is known, broken by ${Object.keys(known).join(", ")}: nobody looks for it again`);
+        journal.write({ e: "suite", commit, ok: false, reds: state.reds, onlyKnown: true });
+        return;
+      }
+      // Attribute failures ONLY among merges actually contained in `commit`:
+      // merges known before `test(commit)` started, or pre-existing merges recovered via `arrived()` whose merge commit is an ancestor of `commit`
+      // — never newer merges that landed after `commit`.
+      const testedMerges: Queued[] = [];
+      for (const entry of untested.values()) {
+        const merge = entry.done.merge;
+        if (merge === undefined) continue;
+        if (amongMap.has(entry.done.slug) || (await repository.contains(commit, merge)) === true) testedMerges.push(entry);
+      }
+      const testedSlugs = new Set(testedMerges.map(({ done }) => done.slug));
+      let answer: Culprits | null;
+      try {
+        answer = await office.culprits({ commit, green: state.greenAt, output: ran.output, failing: ran.failing ?? [], known, tree: await own.suiteTree(), merged: testedMerges.map(({ done }) => ({ slug: done.slug, merge: done.merge!, branch: done.branch! })) });
+      } catch (error) {
+        if (error instanceof FatalRunError) return;
+        throw error;
+      }
+      log(`${branch} is red: ${answer?.summary ?? "nobody could say why"}`);
+      const guilty = (answer?.culprits ?? []).filter(({ slug }) => testedSlugs.has(slug) && untested.has(slug));
+      for (const { slug, why: reason, tests } of guilty) breakers.push({ entry: untested.get(slug)!, why: reason, tests: (guilty.length === 1 ? fresh : fresh?.filter((name) => tests?.includes(name))) ?? [] });
+      state.reds = guilty.length > 0 ? 0 : state.reds + 1;
+      journal.write({ e: "suite", commit, ok: false, reds: state.reds, onlyKnown: false });
+      // Nobody broke it: the same commit once more, before it waits for the next merge.
+      if (guilty.length === 0 && state.reds < RED_TRIES) state.tested = undefined;
+    } finally {
       state.testing = false;
-      return;
+      wake();
     }
-    const answer: Culprits | null = await office.culprits({ commit, green: state.greenAt, output: ran.output, failing: ran.failing ?? [], known, tree: await own.suiteTree(), merged: [...untested.values()].map(({ done }) => ({ slug: done.slug, merge: done.merge!, branch: done.branch! })) });
-    log(`${branch} is red: ${answer?.summary ?? "nobody could say why"}`);
-    const guilty = (answer?.culprits ?? []).filter(({ slug }) => untested.has(slug));
-    for (const { slug, why: reason, tests } of guilty) breakers.push({ entry: untested.get(slug)!, why: reason, tests: (guilty.length === 1 ? fresh : fresh?.filter((name) => tests?.includes(name))) ?? [] });
-    state.reds = guilty.length > 0 ? 0 : state.reds + 1;
-    // Nobody broke it: the same commit once more, before it waits for the next merge.
-    if (guilty.length === 0 && state.reds < RED_TRIES) state.tested = undefined;
-    state.testing = false;
   }
 
   /** Take one merge out of the target branch, and give the item back to its author. False when git did not move the branch: it is tried again. */

@@ -25,6 +25,8 @@ export interface RunAgent {
   /** The item it works for; absent when it serves the whole run. */
   item?: string;
   childId: string;
+  /** Stable provider conversation/thread id, shared across restarts when resumed. */
+  conversation?: string;
   outcome: AgentOutcome;
   startedAt: string;
   endedAt?: string;
@@ -79,8 +81,8 @@ export interface WorkflowEvents {
   on(event: "workflow/log", listener: (info: Info, message: string) => void): () => void;
   /** From the loop only; DSH's engine has no such event. */
   on(event: "workflow/fact", listener: (info: Info, fact: Fact) => void): () => void;
-  on(event: "workflow/agent-start", listener: (info: Info, agent: { seq: number; label: string; phase?: string; item?: string; childId: unknown }) => void): () => void;
-  on(event: "workflow/agent-end", listener: (info: Info, agent: { seq: number; outcome: "completed" | "failed" | "cancelled"; tokens?: Tokens }) => void): () => void;
+  on(event: "workflow/agent-start", listener: (info: Info, agent: { seq: number; label: string; phase?: string; item?: string; childId: unknown; conversation?: string }) => void): () => void;
+  on(event: "workflow/agent-end", listener: (info: Info, agent: { seq: number; outcome: "completed" | "failed" | "cancelled"; conversation?: string; tokens?: Tokens }) => void): () => void;
   on(event: "workflow/end", listener: (info: Info, result: { stopReason: "completed" | "cancelled" | "error"; error?: string; agentsStarted: number }) => void): () => void;
 }
 
@@ -194,7 +196,7 @@ export class RunBoard {
     ctx.on("workflow/agent-start", (info, agent) => {
       const run = this.ensure(info);
       const redo = agent.item === undefined ? undefined : run.facts?.items[agent.item]?.redo;
-      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), ...(agent.item !== undefined && { item: agent.item }), childId: String(agent.childId), outcome: "running", startedAt: this.stamp(), ...(redo !== undefined && { redo }) };
+      const entry: RunAgent = { seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), ...(agent.item !== undefined && { item: agent.item }), childId: String(agent.childId), ...(agent.conversation !== undefined && { conversation: agent.conversation }), outcome: "running", startedAt: this.stamp(), ...(redo !== undefined && { redo }) };
       run.agents.push(entry);
       this.records.get(run.id)?.agentStart(entry);
       this.changed();
@@ -205,6 +207,7 @@ export class RunBoard {
       if (found === undefined) return;
       found.outcome = agent.outcome;
       found.endedAt = this.stamp();
+      if (agent.conversation !== undefined) found.conversation = agent.conversation;
       if (agent.tokens !== undefined) found.tokens = agent.tokens;
       this.records.get(run.id)?.agentEnd(found);
       this.changed();
@@ -217,7 +220,7 @@ export class RunBoard {
     const run = this.runs.get(id);
     if (run === undefined) return;
     run.interrupted = true;
-    this.changed();
+    this.flush();
   }
 
   /** Say on a run why it did not go on by itself. */
@@ -226,7 +229,7 @@ export class RunBoard {
     if (run === undefined) return;
     delete run.interrupted;
     run.error = `${run.error ?? run.status}; not carried on: ${why}`;
-    this.changed();
+    this.flush();
   }
 
   /** Say on a run that ended which run carries it on. */
@@ -236,7 +239,7 @@ export class RunBoard {
     run.resumedAs = runId;
     delete run.interrupted;
     run.error = `${run.error ?? run.status}; resumed as ${runId}`;
-    this.changed();
+    this.flush();
   }
 
   /** Mark the run the engine is about to announce as started here; called right after `start()` returns. */
@@ -248,7 +251,7 @@ export class RunBoard {
       this.prune();
     } else this.pending.set(runId, saved);
     this.live.set(runId, live);
-    this.changed();
+    this.flush();
   }
 
   /**

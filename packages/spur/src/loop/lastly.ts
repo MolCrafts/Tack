@@ -21,18 +21,25 @@ export function lastly(run: Run) {
   /** The branches the run itself works on. */
   const own = [`${branchPrefix}merge-queue`, `${branchPrefix}verification`, `${branchPrefix}suite`, `${branchPrefix}green`];
 
-  async function finishItems(when: string, keep: readonly string[] = [branch, ...own]): Promise<void> {
-    const working = held().map((task) => task.item.slug);
-    const items = [...owed.values()].filter((one) => one.unfinished || !working.includes(one.slug));
-    if (items.length === 0 || deps.finisher === undefined) return;
-    phase("Finish");
-    const others = working.filter((slug) => !items.some((one) => one.slug === slug));
-    const { done, left } = await deps.finisher.finish({ items, others, keep, root: settings.workRoot, target: branch, evidenceRoot: settings.evidenceRoot, clusters: settings.clusters });
-    // What is left is tried again with the next items, and once more at the end.
-    for (const { slug } of items) if (!left.some((one) => one.slug === slug)) owed.delete(slug);
-    state.unswept = left;
-    keepOwed();
-    log(`finish ${when}: ${items.length} items, removed ${done.join(", ") || "their work directories"}${left.length > 0 ? `; still there: ${left.map(({ slug, why }) => `${slug} (${why})`).join("; ")}` : ""}`);
+  /** Serialize concurrent `finishItems` triggers (closeRound, suite-green, health disk-low). */
+  let finishing: Promise<void> = Promise.resolve();
+
+  function finishItems(when: string, keep: readonly string[] = [branch, ...own]): Promise<void> {
+    const turn = finishing.catch(() => undefined).then(async () => {
+      const working = held().map((task) => task.item.slug);
+      const items = [...owed.values()].filter((one) => one.unfinished || !working.includes(one.slug));
+      if (items.length === 0 || deps.finisher === undefined) return;
+      phase("Finish");
+      const others = working.filter((slug) => !items.some((one) => one.slug === slug));
+      const { done, left } = await deps.finisher.finish({ items, others, keep, root: settings.workRoot, target: branch, evidenceRoot: settings.evidenceRoot, clusters: settings.clusters });
+      // What is left is tried again with the next items, and once more at the end.
+      for (const { slug } of items) if (!left.some((one) => one.slug === slug)) owed.delete(slug);
+      state.unswept = left;
+      keepOwed();
+      log(`finish ${when}: ${items.length} items, removed ${done.join(", ") || "their work directories"}${left.length > 0 ? `; still there: ${left.map(({ slug, why }) => `${slug} (${why})`).join("; ")}` : ""}`);
+    });
+    finishing = turn;
+    return turn;
   }
 
   /** The run is over: its own worktrees and builds go as well, and those of unfinished items, whose branches stay. */
@@ -44,8 +51,8 @@ export function lastly(run: Run) {
     await demand.close();
     if (deps.finisher === undefined) return;
     for (const { item: one, retry } of held()) if (!owed.has(one.slug)) owed.set(one.slug, { slug: one.slug, branch: retry?.branch ?? one.continue_branch, worktree: retry?.worktree, unfinished: true });
-    if (deliver === "merge") owed.set("merge-queue", { slug: "merge-queue", branch: own[0], merged: true });
-    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[2], merged: true });
+    if (deliver === "merge") owed.set("merge-queue", { slug: "merge-queue", branch: own[0], merged: true, ephemeral: true });
+    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[2], merged: true, ephemeral: true });
     owed.set("verification", { slug: "verification", branch: own[1], unfinished: true });
     await finishItems("run", [branch, own[3]!]);
     const { removed, left } = await deps.finisher.sweep(before, settings.intermediates);
@@ -61,5 +68,15 @@ export function lastly(run: Run) {
     state.unswept = [...state.unswept, ...(await deps.finisher.kept(once))];
   }
 
-  return { owed, keepOwed, finishItems, finishRun };
+  /** Best-effort cleanup on cancellation or crash: preserves unfinished items for carryOn, but still sweeps already-ended items, ephemeral trunk scratch trees/logs, checkout intermediates, and bounded backlog flush. */
+  async function finishInterrupted(before: ReadonlySet<string>): Promise<void> {
+    await demand.close(10_000).catch(() => undefined);
+    if (deps.finisher === undefined) return;
+    if (deliver === "merge") owed.set("merge-queue", { slug: "merge-queue", branch: own[0], merged: true, ephemeral: true });
+    if (trunk !== undefined) owed.set("suite", { slug: "suite", branch: own[2], merged: true, ephemeral: true });
+    await finishItems("interrupted", [branch, own[1]!, own[3]!]).catch(() => undefined);
+    await deps.finisher.sweep(before, settings.intermediates).catch(() => undefined);
+  }
+
+  return { owed, keepOwed, finishItems, finishRun, finishInterrupted };
 }

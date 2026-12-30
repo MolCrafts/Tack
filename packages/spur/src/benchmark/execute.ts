@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Deployment } from "../core/config.js";
@@ -165,5 +165,13 @@ export class Evaluator {
     if (response?.id !== id || response.op !== op || response.evaluatorHash !== this.hash)
       throw new Error("Stale evaluator response");
     return response as T;
+  }
+  /** Remove this run's evaluator scratch directory once the study has been sealed. */
+  cleanup(): void {
+    try {
+      rmSync(this.dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup; tack-tidy reclaims any directory that could not be removed immediately.
+    }
   }
 }

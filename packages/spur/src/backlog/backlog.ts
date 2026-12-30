@@ -41,6 +41,8 @@ export interface Backlog {
   renew(slugs: readonly string[]): Promise<string[]>;
   /** What became of an item this run had; `open` gives it back, `claimed` takes back an outcome that did not last. */
   settle(item: Item, outcome: Outcome): Promise<void>;
+  /** Updates an item's card details (such as newly discovered `after` prerequisites) without changing its lease state. */
+  update?(item: Item, note?: string): Promise<void>;
   /** One census at a time: two would find the same gaps and name them differently. false: another run takes one now. */
   beginCensus(): Promise<boolean>;
   endCensus(): Promise<void>;

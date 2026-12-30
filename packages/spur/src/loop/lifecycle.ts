@@ -4,6 +4,7 @@
  * else says how an attempt ended.
  */
 import { firstLine } from "./calls.js";
+import { FatalRunError } from "./errors.js";
 import { green } from "./gates.js";
 import { type Run, SILENT_ATTEMPTS, stateOf } from "./run.js";
 import { decided, type Done, type Item, type Message, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Verify, type Work } from "./types.js";
@@ -11,8 +12,30 @@ import { decided, type Done, type Item, type Message, type Outcome, OWNER, type 
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, gates, calls, journal, repository, signal, log, item, pool, ready, researching, writing, mergeQueue, parked, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, demand } = run;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, journal, repository, signal, log, item, pool, ready, researching, writing, mergeQueue, parked, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, demand } = run;
   const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
+
+  /**
+   * Register prerequisite slugs in the dynamic dependency graph, check for cycles,
+   * persist to journal & facts, and sync updated `after` details to external tracker cards.
+   */
+  function linkDeps(task: Task, prereqs: readonly string[], options: { syncCard?: boolean; note?: string } = {}): { unresolved: string[]; cycles: string[] } {
+    const { slug } = task.item;
+    const { added, cycles } = depsGraph.add(slug, prereqs);
+    const all = depsGraph.prereqs(slug);
+    if (added.length > 0) {
+      task.item = { ...task.item, after: all };
+      if (task.work !== undefined) task.work = { ...task.work, item: task.item };
+      journal.write({ e: "deps", slug, after: all });
+      tell(slug, { after: all });
+      log(`${slug}: dependencies recorded in graph → ${all.join(", ")}`);
+    }
+    if (cycles.length > 0) log(`${slug}: dependency cycle rejected (${cycles.join(", ")})`);
+    if (options.syncCard && all.length > 0 && (added.length > 0 || options.note !== undefined)) {
+      demand.syncDeps(task.item, options.note);
+    }
+    return { unresolved: depsGraph.unresolved(slug, there()), cycles };
+  }
 
   function take(task: Task, first = false): void {
     const { slug, area, after = [], ...rest } = task.item;
@@ -26,12 +49,18 @@ export function lifecycle(run: Run) {
     taken.add(slug);
     if (area) areaOf.set(slug, area);
     journal.write({ e: "queued", item: one.item, round: task.round });
+    const { unresolved: on, cycles } = after.length > 0 ? linkDeps(one, after) : { unresolved: [], cycles: [] };
     demand.offer(one.item);
-    tell(slug, { ...told(one.item, task.round), state: "queued" });
-    const merged = there();
-    const on = after.filter((other) => !merged.has(other));
-    if (on.length > 0) {
+    const allDeps = depsGraph.prereqs(slug);
+    tell(slug, { ...told(one.item, task.round), state: "queued", ...(allDeps.length > 0 && { after: allDeps }) });
+    if (cycles.length > 0) {
+      const why = `dependency cycle with ${cycles.join(", ")}`;
+      parked.set(slug, { task: one, on: [OWNER] });
+      journal.write({ e: "parked", slug, on: [OWNER], why });
+      tell(slug, { state: "parked", note: why, asks: true });
+    } else if (on.length > 0) {
       parked.set(slug, { task: one, on });
+      journal.write({ e: "parked", slug, on, why: `after ${on.join(", ")}` });
       tell(slug, { state: "parked", note: `after ${on.join(", ")}` });
     } else if (first) pool.unshift(one);
     else pool.push(one);
@@ -49,8 +78,17 @@ export function lifecycle(run: Run) {
     const { slug, text } = message;
     const held = parked.get(slug);
     if (held === undefined || !held.on.includes(OWNER)) throw new Error(`${slug} waits for no decision; those that do: ${[...parked].filter(([, one]) => one.on.includes(OWNER)).map(([name]) => name).join(", ") || "none"}`);
-    const retry = decided(held.task.retry!, text);
-    parked.set(slug, { task: { ...held.task, retry, ...(held.task.work && { work: { ...held.task.work, retry } }) }, on: held.on.filter((one) => one !== OWNER) });
+    const nextTask: Task =
+      held.task.retry !== undefined
+        ? (() => {
+            const retry = decided(held.task.retry, text);
+            return { ...held.task, retry, ...(held.task.work && { work: { ...held.task.work, retry } }) };
+          })()
+        : (() => {
+            const nextItem = { ...held.task.item, decision: text };
+            return { ...held.task, item: nextItem, ...(held.task.work && { work: { ...held.task.work, item: nextItem } }) };
+          })();
+    parked.set(slug, { task: nextTask, on: held.on.filter((one) => one !== OWNER) });
     journal.write({ e: "decided", slug, text });
     log(`${slug}: decided: ${text}`);
     unpark();
@@ -81,9 +119,43 @@ export function lifecycle(run: Run) {
     }
     const work = await item.research(task).catch((error: unknown): Work => {
       signal.throwIfAborted();
+      if (error instanceof FatalRunError) return { item: task.item, required: [], research: null, crashed: firstLine(error) };
       return { item: task.item, required: [], research: null, crashed: firstLine(error) };
     });
     researching.delete(task.item.slug);
+    if (state.halt === "fatal_env") {
+      pool.unshift(task);
+      return;
+    }
+    const discovered = (work.research?.waits_for ?? []).filter((dep) => dep && dep !== task.item.slug);
+    if (discovered.length > 0) {
+      const asksOwner = discovered.includes(OWNER);
+      const { unresolved, cycles } = linkDeps(task, discovered, {
+        syncCard: true,
+        note: discovered.some((dep) => dep !== OWNER) ? `Depends on prerequisite(s): ${discovered.filter((dep) => dep !== OWNER).join(", ")}` : undefined,
+      });
+      const waitOn = [...unresolved, ...(asksOwner || cycles.length > 0 ? [OWNER] : [])];
+      if (waitOn.length > 0) {
+        const why =
+          cycles.length > 0
+            ? `dependency cycle with ${cycles.join(", ")}; say how to order them`
+            : `after ${waitOn.join(", ")}${work.research?.plan ? `: ${work.research.plan}` : ""}`;
+        const nextTask: Task = work.research?.status === "ok"
+          ? {
+              ...task,
+              work,
+              touches: [...new Set([...gates.claimOf(work.research.touches), ...gates.claimOf(work.research.rewrites)])],
+              rewrites: gates.claimOf(work.research.rewrites).filter((path) => isSplit(task) || !gates.claimOf(work.research!.changes).some((one) => one.startsWith(`${path}#`))),
+              changes: gates.claimOf(work.research.changes),
+            }
+          : { ...task, work: undefined };
+        parked.set(task.item.slug, { task: nextTask, on: waitOn });
+        journal.write({ e: "parked", slug: task.item.slug, on: waitOn, why });
+        tell(task.item.slug, { state: "parked", note: why, asks: waitOn.includes(OWNER), after: depsGraph.prereqs(task.item.slug) });
+        log(`${task.item.slug}: parked after Research until ${waitOn.join(", ")}`);
+        return;
+      }
+    }
     if (work.research?.status !== "ok") return settle(task, work);
     const [restructured, changes] = [gates.claimOf(work.research.rewrites), gates.claimOf(work.research.changes)];
     // A plan that names what it changes in a file keeps others from that, not from the whole file; a split moves everything in it.
@@ -100,9 +172,20 @@ export function lifecycle(run: Run) {
       }
     } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof FatalRunError) {
+        writing.delete(task.item.slug);
+        claims.delete(task.item.slug);
+        ready.unshift(task);
+        return;
+      }
       work = { ...work, crashed: firstLine(error) };
     }
     writing.delete(task.item.slug);
+    if (state.halt === "fatal_env") {
+      claims.delete(task.item.slug);
+      ready.unshift(task);
+      return;
+    }
     settle(task, work);
   }
 
@@ -179,6 +262,7 @@ export function lifecycle(run: Run) {
     log(`${slug}: green (${done.speed}${done.accuracy === "exact" ? "" : `; ${done.accuracy}`})`);
     if (hold !== undefined) return handOver(task, work, done);
     tell(slug, { state: "green", note: done.speed, ...judged(work) });
+    journal.write({ e: "verified", slug, fp: verifyFp, done, ...(task.merges !== undefined && { settledTimes: task.merges }), ...(run.trunk === undefined && state.head !== undefined && { targetHead: state.head }) });
     // Settled and verified again: the count goes on, so that no item is settled for ever.
     mergeQueue.push({ task, work, done, ...(task.merges !== undefined && { settledTimes: task.merges }) });
   }
@@ -187,6 +271,7 @@ export function lifecycle(run: Run) {
 
   /** What the merge step and the ledger are told about it; with `why`, a person decides. */
   function doneOf(task: Task, work: Work, why?: string): Done {
+    const verifiedSha = work.checked && /^[0-9a-f]{7,40}$/i.test(work.checked) ? work.checked : work.verify?.head_sha;
     return {
       ...(why !== undefined && { why }),
       closes: task.item.closes ?? [],
@@ -196,6 +281,7 @@ export function lifecycle(run: Run) {
       kind: task.item.kind,
       branch: work.impl!.branch,
       worktree: work.impl!.worktree_path,
+      ...(verifiedSha && /^[0-9a-f]{7,40}$/i.test(verifiedSha) && { verified_commit: verifiedSha }),
       backends: work.required,
       speed: work.speed?.note ?? "not judged",
       accuracy: gates.accuracyVerdict(work.required, work.verify!).note || "exact",
@@ -233,11 +319,17 @@ export function lifecycle(run: Run) {
   /** Set an item aside until what it waits for is merged or decided. It was no attempt unless `again` says so, and it keeps no file from the item it waits for. */
   function park(task: Task, work: Work, why: string, on: string[], again: Pick<Retry, "attempt" | "waited"> = { attempt: task.retry?.attempt ?? 0, waited: (task.retry?.waited ?? 0) + 1 }): void {
     const { slug } = task.item;
+    const prereqs = on.filter((one) => one !== OWNER);
+    const { unresolved, cycles } = prereqs.length > 0
+      ? linkDeps(task, prereqs, { syncCard: true, note: `Depends on prerequisite(s): ${prereqs.join(", ")}` })
+      : { unresolved: [], cycles: [] };
+    const waitOn = [...new Set([...unresolved, ...(on.includes(OWNER) || cycles.length > 0 ? [OWNER] : [])])];
+    const reason = cycles.length > 0 ? `${why} (dependency cycle with ${cycles.join(", ")})` : why;
     const kept = work.impl!.branch!;
-    const next = onward(task, work, { branch: kept, why, ...again });
-    parked.set(slug, { task: next, on });
-    log(`${slug}: set aside until ${on.join(", ")}: ${why}`);
-    finish(task, work, "in_progress", { why, branch: kept, waits_for: on }, next.retry, on);
+    const next = onward(task, work, { branch: kept, why: reason, ...again });
+    parked.set(slug, { task: next, on: waitOn });
+    log(`${slug}: set aside until ${waitOn.join(", ")}: ${reason}`);
+    finish(task, work, "in_progress", { why: reason, branch: kept, waits_for: waitOn }, next.retry, waitOn);
     claims.delete(slug);
   }
 
@@ -245,11 +337,18 @@ export function lifecycle(run: Run) {
   function unpark(): void {
     const merged = there();
     for (const [slug, { task, on }] of parked) {
-      if (on.some((one) => !merged.has(one))) continue;
+      const remaining = [...new Set([...on.filter((one) => one === OWNER || !merged.has(one)), ...depsGraph.unresolved(slug, merged)])];
+      if (remaining.length > 0) {
+        if (remaining.length !== on.length) {
+          parked.set(slug, { task, on: remaining });
+          tell(slug, { state: "parked", note: `after ${remaining.join(", ")}`, asks: remaining.includes(OWNER) });
+        }
+        continue;
+      }
       parked.delete(slug);
       if (task.work === undefined) pool.push(task);
       else ready.unshift(task);
-      tell(slug, { state: "queued", note: undefined });
+      tell(slug, { state: "queued", note: undefined, asks: false });
       log(`${slug}: goes on${on.length > 0 ? `, ${on.join(", ")} merged` : ""}`);
     }
   }
@@ -319,6 +418,20 @@ export function lifecycle(run: Run) {
     else demand.settle(task.item, { state: outcome, note: [note.why ?? note.speed, note.branch && `branch ${note.branch}`].filter(Boolean).join("; "), ...(note.merge && { commit: note.merge }) });
     journal.write({ e: "settled", settled: entry, ...(retry !== undefined && { retry }), ...(on !== undefined && { on }) });
     if (outcome === "merged") unpark();
+    else if (outcome === "blocked" || outcome === "handed_over") {
+      // Escalate downstream parked dependents so they do not wait silently forever on a dead prerequisite.
+      for (const depSlug of depsGraph.allDependents(slug)) {
+        const waiting = parked.get(depSlug);
+        if (waiting === undefined || waiting.on.includes(OWNER)) continue;
+        const nextOn = [...new Set([...waiting.on, OWNER])];
+        const why = `prerequisite ${slug} ended as ${outcome}${note.why ? ` (${note.why})` : ""}; say how to go on`;
+        parked.set(depSlug, { task: waiting.task, on: nextOn });
+        journal.write({ e: "parked", slug: depSlug, on: nextOn, why });
+        tell(depSlug, { state: "parked", note: why, asks: true });
+        demand.syncDeps(waiting.task.item, why);
+        log(`${depSlug}: escalated to owner because prerequisite ${slug} is ${outcome}`);
+      }
+    }
   }
 
   return { take, receive, researchTask, writeTask, settle, giveBack, finish, unpark };

@@ -1,7 +1,7 @@
 /** The last stage: an item that ended leaves its commits and its evidence, and nothing else. */
 import { describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Finish, finisher, type Finisher, ownerOf, remoteScript } from "../../packages/spur/src/loop/finish.ts";
@@ -225,5 +225,66 @@ describe("the last stage in the loop", () => {
     const { it, asked } = recorder();
     await runSpur({ ...args, max_item_attempts: 1 }, happy({ "impl-": () => ({ status: "red", summary: "no", worktree_path: "/w/df", branch: "spur/df-mp2" }) }, [ITEM]), { finisher: it });
     expect(asked[0]!.items).toEqual([{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: false }]);
+  });
+
+  it("removes ephemeral merge-queue branches with unmerged commits, trunk logs, >30d expired evidence, and orphan worktree dirs", async () => {
+    const r = repo([], ["merge-queue"]);
+    // Dirty merge-queue worktree + unmerged commit on spur/merge-queue + trunk logs + expired/fresh evidence + unregistered orphan worktree dir.
+    writeFileSync(join(r.tree("merge-queue"), "scratch.txt"), "trial");
+    mkdirSync(join(r.dir, ".tack", "tmp"), { recursive: true });
+    for (const log of ["merge-check.log", "suite-1.log", "check-wt.log", "keep.txt"]) writeFileSync(join(r.dir, ".tack", "tmp", log), "log");
+    const ev = join(r.dir, ".tack", "spur", "evidence", "x");
+    mkdirSync(join(ev, "old-item"), { recursive: true });
+    mkdirSync(join(ev, "fresh-item"), { recursive: true });
+    writeFileSync(join(ev, "old-item", "a.log"), "old");
+    writeFileSync(join(ev, "fresh-item", "b.log"), "new");
+    const oldDate = new Date(Date.now() - 35 * 24 * 3_600_000);
+    utimesSync(join(ev, "old-item", "a.log"), oldDate, oldDate);
+    utimesSync(join(ev, "old-item"), oldDate, oldDate);
+    const orphan = join(r.dir, ".tack", "worktrees", "crashed");
+    mkdirSync(orphan, { recursive: true });
+    writeFileSync(join(orphan, "partial"), "x");
+
+    const { left } = await finisher(r.dir, molq, async () => NONE).finish(
+      ask(
+        [
+          { slug: "merge-queue", branch: "spur/merge-queue", merged: true, ephemeral: true },
+          { slug: "crashed", worktree: orphan },
+        ],
+        { keep: ["dev"] },
+      ),
+    );
+    expect(left).toEqual([]);
+    expect(r.branches()).toEqual(["dev"]);
+    expect(existsSync(r.tree("merge-queue"))).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(join(r.dir, ".tack", "tmp", "merge-check.log"))).toBe(false);
+    expect(existsSync(join(r.dir, ".tack", "tmp", "suite-1.log"))).toBe(false);
+    expect(existsSync(join(r.dir, ".tack", "tmp", "check-wt.log"))).toBe(false);
+    expect(existsSync(join(r.dir, ".tack", "tmp", "keep.txt"))).toBe(true);
+    expect(existsSync(join(ev, "old-item"))).toBe(false);
+    expect(existsSync(join(ev, "fresh-item", "b.log"))).toBe(true);
+    expect(existsSync(join(ev, "merge-queue", "leftover.patch"))).toBe(false);
+  });
+
+  it("still sweeps ephemeral scratch trees and checkout intermediates when a run is interrupted", async () => {
+    let swept = 0;
+    const asked: Finish[] = [];
+    const it: Finisher = {
+      finish: async (request) => (asked.push(request), { done: [], left: [] }),
+      untracked: async () => new Set(),
+      sweep: async () => ((swept += 1), { removed: [], left: [] }),
+      kept: async () => [],
+    };
+    const abort = new AbortController();
+    const base = happy({
+      "impl-": () => {
+        abort.abort("stop");
+        throw new Error("aborted");
+      },
+    });
+    await expect(runSpur(args, base, { finisher: it, signal: abort.signal })).rejects.toBe("stop");
+    expect(swept).toBe(1);
+    expect(asked.at(-1)!.items.map(({ slug }) => slug)).toContain("merge-queue");
   });
 });

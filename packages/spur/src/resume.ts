@@ -8,6 +8,7 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
 import { gpuBudget, withGpus } from "./gpus.js";
+import { isFatalMessage } from "./loop/errors.js";
 import { fruitless, hasJournal } from "./loop/journal.js";
 import { isPipeline, type RunBoard, type RunView } from "./runs.js";
 
@@ -75,8 +76,12 @@ export interface Resumer {
 /** Carry on one run that nobody asked to end; it says why when it does not. */
 export async function carryOn({ board, workflows, agentOf, journals, logger }: Resumer, id: string): Promise<void> {
   try {
+    const run = board.get(id)!;
     // Begun again it would redo hours of work, and nobody asked for that.
-    if (isPipeline(board.get(id)!)) throw new Error("a pipeline starts over; run it again yourself");
+    if (isPipeline(run)) throw new Error("a pipeline starts over; run it again yourself");
+    if ((run.value as { status?: string } | undefined)?.status === "fatal_env" || isFatalMessage(run.error)) {
+      throw new Error(`it stopped on a fatal environment error (${run.error ?? "fatal_env"}); fix the environment and run \`tack spur resume ${id}\``);
+    }
     if (journals !== undefined && hasJournal(journals, id) && fruitless(journals, id) >= FRUITLESS) throw new Error(`it finished no step in its last ${FRUITLESS} starts; carry it on with \`tack spur resume ${id}\``);
     const started = await resumeRun(board, workflows, agentOf, id);
     started.result.catch(() => undefined);

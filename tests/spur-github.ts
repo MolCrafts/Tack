@@ -55,7 +55,14 @@ export function fakeGitHub() {
     if (number === undefined) return write(String(sent.title), String(sent.body), { user: { login }, labels: (sent.labels as string[]).map((name) => ({ name })), assignees: ((sent.assignees ?? []) as string[]).map((one) => ({ login: one })) });
     const issue = issues[Number(number) - 1]!;
     if (rest !== undefined) return comments.push({ issue: issue.number, body: String(sent.body) }), {};
-    if (method === "PATCH") Object.assign(issue, { updated_at: at(), state: sent.state, labels: (sent.labels as string[]).map((name) => ({ name })), assignees: (sent.assignees as string[]).map((one) => ({ login: one })) });
+    if (method === "PATCH")
+      Object.assign(issue, {
+        updated_at: at(),
+        ...(sent.body !== undefined && { body: String(sent.body) }),
+        ...(sent.state !== undefined && { state: sent.state }),
+        ...(sent.labels !== undefined && { labels: (sent.labels as string[]).map((name) => ({ name })) }),
+        ...(sent.assignees !== undefined && { assignees: (sent.assignees as string[]).map((one) => ({ login: one })) }),
+      });
     return { ...issue };
   }
 

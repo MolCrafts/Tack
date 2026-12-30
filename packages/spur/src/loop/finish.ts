@@ -9,7 +9,7 @@
  * removed is returned, and the loop tries it again.
  */
 import { exec, execFile } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { MolqClient } from "@tack/compute";
@@ -23,6 +23,8 @@ export interface Ended {
   merged?: boolean;
   /** It may go on later: a worktree with uncommitted work stays. */
   unfinished?: boolean;
+  /** Ephemeral scratch branch/worktree owned by the loop (merge-queue, suite): safe to drop even with unmerged trial commits. */
+  ephemeral?: boolean;
 }
 
 export interface Finish {
@@ -155,11 +157,13 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
 
   async function removeTree(item: Ended, request: Finish, all: readonly Tree[], done: string[]): Promise<void> {
     const kept = new Set([real(cwd), real(all[0]?.path ?? cwd)]);
+    let matched = false;
     for (const tree of all) {
       const its = (item.branch != null && tree.branch === item.branch) || (item.worktree !== undefined && real(tree.path) === real(item.worktree));
       if (!its || kept.has(real(tree.path)) || (tree.branch !== undefined && request.keep.includes(tree.branch))) continue;
+      matched = true;
       if (tree.locked) throw new Error(`worktree ${tree.path} is locked`);
-      if (existsSync(tree.path) && (await git(tree.path, "status", "--porcelain")) !== "") {
+      if (!item.ephemeral && existsSync(tree.path) && (await git(tree.path, "status", "--porcelain")) !== "") {
         if (item.unfinished) throw new Error(`worktree ${tree.path} has uncommitted work and stays`);
         const saved = await saveLeftover(tree.path, item.slug, request.evidenceRoot);
         if (saved !== undefined) done.push(`${item.slug}: ${saved}`);
@@ -167,14 +171,30 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
       await git(cwd, "worktree", "remove", "--force", tree.path);
       done.push(`worktree ${tree.path}`);
     }
+    // Unregistered orphan worktree directory left behind by a crashed `git worktree add` inside `.tack/worktrees/`.
+    if (!matched && !item.unfinished) {
+      const wtRoot = real(join(cwd, ".tack", "worktrees"));
+      const candidates = new Set(
+        [item.worktree, plain(item.slug) ? join(cwd, ".tack", "worktrees", item.slug) : undefined]
+          .filter((p): p is string => p !== undefined && existsSync(p))
+          .map(real),
+      );
+      for (const resolved of candidates) {
+        if (kept.has(resolved) || !resolved.startsWith(`${wtRoot}/`) || all.some((tree) => real(tree.path) === resolved)) continue;
+        await rm(resolved, { recursive: true, force: true });
+        done.push(`orphan worktree ${resolved}`);
+      }
+    }
   }
 
-  async function removeBranch({ branch, merged }: Ended, { target, keep }: Finish, done: string[]): Promise<void> {
+  async function removeBranch({ branch, merged, ephemeral }: Ended, { target, keep }: Finish, done: string[]): Promise<void> {
     if (!merged || !branch || branch.startsWith("-") || branch === target || keep.includes(branch)) return;
     const known = await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
     if (!known) return;
-    const inside = await git(cwd, "merge-base", "--is-ancestor", branch, target).then(() => true, () => false);
-    if (!inside) throw new Error(`branch ${branch} stays: ${target} does not hold all of it`);
+    if (!ephemeral) {
+      const inside = await git(cwd, "merge-base", "--is-ancestor", branch, target).then(() => true, () => false);
+      if (!inside) throw new Error(`branch ${branch} stays: ${target} does not hold all of it`);
+    }
     await git(cwd, "branch", "-D", branch);
     done.push(`branch ${branch}`);
   }
@@ -194,8 +214,34 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
     }
   }
 
-  async function removeWork({ items, root, clusters }: Finish): Promise<void> {
+  async function removeWork({ items, root, evidenceRoot, clusters }: Finish): Promise<void> {
     const slugs = items.map(({ slug }) => slug).filter(plain);
+    // Clean trunk logs (`merge-check.log`, `suite-*.log`, `check-*.log`) and >30-day expired evidence at end-of-run (covers headless runs without `tack-tidy`).
+    if (items.some((one) => one.ephemeral === true)) {
+      const tmpDir = join(cwd, ".tack", "tmp");
+      if (existsSync(tmpDir)) {
+        const logs = readdirSync(tmpDir).filter((name) => /^(?:merge-check|suite-\d+|check-.+)\.log$/.test(name));
+        await Promise.all(logs.map((name) => rm(join(tmpDir, name), { force: true })));
+      }
+      const evDir = evidenceRoot.replace("<repo>", cwd);
+      if (existsSync(evDir) && mine(evDir)) {
+        const cutoff = Date.now() - 30 * 24 * 3_600_000;
+        const latestMtime = (path: string): number => {
+          const stat = lstatSync(path, { throwIfNoEntry: false });
+          if (stat === undefined || stat.isSymbolicLink()) return Number.POSITIVE_INFINITY;
+          let latest = stat.mtimeMs;
+          if (stat.isDirectory() && latest < cutoff) {
+            for (const child of readdirSync(path)) {
+              latest = Math.max(latest, latestMtime(join(path, child)));
+              if (latest >= cutoff) break;
+            }
+          }
+          return latest;
+        };
+        const stale = readdirSync(evDir).filter((name) => latestMtime(join(evDir, name)) < cutoff);
+        await Promise.all(stale.map((name) => rm(join(evDir, name), { recursive: true, force: true })));
+      }
+    }
     if (slugs.length === 0 || !root.startsWith(`${WORK_ROOT}/`) || !plain(root.slice(WORK_ROOT.length + 1))) return;
     const builds = mine(WORK_ROOT) && mine(root) ? slugs.map((slug) => join(root, slug)).filter(mine) : [];
     await Promise.all([...builds, ...slugs.map((slug) => join(cwd, ".tack", "tmp", slug))].map((path) => rm(path, { recursive: true, force: true })));
@@ -204,12 +250,14 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
     } catch {
       // Other items are still at work there.
     }
+    const remoteSlugs = items.filter((one) => !one.ephemeral).map(({ slug }) => slug).filter(plain);
+    if (remoteSlugs.length === 0) return;
     const project = `'${join(cwd, ".tack").replaceAll("'", "'\\''")}'`;
     for (const cluster of new Set(clusters.filter(plain))) {
       // A machine molq closed took its disk along, and a job would open it again.
       const { result } = JSON.parse(await shell(`${molq.command} cluster get ${cluster}`)) as { result: { machine?: { state: string } | null } };
       if (result.machine != null && result.machine.state !== "open") continue;
-      await shell(`${molq.command} job submit ${cluster} --project-root ${project} --name spur-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, slugs)}'`);
+      await shell(`${molq.command} job submit ${cluster} --project-root ${project} --name spur-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, remoteSlugs)}'`);
     }
   }
 
@@ -227,16 +275,21 @@ export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command)
       if (request.items.length === 0) return { done, left };
       // First the jobs: they read the worktrees.
       await cancelJobs(request, done).catch((error: unknown) => all(`its jobs were not looked up: ${first(error)}`));
-      const known = await trees().catch(() => []);
-      for (const item of request.items) {
-        try {
-          await removeTree(item, request, known, done);
-          await removeBranch(item, request, done);
-        } catch (error) {
-          left.push({ slug: item.slug, why: first(error) });
+      const known = await trees().catch((error: unknown) => {
+        all(`worktrees could not be listed: ${first(error)}`);
+        return undefined;
+      });
+      if (known !== undefined) {
+        for (const item of request.items) {
+          try {
+            await removeTree(item, request, known, done);
+            await removeBranch(item, request, done);
+          } catch (error) {
+            left.push({ slug: item.slug, why: first(error) });
+          }
         }
+        if (known.length > 0) await git(cwd, "worktree", "prune").catch(() => undefined);
       }
-      if (known.length > 0) await git(cwd, "worktree", "prune").catch(() => undefined);
       await removeWork(request).catch((error: unknown) => all(`its work directories: ${first(error)}`));
       return { done, left };
     },

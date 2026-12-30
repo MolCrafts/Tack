@@ -38,11 +38,12 @@ import { fileBoardStore, journalDirectory } from "./persist.js";
 import { repository } from "./loop/git.js";
 import { trunk } from "./loop/trunk.js";
 import { hasJournal, Journal } from "./loop/journal.js";
+import { isFatalMessage } from "./loop/errors.js";
 import { runLoop } from "./loop/loop.js";
 import { finisher } from "./loop/finish.js";
 import { LOOP } from "./loop/meta.js";
 import { type Args, readSettings } from "./loop/settings.js";
-import { reportsTraffic } from "./loop/throttle.js";
+import { type ClusterStatus, reportsTraffic, type Traffic } from "./loop/throttle.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
 import { mountSpurWeb, type SpurWebContext } from "./web.js";
@@ -103,9 +104,16 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const followers = new Followers(events.taps, ctx.logger);
   const deps: Omit<LaunchDeps, "engine"> = { jobs: () => ctx.get("jobs") as Jobs | undefined, board, logger: ctx.logger, maxResultChars: config.maxResultChars };
 
-  // One entry per model request of a worker, from its provider (@tack/codex): was it served?
-  const traffic = { served: 0, lost: 0 };
-  (ctx as unknown as { on(event: string, listener: (served: boolean) => void): unknown }).on("tack/model-request", (served) => void (served ? (traffic.served += 1) : (traffic.lost += 1)));
+  // Model request counter fed by provider (`@tack/codex`). When a single run is active, it gets exact model-level
+  // traffic; when multiple runs share the process, `pace()` falls back to per-run `calls.traffic()` to avoid cross-run pollution.
+  const activeTraffic = new Set<Traffic>();
+  (ctx as unknown as { on(event: string, listener: (served: boolean) => void): unknown }).on("tack/model-request", (served) => {
+    if (activeTraffic.size !== 1) return;
+    for (const bucket of activeTraffic) {
+      if (served) bucket.served += 1;
+      else bucket.lost += 1;
+    }
+  });
   /** What each live run of the loop holds, by its id. */
   const working = new Map<string, Place>();
 
@@ -152,12 +160,15 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               compute: ctx.get("tackCompute") as Compute | undefined,
             }),
             mostCalls(plan, adapter),
+            config.stallTimeoutMs,
           )
         : events.engine(ctx.workflowEngine, async (steps) => {
             // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
             const home = projectDir(cwd, "spur");
             const journal = Journal.open(steps.runId, { dir: journals, from: request.resume, args: request.args });
             const machine = new Molq(loadConfig);
+            const runTraffic: Traffic = { served: 0, lost: 0 };
+            if (reportsTraffic(provider)) activeTraffic.add(runTraffic);
             let quiet = () => undefined as void;
             try {
               const budget = request.resume === undefined ? gpus : request.gpus;
@@ -180,22 +191,41 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 const view = board.get(steps.runId);
                 if (view !== undefined) steps.log(pulse(view, agents, reportEvery, gpu));
               });
+              const clusterLoad =
+                clusters.length === 0
+                  ? undefined
+                  : async (): Promise<Record<string, ClusterStatus>> => {
+                      const entries = await Promise.all(
+                        clusters.map(async (cluster): Promise<[string, ClusterStatus]> => {
+                          try {
+                            const [running, queued] = await Promise.all([machine.jobs(cluster, "running"), machine.jobs(cluster, "queued")]);
+                            return [cluster, { running, queued, open: true }];
+                          } catch {
+                            return [cluster, { running: 0, queued: 0, open: false }];
+                          }
+                        }),
+                      );
+                      return Object.fromEntries(entries);
+                    };
               return await runLoop(steps, {
                 settings,
                 backlog,
                 journal,
+                cwd,
                 repository: repository(cwd),
                 finisher: finisher(cwd, molq),
                 ...(merge && { trunk: (names: { target: string; prefix: string }) => trunk(cwd, merge, names, steps.signal) }),
-                ...(reportsTraffic(provider) && { traffic: () => ({ ...traffic }) }),
+                ...(reportsTraffic(provider) && { traffic: () => (activeTraffic.size === 1 ? { ...runTraffic } : undefined) }),
+                ...(clusterLoad !== undefined && { clusterLoad }),
                 maxCalls: config.maxTotalAgents,
                 wait: (ms, signal) => sleep(ms, undefined, { signal }),
               });
             } finally {
+              activeTraffic.delete(runTraffic);
               quiet();
               journal.close();
             }
-          }, Infinity);
+          }, Infinity, config.stallTimeoutMs);
       const launched = launch({ ...deps, engine }, followers, {
         meta,
         ...(adapter && { labRoot: adapter.labRoot }),
@@ -213,7 +243,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
         const free = () => void working.delete(launched.runId);
         launched.result.then(free, free);
       }
-      if (config.resumeOnStart && !plan && launched.jobId !== undefined) void launched.result.then(({ stopReason }) => stopReason === "error" && again(launched.runId));
+      if (config.resumeOnStart && !plan && launched.jobId !== undefined) {
+        void launched.result.then(({ stopReason, error }) => stopReason === "error" && !isFatalMessage(error) && again(launched.runId));
+      }
       return { ...launched, provider, name: meta.name };
     },
   };

@@ -25,6 +25,7 @@ import { closing } from "./closing.js";
 import { delivering } from "./delivering.js";
 import { RENEW_MIN } from "./demand.js";
 import { dispatcher } from "./dispatch.js";
+import { monitorHealth } from "./health.js";
 import { lastly } from "./lastly.js";
 import { lifecycle } from "./lifecycle.js";
 import { landings } from "./merged.js";
@@ -54,21 +55,30 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   });
   cancelled.catch(() => undefined);
   const steady = pace(run);
+  const healthy = monitorHealth(run, last);
   const renewing = every(run.demand.shared ? RENEW_MIN : 0, () => run.demand.renew());
   try {
     for (;;) {
       signal.throwIfAborted();
       if (state.broken !== undefined) throw state.broken.error;
       dispatch();
-      if (running.size === 0) break;
+      if (running.size === 0) {
+        if (state.draining) {
+          steps.cancel("ended after its steps");
+          signal.throwIfAborted();
+        }
+        break;
+      }
       await next(cancelled);
     }
   } catch (error) {
-    // Cancelled: whoever carries this run on must not meet its agents still at work.
-    if (signal.aborted) await Promise.allSettled(running);
+    // Cancelled or crashed: wait for in-flight workers, then sweep already-ended items, ephemeral trunk trees/logs, checkout intermediates, and flush backlog (keeping unfinished items intact for carryOn).
+    await Promise.allSettled(running);
+    await last.finishInterrupted(before);
     throw error;
   } finally {
     steady();
+    healthy();
     renewing();
   }
 
@@ -76,15 +86,21 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   return resultOf(run);
 }
 
-/** Lets the steps under way finish when the run is to end after them. */
-function endWhenAsked({ places, signal, log, wait, deps }: Run, steps: HostSteps): void {
+/** Lets the steps under way (and any active trunk merge round) finish cleanly when the run is to end after them. */
+function endWhenAsked({ state, busy, trunk, places, signal, log, wait, deps }: Run, steps: HostSteps): void {
   signal.addEventListener("abort", () => places.open(), { once: true });
   const end = async () => {
+    state.draining = true;
     log(`ending: ${places.size - places.free} steps are under way and finish first, none starts`);
     // One long step may not keep all other places empty: what it did stays in its worktree, and it is taken over there.
     const patience = new AbortController();
     const late = deps.wait(END_PATIENCE, AbortSignal.any([signal, patience.signal])).then(() => log(`ending: ${places.size - places.free} steps take too long and are taken over when the run is carried on`), () => undefined);
-    await Promise.race([places.drain(), late]);
+    // In trunk mode, gatherRound runs outside `places`, so wait for `busy.merge`; in agent-merge mode, `places.drain()` already covers `office.deliver()`.
+    const mergeDone = async () => {
+      if (trunk === undefined) return;
+      while (busy.merge && !signal.aborted && !patience.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 25));
+    };
+    await Promise.race([Promise.all([places.drain(), mergeDone()]), late]);
     patience.abort();
     // What the last answers lead to (a journal line, a look at the repository) takes a moment.
     await wait(5_000);
@@ -98,12 +114,14 @@ function endWhenAsked({ places, signal, log, wait, deps }: Run, steps: HostSteps
 /** Fits the number of agents to what the model service can serve; returns how to stop that. */
 function pace({ deps, settings: { agents }, places, calls, log, wake }: Run): () => void {
   // The run's own number of agents is a ceiling: when the model service cannot serve them all, fewer get more done.
-  let seen = { ...(deps.traffic?.() ?? { served: 0, lost: 0 }), finished: calls.finished, last: 0 };
+  // Falls back to per-run step-level counters when the provider does not emit `tack/model-request`.
+  const sample = () => deps.traffic?.() ?? calls.traffic();
+  let seen = { ...sample(), finished: calls.finished, last: 0 };
   let crowded: number | undefined;
-  return every(deps.traffic === undefined ? 0 : WINDOW_MIN, async () => {
-    const now = deps.traffic!();
+  return every(WINDOW_MIN, async () => {
+    const now = sample();
     const window = { served: now.served - seen.served, lost: now.lost - seen.lost, finished: calls.finished - seen.finished };
-    const size = nextSize({ size: places.size, limit: agents, ...window, finishedBefore: seen.last, ...(crowded !== undefined && { crowded }) });
+    const size = nextSize({ size: places.size, limit: agents, ...window, finishedBefore: seen.last, ...(crowded !== undefined && { crowded }), burstLost: calls.silent });
     seen = { ...now, finished: calls.finished, last: window.finished };
     if (size === places.size) return;
     if (size < places.size) crowded = places.size;
@@ -114,10 +132,13 @@ function pace({ deps, settings: { agents }, places, calls, log, wake }: Run): ()
 }
 
 /** What the run says at its end. */
-function resultOf({ state, settings, ground, trunk, branch, usable, where, verifier, proven, skillPath, calls, rounds, pool, ready, parked, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed }: Run) {
+function resultOf({ state, settings, ground, trunk, branch, usable, where, verifier, proven, skillPath, calls, rounds, pool, ready, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed }: Run) {
   const { deliver, auditSample } = settings;
+  const dependencies = depsGraph.snapshot();
   return {
     status: state.halt ?? state.dry ?? "max_waves",
+    ...(state.fatalError !== undefined && { fatal_error: state.fatalError }),
+    ...(Object.keys(dependencies).length > 0 && { dependencies }),
     target: settings.target,
     branch,
     deliver,

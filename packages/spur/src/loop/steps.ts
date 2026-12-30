@@ -31,8 +31,14 @@ export interface StepsDeps {
   check?(worktree: string): Promise<Ran>;
   /** An agent was asked for this step before, in this run or the one it carries on. */
   begun(key: string): boolean;
+  /** Record pre-step commit or clean dirty worktree before retrying a cut-off idempotent step. */
+  prepareStep?(key: string, worktree: string | undefined): Promise<void>;
   /** Where a new branch starts: the last commit that passed every suite, or the target branch for work on something just merged. */
   base(item: Item): string;
+  /** Zero-mutation conflict check (`git merge-tree`) between target and an item's branch before heavy steps. */
+  wouldConflict?(itemBranch: string): Promise<string[] | undefined>;
+  /** Dynamically balanced sticky compute cluster for this item when multiple clusters are configured. */
+  clusterFor?(slug: string): string | undefined;
   log(message: string): void;
   /** The run can hardly pay for the items in flight: no further rounds. */
   low(): boolean;
@@ -44,9 +50,13 @@ const DOUBTFUL = 2;
 const TURNS = 8;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, check, begun, base, log, low } = deps;
+  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, check, begun, prepareStep, base, wouldConflict, clusterFor, log, low } = deps;
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
   const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary. `;
+  const clusterNote = (slug: string): string => {
+    const picked = clusterFor?.(slug);
+    return picked === undefined ? "" : ` ASSIGNED CLUSTER: use cluster ${picked} for every molq job of this item (chosen by lowest queue load; sticky so incremental builds are reused). `;
+  };
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
@@ -86,7 +96,7 @@ export function itemSteps(deps: StepsDeps) {
         (stubborn.length > 0
           ? `ATTACK THE PREMISE: ${stubborn.join("; ")} ${stubborn.length === 1 ? "is" : "are"} still there after ${DOUBTFUL} repairs. Read those commits, write down the one assumption they share, and make the observation that would come out differently if it were false, before you change anything. State both in the summary. `
           : "") +
-        `Reproduce it first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass. Where the software is right and the documentation is wrong, correct the documentation; a repair that changes what a user sees updates it too. Fix only what was found.${remoteNote} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; a fresh agent checks it after you.`,
+        `Reproduce it first, find the cause and fix it in the product code; never loosen a test, tolerance, pin or benchmark to pass. Where the software is right and the documentation is wrong, correct the documentation; a repair that changes what a user sees updates it too. Fix only what was found.${remoteNote}${clusterNote(s.item.slug)} Build the touched targets and commit on the branch. status=green only if it built and the fault no longer reproduces; a fresh agent checks it after you.`,
       { label: `repair-${s.item.slug}-${round}`, phase, schema: schemas.stage },
     );
     if (fixed === null) throw new Error("no answer at repair");
@@ -108,11 +118,11 @@ export function itemSteps(deps: StepsDeps) {
     const found = await run<Research>(
       { item },
       law +
-        `RESEARCH ${item.slug} (${item.kind}): ${item.title}. Acceptance: ${item.acceptance}. Backends to deliver: ${required.join(", ")}. ${scopeOf(item)}` +
+        `RESEARCH ${item.slug} (${item.kind}): ${item.title}. Acceptance: ${item.acceptance}. Backends to deliver: ${required.join(", ")}. ${item.decision ? `DECISION: ${item.decision}. ` : ""}${scopeOf(item)}` +
         `Understand how ${oracle} does it: open its source (${item.oracle_ref ?? "locate it"}), name the files and functions, and explain the algorithm step by step with its cost. ` +
         "Then say how to make it fast: algorithmic shortcuts the oracle takes, data layout, batching, the library calls it relies on; and for every non-CPU backend the kernel decomposition, memory layout, host-device transfers and libraries to use. " +
         "If the oracle has no corresponding algorithm, or a better one exists, design it yourself: give the derivation, the cost, and how the pin still checks the same observable. " +
-        "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle.",
+        "Write the plan as the steps a worker follows in this repo (CPU path first), and the offline command that produces the oracle pin. In touches list every existing file the plan edits, and in rewrites only those it splits, moves, renames or restructures as a whole: other items may edit a file in touches at the same time and git merges them, but a file in rewrites is kept from everyone else until this item is merged. In changes name each existing function, class or kernel whose own lines it changes, as path#name. Prefer a plan that adds beside the existing code, with new code in files of its own. If this item requires other unfinished items to be merged first, name their slugs in waits_for (otherwise []). Edit nothing. status=blocked only if the observable itself cannot be pinned against the oracle or it cannot proceed until waits_for is merged.",
       { label: `research-${item.slug}`, phase: "Research", schema: schemas.research, readOnly: true },
     );
     return { item, ...(retry !== undefined && { retry }), required, research: found };
@@ -289,6 +299,7 @@ export function itemSteps(deps: StepsDeps) {
           (cont
             ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: a person is asked then. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
             : `IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
+          (s.item.decision ? `DECISION: ${s.item.decision}. ` : "") +
           scopeOf(s.item) +
           `The plan below was made before other items were merged: check it against the files as they are now. Algorithm: ${s.research!.algorithm}. Oracle sources: ${s.research!.oracle_files}. Plan: ${s.research!.plan}. Make it fast from the start: ${s.research!.optimizations ?? "follow the oracle's layout"}. ` +
           `Write or update the spec first if the rules ask for one. Implement, add the unit tests for exactly this change, ${["perf", "refactor"].includes(s.item.kind) ? "keep results bit-for-bit or within the existing tolerance, " : `add the oracle pin (${s.research!.pin_command ?? "offline"}) and its regression case, `}` +
@@ -302,39 +313,59 @@ export function itemSteps(deps: StepsDeps) {
       return { ...s, impl };
     },
     unlessTuned(async (s) => {
-      if (!green(s.impl) || !s.impl!.worktree_path) return { ...s, ports: [] };
+      let work: Work = { ...s, repairs: 0, suggestions: [] };
+      if (!green(work.impl) || !work.impl!.worktree_path) return { ...work, ports: [] };
+      const extraBackends = work.required.filter((n) => n !== "cpu");
+      // Fail fast on broken CPU code before spending expensive GPU Port jobs.
+      if (extraBackends.length > 0 && check !== undefined) {
+        const behindCpu = ["port", "review", "simplify", "optimize", "verify"].some((step) =>
+          step === "port"
+            ? extraBackends.some((name) => begun(stepKey(work.item.slug, work.retry, `port-${work.item.slug}-${name}`)))
+            : begun(stepKey(work.item.slug, work.retry, `${step}-${work.item.slug}`)),
+        );
+        if (!behindCpu) {
+          for (let turn = 0; ; turn += 1) {
+            const ran = await check(work.impl!.worktree_path!);
+            work = { ...work, fault: ran.ok ? undefined : `quick check: ${ran.output}` };
+            if (ran.ok) break;
+            const fixed = await mended(work, [], "Implement", turn, "-cpu");
+            work = fixed.work;
+            if (fixed.stop) return { ...work, ports: [] };
+          }
+        }
+      }
       const ports: NonNullable<Work["ports"]> = [];
-      for (const name of s.required.filter((n) => n !== "cpu")) {
+      for (const name of extraBackends) {
         const spec = usable.find((b) => b.name === name);
         const p = await run<Stage>(
-          s,
+          work,
           law +
-            `PORT ${s.item.slug} to ${name} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. ` +
-            `Design: ${s.research!.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
+            `PORT ${work.item.slug} to ${name} in worktree ${work.impl!.worktree_path} (branch ${work.impl!.branch}); cd there for every command. ` +
+            `Design: ${work.research!.backend_design ?? "follow the CPU path's interface"}. Build: ${spec?.build ?? "the project's " + name + " configuration"}. ` +
             `Implement the ${name} path behind the CPU path's interface, with a test that compares it with the CPU path on the same input. Do not just transliterate the CPU loops: design for the device (an algorithm of its own is allowed)${gpuMinSpeedup > 0 ? `, aiming at ${gpuMinSpeedup}x faster than the CPU path` : ""}; the CPU path's results are the reference. Time it once as soon as its first version gives right numbers, in the same job as its test, and where it loses clearly change the design now, not later. ` +
             (spec && where(spec) === "local"
               ? `Build it and run that test on the ${name} device. `
               : spec && where(spec) === "remote"
                 ? localOn
-                  ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote} `
-                  : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote} `
+                  ? `No ${name} device here: compile locally if the toolchain allows, then build and run that test as a Tack compute job (REMOTE COMPUTE).${remoteNote}${clusterNote(work.item.slug)} `
+                  : `Build it and run that test as a Tack compute job (REMOTE COMPUTE), never on this host.${remoteNote}${clusterNote(work.item.slug)} `
                 : `No ${name} device anywhere: build it (compile and link must pass) and say the test is untested on device. `) +
             `Say in the documentation of this feature that it runs on ${name}, with its limits there. ` +
             "Commit on the branch. status=green only if it built" +
             (spec && where(spec) !== "build-only" ? " and its test passed" : "") +
             "; being slower than the CPU path is not a failure here (Optimize closes that gap). Report the timings at the final head in backends, and the head in head_sha: they are not taken again before Verify.",
-          { label: `port-${s.item.slug}-${name}`, phase: "Port", schema: schemas.stage },
+          { label: `port-${work.item.slug}-${name}`, phase: "Port", schema: schemas.stage },
         );
         ports.push({ backend: name, result: p });
         if (!green(p)) break;
       }
-      return { ...s, ports };
+      return { ...work, ports };
     }),
     // The project's own quick check, by program: what a machine finds in minutes takes no agent's reading.
     unlessTuned(async (s) => {
-      let work: Work = { ...s, repairs: 0, suggestions: [] };
+      let work: Work = { ...s, repairs: s.repairs ?? 0, suggestions: s.suggestions ?? [] };
       // Carried on behind this check, the worktree holds what a later step was doing.
-      const behind = ["review", "simplify"].some((step) => begun(stepKey(s.item.slug, s.retry, `${step}-${s.item.slug}`)));
+      const behind = ["review", "simplify", "optimize", "verify"].some((step) => begun(stepKey(s.item.slug, s.retry, `${step}-${s.item.slug}`)));
       if (over(s) || check === undefined || behind) return work;
       for (let turn = 0; ; turn += 1) {
         const ran = await check(s.impl!.worktree_path!);
@@ -356,6 +387,9 @@ export function itemSteps(deps: StepsDeps) {
       if (over(s)) return s;
       const design = s.suggestions!.filter((x) => x.area === "architecture" && x.when === "now");
       const found = s.carried ?? [];
+      // Zero-mutation pre-check: if target branch already conflicts with this branch, resolve it here BEFORE expensive Optimize/Verify.
+      const driftConflicts = s.impl?.branch ? await wouldConflict?.(s.impl.branch).catch(() => undefined) : undefined;
+      if (driftConflicts && driftConflicts.length > 0) log(`${s.item.slug}: branch already conflicts with ${branch} in ${driftConflicts.join(", ")}: resolving in Simplify before Optimize/Verify`);
       // Timed already on the way here: only what this step changes is timed again. Verify times the finished branch by itself.
       const timed = [s.impl!, ...(s.ports ?? []).flatMap(({ result }) => (result ? [result] : []))]
         .map(({ head_sha, backends = [], t_oracle_s, oracle_threads }) => ({ head_sha, backends: backends.filter((one) => one.ran && one.t_s), t_oracle_s, oracle_threads }))
@@ -364,12 +398,13 @@ export function itemSteps(deps: StepsDeps) {
         s,
         law +
           `SIMPLIFY ${s.item.slug} in worktree ${s.impl!.worktree_path}: only the diff of ${s.impl!.branch} against ${branch}. ` +
+          (driftConflicts && driftConflicts.length > 0 ? `MERGE DRIFT: ${s.impl!.branch} already conflicts with ${branch} in ${driftConflicts.join(", ")}. Run \`git merge ${branch}\` in this worktree first, resolve the conflicts cleanly and commit, before running tests and timings. ` : "") +
           (found.length ? `First repair. ${asked(found)} Reproduce each, find its cause and fix it in the product code, or in the text where the text is wrong; never loosen a test, tolerance, pin or benchmark. ` : "") +
           "Remove duplication across backends (shared host code, one interface), pass-through wrappers, dead parameters, debug output and leftover profiling hooks; keep behaviour. " +
           (design.length
             ? `An independent review made these suggestions for this branch: ${JSON.stringify(design)}. Apply each one that is right and stays inside this diff; report every one in review with taken and why (what is wrong with it, or why it is larger than this branch). Where one changes what a user sees, its documentation goes with it. `
             : "") +
-          `If you changed code, build and run ${testsOf(s)}, and commit; report those commands in test_commands. If you changed none, run nothing and report them all the same.${remoteNote} status=green only if what you ran passes; slow timings never make it red. ` +
+          `If you changed code, build and run ${testsOf(s)}, and commit; report those commands in test_commands. If you changed none, run nothing and report them all the same.${remoteNote}${clusterNote(s.item.slug)} status=green only if what you ran passes; slow timings never make it red. ` +
           (timed.length > 0
             ? `Timed already, each at the commit in head_sha: ${JSON.stringify(timed)}. Look at git diff of that commit against the head: a time still holds when no code that the benchmark runs on that backend changed since; report it as it is and do not take it again. Then time only what is missing or no longer holds. `
             : "") +
@@ -441,6 +476,8 @@ export function itemSteps(deps: StepsDeps) {
                 `SPEED TARGET: the ${n} path must run at least ${gpuMinSpeedup}x faster than the CPU path${gpuOracle(n) ? ` and ${oracleSpeedup(n)}x faster than ${oracle}` : ""}; it is now ${pace(cpuT! / t, "cpu")}${gpuOracle(n) ? ` and ${pace(gpuOracle(n)!, oracle)}` : ""}. Work on the ${n} path until it is. `,
             )
             .join("");
+        const optLabel = `optimize-${s.item.slug}-${round}`;
+        await prepareStep?.(stepKey(s.item.slug, s.retry, optLabel), s.impl!.worktree_path);
         const o: Optimize | null = await run<Optimize>(
           s,
           law +
@@ -448,7 +485,7 @@ export function itemSteps(deps: StepsDeps) {
             `Profile the benchmark (${s.item.benchmark ?? "the item's benchmark"}) on the backend where it matters most, find the hotspot, and make ONE change aimed at it (${ideas[round - 1] ? `an independent review suggests this one, check it against the profile first: ${JSON.stringify(ideas[round - 1])}` : `ideas: ${s.research!.optimizations ?? "the oracle's own tricks"}`}). ` +
             `${remoteNote} Re-run exactly these commands: ${testsOf(s)}. Time the benchmark before and after on that backend${againstOracle(s.item) ? ` and ${oracle}, all in one job and by turns, on the same threads and input` : ""} (best of 3, warm); a branch is held to its speed right after this, so the times must be ones another job would repeat. ` +
             `Commit only if the tests pass and accuracy holds; then report committed=true with the commit, t_before_s, t_after_s, threads, backend, accuracy_ok${againstOracle(s.item) ? ", t_oracle_s, oracle_threads" : ""}. If the change does not help, discard it (git checkout -- . and remove new files) and report committed=false. Wipe profiler output you wrote. Earlier rounds: ${JSON.stringify(rounds.map((r) => r.note))}.`,
-          { label: `optimize-${s.item.slug}-${round}`, phase: "Optimize", schema: schemas.optimize },
+          { label: optLabel, phase: "Optimize", schema: schemas.optimize },
         );
         answered ||= o !== null;
         const kept = roundKept(o);

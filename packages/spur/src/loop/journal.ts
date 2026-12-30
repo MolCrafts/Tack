@@ -13,7 +13,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { dirname, join } from "node:path";
 import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
-import { decided, type Item, OWNER, type Retry, type Settled } from "./types.js";
+import { decided, type Done, type Item, OWNER, type Retry, type Settled } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
 
@@ -23,11 +23,17 @@ export type Office = "census" | "merge" | "close";
 export type Entry =
   | { e: "run"; v: number; run: string; from?: string; args?: unknown }
   | { e: "begin"; key: string }
-  /** The agent that took the step begun last under this key. */
+  /** An agent took the step begun last under this key. */
   | { e: "agent"; key: string; worker: Worker }
+  /** Git HEAD of the worktree right before an idempotent step began (for clean retry on crash). */
+  | { e: "step_base"; key: string; head: string }
   /** The host took no further agent just then: the step did not start after all. */
   | { e: "refused"; key: string }
   | { e: "answer"; key: string; value: unknown }
+  /** Verified green item waiting in the merge queue, restorable directly on restart. */
+  | { e: "verified"; slug: string; fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }
+  /** Complete suites finished on this target commit. `onlyKnown` is true when every failure was already accounted for in `knownRed`. */
+  | { e: "suite"; commit: string; ok: boolean; reds: number; onlyKnown?: boolean }
   | { e: "queued"; item: Item; round: number }
   | { e: "census"; round: number; gaps: number }
   | { e: "round"; office: Office; round: number }
@@ -35,6 +41,10 @@ export type Entry =
   | { e: "left"; slug: string }
   /** A person answered what this item waited for. */
   | { e: "decided"; slug: string; text: string }
+  /** Item was parked before any branch/retry existed (e.g. Research waits_for OWNER or cycle). */
+  | { e: "parked"; slug: string; on: string[]; why: string }
+  /** Dynamic prerequisite edges discovered for `slug`. */
+  | { e: "deps"; slug: string; after: string[] }
   /** A merge met conflicts in these files. */
   | { e: "clash"; files: string[] }
   /** A merge broke these tests on the target branch and could not be taken out of it. */
@@ -68,6 +78,12 @@ export interface Past {
   clashes: Record<string, number>;
   /** The tests that fail on the target branch until these items are repaired. */
   broken: Record<string, { tests: string[]; why: string }>;
+  /** Green items already verified and queued for merge before the run stopped. */
+  verified: Record<string, { fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }>;
+  /** Dynamic dependency edges (`slug -> prerequisite slugs`) persisted across restarts. */
+  deps: Record<string, string[]>;
+  /** Most recent complete suite result recorded in the journal. */
+  lastSuite?: { commit: string; ok: boolean; reds: number; onlyKnown?: boolean };
   /** Ended items that left something to remove. */
   owed: Ended[];
   /** Agent calls made. */
@@ -104,6 +120,8 @@ export class Journal {
   private readonly started = new Map<string, number>();
   /** Who worked on each step last, in an earlier part of the run. */
   private readonly before = new Map<string, Worker>();
+  /** Recorded pre-step worktree HEAD commit per step key, for clean reset after a hard crash. */
+  private readonly bases = new Map<string, string>();
 
   private constructor(
     private readonly entries: Entry[],
@@ -155,6 +173,16 @@ export class Journal {
     return worker;
   }
 
+  /** Whether a resumable worker conversation is still queued for this cut-off step. */
+  hasWorker(key: string): boolean {
+    return this.cutOff(key) && this.before.has(key);
+  }
+
+  /** Pre-step worktree HEAD recorded before a step began, if any. */
+  stepBase(key: string): string | undefined {
+    return this.bases.get(key);
+  }
+
   /** An agent was asked for this step, whether it answered or not. */
   begun(key: string): boolean {
     return this.started.has(key) || this.answers.has(key);
@@ -167,11 +195,22 @@ export class Journal {
 
   past(): Past {
     const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, owed: [], calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, rounds: { census: 0, merge: 0, close: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, verified: {}, deps: {}, owed: [], calls: 0 };
     for (const entry of this.entries) {
       if (entry.e === "queued") {
         items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
         past.taken[entry.item.slug] = { item: entry.item, round: entry.round };
+        delete past.verified[entry.item.slug];
+      } else if (entry.e === "verified") {
+        past.verified[entry.slug] = {
+          fp: entry.fp,
+          done: entry.done,
+          ...(entry.settledTimes !== undefined && { settledTimes: entry.settledTimes }),
+          ...(entry.unchecked !== undefined && { unchecked: entry.unchecked }),
+          ...(entry.targetHead !== undefined && { targetHead: entry.targetHead }),
+        };
+      } else if (entry.e === "suite") {
+        past.lastSuite = { commit: entry.commit, ok: entry.ok, reds: entry.reds, ...(entry.onlyKnown !== undefined && { onlyKnown: entry.onlyKnown }) };
       } else if (entry.e === "begin") past.calls += 1;
       else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
@@ -179,6 +218,7 @@ export class Journal {
       else if (entry.e === "settled") {
         const { slug } = entry.settled;
         past.settled.push(entry.settled);
+        delete past.verified[slug];
         if (entry.settled.outcome === "merged") for (const one of [slug, ...(entry.settled.note.closes ?? [])]) delete past.broken[one];
         if (entry.retry === undefined) items.delete(slug);
         else {
@@ -190,13 +230,25 @@ export class Journal {
             open.on = entry.on;
           }
         }
-      } else if (entry.e === "left") items.delete(entry.slug);
-      else if (entry.e === "decided") {
+      } else if (entry.e === "left") {
+        items.delete(entry.slug);
+        delete past.verified[entry.slug];
+      }
+      else if (entry.e === "parked") {
         const open = items.get(entry.slug);
-        if (open?.retry !== undefined) {
-          open.retry = decided(open.retry, entry.text);
+        if (open !== undefined) open.on = entry.on;
+      } else if (entry.e === "decided") {
+        const open = items.get(entry.slug);
+        if (open !== undefined) {
+          if (open.retry !== undefined) open.retry = decided(open.retry, entry.text);
+          else open.item = { ...open.item, decision: entry.text };
           open.on = open.on?.filter((one) => one !== OWNER);
         }
+      } else if (entry.e === "deps") {
+        past.deps[entry.slug] = [...new Set([...(past.deps[entry.slug] ?? []), ...entry.after])];
+        const open = items.get(entry.slug);
+        if (open !== undefined) open.item = { ...open.item, after: past.deps[entry.slug] };
+        if (past.taken[entry.slug] !== undefined) past.taken[entry.slug]!.item = { ...past.taken[entry.slug]!.item, after: past.deps[entry.slug] };
       } else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
       else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
       else if (entry.e === "mended") past.broken = {};
@@ -219,6 +271,7 @@ export class Journal {
   private index(entry: Entry, at: number): void {
     if (entry.e === "answer") this.answers.set(entry.key, { value: entry.value, at });
     else if (entry.e === "begin") this.started.set(entry.key, at);
+    else if (entry.e === "step_base") this.bases.set(entry.key, entry.head);
   }
 }
 

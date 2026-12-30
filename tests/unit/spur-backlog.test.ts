@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import type { Backlog } from "../../packages/spur/src/backlog/backlog.ts";
 import { openBacklog } from "../../packages/spur/src/backlog/backlog.ts";
 import { LEASE_MS } from "../../packages/spur/src/backlog/leased.ts";
+import { Leases } from "../../packages/spur/src/backlog/leases.ts";
 import { demand } from "../../packages/spur/src/loop/demand.ts";
 import type { Item } from "../../packages/spur/src/loop/types.ts";
 import { fakeGitHub } from "../spur-github.ts";
@@ -99,7 +100,7 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
     const hub = tracker();
     const logs: string[] = [];
     let tries = 0;
-    const here = demand(await hub.join("ann", "m1"), { log: (line) => void logs.push(line), wait: async () => { if ((tries += 1) === 4) hub.down.on = false; await new Promise((next) => setTimeout(next, 1)); } });
+    const here = demand(await hub.join("ann", "m1"), { log: (line) => void logs.push(line), wait: async (ms) => { const wasDown = hub.down.on; if ((tries += 1) === 4) hub.down.on = false; await new Promise<void>((next) => setTimeout(next, wasDown ? 1 : Math.min(ms, 5_000)).unref()); } });
     here.offer(item("pb"));
     expect(await here.claim(item("pb"))).toBe(true);
     hub.down.on = true;
@@ -279,5 +280,20 @@ describe("what is Plane's own", () => {
     expect(hub.calls.every((call) => call.includes(" http://pm.test/api/v1/"))).toBe(true);
     await expect(hub.join("ann", "m1", {}, "")).rejects.toThrow("PLANE_API_KEY");
     await expect(hub.join("ann", "m1", {}, "wrong")).rejects.toThrow("HTTP 401");
+  });
+
+  it("recovers if the first empty-tree hash-object fails", async () => {
+    let failedOnce = false;
+    const leases = new Leases(process.cwd(), async (args) => {
+      if (args[0] === "hash-object" && !failedOnce) {
+        failedOnce = true;
+        throw new Error("transient git failure");
+      }
+      if (args[0] === "hash-object") return "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n";
+      if (args[0] === "commit-tree") return "1111111111111111111111111111111111111111\n";
+      return "";
+    }, "https://example.invalid/repo.git");
+    await expect(leases.move("claims/x", () => ({ by: "m1", until: 100 }))).rejects.toThrow("transient git failure");
+    expect(await leases.move("claims/x", () => ({ by: "m1", until: 100 }))).toBe(true);
   });
 });

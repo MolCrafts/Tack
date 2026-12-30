@@ -77,6 +77,7 @@ export async function openStudy(
       execution.seal(status, reason);
     } finally {
       stop();
+      executor.cleanup();
     }
   };
   try {

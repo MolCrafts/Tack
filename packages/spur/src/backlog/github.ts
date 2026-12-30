@@ -5,7 +5,7 @@
 import { command, readRemote } from "../core/process.js";
 import type { Item } from "../loop/types.js";
 import type { Backlog, Place } from "./backlog.js";
-import { type Card, type Column, facts, leased, packed, titled, type Tracker, unpacked } from "./leased.js";
+import { type Card, type Column, facts, formatDeps, leased, packed, titled, type Tracker, unpacked } from "./leased.js";
 import { ghEnv, type Git, gitIn, Leases, paced } from "./leases.js";
 
 export interface GitHubOptions {
@@ -81,11 +81,22 @@ export async function github(options: GitHubOptions, place: Place, world: World 
         .sort((a, b) => a.number - b.number)
         .map(cardOf);
     },
-    async create(item, column) {
-      const body = [...facts(item).flatMap(([name, value]) => [`**${name}**: ${value}`, ""]), `${OPEN}${packed(item)}${CLOSE}`].join("\n");
+    async create(item, column, refs) {
+      const body = [...facts(item, refs).flatMap(([name, value]) => [`**${name}**: ${value}`, ""]), `${OPEN}${packed(item)}${CLOSE}`].join("\n");
       const issue = await api<Issue>("POST", `repos/${repo}/issues`, { title: titled(item), body, labels: [LABEL, ...(column in LABELS ? [LABELS[column as keyof typeof LABELS]] : [])], ...((column === "claimed" || column === "merged") && { assignees: [login] }) });
       await board?.put(issue.html_url, SHOWN[column], write);
       return cardOf(issue);
+    },
+    async update(card, item, refs) {
+      const { issue } = card as IssueCard;
+      const current = issue.body ?? "";
+      const body =
+        current.includes(OPEN)
+          ? [...facts(item, refs).flatMap(([name, value]) => [`**${name}**: ${value}`, ""]), `${OPEN}${packed(item)}${CLOSE}`].join("\n")
+          : mergeHumanMarkdown(current, item, refs);
+      const updated = await api<Issue>("PATCH", `repos/${repo}/issues/${issue.number}`, { body });
+      (card as IssueCard).issue = { ...issue, body: updated.body ?? body };
+      return true;
     },
     async move(card, column) {
       const { issue } = card as IssueCard;
@@ -101,13 +112,20 @@ export async function github(options: GitHubOptions, place: Place, world: World 
   return leased(tracker, new Leases(place.dir, world.git, world.url, place.objects), place, world.now);
 }
 
+function mergeHumanMarkdown(current: string, item: Item, refs?: ReadonlyMap<string, string>): string {
+  const deps = formatDeps(item.after, refs);
+  const cleaned = current.replace(/\n*\*\*Depends on\*\*:[^\n]*/g, "").trimEnd();
+  const parts = [cleaned, ...(deps ? [`**Depends on**: ${deps}`] : []), `${OPEN}${packed(item)}${CLOSE}`].filter(Boolean);
+  return parts.join("\n\n");
+}
+
 function cardOf(issue: Issue): IssueCard {
   const has = (label: string) => issue.labels.some(({ name }) => name === label);
   const column = (Object.keys(LABELS) as (keyof typeof LABELS)[]).find((one) => has(LABELS[one])) ?? "open";
   const text = issue.body ?? "";
   const from = text.lastIndexOf(OPEN);
   const json = from < 0 ? undefined : text.slice(from + OPEN.length, text.indexOf(CLOSE, from));
-  return { id: String(issue.number), issue, item: unpacked(json, { slug: `issue-${issue.number}`, title: issue.title, text }), column: issue.state === "closed" ? "done" : column, assigned: issue.assignees.length > 0, updated: Date.parse(issue.updated_at) };
+  return { id: String(issue.number), ref: `#${issue.number}`, issue, item: unpacked(json, { slug: `issue-${issue.number}`, title: issue.title, text }), column: issue.state === "closed" ? "done" : column, assigned: issue.assignees.length > 0, updated: Date.parse(issue.updated_at) };
 }
 
 type Board = { put(url: string, column: string, write: <T>(work: () => Promise<T>) => Promise<T>): Promise<void> };
