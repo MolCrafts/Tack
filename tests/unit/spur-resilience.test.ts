@@ -945,9 +945,13 @@ describe("Pareto resource brain and log-driven allocation", () => {
     const words = new ParetoAllocator().promptBlock({ slug: "a", taskClass: "bench", backend: "cpu", defaults });
     expect(words).toContain("cpus=<the threads the project sets for the benchmark>");
     // It holds its place for long: the memory of its threads, not a share of the machine.
-    expect(words).toContain("memory_gib=<4 for each of these threads>");
+    expect(words).toContain("memory_gib=<4 for each of its threads>");
     // A verifier times too.
-    expect(new ParetoAllocator().promptBlock({ slug: "a", taskClass: "verify", backend: "cpu", defaults })).toContain("the same for both programs, and for memory_gib = 4 for each of these threads. ");
+    const verifier = (taskClass: "verify" | "bench") => new ParetoAllocator().promptBlock({ slug: "a", taskClass, backend: "cpu", defaults, clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400 }]]) });
+    expect(verifier("verify")).toContain("Every job with fewer cores than these, a timing too, asks for memory_gib = 3 for each of its threads:");
+    // Its tests run beside its timing: on an empty machine they leave room for it, and do not wait until it ends.
+    expect(verifier("verify")).toContain("cpus=84, memory_gib=200");
+    expect(verifier("bench")).toContain("use cpus=84, memory_gib=200 for them");
     expect(words).toContain("Builds and tests of this step are jobs of their own, never part of a timing: use cpus=16, memory_gib=64");
   });
 

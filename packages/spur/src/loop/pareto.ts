@@ -404,18 +404,20 @@ export class ParetoAllocator {
 
   /** Format compact directive injected into agent prompts so agents follow Spur's Pareto choice & report job logs. */
   promptBlock(query: ParetoQuery): string {
-    const rec = this.recommend(query);
+    // Verify and Optimize time while their builds and tests run: a whole empty machine asked for those would wait until the timing ends.
+    const beside = { ...query, items: Math.max(query.items ?? 0, 1) + 1 };
+    const rec = this.recommend(query.taskClass === "verify" ? beside : query);
     const { point, basis, minMemoryGib, gibPerCore, reason } = rec;
     const cpus = query.taskClass === "bench" ? "<the threads the project sets for the benchmark>" : point.cpus;
-    // A timing runs long on few threads: a whole share of the memory, held for that time, keeps others waiting while the cores are idle.
-    const ofThreads = `${gibPerCore} for each of these threads${minMemoryGib === undefined ? "" : `, at least ${minMemoryGib}`}`;
+    // Few cores with a whole share of the memory, held for as long as a timing runs, keep others waiting while the cores are idle.
+    const ofThreads = `${gibPerCore} for each of its threads${minMemoryGib === undefined ? "" : `, at least ${minMemoryGib}`}`;
     const memory = query.taskClass === "bench" ? `<${ofThreads}>` : point.memory_gib;
     const spec = `${point.cluster ? `cluster=${point.cluster}, ` : ""}cpus=${cpus}, memory_gib=${memory}, gpus=${point.gpus}, time_limit_seconds=${point.time_limit_seconds}`;
     // The step that times also builds and tests: with the threads of the timing alone it would do that on one core.
-    const build = query.taskClass === "bench" ? this.recommend({ ...query, taskClass: "build" }).point : undefined;
+    const build = query.taskClass === "bench" ? this.recommend({ ...beside, taskClass: "build" }).point : undefined;
     return (
       `SPUR RESOURCE BRAIN (molq submits; Spur decides): for ${query.taskClass}${query.backend ? `/${query.backend}` : ""}, use [${spec}] (${basis}: ${reason}${minMemoryGib !== undefined ? `; min_mem=${minMemoryGib}GiB` : ""}). ` +
-      `These numbers are for the main job of this step; a program that sets its own threads gets as many cores as it uses, and for a timing ask for exactly the threads that the project sets for that benchmark (its suite, options or profile), the same for both programs, and for memory_gib = ${ofThreads}. ` +
+      `These numbers are for the main job of this step; a program that sets its own threads gets as many cores as it uses, and a timing exactly the threads that the project sets for that benchmark (its suite, options or profile), the same for both programs. Every job with fewer cores than these, a timing too, asks for memory_gib = ${ofThreads}: what it holds and does not use keeps the others waiting. ` +
       `${build ? `Builds and tests of this step are jobs of their own, never part of a timing: use cpus=${build.cpus}, memory_gib=${build.memory_gib} for them. ` : ""}` +
       `Begin each job's script with this line, and put the three lines it prints at the end of stdout into raw_log_excerpt with the cpus asked for: trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT. ` +
       `After each molq job, read \`molq job status --ref '<ref>'\` and \`molq job logs --ref '<ref>' --stream stderr${point.gpus > 0 ? " (and --stream gpu / --stream watchdog)" : ""}\` and report timing/RSS/utilization or \`raw_log_excerpt\` in \`resource_logs\` so Spur updates the Pareto frontier. `
