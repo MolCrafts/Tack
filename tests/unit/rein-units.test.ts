@@ -274,6 +274,8 @@ describe("config, store, backoff, workspaces", () => {
     for (const full of ["Too Many Requests", "stream disconnected before completion", "model is overloaded"]) expect(isTransient(new Error(full))).toBe(true);
     expect(isTransient(Object.assign(new Error("x"), { status: 404 }))).toBe(false);
     expect(isTransient(new Error("GitHub GET /repos/a/b/issues/429: 404 Not Found"))).toBe(false);
+    expect(isTransient(new Error("Codex: Usage limit reached (code: usageLimitExceeded)"))).toBe(false);
+    expect(isTransient(new Error("ENOSPC: no space left on device (429)"))).toBe(false);
   });
 
   it("follows Symphony's backoff", () => {

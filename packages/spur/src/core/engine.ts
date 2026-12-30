@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { AGENT_ORDER, type AgentOrder, type AgentProfile, type Tokens } from "@tack/devkit";
+import { ActivityTracker, AGENT_ORDER, type AgentOrder, type AgentProfile, type Tokens } from "@tack/devkit";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
 import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
@@ -14,9 +14,6 @@ const GO_ON =
   "Look first at what is there (git status and git log in your worktree, your files, your jobs), keep what is right, finish only what is missing, and then answer in the form the task asked for.";
 
 const ONE_AGENT = "return await agent(args.prompt, args.options)";
-
-/** A command under way (a wait for a job, a long build) may be silent for this long. */
-const COMMAND_MS = 2 * 3_600_000;
 
 type Info = { id: unknown; meta: WorkflowMeta };
 interface Member {
@@ -135,8 +132,7 @@ export class SeriesEvents {
           const name = `spur-${id}-${seq}`;
           const subagentProvider = step.by ?? request.subagentProvider;
           const engine = subagentProvider ?? "";
-          let lastHeard = Date.now();
-          let commands = 0;
+          const activity = new ActivityTracker();
           const member: Member = {
             parent: info,
             seq,
@@ -151,11 +147,7 @@ export class SeriesEvents {
                 member.conversation = child;
                 step.started?.({ child, engine });
               },
-              heard: ({ type }) => {
-                lastHeard = Date.now();
-                if (type === "command_start") commands += 1;
-                else if (type === "command") commands = Math.max(0, commands - 1);
-              },
+              ...(stallTimeoutMs > 0 && { heard: activity.heard }),
               spent: (tokens) => (member.tokens = tokens),
               profiled: step.profiled,
             },
@@ -163,9 +155,10 @@ export class SeriesEvents {
           this.members.set(name, member);
           const stalled = new AbortController();
           const watchdog = stallTimeoutMs > 0 && setInterval(() => {
-            const budget = commands > 0 ? Math.max(stallTimeoutMs * 4, COMMAND_MS) : stallTimeoutMs;
             // A provider that never asked for its order says nothing of what its agent does.
-            if (member.claimed && Date.now() - lastHeard > budget) stalled.abort(new Error(`stalled: ${step.label} was silent for ${budget} ms`));
+            if (!member.claimed || stalled.signal.aborted) return;
+            const budget = activity.stalled(stallTimeoutMs);
+            if (budget !== undefined) stalled.abort(new Error(`stalled: ${step.label} was silent for ${budget} ms`));
           }, Math.max(25, Math.min(stallTimeoutMs / 4, 30_000))).unref();
           try {
             const either = AbortSignal.any([signal, stalled.signal]);

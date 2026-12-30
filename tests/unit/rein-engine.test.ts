@@ -163,7 +163,24 @@ describe("engine: failures, stalls and restarts", () => {
     expect(t.engine.task(KEY)!.transientFailures).toBeUndefined();
   });
 
-  it("interrupts a silent reader and retries", async () => {
+  it("blocks fatal environment errors immediately without spending retries", async () => {
+    const t = rein(() => {
+      throw new Error("Codex: Usage limit reached (code: usageLimitExceeded)");
+    }, { config: { maxAttempts: 3 } });
+    await t.engine.intake([mention(REPO, 1, 11)]);
+    await t.settle();
+    expect(t.engine.task(KEY)).toMatchObject({
+      stage: "blocked",
+      attempts: 1,
+      failures: 1,
+      lastError: "Codex: Usage limit reached (code: usageLimitExceeded)",
+    });
+    expect(t.tracker.comments()).toHaveLength(1);
+    expect(t.tracker.comments()[0]).toContain("I could not finish this.");
+    expect(t.tracker.comments()[0]).not.toContain("after 1 attempts");
+  });
+
+  it("interrupts a silent reader and retries, while extending the window during a running command", async () => {
     const reader = hangs();
     const t = rein(reader.script, { config: { stallTimeoutMs: 5_000 } });
     await t.engine.intake([mention(REPO, 1, 11)]);
@@ -174,7 +191,12 @@ describe("engine: failures, stalls and restarts", () => {
     t.clock.t += 4_000;
     await t.engine.tick();
     expect(t.engine.task(KEY)!.stage).toBe("running"); // it was heard of meanwhile
-    t.clock.t += 2_000;
+    t.asked[0]!.onEvent({ type: "command_start", text: "npm test" });
+    t.clock.t += 10 * 60_000;
+    await t.engine.tick();
+    expect(t.engine.task(KEY)!.stage).toBe("running"); // long command stays within command budget
+    t.asked[0]!.onEvent({ type: "command", text: "npm test" });
+    t.clock.t += 6_000;
     await t.engine.tick();
     await t.engine.idle();
     expect(t.engine.task(KEY)).toMatchObject({ stage: "queued", history: [{ outcome: "stalled" }] });

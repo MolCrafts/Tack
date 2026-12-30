@@ -14,6 +14,7 @@ export { projectDir, projectRoot, REMADE, WORK_ROOT } from "./project-dir.js";
 export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost, TEARDOWN } from "./sessions.js";
 export { GIT_GUARD, guardGit } from "./git-guard.js";
 export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
-export { AGENT_ORDER, type AgentEvent, type AgentOrder, type AgentProfile, type Tokens, type ToolUse } from "./agent-order.js";
+export { ActivityTracker, AGENT_ORDER, type AgentEvent, type AgentOrder, type AgentProfile, COMMAND_STALL_MIN_MS, type Tokens, type ToolUse } from "./agent-order.js";
+export { classifyError, type ErrorKind, errorText, FatalRunError, isFatalMessage } from "./errors.js";
 export { type Activity, type ActivityKind, commandOf, detailOf, follow, type Outcome, report, reportNative } from "./activity.js";
 export { JUDICIOUS_ROOT, judiciousGuidance } from "./judicious.js";

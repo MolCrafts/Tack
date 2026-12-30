@@ -6,7 +6,7 @@ import type { AttemptLog, Recorder } from "../lab.js";
 import { asksReview, promptFor, type Reading, type ReadSpec, renderReview, type Review, REVIEW_SCHEMA } from "../reading.js";
 import { isTransient, type Tracker } from "../tracker/types.js";
 import type { Workspaces } from "../workspace/workspaces.js";
-import type { AgentEvent } from "@tack/devkit";
+import { ActivityTracker, type AgentEvent, errorText, FatalRunError, isFatalMessage } from "@tack/devkit";
 import type { Board } from "./board.js";
 import type { Checkouts } from "./checkouts.js";
 import { failureBackoffMs, type AttemptRecord, type Task } from "./model.js";
@@ -18,7 +18,7 @@ export interface Live {
   abort: AbortController;
   attempt: number;
   startedAt: number;
-  lastEventAt: number;
+  activity: ActivityTracker;
   events: { at: number; type: string; text?: string }[];
 }
 
@@ -58,11 +58,13 @@ export class Attempts {
   checkStalls(): void {
     const { board } = this.deps;
     const { stallTimeoutMs } = board.config;
+    const now = board.now();
     for (const [key, live] of this.live) {
-      const silent = board.now() - live.lastEventAt;
-      if (silent <= stallTimeoutMs) continue;
+      const budget = live.activity.stalled(stallTimeoutMs, now);
+      if (budget === undefined) continue;
+      const silent = live.activity.silentMs(now);
       board.log("warn", `${key}: the reader was silent for ${Math.round(silent / 1000)} s; interrupting`);
-      live.abort.abort(new Error(`stalled: the reader was silent for ${stallTimeoutMs} ms`));
+      live.abort.abort(new Error(`stalled: the reader was silent for ${budget} ms`));
     }
   }
 
@@ -84,7 +86,7 @@ export class Attempts {
         delete task.nextRunAt;
       });
       if (claimed === undefined || claimed.stage !== "running") continue;
-      const live: Live = { abort: new AbortController(), attempt: claimed.attempts, startedAt: now, lastEventAt: now, events: [] };
+      const live: Live = { abort: new AbortController(), attempt: claimed.attempts, startedAt: now, activity: new ActivityTracker(() => board.now()), events: [] };
       this.live.set(claimed.key, live);
       const running = this.attempt(claimed, live).finally(() => {
         this.live.delete(claimed.key);
@@ -101,11 +103,12 @@ export class Attempts {
     const { effort } = board.config;
     const record: AttemptRecord = { n: attempts, startedAt: board.now() };
     let rec: AttemptLog | undefined;
-    const onEvent = ({ type, text }: AgentEvent): void => {
-      live.lastEventAt = board.now();
+    const onEvent = (event: AgentEvent): void => {
+      live.activity.heard(event);
+      const { type, text } = event;
       if (type === "alive") return;
       rec?.log(`${type}${text !== undefined ? `: ${text}` : ""}`);
-      live.events.push({ at: live.lastEventAt, type, ...(text !== undefined && { text }) });
+      live.events.push({ at: live.activity.lastAt, type, ...(text !== undefined && { text }) });
       if (live.events.length > 50) live.events.shift();
     };
     try {
@@ -192,7 +195,7 @@ export class Attempts {
   private async failed(key: string, record: AttemptRecord, rec: AttemptLog | undefined, error: unknown): Promise<void> {
     const { board } = this.deps;
     const { maxAttempts, maxRetryBackoffMs } = board.config;
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorText(error);
     const over = error instanceof Cancelled || board.stopped;
     Object.assign(record, { endedAt: board.now(), error: message, outcome: message.startsWith("stalled") ? "stalled" : over ? "interrupted" : "failed" });
     this.endRecord(rec, record);
@@ -214,19 +217,26 @@ export class Attempts {
         return board.save(copy);
       }
       copy.lastError = message;
+      const fatal = error instanceof FatalRunError || isFatalMessage(message);
       // A GitHub outage or a full model service says nothing about the task: back off, but do not spend an attempt on it.
-      const transient = isTransient(error) && (copy.transientFailures ?? 0) < MAX_TRANSIENT_RETRIES;
+      // Unrecoverable environment errors (auth, quota, disk full) block at once without spending retries.
+      const transient = !fatal && isTransient(error) && (copy.transientFailures ?? 0) < MAX_TRANSIENT_RETRIES;
       const lost = transient ? (copy.transientFailures = (copy.transientFailures ?? 0) + 1) : (copy.failures += 1);
-      if (!transient && copy.failures >= maxAttempts) {
+      if (fatal || (!transient && copy.failures >= maxAttempts)) {
         copy.stage = "blocked";
         // The reason stays in the panel: it may name files or addresses of this machine.
-        await board.addEffect(key, "comment", { body: `I could not finish this after ${copy.failures} attempts. Mention me again to retry.` });
+        await board.addEffect(key, "comment", {
+          body: `I could not finish this${copy.failures > 1 ? ` after ${copy.failures} attempts` : ""}. Mention me again to retry.`,
+        });
       } else {
         copy.stage = "queued";
         copy.nextRunAt = board.now() + failureBackoffMs(lost, maxRetryBackoffMs);
       }
       await board.save(copy);
-      board.log("warn", `${key} attempt ${record.n} failed (${copy.failures}/${maxAttempts}): ${message}`);
+      board.log(
+        fatal ? "error" : "warn",
+        `${key} attempt ${record.n} ${fatal ? "fatal error (blocked immediately)" : `failed (${copy.failures}/${maxAttempts})`}: ${message}`,
+      );
     });
   }
 

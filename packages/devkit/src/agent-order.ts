@@ -67,3 +67,44 @@ export interface AgentOrder {
   /** Once, at its end, however it ended. It counts what this agent used itself, nothing of the conversation it went on in. */
   profiled?(profile: AgentProfile): void;
 }
+
+/** Minimum stall budget while a shell command is active: 4× the idle budget, at least 2 hours. */
+export const COMMAND_STALL_MIN_MS = 2 * 3_600_000;
+
+/**
+ * Tracks liveness for one agent run using `AgentOrder.heard` events:
+ * resets the idle clock on every event and extends the stall budget while
+ * shell commands (`command_start` .. `command`) are in flight.
+ */
+export class ActivityTracker {
+  private lastEventAt: number;
+  private inCommand = 0;
+
+  constructor(private readonly now: () => number = Date.now) {
+    this.lastEventAt = now();
+  }
+
+  readonly heard = (event: AgentEvent): void => {
+    this.lastEventAt = this.now();
+    if (event.type === "command_start") this.inCommand += 1;
+    else if (event.type === "command") this.inCommand = Math.max(0, this.inCommand - 1);
+  };
+
+  get lastAt(): number {
+    return this.lastEventAt;
+  }
+
+  budgetMs(stallTimeoutMs: number): number {
+    return this.inCommand > 0 ? Math.max(stallTimeoutMs * 4, COMMAND_STALL_MIN_MS) : stallTimeoutMs;
+  }
+
+  silentMs(at = this.now()): number {
+    return at - this.lastEventAt;
+  }
+
+  /** Returns the exceeded budget in ms when silent past `budgetMs(stallTimeoutMs)`, else undefined. */
+  stalled(stallTimeoutMs: number, at = this.now()): number | undefined {
+    const budget = this.budgetMs(stallTimeoutMs);
+    return this.silentMs(at) > budget ? budget : undefined;
+  }
+}

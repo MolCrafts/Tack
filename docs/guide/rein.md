@@ -121,10 +121,12 @@ not started and the error says why.
   command line or into a checkout. A checkout's `origin` is a local mirror. Git
   on the host runs without hooks, credential helpers or the user's
   configuration.
-- **Failures.** A failed attempt backs off and is blocked after `maxAttempts`.
-  The comment says that it did not finish; the reason is in the panel, because
-  it may name files of this machine. GitHub outages do not count. A reader that
-  is silent for `stallTimeoutMs` is stopped and tried again.
+- **Failures.** A failed attempt backs off and is blocked after `maxAttempts`
+  (unrecoverable environment errors such as expired login, exhausted quota or
+  a full disk block at once). The comment says that it did not finish; the
+  reason is in the panel, because it may name files of this machine. GitHub
+  outages do not count. A reader that is silent for `stallTimeoutMs` (extended
+  while a command is running) is stopped and tried again.
 - **Restarts.** With `resumeOnStart: true` unfinished tasks go on; by default
   they wait, blocked, until someone runs them again. Requests that came in
   meanwhile are handled either way.
