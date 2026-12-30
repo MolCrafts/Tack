@@ -8,11 +8,12 @@
 import { join } from "node:path";
 import { checkCodex } from "@tack/codex/check";
 import { codexBinary } from "@tack/codex/binary";
+import { probeSandbox } from "@tack/codex/sandbox";
 import { resolveTackHome } from "@tack/devkit";
 import { ClaudeCodeHarness, CodexHarness, type Permissions } from "@tack/harness";
 import { MainAdapter } from "./adapter.js";
 import { HarnessSessions, type Engine } from "./sessions.js";
-import { defaultLevel, levelOfMode, narrower, probeSandbox } from "./sandbox.js";
+import { defaultLevel, levelOfMode, narrower } from "./sandbox.js";
 import { dshTools, type ToolRuntime } from "./tools.js";
 
 export { MainAdapter, activityLine, runTurn, DEFAULT_MODEL } from "./adapter.js";

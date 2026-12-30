@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
+import { recordTarget } from "../../packages/codex/src/record.js";
 import { createPlan, findWorkspaceRoot, hideRecords, listPlans, openWorkspace, readDoc, readPlan, readRunView } from "../../packages/lab/src/index.js";
 
 const temp = (): string => mkdtempSync(join(tmpdir(), "tack-lab-"));
@@ -32,6 +33,11 @@ describe("a project's own files", () => {
     const exclude = (root: string) => readFileSync(join(root, ".git", "info", "exclude"), "utf8");
     expect(exclude(code).match(/\/projects\//gu)).toHaveLength(1);
     openWorkspace(code).project("p");
+    // The Codex plugin records its runs in every workspace.
+    const target = recordTarget(code, undefined);
+    if (target.kind !== "directory") throw new Error("a workspace is where its runs are recorded");
+    mkdirSync(target.dir, { recursive: true });
+    writeFileSync(join(target.dir, "run.jsonl"), "{}\n");
     expect(git(code, "status", "--porcelain")).toBe("");
 
     for (const ignore of ["# molab workspace history.\n.molab/\n", "dist/\n\n# Added by molab: managed rules this file was missing.\n.molab/\n"]) {

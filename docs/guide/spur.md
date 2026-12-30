@@ -518,6 +518,12 @@ it on when the service is back. The census, the merge step and the ledger are as
 up to eight times, over about three quarters of an hour; no verified branch is
 worked on again because a merge step died.
 
+**A machine that cannot do it.** What no other attempt would change stops the run with status
+`fatal_env` and the reason, and keeps every item as it was, to be carried on when it is put right: a login
+that expired, a full disk, a model the service does not offer. So does a machine that refuses Codex's
+sandbox (a container without user namespaces): Research, Review and Decide only read, that
+sandbox holds them to it, and without it none of their commands would run.
+
 **Stopping.** The run stops when no gaps remain, the census stalls, items keep
 ending blocked (`max_fail_waves` × half of `agents` in a row), no agent answers, or
 `max_agents` runs out. After `max_waves` census rounds it finishes what it picked and retries

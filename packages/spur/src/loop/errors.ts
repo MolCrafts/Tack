@@ -27,6 +27,8 @@ const FATAL_PATTERNS = [
   /\bENOSPC\b/,
   /\bno space left on device\b/i,
   /\bnot a git repository\b/i,
+  // An agent that may only read has read nothing there (@tack/codex): no fault of the item.
+  /\brefuses Codex's sandbox\b/i,
 ];
 
 const TRANSIENT_PATTERNS = [

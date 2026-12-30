@@ -108,8 +108,8 @@ gets a warning in the log and in the panel.
 
 **Where to run it.** Give each repository to exactly one `tack web`: two that
 poll the same one both answer. The machine must let Codex's sandbox start; in a
-container without user namespaces the readers can run no command, so they read
-next to nothing.
+container without user namespaces the readers could run no command, so they are
+not started and the error says why.
 
 - **Intake.** Polling needs no public URL. A webhook at `webhookPath` (HMAC
   with `github.webhookSecretFile`) is faster. Both produce the same ids, so

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { writeAtomic } from "./files.js";
 
 const COMMENT = "# Tack records (molab workspace format)";
-const RULES = ["/index.md", "/projects/"];
+/** `/.molab/` is what @tack/codex writes in every molab workspace (its `record.ts`). */
+const RULES = ["/index.md", "/projects/", "/.molab/"];
 /** What molab writes into the `.gitignore` of a workspace whose history it keeps (`workspace/history.py`): the head of its own file, or the block it adds to one that was there. */
 const MOLAB_IGNORES = /^# (molab workspace history\.|Added by molab: managed rules)/mu;
 

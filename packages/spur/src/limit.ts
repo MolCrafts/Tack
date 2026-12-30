@@ -2,7 +2,7 @@
  * What the places of a run did all the time, and what therefore limits it. A
  * place is one agent the person allowed. Every minute of it an agent works,
  * waits for a job that has no machine yet, or there is none: nothing was ready
- * to be worked on, or the model service could not take more. Judged by the
+ * to be worked on, or the run holds places back until the model service has answered so many. Judged by the
  * share of that time and not by how long a typical wait is: one job in ten
  * that waits long costs more than nine that start at once. Read from the agent
  * calls and the run's facts; nothing is stored.
@@ -58,7 +58,7 @@ export function placesUse(run: RunView, from: number, to: number): PlacesUse | u
   const files = facts.waits.filter(({ kind, to: until }) => kind === "file" && until === undefined).length;
   const causes = [
     { share: queued, text: "the compute machines: agents waited for jobs that had no machine yet, so more machines help and more agents do not" },
-    { share: held, text: `the model service: it left requests without an answer, so fewer than the ${places} agents may work` },
+    { share: held, text: `the model service: the run lets fewer than its ${places} agents work, as many as the service has answered so far (it starts with half)` },
     { share: empty, text: `the supply of work: places stood empty${files > 0 ? `, and ${files} items wait for a file another one is changing` : ""}` },
   ].sort((a, b) => b.share - a.share);
   const first = causes[0]!;

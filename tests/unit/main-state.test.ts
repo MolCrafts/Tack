@@ -12,7 +12,9 @@ import type { Harness, HarnessEvent, Permissions, Session, SessionSpec, Turn } f
 import { MainAdapter } from "../../packages/main/src/adapter.ts";
 import { Bindings } from "../../packages/main/src/bindings.ts";
 import { CLAUDE_MODELS, apply } from "../../packages/main/src/index.ts";
-import { defaultLevel, narrower, probeSandbox } from "../../packages/main/src/sandbox.ts";
+import { needSandbox, probeSandbox } from "../../packages/codex/src/sandbox.ts";
+import { defaultLevel, narrower } from "../../packages/main/src/sandbox.ts";
+import { classifyError } from "../../packages/spur/src/loop/errors.ts";
 import { HarnessSessions } from "../../packages/main/src/sessions.ts";
 
 const dirs: string[] = [];
@@ -244,10 +246,17 @@ describe("sandbox probe", () => {
   });
 
   it("tells a refused sandbox from a check that did not run", async () => {
-    const refused = codex('process.stderr.write("bwrap: No permissions to create a new namespace"); process.exit(1)');
-    expect((await probeSandbox(refused)).state).toBe("refused");
+    const refused = codex('process.stderr.write("WARNING: stale temp dirs\\nbwrap: No permissions to create a new namespace\\n"); process.exit(1)');
+    expect(await probeSandbox(refused)).toEqual({ state: "refused", reason: "bwrap: No permissions to create a new namespace" });
     expect(await probeSandbox(codex('process.stderr.write("error: unexpected argument"); process.exit(2)'))).toEqual({ state: "unknown", reason: "error: unexpected argument" });
     expect(await probeSandbox(codex("setInterval(() => {}, 1000)"), 300)).toEqual({ state: "unknown", reason: "no answer within 0.3 s" });
+  });
+
+  it("starts no agent that may only read where nothing it runs could start, and Spur stops for it instead of blocking items", async () => {
+    await expect(needSandbox(async () => ({ state: "unknown", reason: "no answer" }))).resolves.toBeUndefined();
+    const refused = await needSandbox(async () => ({ state: "refused", reason: "bwrap: no" })).catch((error: unknown) => error);
+    expect(String(refused)).toContain("bwrap: no");
+    expect(classifyError(refused)).toBe("fatal");
   });
 
   it("gives up the sandbox only where the machine refuses it, and says why", () => {
