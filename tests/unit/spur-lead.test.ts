@@ -78,10 +78,12 @@ describe("a question", () => {
     // Another provider, or a conversation that is gone: a new agent has all it needs in the prompt.
     expect(again.prompt).toContain("take b: files written so far use it");
     expect(again.prompt).toContain("IMPLEMENT df-mp2");
+    // The panel shows the question with its answer.
+    expect(run.facts.rulings!.find(({ kind }) => kind === "question")).toMatchObject({ slug: "df-mp2", decision: "go_on", text: "take b: files written so far use it", asked: expect.any(String) });
     expect(run.value.landed).toEqual(["df-mp2"]);
   });
 
-  it("is put three times at most; then an agent that had no part in it decides", async () => {
+  it("is put three times at most; then the chief decides", async () => {
     const run = await runSpur(ARGS, led(() => undefined, { impl: () => asks() }));
     expect(run.labels.filter((label) => /^impl-df-mp2/.test(label))).toEqual(["impl-df-mp2", "impl-df-mp2-a1", "impl-df-mp2-a2", "impl-df-mp2-a3"]);
     expect(run.labels).toContain("decide-df-mp2");

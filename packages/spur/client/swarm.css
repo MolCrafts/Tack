@@ -210,6 +210,36 @@
   font-weight: 600;
 }
 
+.tv .ad-facets .tv-clip {
+  max-width: 11rem;
+}
+
+/* What the chief of staff said last: its first lines, the rest beside the page */
+.tv .ad-report {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 11px;
+  padding: 7px 14px;
+}
+.tv .ad-report p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font: 500 0.8125rem / 1.125rem var(--text);
+  color: var(--tack-ink);
+  overflow-wrap: anywhere;
+}
+.tv .ad-report .ad-more {
+  flex: none;
+  width: auto;
+  border-top: 0;
+}
+
 /* A target branch that broke */
 .tv .ad-notice {
   flex: none;
@@ -480,6 +510,38 @@
 }
 .tv .ad-log > span:first-child {
   flex: none;
+  color: var(--tack-muted);
+}
+.tv p.ad-text {
+  display: block;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.25rem;
+}
+.tv .ad-ruling {
+  display: block;
+}
+.tv .ad-ruling header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.tv .ad-ruling header > button {
+  color: var(--tack-accent);
+}
+.tv .ad-ruling header > .tv-meta {
+  margin-left: auto;
+}
+.tv .ad-ruling :is(p, blockquote) {
+  margin: 4px 0 0;
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.tv .ad-ruling blockquote {
+  padding-left: 9px;
+  border-left: 2px solid var(--tack-accent);
   color: var(--tack-muted);
 }
 .tv .ad-more {

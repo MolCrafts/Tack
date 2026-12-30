@@ -19,6 +19,8 @@ export async function browserTests(profile, run) {
     ["light", 1440, 900],
     ["dark", 2560, 1291],
   ]) {
+    // `node tests/plugin-browser.mjs dark` runs one of them, so that both can run at once.
+    if (process.argv[2] !== undefined && process.argv[2] !== colorScheme) continue;
     const home = mkdtempSync(join(tmpdir(), "tack-browser-"));
     let fake, browser, server;
     // Everything started here is stopped below, also when a later start fails.

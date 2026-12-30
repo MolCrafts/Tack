@@ -12,6 +12,7 @@
  * journal under the key of its matter, so it is not asked for twice.
  */
 import { STEP } from "../core/prompt.js";
+import type { Fact } from "../facts.js";
 import type { Briefs } from "./briefs.js";
 import type { Calls, Pass } from "./calls.js";
 import type { Journal } from "./journal.js";
@@ -33,6 +34,8 @@ export interface Matter {
   text: string;
   /** Where the journal keeps the ruling. */
   key: string;
+  /** The question of a worker, as it asked it. */
+  asked?: string;
   pass?: Pass;
 }
 
@@ -56,6 +59,7 @@ export interface LeadsDeps {
   /** Where every item of an area stands, a line each. */
   standing(area: string): string[];
   log(message: string): void;
+  fact(fact: Fact): void;
 }
 
 const HOW: Record<MatterKind, string> = {
@@ -105,7 +109,7 @@ export class Leads {
   }
 
   /** The lead's ruling; null when there is none after TRIES turns. */
-  readonly ask: AskLead = async (item, { kind, text, key, pass }) => {
+  readonly ask: AskLead = async (item, { kind, text, key, pass, asked }) => {
     const kept = this.deps.journal.answer(key);
     if (kept !== undefined && kept.at > (pass?.at ?? -1)) {
       if (pass !== undefined) pass.at = kept.at;
@@ -122,7 +126,7 @@ export class Leads {
       const ruling = await new Promise<Ruling | null>((resolve, reject) => {
         const queue = this.queues.get(area) ?? [];
         this.queues.set(area, queue);
-        queue.push({ kind, text, key, id: key, slug: item.slug, tries: 0, resolve, reject });
+        queue.push({ kind, text, key, ...(asked !== undefined && { asked }), id: key, slug: item.slug, tries: 0, resolve, reject });
         void this.serve(area);
       });
       if (ruling !== null && pass !== undefined) pass.at = this.deps.journal.answer(key)!.at;
@@ -171,6 +175,7 @@ export class Leads {
               const { id: _, ...value } = ruling;
               this.deps.journal.write({ e: "answer", key: matter.key, value });
               this.deps.log(`lead of ${area}, ${matter.kind} of ${matter.slug}: ${ruling.decision.replace("_", " ")}${ruling.refused?.length ? `, refused ${ruling.refused.map(({ title, why }) => `"${title}" (${why})`).join("; ")}` : ""}${ruling.text ? `: ${ruling.text}` : ""}`);
+              this.deps.fact({ fact: "ruling", area, slug: matter.slug, kind: matter.kind, decision: ruling.decision, text: ruling.text, ...(matter.asked !== undefined && { asked: matter.asked }) });
               matter.resolve(value);
             } else if (answer === null || ++matter.tries >= TRIES) {
               this.deps.log(`lead of ${area}, ${matter.kind} of ${matter.slug}: no ruling`);
@@ -200,6 +205,8 @@ export class Leads {
       `You are the LEAD of the area ${area} (${this.deps.areas.find(({ id }) => id === area)!.name}) in this run. Workers do the work, one step each; you see to it that each has what it needs, and you answer for what goes into the target branch. ` +
       "What waits for you is below as matters. Look into the code, the diff or the evidence where a ruling rests on it, and only so far: workers wait. You change no file, commit nothing and start no job. PROJECT LAW stands: accuracy, tolerances and tests are not yours to loosen. An acceptance that no program can meet may be brought to the nearest limit that can be met and still catches a wrong result, shown with numbers. ";
     const answer = await this.talk(area).turn<Rulings>(law + STEP + role + briefs.text(area) + this.recent(area) + asked, (begins) => (begins ? `Your census is done, and you go on with another task. ${role}` : "") + asked, { phase: "Lead", schema: schemas.rulings, readOnly: true });
+    // Not heard: the next turn says it again.
+    if (answer === null && words.length > 0) this.words.set(area, [...words, ...(this.words.get(area) ?? [])]);
     for (const line of briefs.put(answer?.briefs?.map((brief) => ({ ...brief, area })))) log(line);
     return answer;
   }

@@ -1,6 +1,6 @@
 import { spurState } from "../../../scripts/plugin-viewers/state.ts";
 import { ITEM_STEPS, type RunProgress, type ItemProgress } from "../src/progress.ts";
-import type { ItemFact, RunFacts } from "../src/facts.ts";
+import type { ItemFact, RulingFact, RunFacts } from "../src/facts.ts";
 import type { Pace } from "../src/pace.ts";
 import type { RunAgent } from "../src/runs.ts";
 
@@ -124,8 +124,11 @@ export type FlowStage = (typeof FLOW_STAGES)[number];
 
 export interface SwarmItem {
   slug: string;
-  /** Set when the run divides its work into areas. */
+  /** Set when the run divides its work into areas: its name, and its id. */
   area?: string;
+  areaId?: string;
+  /** What its lead ruled on it, the newest last. */
+  rulings: RulingFact[];
   stage: FlowStage;
   tone: SwarmTone;
   /** Why it is where it is, in a few words. */
@@ -145,6 +148,38 @@ export interface SwarmItem {
   trail: BoardRow["trail"];
   /** The step before the one it is at. */
   from?: string;
+}
+
+/** An area with its lead: what is open there, what was merged, and what the lead ruled. */
+export interface AreaView {
+  id: string;
+  name: string;
+  items: SwarmItem[];
+  merged: number;
+  rulings: RulingFact[];
+}
+
+/** What a ruling is called: the matter, and what became of it. */
+const MATTERS: Record<RulingFact["kind"], string> = { order: "Order", plan: "Plan", question: "Question", report: "Findings", merge: "Merge" };
+const RULED: Record<RulingFact["kind"], Record<string, string>> = {
+  order: { go_on: "given out", give_up: "given up" },
+  plan: { go_on: "approved", redo: "sent back", give_up: "given up" },
+  question: { go_on: "answered", give_up: "given up" },
+  report: { go_on: "read", give_up: "given up" },
+  merge: { accept: "approved", go_on: "sent back", give_up: "refused" },
+};
+export const rulingName = ({ kind, decision }: Pick<RulingFact, "kind" | "decision">): string => `${MATTERS[kind]} ${RULED[kind][decision] ?? decision.replaceAll("_", " ")}`;
+
+/** The areas of a run; one that has none is one area, once its lead has ruled. */
+function areasOf(facts: RunFacts | undefined, items: SwarmItem[]): AreaView[] {
+  const rulings = facts?.rulings ?? [];
+  const areas = facts?.areas ?? [];
+  const view = (id: string, name: string, its: SwarmItem[], said: RulingFact[]) => ({ id, name, items: its, merged: its.filter(({ tone }) => tone === "merged").length, rulings: said });
+  if (areas.length === 0) return rulings.length === 0 ? [] : [view(rulings[0]!.area, "All items", items, rulings)];
+  // An item without an area is one of the first, as the loop has it.
+  const known = new Set(areas.map(({ id }) => id));
+  const idOf = ({ areaId }: SwarmItem) => (areaId !== undefined && known.has(areaId) ? areaId : areas[0]!.id);
+  return areas.map(({ id, name }) => view(id, name, items.filter((item) => idOf(item) === id), rulings.filter(({ area }) => area === id)));
 }
 
 export interface StageCluster {
@@ -229,6 +264,7 @@ export function buildSpurModel(
   const live = run.status === "running";
   const rowBySlug = new Map(rows.map((r) => [r.item.slug, r]));
   const areaNames = new Map((run.facts?.areas ?? []).map((a) => [a.id, a.name]));
+  const rulings = run.facts?.rulings ?? [];
   const waitBySlug = new Map<string, { why: string; since: string; for?: string }>();
   for (const group of run.pace?.waiting ?? []) {
     for (const w of group.items) waitBySlug.set(w.slug, { why: group.why, since: w.since, for: w.for });
@@ -257,6 +293,8 @@ export function buildSpurModel(
       return {
         slug: raw.slug,
         area: raw.area && (areaNames.get(raw.area) ?? raw.area),
+        areaId: raw.area,
+        rulings: rulings.filter(({ slug }) => slug === raw.slug),
         stage,
         tone,
         hint: hintOf(raw, { tone, wait, open }),
@@ -281,6 +319,9 @@ export function buildSpurModel(
     /** How many items are in each state. */
     counts: Object.fromEntries((Object.keys(TONE_NAMES) as SwarmTone[]).map((tone) => [tone, items.filter((item) => item.tone === tone).length])) as Record<SwarmTone, number>,
     stages: FLOW_STAGES.map((name): StageCluster => ({ name, items: items.filter((item) => item.stage === name) })),
+    areas: areasOf(run.facts, items),
+    /** What the chief of staff reported, the newest first. */
+    reports: (run.facts?.reports ?? []).toReversed(),
     /** Speed gates met, of those measured. */
     gates: { met: gates.filter((gate) => gate.met).length, measured: gates.length },
     sentBack: items.filter((item) => item.attempt > 1 && item.tone !== "merged").length,

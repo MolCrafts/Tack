@@ -269,6 +269,33 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await sheet("ecp-grad").getByText("Go on without the shared grid.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
+  // Areas with their leads, the question of a worker with its answer, and the report of the chief of staff.
+  facts.areas = [{ id: "scf", name: "Self-consistent field" }, { id: "corr", name: "Correlation and its gradients" }];
+  for (const one of Object.values(facts.items)) one.area = /mp2|cc|cas/.test(one.slug) ? "corr" : "scf";
+  facts.rulings = [
+    { at: since, area: "corr", slug: "mp2-df", kind: "plan", decision: "redo", text: "The reference numbers do not test the frozen core." },
+    { at: since, area: "corr", slug: "mp2-df", kind: "question", decision: "go_on", asked: "The shared grid has no batch size. Extend it here, or wait?", text: "Extend it here; the scf lead agrees to the interface." },
+  ];
+  facts.reports = [{ at: since, text: "Three features are in.\nThe CUDA transfer time limits the correlation items; two places went there from the finished scf items. Next is the shared grid, which three items wait for." }];
+  await pane.getByRole("region", { name: "Last report", exact: true }).getByText("Three features are in.").waitFor();
+  await pane.getByRole("group", { name: "Areas", exact: true }).getByRole("button", { name: /^Correlation/ }).click();
+  await focused("Correlation");
+  assert.ok((await pane.locator('.ad-marks[data-dim="true"]').count()) > 0, "an area leaves the marks of the others as they are");
+  await check("08-area-sidebar");
+  await sheet("Correlation and its gradients").getByRole("article").getByRole("button", { name: "mp2-df" }).first().click();
+  await focused("mp2-df");
+  await sheet("mp2-df").getByText("Extend it here; the scf lead agrees to the interface.", { exact: true }).waitFor();
+  await check("08-ruling-sidebar");
+  await page.keyboard.press("Escape");
+  await focused("Correlation");
+  await page.keyboard.press("Escape");
+  await pane.getByRole("button", { name: /^Report of/ }).click();
+  await focused("Reports");
+  await check("08-reports-sidebar");
+  await page.keyboard.press("Escape");
+  const [seen, tall] = await pane.locator(".ad-page").evaluate((el) => [el.clientHeight, el.scrollHeight]);
+  assert.ok(tall <= Math.max(seen, 860), `with areas and a report the panel takes ${tall} px of ${seen}`);
+  await check("08-areas-sidebar");
   board.runs[0].facts = calm;
   await pane.getByRole("region", { name: "Trunk red", exact: true }).waitFor({ state: "detached" });
   await button("Fullscreen").click();

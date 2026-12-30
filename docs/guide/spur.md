@@ -53,6 +53,11 @@ runs of spur, and beside them the last 20 workflow scripts that models ran. A ru
 going when Tack stopped shows as interrupted. A board that cannot be saved, or a run
 that cannot be recorded in the workspace, is reported once in Tack's log and does not stop the run.
 
+The areas stand beside the states, each with how many of its items are merged. One opens what its
+[lead](#leads) answers for: its items, and what it ruled, with the question where a worker asked one;
+the marks of the other areas fade meanwhile. The rulings on one item are in the item. Above the swarm is the last
+report of the [chief of staff](#chief), and behind it the earlier ones.
+
 <a id="carrying-on"></a>
 **Carrying a run on.** `tack spur resume <run>`, or **Resume Run** in the
 panel, goes on with a run that was cancelled, was cut off by a restart, or ended

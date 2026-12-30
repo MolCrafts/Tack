@@ -88,7 +88,7 @@ export function itemSteps(deps: StepsDeps) {
     for (let n = 1; ; n += 1) {
       const { question, status, summary } = (answer ?? {}) as { question?: Question; status?: string; summary?: string };
       if (!question?.stuck || status !== "blocked") break;
-      const ruling = n > QUESTIONS ? null : await lead(item, { kind: "question", key: `${key}-q${n}`, pass, text: `${call.phase} of ${item.slug} stopped: ${JSON.stringify(question)}. What it had done: ${summary ?? "it does not say"}` });
+      const ruling = n > QUESTIONS ? null : await lead(item, { kind: "question", key: `${key}-q${n}`, pass, asked: question.stuck, text: `${call.phase} of ${item.slug} stopped: ${JSON.stringify(question)}. What it had done: ${summary ?? "it does not say"}` });
       if (ruling === null || ruling.decision !== "go_on") {
         const why = ruling === null ? `nobody answered its question: ${question.stuck}` : `the lead gave it up: ${ruling.text}`;
         answer = { ...(answer as object), summary: `${summary ?? ""} (${why})`, ...(ruling === null && { waits_for: [OWNER] }) } as T;

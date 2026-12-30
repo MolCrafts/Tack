@@ -57,6 +57,17 @@ export interface Wait {
   to?: string;
 }
 
+/** What a lead ruled on a matter of an item; `asked`: the question of the worker it answers. */
+export interface RulingFact {
+  at: string;
+  area: string;
+  slug: string;
+  kind: "order" | "plan" | "question" | "report" | "merge";
+  decision: string;
+  text: string;
+  asked?: string;
+}
+
 export interface RunFacts {
   backends: { name: string; where: string }[];
   areas: { id: string; name: string }[];
@@ -74,6 +85,8 @@ export interface RunFacts {
   places?: { at: string; size: number }[];
   /** Jobs of the run's clusters, looked at every few minutes: with a machine, and waiting for one. */
   jobs?: { at: string; running: number; queued: number }[];
+  /** The last rulings of the leads, the newest last. */
+  rulings?: RulingFact[];
   /** What the chief of staff reported, the newest last. */
   reports?: { at: string; text: string }[];
   /** When a further attempt at an item began. */
@@ -93,6 +106,8 @@ export type Fact =
   | { fact: "areas"; areas: RunFacts["areas"] }
   /** The chief of staff reports. */
   | { fact: "report"; text: string }
+  /** A lead ruled. */
+  | ({ fact: "ruling" } & Omit<RulingFact, "at">)
   /** What changed about an item. `earlier`: it happened before the run was carried on. */
   | ({ fact: "item"; slug: string; earlier?: boolean } & Partial<Omit<ItemFact, "slug" | "since" | "mergedAt">>)
   /** It could be written, but another item is changing `path`. */
@@ -116,6 +131,9 @@ export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed
 const JOB_SAMPLES = 1000;
 /** Reports of the chief a run keeps: two days of them at least. */
 const REPORTS = 30;
+/** Rulings a run shows, and how much of each: all of them, in full, are in its journal. */
+const RULINGS = 100;
+const RULING_CHARS = 600;
 
 export const noFacts = (): RunFacts => ({ backends: [], areas: [], round: 0, items: {}, waits: [], retries: [] });
 
@@ -135,6 +153,12 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
     case "report":
       facts.reports = [...(facts.reports ?? []), { at, text: said.text }].slice(-REPORTS);
       return;
+    case "ruling": {
+      const { fact: _, ...ruling } = said;
+      const short = (text: string) => (text.length > RULING_CHARS ? `${text.slice(0, RULING_CHARS)}…` : text);
+      facts.rulings = [...(facts.rulings ?? []), { ...ruling, at, text: short(ruling.text), ...(ruling.asked !== undefined && { asked: short(ruling.asked) }) }].slice(-RULINGS);
+      return;
+    }
     case "control":
       if (said.paused !== undefined) facts.paused = said.paused;
       if (said.pauseMode !== undefined) facts.pauseMode = said.pauseMode;

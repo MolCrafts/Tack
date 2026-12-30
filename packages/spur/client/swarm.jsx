@@ -18,8 +18,9 @@ const inWords = (items) =>
     .join(", ") || "no items";
 
 /** One path a state: what the filter leaves out first and faint, the rest over it. */
-function AllMarks({ dots, size, facet }) {
-  const of = (tone, dim) => dots.filter(({ item }) => item.tone === tone && (facet !== "" && facet !== tone) === dim);
+function AllMarks({ dots, size, facet, only }) {
+  const out = ({ slug, tone }) => (facet !== "" && facet !== tone) || (only !== undefined && !only.has(slug));
+  const of = (tone, dim) => dots.filter(({ item }) => item.tone === tone && out(item) === dim);
   return [true, false].flatMap((dim) =>
     ATTENTION.map((tone) => <Marks key={tone + dim} tone={tone} points={of(tone, dim)} size={size} dim={dim} />),
   );
@@ -120,7 +121,7 @@ function useFlights(dots, frame, scene) {
   return layer;
 }
 
-function Flow({ width, height, stages, sentBack, live, facet, selected, scene, onItem, onStage }) {
+function Flow({ width, height, stages, sentBack, live, facet, only, selected, scene, onItem, onStage }) {
   const [near, setNear] = useState(null);
   const held = useRef(undefined);
   const em = rem();
@@ -198,7 +199,7 @@ function Flow({ width, height, stages, sentBack, live, facet, selected, scene, o
           );
         })}
         <g pointerEvents="none">
-          <AllMarks dots={dots} size={size} facet={facet} />
+          <AllMarks dots={dots} size={size} facet={facet} only={only} />
           {chosen && <circle className="ad-chosen" cx={chosen.x} cy={chosen.y} r={size * 0.75 + 4} />}
         </g>
         <g ref={flights} pointerEvents="none" />

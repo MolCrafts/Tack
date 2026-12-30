@@ -3,7 +3,7 @@ import { IconButton, Reference, Step, insertInChat } from "../../../scripts/plug
 import { duration } from "../../../scripts/plugin-viewers/format.ts";
 import { byAttention, dependencyGraph } from "./layout.ts";
 import { Mark } from "./marks.jsx";
-import { TONE_NAMES } from "./model.ts";
+import { rulingName, TONE_NAMES } from "./model.ts";
 import { stamp } from "./strip.jsx";
 
 const { useLayoutEffect, useMemo, useRef, useState } = React;
@@ -118,6 +118,50 @@ function Dependencies({ items, live, onItem }) {
   );
 }
 
+/** What a lead ruled, the newest first, each with the question it answers. */
+function Rulings({ label, rulings, onItem }) {
+  if (rulings.length === 0) return null;
+  return (
+    <Group label={label}>
+      <Paged items={rulings.map((ruling, i) => ({ ...ruling, i })).toReversed()}>
+        {(ruling) => (
+          <article key={ruling.i} className="ad-row ad-ruling">
+            <header>
+              <b>{rulingName(ruling)}</b>
+              {onItem && (
+                <button type="button" className="tv-mono" onClick={() => onItem(ruling.slug)}>
+                  {ruling.slug}
+                </button>
+              )}
+              <span className="tv-meta">{stamp(ruling.at)}</span>
+            </header>
+            {ruling.asked && <blockquote>{ruling.asked}</blockquote>}
+            {ruling.text && <p>{ruling.text}</p>}
+          </article>
+        )}
+      </Paged>
+    </Group>
+  );
+}
+
+/** What one lead answers for. */
+export function AreaDetail({ area, onItem }) {
+  return (
+    <>
+      <ItemList name="Items" items={area.items} onItem={onItem} />
+      <Rulings label="What the lead ruled" rulings={area.rulings} onItem={onItem} />
+    </>
+  );
+}
+
+/** What the chief of staff reported, the newest first. */
+export const Reports = ({ reports }) =>
+  reports.map(({ at, text }) => (
+    <Group key={at} label={stamp(at)}>
+      <p className="ad-row ad-text">{text}</p>
+    </Group>
+  ));
+
 export function ItemList({ name, items, all, live, onItem }) {
   return (
     <>
@@ -198,6 +242,7 @@ export function ItemDetail({ item, live }) {
           <StepChips trail={item.trail} />
         </Group>
       )}
+      <Rulings label="From its lead" rulings={item.rulings} />
     </>
   );
 }

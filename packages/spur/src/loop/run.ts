@@ -254,7 +254,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
   if (places.size < agents) fact({ fact: "places", size: places.size });
   const briefs = new Briefs(settings.fields, deps.cwd === undefined ? undefined : projectDir(deps.cwd, "spur", "areas"));
-  const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), log });
+  const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), log, fact });
   /** The chief of staff: its looks at the run and its decisions are one conversation. */
   const chiefTalk = new Talk("chief", { calls, journal });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });

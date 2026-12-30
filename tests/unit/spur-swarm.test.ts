@@ -1,6 +1,8 @@
 // Where the marks of the Spur panel's swarm stand, and its dependency graph.
 import { describe, expect, it } from "@rstest/core";
 import { clustersOf, dependencyGraph, layFrame, leastHeight, markSize, moved, type Mark } from "../../packages/spur/client/layout.ts";
+import { board, buildSpurModel, rulingName } from "../../packages/spur/client/model.ts";
+import { spurBoard } from "../spur-board.ts";
 
 const mark = (slug: string, tone: Mark["tone"] = "working", more: Partial<Mark> = {}): Mark => ({ slug, tone, stage: "Queue", after: [], movedAt: "", ...more });
 const stagesOf = (counts: number[]) => counts.map((count, i) => ({ name: `s${i}`, items: Array.from({ length: count }, (_, k) => mark(`${i}-${k}`)) }));
@@ -70,6 +72,31 @@ describe("the swarm", () => {
     const at = (slug: string, stage: string, x: number) => ({ item: mark(slug, "working", { stage }), x, y: 0 });
     const flights = moved([at("a", "Queue", 1), at("b", "Queue", 2)], [at("a", "Research", 5), at("b", "Queue", 3), at("c", "Queue", 4)]);
     expect(flights.map(({ slug, from, to }) => [slug, from.x, to.x])).toEqual([["a", 1, 5]]);
+  });
+});
+
+describe("areas, their leads and the reports", () => {
+  const run = spurBoard().runs[0]!;
+  const model = (facts: Partial<typeof run.facts>) => buildSpurModel({ ...run, facts: { ...run.facts, ...facts } }, board(run.progress, run.agents).items);
+  const ruling = (slug: string, area: string, more = {}) => ({ at: "2026-12-30T08:00:00Z", area, slug, kind: "merge" as const, decision: "accept", text: "good", ...more });
+
+  it("are not shown for a run that has none", () => {
+    expect(model({})).toMatchObject({ areas: [], reports: [] });
+  });
+
+  it("puts every item in one area, with what was merged and what its lead ruled", () => {
+    const items = Object.fromEntries(Object.entries(run.facts.items).map(([slug, item]) => [slug, { ...item, ...(slug === "casscf" && { area: "B" }) }]));
+    const { areas, items: all } = model({ items, areas: [{ id: "A", name: "First" }, { id: "B", name: "Second" }], rulings: [ruling("rhf", "A"), ruling("casscf", "B", { kind: "question", decision: "go_on", asked: "which grid?" })] });
+    expect(areas.map(({ name, items, merged, rulings }) => [name, items.length, merged, rulings.length])).toEqual([["First", all.length - 1, 3, 1], ["Second", 1, 0, 1]]);
+    expect(all.find(({ slug }) => slug === "casscf")!.rulings.map(rulingName)).toEqual(["Question answered"]);
+  });
+
+  it("makes one area of a run without any, once its lead has ruled", () => {
+    expect(model({ rulings: [ruling("rhf", "engine")] }).areas).toMatchObject([{ id: "engine", name: "All items", merged: 3 }]);
+  });
+
+  it("shows the newest report first", () => {
+    expect(model({ reports: [{ at: "1", text: "old" }, { at: "2", text: "new" }] }).reports.map(({ text }) => text)).toEqual(["new", "old"]);
   });
 });
 

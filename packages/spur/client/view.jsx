@@ -22,8 +22,8 @@ import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
 import { badgeOf, board, buildSpurModel } from "./model.ts";
 import { Charts } from "./charts.jsx";
 import { Series } from "./series.jsx";
-import { ChatReference, ItemDetail, ItemList, Logs, Sheet } from "./sheet.jsx";
-import { LiveBar, Telemetry, TrunkRed } from "./strip.jsx";
+import { AreaDetail, ChatReference, ItemDetail, ItemList, Logs, Reports, Sheet } from "./sheet.jsx";
+import { LastReport, LiveBar, Telemetry, TrunkRed } from "./strip.jsx";
 import { Swarm } from "./swarm.jsx";
 import chartsCss from "./charts.css";
 import swarmCss from "./swarm.css";
@@ -188,6 +188,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   const [focus, show] = React.useState("");
   const [stage, setStage] = React.useState("");
   const [slug, setSlug] = React.useState("");
+  const [areaId, setAreaId] = React.useState("");
   const [facet, setFacet] = React.useState("");
   const [stopAnchor, setStopAnchor] = React.useState(null);
   /** The run that was asked to end after its steps; it says so itself only when it has. */
@@ -222,7 +223,10 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   const item = model?.items.find((one) => one.slug === slug);
   const phase = phases.find((one) => one.phase === focus);
   const items = model?.stages.find((one) => one.name === stage)?.items;
-  const sheet = (focus === "start" && list.data) || ((focus === "logs" || phase) && run) || item || items;
+  const area = model?.areas.find((one) => one.id === areaId);
+  const only = React.useMemo(() => area && new Set(area.items.map((one) => one.slug)), [area]);
+  const reports = focus === "reports" && model?.reports.length > 0;
+  const sheet = (focus === "start" && list.data) || ((focus === "logs" || phase) && run) || reports || item || items || area;
   const covered = Boolean(sheet) && width < COVERED * parseFloat(getComputedStyle(document.documentElement).fontSize);
   const open = useOpener(body, Boolean(sheet));
 
@@ -234,17 +238,29 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
     open(name);
     show("");
     setSlug("");
+    setAreaId("");
     setStage(name);
+  };
+  const openArea = (id) => {
+    if (id === areaId) return closeSheet();
+    open();
+    show("");
+    setSlug("");
+    setStage("");
+    setAreaId(id);
   };
   /** `list`: the stage whose list it was chosen from. `at`: the stage its mark is in. */
   const openItem = (name, { list = "", at = list } = {}) => {
     open(at);
     show("");
+    // From the swarm, not from the list of an area.
+    if (at) setAreaId("");
     setStage(list);
     setSlug(name);
   };
   const closeSheet = () => {
     show("");
+    setAreaId("");
     setSlug("");
     setStage("");
   };
@@ -252,7 +268,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   const stepBack = () => {
     if (stopAnchor) setStopAnchor(null);
     else if (focus) show("");
-    else if (slug && items) setSlug("");
+    else if (slug && (items || area)) setSlug("");
     else closeSheet();
   };
   const stop = (action, policy) => {
@@ -342,7 +358,8 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
           ) : model?.items.length > 0 ? (
             <div className="ad-page">
               <div className="ad-screen">
-                <Telemetry run={run} model={model} live={live} facet={facet} onFacet={setFacet} />
+                <Telemetry run={run} model={model} live={live} facet={facet} onFacet={setFacet} area={areaId} onArea={openArea} />
+                <LastReport reports={model.reports} onOpen={() => openPanel("reports")} />
                 {/* Read out when it changes, so it holds no number that changes by itself. */}
                 <div className="ad-said" role="status">
                   {model.trunk.suite?.ok === false && `The complete suites failed on ${model.trunk.name}.`}
@@ -366,6 +383,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                     sentBack={model.sentBack}
                     live={live}
                     facet={facet}
+                    only={only}
                     selected={slug}
                     onItem={(name, at) => openItem(name, { at })}
                     onStage={openStage}
@@ -399,9 +417,17 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
           <Sheet title={phase?.phase ?? "Logs"} meta={phase ? run.phases.find((one) => one.title === phase.phase)?.detail : logsMeta(run)} close={closeSheet}>
             <Logs run={run} phase={phase} onPhase={show} />
           </Sheet>
+        ) : reports ? (
+          <Sheet title="Reports" close={closeSheet}>
+            <Reports reports={model.reports} />
+          </Sheet>
         ) : item ? (
-          <Sheet title={item.slug} mono back={items && stage} onBack={stepBack} close={closeSheet} actions={<ChatReference slug={item.slug} inputActions={inputActions} />}>
+          <Sheet title={item.slug} mono back={(items && stage) || area?.name} onBack={stepBack} close={closeSheet} actions={<ChatReference slug={item.slug} inputActions={inputActions} />}>
             <ItemDetail item={item} live={live} />
+          </Sheet>
+        ) : area ? (
+          <Sheet title={area.name} close={closeSheet}>
+            <AreaDetail area={area} onItem={(name) => openItem(name)} />
           </Sheet>
         ) : (
           items && (
