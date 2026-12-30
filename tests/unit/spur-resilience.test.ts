@@ -876,11 +876,11 @@ describe("Pareto resource brain and log-driven allocation", () => {
     expect(afterOom.minMemoryGib).toBe(24);
     expect(afterOom.point.memory_gib).toBeGreaterThanOrEqual(28);
 
-    // 3. Successful but low-CPU-util run probes downsizing CPUs while keeping memory floor.
+    // 3. A run that says how busy its cores were gives the size at the knee (100 s on one core, 322 core s that divide), and keeps the memory floor.
     alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 16, memory_gib: 32, gpus: 0, queue_s: 5, run_s: 120, peak_rss_gib: 18, cpu_util_pct: 22, outcome: "ok" }], defaults);
     const downsize = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], defaults });
-    expect(downsize.basis).toBe("downsize_probe");
-    expect(downsize.point.cpus).toBe(8);
+    expect(downsize.basis).toBe("scaling");
+    expect(downsize.point.cpus).toBe(4);
     expect(downsize.point.memory_gib).toBeGreaterThanOrEqual(24);
 
     // 4. Pareto frontier retains fast-vs-cheap trade-off and drops dominated wasteful config.
@@ -902,6 +902,39 @@ describe("Pareto resource brain and log-driven allocation", () => {
     alloc2.record({ at: "t4", slug: "s4", phase: "Bench", taskClass: "bench", backend: "cuda", cluster: "cluster-a", requested: { cpus: 8, memory_gib: 32, gpus: 1, time_limit_seconds: 3600 }, queueS: 300, runS: 100, outcome: "oom" });
     alloc2.record({ at: "t5", slug: "s4", phase: "Bench", taskClass: "bench", backend: "cuda", cluster: "cluster-b", requested: { cpus: 8, memory_gib: 32, gpus: 1, time_limit_seconds: 3600 }, queueS: 10, runS: 80, outcome: "ok" });
     expect(alloc2.pickBestCluster("s4", "bench", "cuda", ["cluster-a", "cluster-b"], load, new Map())).toBe("cluster-b");
+  });
+
+  it("spreads items that begin together over the machines by their size, and keeps each where it began", () => {
+    const load = new Map<string, ClusterStatus>([["big", { running: 0, queued: 0, open: true, cpus: 160 }], ["small", { running: 0, queued: 0, open: true, cpus: 80 }]]);
+    const alloc = new ParetoAllocator();
+    const assigned = new Map<string, string>();
+    for (const slug of ["a", "b", "c", "d", "e", "f"]) alloc.pickBestCluster(slug, "build", "cpu", ["big", "small"], load, assigned);
+    expect([...assigned.values()].filter((name) => name === "big")).toHaveLength(4);
+    const at = assigned.get("a")!;
+    const other = at === "big" ? "small" : "big";
+    alloc.record({ at: "t", slug: "a", phase: "Verify", taskClass: "verify", backend: "cpu", cluster: at, requested: { cpus: 8, memory_gib: 16, gpus: 0, time_limit_seconds: 600 }, runS: 900, outcome: "failed" });
+    alloc.record({ at: "t", slug: "b", phase: "Verify", taskClass: "verify", backend: "cpu", cluster: other, requested: { cpus: 8, memory_gib: 16, gpus: 0, time_limit_seconds: 600 }, runS: 5, outcome: "ok" });
+    expect(alloc.pickBestCluster("a", "verify", "cpu", ["big", "small"], load, assigned)).toBe(at);
+    load.set(at, { running: 0, queued: 0, open: false });
+    expect(alloc.pickBestCluster("a", "verify", "cpu", ["big", "small"], load, assigned)).toBe(other);
+  });
+
+  it("works out from wall and CPU time how many cores pay, one that nobody tried included, within the machine's share", () => {
+    const report = (slug: string, cpus: number, wall: number, cpu: string) => ({ slug, entry: { task_class: "build" as const, backend: "cpu", cluster: "m", cpus, memory_gib: 24, gpus: 0, exit_code: 0, raw_log_excerpt: `SPUR_USE wall_s=${wall}\n0m0.004s 0m0.002s\n${cpu}` } });
+    const recommend = (one: ReturnType<typeof report>, live: Partial<ClusterStatus> = {}, taskClass: "build" | "bench" = "build") => {
+      const alloc = new ParetoAllocator();
+      alloc.ingestStep(one.slug, "Implement", [{ ...one.entry, task_class: taskClass }], defaults);
+      return alloc.recommend({ slug: one.slug, taskClass, backend: "cpu", clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400, ...live }]]), defaults });
+    };
+    // 8 cores for 110 s used 810 core seconds: 10 s on one core and 800 that divide, the knee is at 80.
+    const wide = report("wide", 8, 110, "13m0.000s 0m30.000s");
+    expect(recommend(wide)).toMatchObject({ basis: "scaling", point: { cluster: "m", cpus: 96 } });
+    // Seven jobs are there: an eighth of 168 cores is left to it.
+    expect(recommend(wide, { running: 5, queued: 2 }).point.cpus).toBe(16);
+    // Mostly one core: 100 s, and 100 core seconds that divide.
+    expect(recommend(report("narrow", 8, 113, "3m20.000s 0m0.500s")).point.cpus).toBe(1);
+    // Timings keep the threads they are compared at.
+    expect(recommend(wide, {}, "bench").point.cpus).toBe(8);
   });
 
   it("persists agent resource_logs into Journal and feeds Pareto recommendations across Spur restarts", async () => {
@@ -968,7 +1001,8 @@ describe("Pareto resource brain and log-driven allocation", () => {
     journal2.close();
     expect(seenSecondPrompt).toContain("SPUR RESOURCE BRAIN (molq submits; Spur decides)");
     expect(seenSecondPrompt).toContain("cluster=cluster-fast");
-    expect(seenSecondPrompt).toContain("cpus=8, memory_gib=32, gpus=0");
+    // 78 % of 8 cores busy: more would pay, up to the 16 the run may use.
+    expect(seenSecondPrompt).toContain("cpus=16, memory_gib=32, gpus=0");
     expect(seenSecondPrompt).toContain("min_mem=24GiB");
   });
 });

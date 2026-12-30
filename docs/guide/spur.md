@@ -694,8 +694,11 @@ Other arguments:
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
 - `compute`: `cluster` (default: molq's `default_cluster`), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`; `clusters` instead of `cluster` spreads
-  the items over several machines, each item staying on one (`law` may say
-  which); `{"enabled": false}`
+  the items over several machines, each item staying on one: the one with the least on it for its size
+  (jobs there and items given to it). How many cores a job asks for is spur's too: each reports its wall and CPU
+  time, from which spur works out what runs on one core and what divides, and asks for the cores beyond which time saved
+  is worth less than cores spent, within the machine's share. Timings keep the threads they are compared at. `law` may
+  overrule both; `{"enabled": false}`
   keeps everything on this host. Clusters are molq's (see [Compute](compute.md)).
 - `intermediates`: file names (`*` allowed) that Finish removes from the checkout
   when they are new and git does not track them; default: common profiler output. They

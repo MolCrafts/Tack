@@ -15,6 +15,20 @@ export interface ClusterStatus {
   running: number;
   queued: number;
   open: boolean;
+  /** What molq gives out of it, where molq knows: how big it is. */
+  cpus?: number;
+  memoryGib?: number;
+}
+
+/** How full each cluster is: the jobs there now and the items it was given, which have none yet when many begin at once, by its size. */
+export function pressures(clusters: readonly string[], load: ReadonlyMap<string, ClusterStatus>, assigned: ReadonlyMap<string, string>): Map<string, number> {
+  const sizes = clusters.map((name) => load.get(name)?.cpus);
+  const known = sizes.every((size) => size !== undefined);
+  const items = [...assigned.values()];
+  return new Map(clusters.map((name, i) => {
+    const live = load.get(name);
+    return [name, ((live ? live.running + live.queued : 0) + items.filter((one) => one === name).length) / (known ? Math.max(1, sizes[i]!) / Math.max(...sizes.map((size) => size!)) : 1)];
+  }));
 }
 
 /** Whether this subagent provider says how each model request went (the event `tack/model-request`): only @tack/codex does. Without that nothing would ever give a run its other half. */
@@ -51,7 +65,7 @@ export function nextSize({ size, limit, served, lost, finished, finishedBefore, 
 /**
  * Pick a sticky remote cluster for an item: reuse its prior cluster when still open
  * (preserving incremental build caches), otherwise pick the open cluster with the
- * lowest live `(running + queued)` load (falling back to a deterministic slug hash).
+ * least on it for its size (falling back to a deterministic slug hash).
  */
 export function pickCluster(
   slug: string,
@@ -67,13 +81,9 @@ export function pickCluster(
   const candidates = open.length > 0 ? open : clusters;
   let chosen: string;
   if (candidates.some((name) => load.has(name))) {
-    chosen = [...candidates].sort((a, b) => {
-      const la = load.get(a);
-      const lb = load.get(b);
-      const scoreA = la ? la.running + la.queued : Number.MAX_SAFE_INTEGER;
-      const scoreB = lb ? lb.running + lb.queued : Number.MAX_SAFE_INTEGER;
-      return scoreA - scoreB;
-    })[0]!;
+    const pressure = pressures(candidates, load, assigned);
+    const score = (name: string) => (load.has(name) ? pressure.get(name)! : Number.MAX_SAFE_INTEGER);
+    chosen = [...candidates].sort((a, b) => score(a) - score(b))[0]!;
   } else {
     let hash = 0;
     for (let i = 0; i < slug.length; i += 1) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;

@@ -5,7 +5,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { pickCluster, type ClusterStatus } from "./throttle.js";
+import { pickCluster, pressures, type ClusterStatus } from "./throttle.js";
 import type { ResourceLogEntry } from "./types.js";
 
 export type ResourceClass = "build" | "test" | "bench" | "verify" | "port" | "custom";
@@ -39,13 +39,6 @@ export interface ResourceObservation {
   note?: string;
 }
 
-export interface ClusterCapacity {
-  cpus?: number;
-  memory_gib?: number;
-  gpus?: number;
-  time_limit_seconds?: number;
-}
-
 export interface ParetoQuery {
   slug: string;
   taskClass: ResourceClass;
@@ -58,7 +51,7 @@ export interface ParetoQuery {
 
 export interface ParetoRecommendation {
   point: ResourcePoint;
-  basis: "baseline" | "pareto_knee" | "oom_recovery" | "timeout_recovery" | "downsize_probe" | "shed_unused_gpu" | "decongest";
+  basis: "baseline" | "scaling" | "pareto_knee" | "oom_recovery" | "timeout_recovery" | "downsize_probe" | "shed_unused_gpu" | "decongest";
   minMemoryGib?: number;
   minTimeLimitS?: number;
   frontierSize: number;
@@ -117,6 +110,44 @@ function parseMemoryFromText(text: string): number | undefined {
   return undefined;
 }
 
+/** What a job's script prints at its end (see `promptBlock`): its wall seconds, and the CPU seconds of its commands by bash's `times`. */
+function parseUse(text: string): { wallS: number; cpuS: number } | undefined {
+  const found = /SPUR_USE wall_s=(\d+)\s+\S+\s+\S+\s+(\d+)m([\d.]+)s\s+(\d+)m([\d.]+)s/.exec(text.replace(/\\n/g, "\n"));
+  if (found === null) return undefined;
+  const [wall, m1, s1, m2, s2] = found.slice(1).map(Number) as [number, number, number, number, number];
+  return { wallS: Math.max(1, wall), cpuS: (m1 + m2) * 60 + s1 + s2 };
+}
+
+/**
+ * How a kind of work scales, from jobs that said how busy their cores were: seconds that run on one core (`serial`) and core
+ * seconds that divide (`parallel`), by Amdahl's law. A job of n cores that took T seconds and used B core seconds has
+ * T = s + p / n and B = s + p. Jobs count by their work, so a build of everything outweighs one that compiled a single file.
+ */
+export function scalingOf(observations: readonly ResourceObservation[]): { serial: number; parallel: number } | undefined {
+  let serial = 0;
+  let parallel = 0;
+  for (const { outcome, requested, runS, cpuUtilPct } of observations) {
+    if ((outcome !== "ok" && outcome !== "overqueued") || requested.gpus > 0 || runS === undefined || cpuUtilPct === undefined) continue;
+    const used = (cpuUtilPct / 100) * requested.cpus * runS;
+    // Of one core nothing can be told.
+    if (requested.cpus < 2 || used <= 0) continue;
+    const p = Math.max(0, (used - runS) / (1 - 1 / requested.cpus));
+    parallel += p;
+    serial += Math.max(0, runS - p / requested.cpus);
+  }
+  return serial + parallel > 0 ? { serial, parallel } : undefined;
+}
+
+const SIZES = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128];
+/**
+ * The knee of time against core seconds: more cores than p / s gain less time than they cost, fewer save less than they lose
+ * (the least time x cost, where half of the cores' time is used). `most` is what the machine can spare now.
+ */
+export function kneeCpus({ serial, parallel }: { serial: number; parallel: number }, most: number): number {
+  const best = (n: number) => n * (serial + parallel / n) ** 2;
+  return SIZES.filter((n) => n <= Math.max(1, most)).reduce((a, b) => (best(b) < best(a) ? b : a), 1);
+}
+
 function parseCpuUtilFromText(text: string): number | undefined {
   const timeMatch = /percent of cpu this job got:\s*(\d+(?:\.\d+)?)%/i.exec(text);
   if (timeMatch?.[1]) return Math.min(100, Math.round(Number(timeMatch[1])));
@@ -160,9 +191,10 @@ export function parseResourceLog(
   const gpus = Math.max(0, Math.round(entry.gpus ?? context.defaults.gpus));
   const time_limit_seconds = Math.max(60, Math.round(entry.time_limit_seconds ?? context.defaults.time_limit_seconds));
   const queueS = entry.queue_s ?? times.queueS;
-  const runS = entry.run_s ?? times.runS;
+  const use = parseUse(raw);
+  const runS = use?.wallS ?? entry.run_s ?? times.runS;
   const peakRssGib = entry.peak_rss_gib ?? parseMemoryFromText(raw);
-  const cpuUtilPct = entry.cpu_util_pct ?? parseCpuUtilFromText(raw);
+  const cpuUtilPct = use !== undefined ? Math.min(100, Math.round((100 * use.cpuS) / (use.wallS * cpus))) : (entry.cpu_util_pct ?? parseCpuUtilFromText(raw));
   const gpuUtilPct = entry.gpu_util_pct ?? parseGpuUtilFromText(raw);
 
   let outcome: ResourceOutcome = entry.outcome ?? "ok";
@@ -260,7 +292,6 @@ export function baselineFor(taskClass: ResourceClass, backend: string | undefine
 
 export class ParetoAllocator {
   private readonly observations: ResourceObservation[] = [];
-  private readonly capacities = new Map<string, ClusterCapacity>();
 
   constructor(
     seed: readonly ResourceObservation[] = [],
@@ -285,11 +316,6 @@ export class ParetoAllocator {
       }
     }
     for (const obs of seed) this.observations.push(obs);
-  }
-
-  /** Register discovered hardware capacity ceiling for a cluster so bumps never exceed cluster limits. */
-  setCapacity(cluster: string, cap: ClusterCapacity): void {
-    this.capacities.set(cluster, cap);
   }
 
   all(): readonly ResourceObservation[] {
@@ -333,18 +359,9 @@ export class ParetoAllocator {
     return out;
   }
 
-  private clampToCluster(point: ResourcePoint, cluster: string | undefined): ResourcePoint {
-    if (!cluster) return point;
-    const cap = this.capacities.get(cluster);
-    if (!cap) return point;
-    return {
-      ...point,
-      cluster,
-      cpus: cap.cpus !== undefined ? Math.min(point.cpus, cap.cpus) : point.cpus,
-      memory_gib: cap.memory_gib !== undefined ? Math.min(point.memory_gib, cap.memory_gib) : point.memory_gib,
-      gpus: cap.gpus !== undefined ? Math.min(point.gpus, cap.gpus) : point.gpus,
-      time_limit_seconds: cap.time_limit_seconds !== undefined ? Math.min(point.time_limit_seconds, cap.time_limit_seconds) : point.time_limit_seconds,
-    };
+  /** Never more than the machine has: such a job would never start. */
+  private static within(point: ResourcePoint, { cpus = Number.POSITIVE_INFINITY, memoryGib = Number.POSITIVE_INFINITY }: Partial<ClusterStatus> = {}): ResourcePoint {
+    return { ...point, cpus: Math.min(point.cpus, cpus), memory_gib: Math.min(point.memory_gib, memoryGib) };
   }
 
   private scopedHistory(slug: string, taskClass: ResourceClass, backend?: string): ResourceObservation[] {
@@ -352,11 +369,11 @@ export class ParetoAllocator {
     if (exact.length > 0) return exact;
     const byBackend = this.observations.filter((o) => o.taskClass === taskClass && (backend === undefined || o.backend === backend));
     if (byBackend.length > 0) return byBackend;
-    const byClass = this.observations.filter((o) => o.taskClass === taskClass);
-    return byClass.length > 0 ? byClass : [...this.observations];
+    // A build says nothing about what a timing needs.
+    return this.observations.filter((o) => o.taskClass === taskClass);
   }
 
-  /** Pick the best open cluster using observed Pareto wall latency, failure rate, queue pressure, and build-cache stickiness. */
+  /** The open cluster with the best observed wall latency, failure rate and room for a new item. An item stays where it is: its build is there, and its timings compare only on one machine. */
   pickBestCluster(
     slug: string,
     taskClass: ResourceClass,
@@ -371,6 +388,8 @@ export class ParetoAllocator {
     const candidates = open.length > 0 ? open : clusters;
     const relevant = this.scopedHistory(slug, taskClass, backend);
     const sticky = assigned.get(slug);
+    if (sticky !== undefined && candidates.includes(sticky)) return sticky;
+    const pressure = pressures(candidates, load, assigned);
 
     // If no cluster performance observations exist yet, preserve baseline live-load + sticky behavior.
     const observedClusters = new Set(relevant.map((r) => r.cluster).filter((c): c is string => c !== undefined));
@@ -380,8 +399,7 @@ export class ParetoAllocator {
     let bestScore = Number.POSITIVE_INFINITY;
     for (const c of candidates) {
       const own = relevant.filter((r) => r.cluster === c);
-      const live = load.get(c);
-      const queuePenalty = live ? (live.running + live.queued) * 15 : 0;
+      const queuePenalty = pressure.get(c)! * 15;
       if (own.length === 0) {
         // Unknown cluster gets gentle exploration score based on live queue load.
         const score = 120 + queuePenalty;
@@ -394,8 +412,7 @@ export class ParetoAllocator {
       const front = paretoFrontier(own);
       const bestWall = front.length > 0 ? Math.min(...front.map(wallLatencyS)) : 600;
       const failRate = own.filter((r) => r.outcome === "oom" || r.outcome === "timeout" || r.outcome === "failed").length / own.length;
-      const cacheDiscount = c === sticky && taskClass === "build" ? 0.8 : 1.0;
-      const score = (bestWall * (1 + failRate * 2) + queuePenalty) * cacheDiscount;
+      const score = bestWall * (1 + failRate * 2) + queuePenalty;
       if (score < bestScore) {
         bestScore = score;
         best = c;
@@ -415,7 +432,7 @@ export class ParetoAllocator {
     const baseline = baselineFor(taskClass, backend, defaults);
     if (history.length === 0) {
       return {
-        point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...baseline }, chosenCluster),
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...baseline }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
         basis: "baseline",
         frontierSize: 0,
         reason: `task-class baseline for ${taskClass}${backend ? ` (${backend})` : ""}`,
@@ -454,7 +471,7 @@ export class ParetoAllocator {
     if (latest.outcome === "oom") {
       const bumped = enforceFloors({ ...latest.requested, memory_gib: Math.ceil(latest.requested.memory_gib * 1.75) });
       return {
-        point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...bumped }, chosenCluster),
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...bumped }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
         basis: "oom_recovery",
         ...(minMemoryGib !== undefined && { minMemoryGib }),
         ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -471,7 +488,7 @@ export class ParetoAllocator {
         time_limit_seconds: Math.ceil(latest.requested.time_limit_seconds * 1.5),
       });
       return {
-        point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...bumped }, chosenCluster),
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...bumped }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
         basis: "timeout_recovery",
         ...(minMemoryGib !== undefined && { minMemoryGib }),
         ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -483,7 +500,7 @@ export class ParetoAllocator {
     if (latest.outcome === "gpu_idle" && taskClass !== "port" && taskClass !== "bench") {
       const shed = enforceFloors({ ...latest.requested, gpus: 0 });
       return {
-        point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...shed }, chosenCluster),
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...shed }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
         basis: "shed_unused_gpu",
         ...(minMemoryGib !== undefined && { minMemoryGib }),
         ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -499,7 +516,7 @@ export class ParetoAllocator {
         memory_gib: Math.max(minMemoryGib ?? 4, Math.ceil(latest.requested.memory_gib * 0.75)),
       });
       return {
-        point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...lighter }, chosenCluster),
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...lighter }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
         basis: "decongest",
         ...(minMemoryGib !== undefined && { minMemoryGib }),
         ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -508,11 +525,30 @@ export class ParetoAllocator {
       };
     }
 
+    // Where the jobs said how busy their cores were, the best size follows, also one that nobody tried. A timing keeps the threads it is compared at.
+    const scaling = taskClass === "bench" ? undefined : scalingOf(history);
+    if (scaling !== undefined) {
+      const live = chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster);
+      // Its share of the machine, with the jobs that are there now.
+      const spare = live?.cpus === undefined ? defaults.cpus : Math.max(Math.min(defaults.cpus, live.cpus), Math.floor(live.cpus / (live.running + live.queued + 1)));
+      const cpus = kneeCpus(scaling, spare);
+      const memory = frontier.length > 0 ? Math.min(...frontier.map((f) => f.requested.memory_gib)) : baseline.memory_gib;
+      const sized = enforceFloors({ ...baseline, cpus, memory_gib: memory });
+      return {
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...sized }, live),
+        basis: "scaling",
+        ...(minMemoryGib !== undefined && { minMemoryGib }),
+        ...(minTimeLimitS !== undefined && { minTimeLimitS }),
+        frontierSize: frontier.length,
+        reason: `knee of time and core seconds: ${Math.round(scaling.serial)} s run on one core, ${Math.round(scaling.parallel)} core s divide, ${spare} cores can be spared`,
+      };
+    }
+
     // Explore downsizing over-provisioned CPUs when utilization log was low (< 30% on >= 8 CPUs).
     if (latest.outcome === "ok" && latest.cpuUtilPct !== undefined && latest.cpuUtilPct < 30 && latest.requested.cpus >= 8) {
       const slim = enforceFloors({ ...latest.requested, cpus: Math.max(2, Math.ceil(latest.requested.cpus * 0.5)) });
       return {
-        point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...slim }, chosenCluster),
+        point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...slim }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
         basis: "downsize_probe",
         ...(minMemoryGib !== undefined && { minMemoryGib }),
         ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -537,7 +573,7 @@ export class ParetoAllocator {
       const chosen = enforceFloors(knee.requested);
       const targetCluster = chosenCluster ?? chosen.cluster;
       return {
-        point: this.clampToCluster({ ...(targetCluster !== undefined && { cluster: targetCluster }), ...chosen }, targetCluster),
+        point: ParetoAllocator.within({ ...(targetCluster !== undefined && { cluster: targetCluster }), ...chosen }, targetCluster === undefined ? undefined : clusterLoad.get(targetCluster)),
         basis: "pareto_knee",
         ...(minMemoryGib !== undefined && { minMemoryGib }),
         ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -548,7 +584,7 @@ export class ParetoAllocator {
 
     const safeBase = enforceFloors(baseline);
     return {
-      point: this.clampToCluster({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...safeBase }, chosenCluster),
+      point: ParetoAllocator.within({ ...(chosenCluster !== undefined && { cluster: chosenCluster }), ...safeBase }, chosenCluster === undefined ? undefined : clusterLoad.get(chosenCluster)),
       basis: "baseline",
       ...(minMemoryGib !== undefined && { minMemoryGib }),
       ...(minTimeLimitS !== undefined && { minTimeLimitS }),
@@ -565,6 +601,8 @@ export class ParetoAllocator {
     const spec = `${point.cluster ? `cluster=${point.cluster}, ` : ""}cpus=${point.cpus}, memory_gib=${point.memory_gib}, gpus=${point.gpus}, time_limit_seconds=${point.time_limit_seconds}`;
     return (
       `SPUR RESOURCE BRAIN (molq submits; Spur decides): for ${query.taskClass}${query.backend ? `/${query.backend}` : ""}, use [${spec}] (${basis}: ${reason}${floors ? `; floors: ${floors}` : ""}). ` +
+      `These numbers are for the main job of this step; ask for less where a job is plainly smaller (a script of one thread: 1 cpu), and for a timing ask for exactly the threads that both programs run with. ` +
+      `Begin each job's script with this line, and put the three lines it prints at the end of stdout into raw_log_excerpt with the cpus asked for: trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT. ` +
       `After each molq job, read \`molq job status --ref '<ref>'\` and \`molq job logs --ref '<ref>' --stream stderr${point.gpus > 0 ? " (and --stream gpu / --stream watchdog)" : ""}\` and report timing/RSS/utilization or \`raw_log_excerpt\` in \`resource_logs\` so Spur updates the Pareto frontier. `
     );
   }

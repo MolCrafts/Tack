@@ -207,11 +207,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 clusters.length === 0
                   ? undefined
                   : async (): Promise<Record<string, ClusterStatus>> => {
+                      const sizes = await machine.capacities().catch(() => new Map<string, { cpus: number; memoryGib?: number }>());
                       const entries = await Promise.all(
                         clusters.map(async (cluster): Promise<[string, ClusterStatus]> => {
                           try {
                             const [running, queued] = await Promise.all([machine.jobs(cluster, "running"), machine.jobs(cluster, "queued")]);
-                            return [cluster, { running, queued, open: true }];
+                            return [cluster, { running, queued, open: true, ...sizes.get(cluster) }];
                           } catch {
                             return [cluster, { running: 0, queued: 0, open: false }];
                           }
