@@ -381,7 +381,9 @@ the ledger. One round is one repair by the author and one check by the agent tha
 of review problems that check is small: the evidence of those problems
 and the repair's own diff. The whole branch is checked again when a
 test was red or the repair changed more than the problems. Where only rules or words are
-wrong the correction uses up no round. A problem that is still
+wrong the correction uses up no round. A verification that calls the branch red
+for its words alone, with every test passed and every number held, counts as
+such: the text is corrected, and nothing is verified or timed a second time. A problem that is still
 there after two repairs is attacked at its premise: a new agent first tests the
 assumption the two shared.
 

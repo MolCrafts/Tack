@@ -58,10 +58,16 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return [evidence.ok ? "" : evidence.note, irreversible ? `irreversible: ${irreversible}` : ""].filter(Boolean).join("; ") || undefined;
   }
 
+  /** Called red for its words alone: every test passed and every number held. The words are corrected as problems of their own; nothing measured is outdated by them. */
+  function onlyWords(required: readonly string[], v: Verify): boolean {
+    const { open, unproven } = blocking(v.problems);
+    return open.length > 0 && unproven.length === 0 && open.every(({ kind }) => kind === "docs") && accuracyVerdict(required, v).ok;
+  }
+
   /** Why a verification must be repaired, or undefined. Speed is not a reason. */
-  function verifyFault(required: readonly string[], v: Verify | null): string | undefined {
+  function verifyFault(required: readonly string[], v: Verify | null, wordsCount = true): string | undefined {
     if (v === null) return "verify: failed";
-    if (v.status !== "green") return `verify: ${v.summary}`;
+    if (v.status !== "green" && !(v.status === "red" && wordsCount && onlyWords(required, v))) return `verify: ${v.summary}`;
     if (v.gates_weakened) return `weakened a gate: ${v.gates_weakened}`;
     const acc = accuracyVerdict(required, v);
     if (!acc.ok) return `accuracy: ${acc.note}`;

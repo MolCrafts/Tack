@@ -615,6 +615,21 @@ describe("spur workflow", () => {
     expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 0 }] });
   });
 
+  it("takes a verification that is red for its words alone as such: they are corrected, and nothing is verified or timed a second time", async () => {
+    const red = (more: object) => ({ ...(happy()("", "verify-df-mp2") as object), status: "red", summary: "the text is wrong", ...more });
+    const words = problem("the text promises k meshes", { kind: "docs" });
+    const run = await runSpur(QUICK, happy({ "verify-": () => red({ problems: [words] }) }));
+    expect(checks(run.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1"]);
+    expect(run.calls.find((c) => c.label === "recheck-df-mp2-r1")!.prompt).not.toContain("time the benchmark");
+    expect(run.value).toMatchObject({ landed: ["df-mp2"], audit: [{ repairs: 0 }] });
+    // Wrong code beside the words, or no problem named: the whole branch is verified again.
+    for (const problems of [[words, problem("wrong at zero")], []]) {
+      let n = 0;
+      const whole = await runSpur(QUICK, happy({ "verify-": () => ((n += 1) === 1 ? red({ problems }) : happy()("", "verify-df-mp2")) }));
+      expect(checks(whole.labels)).toContain("verify-df-mp2-r1");
+    }
+  });
+
   it("times a repair of the verified code again: one that made it slow does not pass", async () => {
     const slow = [{ backend: "cpu", built: true, ran: true, t_s: 80, threads: 8 }, { backend: "cuda", built: true, ran: true, t_s: 1 }];
     const run = await runSpur({ ...QUICK, max_item_attempts: 1 }, happy({

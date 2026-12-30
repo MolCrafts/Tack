@@ -304,7 +304,7 @@ export function itemSteps(deps: StepsDeps) {
     for (let n = 1; n <= verifiers; n += 1) {
       const its = `${suffix}${n > 1 ? `-v${n}` : ""}`;
       const v = await verifyOnce(its, n === 1 ? again : undefined);
-      const fault = verifyFault(s.required, v);
+      const fault = verifyFault(s.required, v, reviewOn);
       by = worker(keyOf(s, `${label}${its}`));
       if (fault !== undefined) return { verify: v, fault, by };
       seen.push(v!);
