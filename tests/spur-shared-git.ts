@@ -18,6 +18,7 @@ export function sharedGit() {
   const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   execFileSync("git", ["init", "-q", "--bare", remote]);
   execFileSync("git", ["init", "-q", own]);
+  for (const [key, value] of [["user.name", "t"], ["user.email", "t@t"]] as const) git(own, "config", key, value);
   let places = 0;
   const pushes = { count: 0 };
   return {
@@ -25,7 +26,7 @@ export function sharedGit() {
     pushes,
     place(down: { on: boolean }) {
       const dir = join(home, `place-${(places += 1)}`);
-      const real = gitIn(dir, remote, new AbortController().signal);
+      const real = gitIn(dir, remote, new AbortController().signal, own);
       const run: typeof real = (args, input) => (args[0] === "push" && (pushes.count += 1), down.on && (args[0] === "fetch" || args[0] === "push") ? Promise.reject(new Error("git failed: no route to host")) : real(args, input));
       return { dir, run };
     },

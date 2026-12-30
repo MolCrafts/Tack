@@ -149,11 +149,11 @@ async function openBoard(gh: World["gh"], number: number, owner: string): Promis
   };
 }
 
-function real({ repo }: GitHubOptions, { dir, signal }: Place): World {
+function real({ repo }: GitHubOptions, { dir, project, signal }: Place): World {
   const url = `https://github.com/${repo}.git`;
   return {
     gh: (args, input) => command("gh", args, { cwd: process.cwd(), signal, env: ghEnv(), ...(input !== undefined && { input }) }),
-    git: gitIn(dir, url, signal),
+    git: gitIn(dir, url, signal, project),
     url,
     pauseMs: 1000,
     now: Date.now,

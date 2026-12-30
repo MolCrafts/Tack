@@ -12,7 +12,7 @@ import { runPluginAction } from "./plugin.js";
 import { AgentCommandError, agentExitCode, attachRunOutput, resultExitCode, runAgentAction, usageFailure } from "./agent.js";
 import { collectDoctorReport, doctorExitCode, formatDoctorReport } from "./doctor.js";
 import { formatCheck, liveProbes, parseTarget, profileTargets, runCheck, type CheckResult, type CheckTarget } from "./check.js";
-import { resolveTackHome } from "@tack/devkit";
+import { guardGit, resolveTackHome } from "@tack/devkit";
 import { discoverCommands, runPluginCommand } from "./plugin-commands.js";
 import { INSTALL_ANCHOR, PROFILE_TEMPLATES, REQUIRED_ROW_IDS, bindHome, loadRuntime, type Runtime } from "./runtime/dsh.js";
 import { installTerminalAdapter } from "./terminal.js";
@@ -32,6 +32,8 @@ function exitQuietlyOnClosedStdout(): void {
 
 async function main(): Promise<void> {
   exitQuietlyOnClosedStdout();
+  // Before anything starts: whoever commits below does it under the name git is configured with.
+  guardGit();
   const tackHome = resolveTackHome();
   bindHome(tackHome);
 

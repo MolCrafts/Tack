@@ -1,0 +1,126 @@
+#!/bin/sh
+# git, as every agent and program that Tack starts finds it on its PATH
+# (src/git-guard.ts puts this directory first). Commits bear the name that git
+# is configured with on this machine, whatever name a call brings along. Nobody
+# writes one into the configuration, and where none is set the commit fails and
+# the text says to stop and wait for the person. Everything else goes to the
+# real git unchanged. A repository in the system's temporary directory without a
+# remote elsewhere is a test's own and may do as it likes.
+real=${TACK_GIT:-/usr/bin/git}
+
+dir=. gitdir= sub= want= naming= author= write= first= second= everywhere=
+is_name() {
+  case $1 in
+    [Uu][Ss][Ee][Rr].[Nn][Aa][Mm][Ee]* | [Uu][Ss][Ee][Rr].[Ee][Mm][Aa][Ii][Ll]*) ;;
+    [Aa][Uu][Tt][Hh][Oo][Rr].[Nn][Aa][Mm][Ee]* | [Aa][Uu][Tt][Hh][Oo][Rr].[Ee][Mm][Aa][Ii][Ll]*) ;;
+    [Cc][Oo][Mm][Mm][Ii][Tt][Tt][Ee][Rr].[Nn][Aa][Mm][Ee]* | [Cc][Oo][Mm][Mm][Ii][Tt][Tt][Ee][Rr].[Ee][Mm][Aa][Ii][Ll]*) ;;
+    *) return 1 ;;
+  esac
+}
+for a; do
+  if [ -n "$want" ]; then
+    case $want in
+      c) ! is_name "$a" || naming="-c $a" ;;
+      C) case $a in /*) dir=$a ;; *) dir=$dir/$a ;; esac ;;
+      g) gitdir=$a ;;
+    esac
+    want=
+  elif [ -z "$sub" ]; then
+    case $a in
+      -c | --config-env) want=c ;;
+      --config-env=*) ! is_name "${a#*=}" || naming=$a ;;
+      -C) want=C ;;
+      --git-dir) want=g ;;
+      --git-dir=*) gitdir=${a#*=} ;;
+      --work-tree | --namespace) want=o ;;
+      -*) ;;
+      *) sub=$a ;;
+    esac
+  elif [ "$sub" = config ]; then
+    case $a in
+      --global | --system) everywhere=1 ;;
+      --add | --replace-all | --unset | --unset-all) write=1 ;;
+      --remove-section | --rename-section) write=section ;;
+      -f | --file | --blob | --type | --default | --comment | --value | --url) want=o ;;
+      --get*) write=no ;;
+      -*) ;;
+      *) if [ -z "$first" ]; then first=$a; elif [ -z "$second" ]; then second=$a; else write=${write:-1}; fi ;;
+    esac
+  elif [ "$sub" = commit ]; then
+    case $a in
+      --) want=rest ;;
+      --author | --author=*) author=$a ;;
+      -m | -F | -C | -c | -t | --message | --file) want=o ;;
+    esac
+  fi
+done
+
+# The real git on the repository this call is about.
+ask() { (cd "$dir" 2>/dev/null || exit 1; [ -z "$gitdir" ] || export GIT_DIR="$gitdir"; exec "$real" "$@"); }
+temporary() {
+  case $1 in /tmp/* | /private/tmp/* | /var/folders/* | */.tack/tmp/*) return 0 ;; esac
+  [ -n "$TMPDIR" ] && case $1 in "${TMPDIR%/}"/*) return 0 ;; esac
+  return 1
+}
+# A test's own repository: temporary, and with no remote that is not.
+scratch() {
+  if [ -n "$everywhere" ]; then temporary "${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}"; return; fi
+  at=$(ask rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || at=$(cd "$dir" 2>/dev/null && pwd -P)/
+  temporary "$at" || return 1
+  ask config --get-regexp '^remote\..*\.url$' 2>/dev/null | while read -r _ url; do temporary "${url#file://}" || exit 1; done
+}
+stop() {
+  cat >&2 <<END
+tack: STOP. $1
+Commits bear the name git is configured with on this machine, and only its owner sets it. Do not make one up, copy one from the log, or go around this in another way.
+End your work here with what is done, uncommitted, and say to the person (a worker: to who gave you the task, as blocked) that they have to set it, then wait:
+  cd $(cd "$dir" 2>/dev/null && pwd -P || pwd) && git config user.name "…" && git config user.email "…"
+Set now: name "$(ask config user.name)", email "$(ask config user.email)".
+END
+  exit 128
+}
+
+if [ "$sub" = config ]; then
+  case $first in
+    get | list) write=no ;;
+    set | unset) [ -n "$write" ] || write=1; first=$second ;;
+    remove-section | rename-section) write=section; first=$second ;;
+    *) [ -z "$second" ] || write=${write:-1} ;;
+  esac
+  if { [ "$write" = 1 ] && is_name "$first"; } || { [ "$write" = section ] && case $first in [Uu][Ss][Ee][Rr] | [Aa][Uu][Tt][Hh][Oo][Rr] | [Cc][Oo][Mm][Mm][Ii][Tt][Tt][Ee][Rr]) ;; *) false ;; esac; }; then
+    scratch || stop "This would change the name in git's configuration ($first)."
+  fi
+  exec "$real" "$@"
+fi
+
+case $sub in
+  commit | commit-tree | merge | cherry-pick | revert | rebase | am | pull | tag | notes) ;;
+  *) exec "$real" "$@" ;;
+esac
+
+# A name in the environment counts when Tack itself was started with it: then it is the person's.
+other() { [ -n "$1" ] && [ "$1" != "$2" ] && [ "$1" != "$(ask config "user.$3")" ]; }
+if other "$GIT_AUTHOR_NAME" "$TACK_GIT_AUTHOR_NAME" name; then naming="GIT_AUTHOR_NAME=$GIT_AUTHOR_NAME"
+elif other "$GIT_AUTHOR_EMAIL" "$TACK_GIT_AUTHOR_EMAIL" email; then naming="GIT_AUTHOR_EMAIL=$GIT_AUTHOR_EMAIL"
+elif other "$GIT_COMMITTER_NAME" "$TACK_GIT_COMMITTER_NAME" name; then naming="GIT_COMMITTER_NAME=$GIT_COMMITTER_NAME"
+elif other "$GIT_COMMITTER_EMAIL" "$TACK_GIT_COMMITTER_EMAIL" email; then naming="GIT_COMMITTER_EMAIL=$GIT_COMMITTER_EMAIL"
+fi
+if [ -n "$naming$author" ] && scratch; then exec "$real" "$@"; fi
+[ -z "$author" ] || stop "This would commit under a name of your own ($author)."
+
+# Without useConfigOnly git makes a name out of the login and the host.
+if [ -n "$naming" ]; then
+  name=$(ask config user.name) email=$(ask config user.email)
+  if [ -n "$name" ] && [ -n "$email" ]; then
+    echo "tack: committed as $name <$email>, the name git is configured with here; $naming does not count." >&2
+    export GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="$email"
+    exec "$real" "$@"
+  fi
+  # molab keeps the history of its own workspaces and brings a name for the case that there is none.
+  case $naming in "-c user.email=molab@localhost") [ ! -e "$(ask rev-parse --show-toplevel)/.molab" ] || exec "$real" "$@" ;; esac
+  stop "Git knows no name to commit under here, and one of your own ($naming) does not count."
+fi
+"$real" -c user.useConfigOnly=true "$@"
+code=$?
+[ $code -eq 0 ] || ask -c user.useConfigOnly=true var GIT_COMMITTER_IDENT >/dev/null 2>&1 || stop "Git knows no name to commit under here. Do not do what git advises above."
+exit $code

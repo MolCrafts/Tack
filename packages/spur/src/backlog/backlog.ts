@@ -62,6 +62,8 @@ export interface Place {
   target: string;
   /** The project's git objects, where there are any. */
   objects?: string;
+  /** The project's git directory: what a backend commits bears the name git is configured with there. */
+  project?: string;
   signal: AbortSignal;
 }
 

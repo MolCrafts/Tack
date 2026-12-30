@@ -193,6 +193,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
                 dir: join(home, "backlog.git"),
                 target: place.target ?? "",
                 objects: join(checkout.common, "objects"),
+                project: checkout.common,
                 signal: steps.signal,
               });
               if (backlog !== local) steps.log(`backlog: ${backlog.name}`);

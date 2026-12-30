@@ -75,8 +75,8 @@ export function repository(cwd: string): Repository {
           if (existsSync(full)) return `unfinished git operation (${marker}) in ${cwd}`;
         }
       }
-      // Every commit and merge of the run bears it. Without one an agent makes one up and writes it into the person's checkout.
-      if ((await git("var", "GIT_COMMITTER_IDENT")).code !== 0) return `git knows no name to commit under in ${cwd}; set yours: git config user.name "…" && git config user.email "…"`;
+      // Every commit and merge of the run bears it. Only the person sets it: without one the run does not start, and git may not make one out of the login and the host.
+      if ((await git("-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT")).code !== 0) return `git knows no name to commit under in ${cwd}; set yours: git config user.name "…" && git config user.email "…"`;
       return undefined;
     },
     async wouldConflict(target, branch) {

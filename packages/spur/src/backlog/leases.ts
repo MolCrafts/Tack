@@ -207,15 +207,27 @@ export function ghEnv(): NodeJS.ProcessEnv {
   return { ...process.env, ...(set === undefined && token === undefined && existsSync(join(theirs, "hosts.yml")) && { GH_CONFIG_DIR: theirs }) };
 }
 
-/** Git in the directory of the leases, under a name that says nothing about the person. */
-export function gitIn(dir: string, url: string, signal: AbortSignal): Git {
-  const env = { ...ghEnv(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_AUTHOR_NAME: "spur", GIT_AUTHOR_EMAIL: "spur@localhost", GIT_COMMITTER_NAME: "spur", GIT_COMMITTER_EMAIL: "spur@localhost" };
+/** Git in the directory of the leases. What it commits bears the name git is configured with in `project`, as every commit of a run does. */
+export function gitIn(dir: string, url: string, signal: AbortSignal, project = dir): Git {
+  const env = { ...ghEnv(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
   // For GitHub the login of `gh` is enough; elsewhere git's own is used.
   const login = url.startsWith("https://github.com/") ? ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"] : [];
   // A connection that says nothing any more is given up soon. Every push names the commit it replaces, so it may be sent twice.
   const patience = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15"];
-  const once: Git = (args, input) => command("git", ["-C", dir, ...patience, ...login, ...args], { cwd: process.cwd(), signal, env, ...(input !== undefined && { input }) });
-  return (args, input) => (args[0] === "fetch" || args[0] === "push" ? readRemote(() => once(args, input), signal) : once(args, input));
+  // The guard of @tack/devkit asks the directory for the name, and this one has none: the name comes from the project, below.
+  const once: Git = (args, input) => command(process.env.TACK_GIT ?? "git", ["-C", dir, ...patience, ...login, ...args], { cwd: process.cwd(), signal, env: { ...env, ...who }, ...(input !== undefined && { input }) });
+  let who: Record<string, string> | undefined;
+  const named = async (): Promise<void> => {
+    if (who !== undefined) return;
+    const said = async (key: string) => (await command("git", ["-C", project, "config", key], { cwd: process.cwd(), signal, env }).catch(() => "")).trim();
+    const [name, email] = await Promise.all([said("user.name"), said("user.email")]);
+    if (name === "" || email === "") throw new Error(`spur: git knows no name to commit under in ${project}; a person sets it: git config user.name "…" && git config user.email "…"`);
+    who = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+  };
+  return async (args, input) => {
+    if (args[0] === "commit-tree") await named();
+    return args[0] === "fetch" || args[0] === "push" ? readRemote(() => once(args, input), signal) : once(args, input);
+  };
 }
 
 /** Runs one piece of work after another; two begin at least `pauseMs` apart. */

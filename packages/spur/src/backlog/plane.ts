@@ -217,6 +217,6 @@ export async function plane(options: PlaneOptions, place: Place, world: World = 
 const SIGNS: Record<string, string> = { lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'", nbsp: " ", amp: "&" };
 const plain = (html: string) => html.replace(/&(lt|gt|quot|#39|#x27|nbsp|amp);/g, (_, name: string) => SIGNS[name]!);
 
-function real({ repo, key_file: keyFile, key_env: keyEnv = "PLANE_API_KEY" }: PlaneOptions, { dir, signal }: Place): World {
-  return { fetch, git: gitIn(dir, String(repo), signal), key: keyFile === undefined ? process.env[keyEnv] : readFileSync(keyFile, "utf8").trim(), pauseMs: 1000, crowdedMs: 15_000, now: Date.now };
+function real({ repo, key_file: keyFile, key_env: keyEnv = "PLANE_API_KEY" }: PlaneOptions, { dir, project, signal }: Place): World {
+  return { fetch, git: gitIn(dir, String(repo), signal, project), key: keyFile === undefined ? process.env[keyEnv] : readFileSync(keyFile, "utf8").trim(), pauseMs: 1000, crowdedMs: 15_000, now: Date.now };
 }

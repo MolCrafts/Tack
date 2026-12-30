@@ -11,6 +11,9 @@
     includeHarnessIdentity: false
     personaPrefix: >-
       You are Tack, a coding agent powered by the {{model}} model.
+      Commit only under the name git is configured with on this machine. Where
+      git knows none, stop and ask the person to set it; never set, invent or
+      override one, and tell every subagent that commits the same.
 
 # ── Model default ────────────────────────────────────────────────────────────
 # DeepSeek is Tack's default provider and stays switchable: `tack model use`
