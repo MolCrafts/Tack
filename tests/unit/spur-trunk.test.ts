@@ -514,24 +514,28 @@ describe("what keeps branches from meeting", () => {
     expect(refused).toMatchObject([{ files: ["list"], standing: [] }]);
   });
 
+  /** Three that meet in one file, and others that a free place can go to while one of them waits. */
+  const OWN = ["a", "b", "c"];
+  const OTHERS = ["d", "e", "f", "g"];
+
   it("keeps others from the functions a plan names in a file it restructures, not from the whole file", async () => {
-    const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug }));
-    const waits = async (changes: Record<string, string[]>) => {
-      const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
-      return (await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 4 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/scf.py"], rewrites: label === "research-a" ? ["src/scf.py"] : [], changes: changes[label.at(-1)!] ?? [] } : base(prompt, label)))).logs.filter((line) => line.startsWith("waiting"));
+    const items = [...OWN, ...OTHERS].map((slug) => ({ ...ITEM, slug }));
+    const waits = async (changes: Record<string, string[]>, agents: number) => {
+      const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: [...OWN, ...OTHERS].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+      return (await runSpur({ optimize_rounds: 0, max_waves: 1, agents, research_ahead: 9 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: OWN.includes(label.at(-1)!) ? ["src/scf.py"] : [], rewrites: label === "research-a" ? ["src/scf.py"] : [], changes: changes[label.at(-1)!] ?? [] } : base(prompt, label)))).logs.filter((line) => line.startsWith("waiting"));
     };
-    expect(await waits({ a: ["src/scf.py#MP2"], b: ["src/scf.py#MP2"] })).toEqual(["waiting b: a is changing src/scf.py#MP2"]);
-    expect(await waits({})).toEqual(["waiting b: a is changing src/scf.py", "waiting c: a is changing src/scf.py"]);
+    expect(await waits({ a: ["src/scf.py#MP2"], b: ["src/scf.py#MP2"] }, 2)).toEqual(["waiting b: a is changing src/scf.py#MP2"]);
+    expect(await waits({}, 4)).toEqual(["waiting b: a is changing src/scf.py", "waiting c: a is changing src/scf.py"]);
   });
 
   it("does items that change the same function one after the other, and the rest at once", async () => {
-    const items = ["a", "b", "c"].map((slug) => ({ ...ITEM, slug }));
-    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+    const items = [...OWN, ...OTHERS].map((slug) => ({ ...ITEM, slug }));
+    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: [...OWN, ...OTHERS].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
     const changes: Record<string, string[]> = { a: ["src/hf.py#run_scf", "bind.cpp#bind"], b: ["src/hf.py#run_scf"], c: ["src/hf.py#mix", "bind.cpp#bind"] };
     // Everybody registers in bind.cpp: that holds nobody up.
-    const run = await runSpur({ shared_files: ["bind.cpp"], optimize_rounds: 0, max_waves: 1, agents: 4 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/hf.py"], changes: changes[label.at(-1)!] } : base(prompt, label)));
+    const run = await runSpur({ shared_files: ["bind.cpp"], optimize_rounds: 0, max_waves: 1, agents: 2, research_ahead: 9 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: OWN.includes(label.at(-1)!) ? ["src/hf.py"] : [], changes: changes[label.at(-1)!] ?? [] } : base(prompt, label)));
     expect(run.logs.filter((line) => line.startsWith("waiting"))).toEqual(["waiting b: a is changing src/hf.py#run_scf"]);
-    expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
+    expect([...run.value.landed].sort()).toEqual([...OWN, ...OTHERS]);
   });
 
   it("merges the CPU path of a capability first and goes on with the other backends from there", async () => {
@@ -625,6 +629,39 @@ describe("what keeps branches from meeting", () => {
       return base(prompt, label);
     }, { journal });
     expect([...run.value.landed].sort()).toEqual(slugs);
+  });
+
+  it("does not leave a place empty for a function while a census may still come", async () => {
+    const items = ["a", "b"].map((slug) => ({ ...ITEM, slug }));
+    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+    const both = Promise.withResolvers<undefined>();
+    let begun = 0;
+    // Three rounds are allowed and gaps remain: the run is not dry, and still nobody else is there for the place.
+    const run = await runSpur({ optimize_rounds: 0, agents: 4, max_waves: 3 }, async (prompt, label) => {
+      if (label.startsWith("impl-")) {
+        if ((begun += 1) === 2) both.resolve(undefined);
+        await Promise.race([both.promise, new Promise((_, no) => setTimeout(() => no(new Error("the second one never began")), 5_000))]);
+      }
+      return label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/hf.py"], changes: ["src/hf.py#run_scf"] } : base(prompt, label);
+    });
+    expect(begun).toBe(2);
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
+  });
+
+  it("tries again after the last census what another item waits for, and nothing else", async () => {
+    const items = [{ ...ITEM, slug: "a" }, { ...ITEM, slug: "b", after: ["a"] }, { ...ITEM, slug: "c" }];
+    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+    const tried: string[] = [];
+    const run = await runSpur({ optimize_rounds: 0, agents: 4, max_waves: 1, max_repair_rounds: 0, forbidden_commands: ["gh"] }, (prompt, label) => {
+      const answer = base(prompt, label);
+      if (!label.startsWith("verify-")) return answer;
+      const slug = label.slice(7, 8);
+      tried.push(slug);
+      return { ...(answer as object), test_commands: tried.filter((one) => one === slug).length === 1 && slug !== "b" ? "cd x && /usr/bin/gh pr view" : "ctest # every error is caught" };
+    });
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
+    expect(run.logs.some((line) => line.startsWith("a: continues next (attempt 1/"))).toBe(true);
+    expect(run.logs.some((line) => line.startsWith("c: left for the next run, no census is to come: verify ran a forbidden command: gh"))).toBe(true);
   });
 
   it("with new_items off finishes what was begun, starts nothing else and ends", async () => {

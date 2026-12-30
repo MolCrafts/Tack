@@ -435,8 +435,8 @@ What usually limits a run is something else, and each has its own valve:
 - *Files.* Research names the files a plan edits (`touches`), those whose
   existing code it moves or restructures as a whole (`rewrites`), and the existing functions
   it changes (`changes`). Items may edit the same file at the same time, but two
-  that change the same function go one after the other (at once when nothing else is
-  left for the places: settling the conflict is then quicker than waiting). Once an item has a branch, the
+  that change the same function go one after the other (at once when nothing else is there
+  for a free place, or when the chief puts the item first: settling the conflict is then quicker than waiting). Once an item has a branch, the
   files that branch really changed count too. Only a file being rewritten, by a plan
   that does not name the functions it changes there, is kept from everybody else until that item is merged; a kept branch goes on all
   the same, since its edits are made. Files every item adds a
@@ -605,7 +605,7 @@ without a sandbox, held by their instructions only, set it in the profile's `cor
 **Stopping.** The run stops when no gaps remain, the census stalls, items keep
 ending blocked (`max_fail_waves` × half of `agents` in a row), no agent answers, or
 `max_agents` runs out. After `max_waves` census rounds it finishes what it picked and retries
-nothing; carried on, it gives each unfinished item one more attempt. With `"max_waves": null` there is no such limit: it goes on until no gap is
+only what other items wait for; carried on, it gives each unfinished item one more attempt. With `"max_waves": null` there is no such limit: it goes on until no gap is
 left or `stall_waves` censuses in a row (default 2) find nothing new. Set `max_agents`
 beside it to bound the cost. Items still unfinished at the end are returned as
 `unfinished`.

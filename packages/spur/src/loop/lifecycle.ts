@@ -14,7 +14,7 @@ import { DECIDED, decided, type Decision, type Done, type Item, type Message, ty
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, chiefTalk, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, there, wake, spawn, demand } = run;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, chiefTalk, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, resting, there, wake, spawn, demand } = run;
   const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
 
   /**
@@ -517,7 +517,7 @@ export function lifecycle(run: Run) {
       return finish(task, work, "blocked", { why: reason, branch: kept });
     }
     const next = { ...onward(task, work, { branch: kept, why, attempt, ...(reverted && { reverted }) }), carried };
-    log(`${slug}: continues next (attempt ${attempt}/${maxItemAttempts}): ${why}`);
+    log(`${slug}: ${resting(next) ? "left for the next run, no census is to come" : `continues next (attempt ${attempt}/${maxItemAttempts})`}: ${why}`);
     if (work.earlier) pool.unshift({ ...next, work: undefined });
     else ready.unshift(next);
     finish(task, work, "in_progress", { why, branch: kept, attempt }, next.retry);

@@ -387,8 +387,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const conflict = (task: Task) => {
     // A branch that goes on has its edits already: waiting would spare no conflict.
     if (task.retry !== undefined || task.item.continue_branch) return undefined;
-    // Waiting for a function spares a conflict while others use the place. With nobody left to use it, settling the conflict is quicker.
-    const last = pool.length === 0 ? state.dry !== undefined : readAhead();
+    // Waiting for a function spares a conflict while others use the place. With nobody there to use it, or where the chief puts the item first, settling the conflict is quicker.
+    const last = state.first.includes(task.item.slug) || (pool.length === 0 ? !busy.census : readAhead());
     for (const [slug, other] of claims) {
       const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches) ?? (last ? undefined : task.changes?.find((one) => other.changes.includes(one))));
       if (path !== undefined) return { slug, path };
@@ -486,8 +486,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     if (kind !== "census") journal.write({ e: "round", office: kind, round: rounds[kind] });
     return rounds[kind];
   };
-  /** After the last census round the run winds down, unless it goes on with a shared backlog: what fails now waits for the next run. What an earlier part of this run left gets its attempt. */
-  const resting = (task: Task) => !demand.shared && task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves;
+  /** After the last census round the run winds down, unless it goes on with a shared backlog: what fails now waits for the next run. What an earlier part of this run left gets its attempt, and so does what other items wait for: they were picked too. */
+  const resting = (task: Task) => !demand.shared && task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves && !depsGraph.dependents(task.item.slug).some((slug) => parked.has(slug));
 
   /** A part of an area gets a lead of its own, with these items. */
   const addArea = ({ id, name, from, slugs }: NewArea): void => {

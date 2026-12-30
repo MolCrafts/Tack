@@ -12,7 +12,14 @@ export const byName = (list: readonly BackendResult[] | undefined, name: string)
 const CLOSE = 0.8;
 
 export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpeedup, minSpeedup, requirePerf, oracleSpeedup, minRoundGain }: Settings) {
-  const usedForbidden = (commands: string | undefined): string | undefined => forbidden.find((needle) => String(commands ?? "").includes(needle));
+  /** Whole words only: "gh" is not in "caught". */
+  const usedForbidden = (commands: string | undefined): string | undefined =>
+    forbidden.find((needle) => {
+      const text = String(commands ?? "");
+      const word = (at: number) => /\w/.test(text.charAt(at));
+      for (let at = text.indexOf(needle); needle !== "" && at !== -1; at = text.indexOf(needle, at + 1)) if (!(word(at - 1) && word(at)) && !(word(at + needle.length - 1) && word(at + needle.length))) return true;
+      return false;
+    });
 
   /** Every required backend built, accuracy held wherever it ran, and build-only backends allowed. */
   function accuracyVerdict(required: readonly string[], v: Verify): Gate {
