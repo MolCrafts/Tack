@@ -944,6 +944,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
     // A timing takes the threads the project sets for its benchmark: no number of ours stands in its place.
     const words = new ParetoAllocator().promptBlock({ slug: "a", taskClass: "bench", backend: "cpu", defaults });
     expect(words).toContain("cpus=<the threads the project sets for the benchmark>");
+    expect(words).toContain("Builds and tests of this step are jobs of their own, never part of a timing: use cpus=16, memory_gib=64");
   });
 
   it("persists agent resource_logs into Journal and feeds Pareto recommendations across Spur restarts", async () => {
