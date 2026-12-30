@@ -21,7 +21,7 @@ import type { Repository } from "./git.js";
 import type { Journal, NewArea, Office } from "./journal.js";
 import { Leads } from "./lead.js";
 import { office as officeOf } from "./office.js";
-import { ParetoAllocator, type ResourceClass, type ResourceObservation } from "./pareto.js";
+import { ParetoAllocator, type ParetoQuery, type ResourceClass, type ResourceObservation } from "./pareto.js";
 import { Places } from "./places.js";
 import { runPreflight } from "./preflight.js";
 import { schemas as schemasOf } from "./schemas.js";
@@ -30,7 +30,7 @@ import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
 import { Talk } from "./talk.js";
 import { type ClusterStatus, firstSize, type Traffic } from "./throttle.js";
-import type { Direct, Trunk } from "./trunk.js";
+import type { Direct, JobSizes, Trunk } from "./trunk.js";
 import type { Done, Item, Outcome, PauseMode, Report, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
 
 export interface LoopDeps {
@@ -45,7 +45,7 @@ export interface LoopDeps {
   /** Removes what items that ended left on disk. */
   finisher?: Finisher;
   /** The target branch, where the run was given the commands to merge by (./trunk.ts). */
-  trunk?(names: { target: string; prefix: string; shared: readonly string[] }): Trunk;
+  trunk?(names: { target: string; prefix: string; shared: readonly string[]; sizes?: JobSizes }): Trunk;
   /** Model requests of the workers since the start: how many were served, how many got no answer. Returns undefined when multiple runs share a single provider counter. */
   traffic?(): Traffic | undefined;
   /** Optional periodic probe returning live queue depth & availability per compute cluster. */
@@ -260,7 +260,33 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   /** The chief of staff: its looks at the run and its decisions are one conversation. */
   const chiefTalk = new Talk("chief", { calls, journal });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
-  const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix, shared: settings.sharedFiles });
+  const sizing = (slug: string, taskClass: ResourceClass, backend?: string): ParetoQuery => {
+    const at = state.clusterOf.get(slug);
+    return {
+      slug,
+      taskClass,
+      backend,
+      clusters: settings.clusters,
+      clusterLoad: state.clusterLoad,
+      stickyCluster: at,
+      items: [...writing.keys()].filter((one) => settings.clusters.length < 2 || state.clusterOf.get(one) === at).length,
+      defaults: settings.compute,
+    };
+  };
+  /** Each job's log is summed up as it comes in: what it used, and what the project's next one of its kind asks for. */
+  const recordResources = (slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined) => {
+    for (const obs of pareto.ingestStep(slug, phase, entries, settings.compute, state.clusterOf.get(slug))) {
+      const next = obs.taskClass === "bench" ? undefined : pareto.recommend(sizing(slug, obs.taskClass, obs.backend));
+      log(`pareto ${slug} (${obs.taskClass}${obs.backend ? `/${obs.backend}` : ""}): ${obs.outcome} [${obs.requested.cpus}c/${obs.requested.memory_gib}G/${obs.requested.gpus}g${obs.runS !== undefined ? ` ${obs.runS}s` : ""}${obs.cpuUtilPct !== undefined ? ` cpu=${obs.cpuUtilPct}%` : ""}${obs.peakRssGib !== undefined ? ` rss=${obs.peakRssGib}G` : ""}]${next ? `; next ${next.point.cpus}c/${next.point.memory_gib}G: ${next.reason}` : ""}`);
+    }
+  };
+  const sizes: JobSizes = {
+    ask: (kind) => pareto.recommend(sizing("", kind)).point,
+    tell: (kind, name, asked, output) => {
+      if (output.includes("SPUR_USE ")) recordResources(name, kind, [{ task_class: kind, cpus: asked.cpus, memory_gib: asked.memory_gib, gpus: 0, raw_log_excerpt: output }]);
+    },
+  };
+  const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix, shared: settings.sharedFiles, ...(settings.clusters.length > 0 && { sizes }) });
   const greenAt = await trunk?.green();
   const head = trunk !== undefined ? await trunk.head() : await repository.head(branch);
   const reuseSuite = head !== undefined && past.lastSuite?.commit === head && (past.lastSuite.ok || past.lastSuite.onlyKnown === true || past.lastSuite.reds >= 3);
@@ -443,23 +469,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
         ? pareto.pickBestCluster(slug, taskClass, backend, settings.clusters, state.clusterLoad, state.clusterOf)
         : settings.clusters[0],
     resourceHint: (slug: string, taskClass: ResourceClass, backend?: string) =>
-      settings.clusters.length === 0 && !settings.remoteOn
-        ? ""
-        : pareto.promptBlock({
-            slug,
-            taskClass,
-            backend,
-            clusters: settings.clusters,
-            clusterLoad: state.clusterLoad,
-            stickyCluster: state.clusterOf.get(slug),
-            defaults: settings.compute,
-          }),
-    recordResources: (slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined) => {
-      const recorded = pareto.ingestStep(slug, phase, entries, settings.compute, state.clusterOf.get(slug));
-      for (const obs of recorded) {
-        log(`pareto ${slug} (${obs.taskClass}${obs.backend ? `/${obs.backend}` : ""}): ${obs.outcome} [${obs.requested.cpus}c/${obs.requested.memory_gib}G/${obs.requested.gpus}g${obs.runS !== undefined ? ` ${obs.runS}s` : ""}${obs.peakRssGib !== undefined ? ` rss=${obs.peakRssGib}G` : ""}]`);
-      }
-    },
+      settings.clusters.length === 0 && !settings.remoteOn ? "" : pareto.promptBlock(sizing(slug, taskClass, backend)),
+    recordResources,
     log,
     low: () => budgetLeft() <= writing.size * 3,
   });

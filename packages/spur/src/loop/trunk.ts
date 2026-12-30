@@ -16,6 +16,7 @@ import { finished } from "node:stream/promises";
 import { runProcess } from "@tack/devkit";
 import { joinAdditions } from "./additions.js";
 import { namesIn, pathsIn } from "./complaints.js";
+import type { ResourcePoint } from "./pareto.js";
 
 export interface Ran {
   ok: boolean;
@@ -73,6 +74,12 @@ export interface Trunk {
   suiteTree(): Promise<string>;
 }
 
+/** How large the jobs of the project's own commands are: asked before each, told what it printed after. */
+export interface JobSizes {
+  ask(kind: "build" | "test"): ResourcePoint;
+  tell(kind: "build" | "test", name: string, asked: ResourcePoint, output: string): void;
+}
+
 export interface MergeCommands {
   check: string;
   suites: string[];
@@ -98,8 +105,8 @@ const failed = (command: string, path: string): string => {
   return `${last}\n$ ${command}\n${said}`;
 };
 
-export function trunk(cwd: string, commands: MergeCommands, names: { target: string; prefix: string; shared?: readonly string[] }, signal: AbortSignal): Trunk {
-  const { target, prefix, shared = [] } = names;
+export function trunk(cwd: string, commands: MergeCommands, names: { target: string; prefix: string; shared?: readonly string[]; sizes?: JobSizes }, signal: AbortSignal): Trunk {
+  const { target, prefix, shared = [], sizes } = names;
   /** Commits of the target branch that this run put there. */
   const landed = new Set<string>();
   const git = (dir: string, ...args: string[]) =>
@@ -135,17 +142,19 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     return path;
   };
 
-  const run = async (command: string, dir: string, base: string, log: string): Promise<Ran> => {
+  const run = async (kind: "build" | "test", command: string, dir: string, base: string, log: string): Promise<Ran> => {
     signal.throwIfAborted();
     mkdirSync(scratch, { recursive: true });
     const path = join(scratch, `${log}.log`);
     const file = createWriteStream(path);
+    const asked = sizes?.ask(kind);
     const written = finished(file).then(() => undefined, (error: unknown) => error as Error);
-    const { code, stopped } = await runProcess(["bash", "-c", command], { cwd: dir, env: { ...process.env, TACK_BASE: base }, timeoutMs: LIMIT, signal, maxOutput: 1, onOutput: (text) => void file.write(text) })
+    const { code, stopped } = await runProcess(["bash", "-c", command], { cwd: dir, env: { ...process.env, TACK_BASE: base, ...(asked && { TACK_CPUS: String(asked.cpus), TACK_MEMORY_GIB: String(asked.memory_gib) }) }, timeoutMs: LIMIT, signal, maxOutput: 1, onOutput: (text) => void file.write(text) })
       .catch((error: unknown) => (file.write(String(error)), { code: 1, stopped: undefined }));
     file.end(stopped !== undefined ? `\nstopped: ${stopped}` : code === null ? "\nstopped by a signal" : "");
     const lost = await written;
     if (lost !== undefined) return { ok: false, output: `its output could not be written: ${lost.message}\n$ ${command}` };
+    if (asked !== undefined && stopped === undefined) sizes!.tell(kind, log, asked, readFileSync(path, "utf8"));
     return code === 0 && stopped === undefined ? { ok: true, output: "" } : { ok: false, output: failed(command, path), failing: named(path) };
   };
 
@@ -214,7 +223,7 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     async check(worktree) {
       const dir = worktree ?? (await own("merge-queue"));
       const base = await must(dir, "merge-base", target, "HEAD");
-      return run(commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
+      return run("build", commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
     },
     async suspect(output, merges) {
       const votes = new Map<string, number>();
@@ -273,7 +282,7 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
       const dir = await own("suite");
       await must(dir, "reset", "--hard", commit);
       const base = await this.green();
-      const all = await Promise.all(commands.suites.map((command, i) => run(command, dir, base ?? commit, `suite-${i + 1}`)));
+      const all = await Promise.all(commands.suites.map((command, i) => run("test", command, dir, base ?? commit, `suite-${i + 1}`)));
       const ok = all.every((one) => one.ok);
       if (ok) await must(cwd, "update-ref", `refs/heads/${prefix}green`, commit);
       const red = all.filter((one) => !one.ok);

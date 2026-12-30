@@ -394,7 +394,8 @@ go into the target branch at once, with the complete tests after that:
 - *In.* Tack itself merges the branches that are green on `spur/merge-queue`
   and runs `check` there once for all of them: format and lint, the build, the
   tests the change can reach. `TACK_BASE` is the commit the worktree left the
-  target branch at. Exit code 0 lets them in. When it fails and its errors name files or
+  target branch at; `TACK_CPUS` and `TACK_MEMORY_GIB` are what a job of it should ask for. For spur to learn from it, its job
+  begins with `trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT` and the command prints those three lines. Exit code 0 lets them in. When it fails and its errors name files or
   names that only one of the branches changed, that one goes by itself after the others;
   else each half goes by itself. No agent takes part.
 - *Lists everybody adds to.* Where two branches only added lines at the same place of one of the
@@ -695,9 +696,10 @@ Other arguments:
 - `compute`: `cluster` (default: molq's `default_cluster`), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`; `clusters` instead of `cluster` spreads
   the items over several machines, each item staying on one: the one with the least on it for its size
-  (jobs there and items given to it). How many cores a job asks for is spur's too: each reports its wall and CPU
-  time, from which spur works out what runs on one core and what divides, and asks for the cores beyond which time saved
-  is worth less than cores spent, within the machine's share. A timing takes the threads the
+  (jobs there and items given to it). How many cores a job asks for is spur's too, and no number is set for it: from the log of every
+  ordinary job of the project (`.tack/spur/resources.jsonl`, kept from run to run) it sums up what runs on one core and what
+  divides, and the next job of that kind asks for the cores beyond which time saved is worth less than cores spent, within
+  the machine's share. `cpus` and `memory_gib` count only where molq does not know how big the machine is. A timing takes the threads the
   project sets for that benchmark, whatever would be cheaper. `law` may
   overrule both; `{"enabled": false}`
   keeps everything on this host. Clusters are molq's (see [Compute](compute.md)).

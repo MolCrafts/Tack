@@ -124,6 +124,9 @@ export interface Verified {
 
 export type Settings = ReturnType<typeof readSettings>;
 
+/** The form of a job without any size in it: cores and memory are the coordinator's to say. */
+const sized = (spec: Record<string, unknown>): Record<string, unknown> => ({ ...spec, resources: { ...(spec.resources as object), cpus_per_task: "<cpus>", memory_bytes: "<memory_gib * 1024^3>" } });
+
 export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }, checkout: Pick<Checkout, "name" | "key"> = { name: "this-repository", key: "0" }) {
   const target = a.target ?? "this repository";
   const goal = a.goal ?? "close the largest capability, backend or performance gap against the oracle";
@@ -288,10 +291,10 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   }
   if (remoteOn) {
     law +=
-      `REMOTE COMPUTE: ${molq.command} only submits jobs and fetches logs; Spur decides the Pareto-optimal resource allocation per task. When a step specifies SPUR RESOURCE BRAIN, use that exact cluster, cpus, memory_gib, gpus and time_limit_seconds instead of fixed defaults; otherwise start from the template below. ` +
+      `REMOTE COMPUTE: ${molq.command} only submits jobs and fetches logs; Spur decides the Pareto-optimal resource allocation per task. When a step specifies SPUR RESOURCE BRAIN, use that exact cluster, cpus, memory_gib, gpus and time_limit_seconds. The template below shows only the form: its <…> are for the numbers of SPUR RESOURCE BRAIN, and a job it does not speak of takes as many cores as its program uses. ` +
       `${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on ${spread ? "one of the clusters" : "the cluster"} ${clusters.join(", ") || "(molq has no default_cluster and the run names none: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
       `${molq.command} job submit ${spread ? "<cluster>" : compute.cluster} --project-root ${jobRoot} --request-key spur-<slug>-<backend>-<step> --spec @- <<'EOF'\n${JSON.stringify(
-        buildSpec(
+        sized(buildSpec(
           {
             argv: ["bash", "-c", "<script>"],
             cwd: "<worktree>",
@@ -301,7 +304,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
             time_limit_seconds: compute.timeLimit,
             name: "spur-<slug>-<backend>-<step>",
           },
-        ),
+        )),
       )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
       `LOOK BEFORE YOU SUBMIT: run bash -n on the script, and let its first lines check what it needs (command -v for each program that is not in a plain system, test -e for each file) and end at once naming what is missing: a job that waited an hour for its place and then finds no such command is lost. ` +
       `Leave accelerators out of a job that needs no device (builds, unit tests, CPU checks): it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
