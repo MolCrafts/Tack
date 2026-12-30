@@ -211,6 +211,9 @@ false, being measured) an item held to a speed takes it too: its author answers 
 it while Rein reads, and a speed it misses goes back to the author like any other problem, up to `max_optimize_rounds`
 times. The lead has no say in that one. What was repaired is timed again before the merge.
 
+**What is timed** is what the item adds. Where that is only a part of a longer calculation, the part is timed alone on both sides:
+a ratio of whole runs would hide a slow part behind work nobody changed.
+
 **How much is timed.** Both programs run by turns, pair by pair, and the timing stops as soon as every pair gives the
 same answer by more than the pairs differ from each other. Only a result near the speed that is asked for takes more, up
 to the repeats the project sets. The author times a small case, and the reference program once per case; the whole

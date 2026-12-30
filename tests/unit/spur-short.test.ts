@@ -183,6 +183,8 @@ describe("an item held to a speed, with speed_beside", () => {
     for (const label of ["impl-df-mp2", "verify-df-mp2"]) {
       expect(prompt(label)).toContain("Stop as soon as every pair lies on the same side of the speed that is asked for");
       expect(prompt(label)).not.toMatch(/best of \d/);
+      // A slow part does not hide behind the rest of the run.
+      expect(prompt(label)).toContain("WHAT IS TIMED is what the item adds");
     }
   });
 
