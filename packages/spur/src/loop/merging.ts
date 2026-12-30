@@ -123,12 +123,15 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     const { merged, inside, refused } = await own.gather(batch.map(({ done }) => done.branch!));
     const byBranch = (name: string) => batch.find(({ done }) => done.branch === name)!;
     for (const name of inside) await arrived(own, byBranch(name), round);
-    for (const one of refused) {
-      count(one.standing);
-      spawn(reconcile(byBranch(one.branch), one.files.length > 0 ? `git merge conflicts in ${one.files.join(", ")}.` : `git merge failed: ${one.output}.`));
-    }
+    for (const one of refused) count(one.standing);
     const going = merged.map(({ branch: name, commit, joined }) => ({ entry: byBranch(name), commit, joined }));
-    if (going.length === 0) return;
+    if (going.length > 0) await enter(own, going, round);
+    // Only now: before the others are in, whoever settles the conflict merges a target branch that does not have it yet.
+    for (const one of refused) spawn(reconcile(byBranch(one.branch), one.files.length > 0 ? `git merge conflicts in ${one.files.join(", ")}.` : `git merge failed: ${one.output}.`));
+  }
+
+  /** What was merged on trial, checked together and moved into the target branch. */
+  async function enter(own: Trunk, going: readonly { entry: Queued; commit: string; joined?: string[] }[], round: number): Promise<void> {
     for (const { entry, joined } of going) if (joined !== undefined) log(`${entry.done.slug}: both sides only added to ${joined.join(", ")}: both kept`);
     // What was joined by program has been read by nobody.
     const ran: Ran = going.every(({ entry, joined }) => entry.unchecked && joined === undefined) ? { ok: true, output: "" } : await own.check();

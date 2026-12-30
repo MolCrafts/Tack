@@ -54,6 +54,27 @@ describe("merging first and testing afterwards", () => {
     expect(whole.value.landed).toHaveLength(2);
   });
 
+  it("has a conflict settled only once the rest of its set is in the target branch", async () => {
+    let there: boolean | undefined;
+    const w = world({ first: { c: "1" }, a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } }, { "merge-": (tree) => {
+      there ??= /two|three/.test(w.at(tree, "show", "dev:list"));
+      try {
+        w.at(tree, "merge", "dev");
+      } catch {
+        w.commit(tree.at(-1)!, { list: "one\ntwo\nthree\n" }, "merge dev");
+      }
+      return { status: "green", summary: "", rerun: "nothing", why: "" };
+    } });
+    // Slow: a and b are both ready while the first is checked, and an agent called too early is there before a is in.
+    const check = async () => {
+      await new Promise((done) => setTimeout(done, 1_000));
+      return w.trunk.check();
+    };
+    const run = await w.run({ merge_batch: 2 }, { trunk: { ...w.trunk, check } });
+    expect(there).toBe(true);
+    expect(run.labels.filter((l) => l.startsWith("merge-"))).toHaveLength(1);
+  });
+
   it("finds in halves which of a set fails the quick check, and merges the rest", async () => {
     const w = world({ a: { left: "1" }, b: { right: "1" }, c: { c: "1" } }, { "merge-": (tree) => {
       // Whichever of the two came second.
