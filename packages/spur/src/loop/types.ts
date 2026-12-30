@@ -82,6 +82,8 @@ export interface Question {
   stuck: string;
   options: string;
   prefers: string;
+  /** All else of the step is done, committed and green: what is asked about must not cost the item its attempt. */
+  rest_done?: boolean;
 }
 
 export interface Backend {

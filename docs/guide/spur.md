@@ -221,7 +221,9 @@ agent that answers for the items there. Set `areas` so that each has about ten a
   acceptance. It may send a plan back once;
 - *answers questions*. A worker that does not know how to go on commits what it has and asks.
   It gives up its place meanwhile, and goes on in the same conversation with the answer (another
-  provider than Codex: a new agent, with the handover and the answer). After three questions in one step the item is [decided](#deciding);
+  provider than Codex: a new agent, with the handover and the answer). After three questions in one step the item is [decided](#deciding).
+  Where all else of the step is done and green, a question the lead cannot settle does not end the attempt: that one thing stays
+  as it is, is written down, and the branch is reviewed and verified like any other;
 - *reads the reports* of the reviewer and the verifiers before anything is repaired. What it
   refuses to have repaired needs a reason, which stays on record with the merge. Of the faults that the
   target branch has too it takes those the item must repair as well; the others go to the ledger;

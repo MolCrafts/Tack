@@ -92,6 +92,23 @@ describe("a question", () => {
     expect(run.value.landed).toEqual(["df-mp2"]);
   });
 
+  it("does not cost a finished step its attempt when the lead cannot settle it: the one thing stays as it is", async () => {
+    const giveUp = ({ kind }: { kind: string }) => (kind === "question" ? { decision: "give_up", text: "no tool can change that sentence" } : undefined);
+    const base = led(giveUp);
+    const stopped = (rest_done: boolean): Reply => (prompt, label) =>
+      label === "impl-df-mp2" ? asks({ question: { stuck: "a sentence is out of date", options: "edit it or not", prefers: "edit it", rest_done } }) : base(prompt, label);
+    const run = await runSpur(ARGS, stopped(true));
+    expect(at(run, "impl-df-mp2-a1").prompt).toContain("leave this one thing as it is, say in your summary what is left and why");
+    expect(run.logs.join("\n")).toContain("goes on without what its lead could not settle: a sentence is out of date");
+    // It is judged like any other branch after that.
+    expect(run.labels.some((label) => label.startsWith("verify-"))).toBe(true);
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    // Where the work itself is not done, giving up ends the attempt as before.
+    const half = await runSpur(ARGS, stopped(false));
+    expect(half.labels).not.toContain("impl-df-mp2-a1");
+    expect(half.value.landed).toEqual([]);
+  });
+
   it("is put three times at most; then the chief decides", async () => {
     const run = await runSpur(ARGS, led(() => undefined, { impl: () => asks() }));
     expect(run.labels.filter((label) => /^impl-df-mp2/.test(label))).toEqual(["impl-df-mp2", "impl-df-mp2-a1", "impl-df-mp2-a2", "impl-df-mp2-a3"]);

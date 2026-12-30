@@ -91,13 +91,16 @@ export function itemSteps(deps: StepsDeps) {
       const { question, status, summary } = (answer ?? {}) as { question?: Question; status?: string; summary?: string };
       if (!question?.stuck || status !== "blocked") break;
       const ruling = n > QUESTIONS ? null : await lead(item, { kind: "question", key: `${key}-q${n}`, pass, asked: question.stuck, text: `${call.phase} of ${item.slug} stopped: ${JSON.stringify(question)}. What it had done: ${summary ?? "it does not say"}` });
-      if (ruling === null || ruling.decision !== "go_on") {
+      // Finished work is not thrown back for the one thing that nobody may or can do now: it stays as it is and is written down. Review, verification and the lead's own acceptance still follow.
+      const left = ruling !== null && ruling.decision !== "go_on" && question.rest_done === true;
+      if (left) log(`${item.slug}: goes on without what its lead could not settle: ${question.stuck.slice(0, 200)}`);
+      if (ruling === null || (ruling.decision !== "go_on" && !left)) {
         const why = ruling === null ? `nobody answered its question: ${question.stuck}` : `the lead gave it up: ${ruling.text}`;
         answer = { ...(answer as object), summary: `${summary ?? ""} (${why})`, ...(ruling === null && { waits_for: [OWNER] }) } as T;
         break;
       }
       const before = worker(n === 1 ? key : `${key}-a${n - 1}`);
-      const said = `THE LEAD OF YOUR AREA ANSWERS: ${ruling.text}\n\nYour question was: ${question.stuck}`;
+      const said = `THE LEAD OF YOUR AREA ANSWERS: ${left ? "leave this one thing as it is, say in your summary what is left and why, and finish the step without it. " : ""}${ruling.text}\n\nYour question was: ${question.stuck}`;
       const next = await ask<T>(
         `${prompt}\n\nThis step was begun: its agent committed what it had and asked its lead. ${said}\n\nGo on from there: look first at what is committed and in the worktree.`,
         { ...call, label: `${call.label}-a${n}`, item: item.slug, ...(before !== undefined && { resume: { ...before, say: `${said}\n\nGo on with your step from where you were, and answer in the form it asked for. Leave question empty unless something else stops you.` } }) },

@@ -113,12 +113,13 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   };
   const questionSchema = {
     type: "object",
-    required: ["stuck", "options", "prefers"],
+    required: ["stuck", "options", "prefers", "rest_done"],
     description: "only with status=blocked: what you cannot decide or find out by yourself. The lead of your area answers, and you go on where you were. Commit what you have first",
     properties: {
       stuck: { type: "string", description: "where you stand and what stops you, complete in itself, with the files and numbers it rests on" },
       options: { type: "string", description: "the ways to go on that you see, and what speaks for each" },
       prefers: { type: "string", description: "the one you would take, and why" },
+      rest_done: { type: "boolean", description: "true when everything else of this step is done, committed and green, and the branch computes what it must without this" },
     },
   };
   const briefsSchema = {
