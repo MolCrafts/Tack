@@ -1,8 +1,9 @@
 /**
  * @tack/rein. Rein itself reviews and answers questions, read-only: a subagent
  * of DSH (`ctx.subagents`, provider `rein`), declared in ../cordis.patch.yml
- * and called there by whoever needs a reader: Spur's review step, or a
- * conversation through `subagent_rein`. None of that is in this file.
+ * and called there by whoever needs a reader: Spur, before its chief changes
+ * Spur itself (items are reviewed by Spur's own reviewer), or a conversation
+ * through `subagent_rein`. None of that is in this file.
  *
  * This plugin is the other entrance, the GitHub bot, off unless the
  * configuration switches it on. Its readers are that same subagent (./delegate.ts).
