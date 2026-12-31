@@ -14,6 +14,31 @@ export interface Tokens {
   output: number;
 }
 
+/** What the calls of one tool, or of one kind of command, came to. */
+export interface ToolUse {
+  calls: number;
+  failed: number;
+  ms: number;
+  /** Characters they printed; the engine may show the model fewer. */
+  chars: number;
+}
+
+/** Where the time and the tokens of one agent went, one that was cut off included: names, times and sizes, never contents. */
+export interface AgentProfile {
+  ms: number;
+  /** While at least one command or tool was running. The rest is the model: waiting for it, and its thinking and writing. */
+  toolMs: number;
+  /** Answers of the model. Each one reads the whole conversation so far. */
+  requests: number;
+  /** Requests that failed and were perhaps asked again. */
+  lost: number;
+  tokens: Tokens;
+  /** Tokens the first request read, and the most that one read: how large the conversation began and became. */
+  first: number;
+  peak: number;
+  tools: Record<string, ToolUse>;
+}
+
 export interface AgentEvent {
   type: "command" | "command_start" | "message" | "alive";
   text?: string;
@@ -37,4 +62,6 @@ export interface AgentOrder {
   started?(conversation: string): void;
   /** Once, at its end. */
   spent?(tokens: Tokens): void;
+  /** Once, at its end, however it ended. It counts what this agent used itself, nothing of the conversation it went on in. */
+  profiled?(profile: AgentProfile): void;
 }

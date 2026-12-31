@@ -287,6 +287,7 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
         output: total.outputTokens - (base?.outputTokens ?? 0),
       });
     }
+    spec.order?.profiled?.(server.meter.profile());
     spec.report({
       runId,
       task: texts,

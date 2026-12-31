@@ -3,6 +3,7 @@
  * and is asked again when nobody answered. An agent that dies says something
  * about the service, nothing about the item.
  */
+import type { AgentProfile } from "@tack/devkit";
 import type { AgentCall } from "../core/engine.js";
 import { classifyError, errorText, FatalRunError } from "./errors.js";
 import type { Journal, Kept } from "./journal.js";
@@ -143,16 +144,23 @@ export class Calls {
         });
       }
       if (places.free === 0 && call.item !== undefined) this.deps.queued?.(call.item, call.phase);
+      const asked = Date.now();
       await places.take(rank);
+      const from = Date.now();
+      let begun = false;
+      let answered = false;
+      let profile: AgentProfile | undefined;
       try {
         signal.throwIfAborted();
+        begun = true;
         this.used += 1;
         journal.write({ e: "begin", key });
-        const answer = ((await this.deps.call({ ...call, prompt, started: (worker) => journal.write({ e: "agent", key, worker }) })) ?? null) as T | null;
+        const answer = ((await this.deps.call({ ...call, prompt, started: (worker) => journal.write({ e: "agent", key, worker }), profiled: (one) => (profile = one) })) ?? null) as T | null;
         // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
         if (answer === null) signal.throwIfAborted();
         this.silent = answer === null ? this.silent + 1 : 0;
         if (answer !== null) {
+          answered = true;
           this.finished += 1;
           this.stepServed += 1;
         } else this.stepLost += 1;
@@ -166,9 +174,14 @@ export class Calls {
           throw error;
         }
         this.used -= 1;
+        begun = false;
         journal.write({ e: "refused", key });
       } finally {
         places.give();
+        if (begun) {
+          const { label, phase, item } = call;
+          journal.write({ e: "spent", key, label, phase, ...(item !== undefined && { item }), answered, ms: Date.now() - from, waitMs: from - asked, prompt: prompt.length, ...(profile !== undefined && { profile }) });
+        }
       }
       await this.deps.wait(1_000);
     }

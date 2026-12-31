@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { AGENT_ORDER, type AgentOrder, type Tokens } from "@tack/devkit";
+import { AGENT_ORDER, type AgentOrder, type AgentProfile, type Tokens } from "@tack/devkit";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
 import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
@@ -62,6 +62,8 @@ export interface AgentCall {
   resume?: Worker & { say?: string };
   /** Hears which agent took the step, where its conversation can be gone on with. */
   started?(worker: Worker): void;
+  /** Hears where its time and tokens went, where its provider tells. */
+  profiled?(profile: AgentProfile): void;
 }
 
 export interface Steps {
@@ -192,6 +194,7 @@ export class SeriesEvents {
                 },
               }),
               spent: (tokens) => (member.tokens = tokens),
+              ...(step.profiled !== undefined && { profiled: step.profiled }),
             },
           };
           this.members.set(name, member);

@@ -542,7 +542,15 @@ for any other machine or for GPUs, append samples to a `*.jsonl` file in
 `tack spur stats` (every run that is going, or the ids given) shows which of
 these a run is waiting for: agents at once (whole run and last hour), the agent
 time each merged feature took with every attempt and the average over them, time
-and deaths per step, and the waits for files and the merge queue. Raise `agents` while the merged items per hour still rise.
+and deaths per step, and the waits for files and the merge queue.
+
+`tack spur profile <run-id>` shows where the time and the tokens went, per step, item, command and compute job. The journal of a
+run has a line for every agent that ended, also one that was cut off: how long it waited for a place, how long the model was asked and how
+long commands ran, the requests and tokens, how large the conversation became, and for each kind of command ("uv run pytest",
+"molq job wait") the calls, failures, minutes and characters printed. It holds names and sizes, no arguments, and is read without `tack web`. Agents
+of a provider other than Codex have their times only.
+
+Raise `agents` while the merged items per hour still rise.
 
 **Representative benchmarks.** Speed is measured on input of the kind real users run
 (`benchmark_rule` describes it for the target), in the smallest size that answers the question,

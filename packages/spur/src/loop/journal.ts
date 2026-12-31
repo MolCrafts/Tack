@@ -11,6 +11,7 @@
  */
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { AgentProfile } from "@tack/devkit";
 import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import type { Handed, Handover } from "./handover.js";
@@ -29,6 +30,8 @@ export type Entry =
   | { e: "begin"; key: string }
   /** An agent took the step begun last under this key. */
   | { e: "agent"; key: string; worker: Worker }
+  /** An agent ended, with or without an answer: what it cost (../profile.ts reads it). `waitMs`: until it had a place; `prompt`: characters it was told. */
+  | { e: "spent"; key: string; label: string; phase: string; item?: string; answered: boolean; ms: number; waitMs: number; prompt: number; profile?: AgentProfile }
   /** Git HEAD of the worktree right before an idempotent step began (for clean retry on crash). */
   | { e: "step_base"; key: string; head: string }
   /** The host took no further agent just then: the step did not start after all. */
@@ -72,7 +75,7 @@ export type Entry =
   /** The first `upto` settled attempts are in the ledger; what the retrospective left for later rounds. */
   | { e: "closed"; upto: number; sightings: Record<string, number>; proposed: string[]; regressions: string[] };
 
-type Written = Entry & { at: string };
+export type Written = Entry & { at: string };
 
 /** What an earlier part of the run left: read once, when it is carried on. */
 export interface Past {
@@ -417,6 +420,23 @@ export function hasJournal(dir: string, run: string): boolean {
     return statSync(journalPath(dir, run)).size > 0;
   } catch {
     return false;
+  }
+}
+
+/** All that a run wrote, that of the runs it carries on included. */
+export function readJournal(dir: string, run: string): Written[] {
+  return parse(readFileSync(journalPath(dir, run), "utf8"));
+}
+
+/** The run that carried this one on last, or itself. */
+export function latest(dir: string, run: string): string {
+  const seen = new Set([run]);
+  for (let id = run; ; ) {
+    const next = readJournalMeta(dir, id)?.resumedAs;
+    // A journal starts with all that the run before it wrote, so it may name itself.
+    if (next === undefined || seen.has(next) || !hasJournal(dir, next)) return id;
+    seen.add(next);
+    id = next;
   }
 }
 

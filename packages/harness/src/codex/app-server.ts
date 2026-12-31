@@ -65,6 +65,8 @@ export interface ConnectionHooks {
   item?(event: "started" | "completed", item: ThreadItem): void;
   /** Every notification as it arrives, whatever its thread or turn: the server is alive. */
   activity?(method: string): void;
+  /** The thread's totals after a request of the current turn was answered. */
+  usage?(usage: ThreadTokenUsage): void;
   /** A request that needed a person and was declined. */
   declined?(what: string): void;
 }
@@ -255,8 +257,10 @@ export class CodexConnection {
     if (method === "thread/tokenUsage/updated") {
       // Outside the current turn (reported on resume, or late) it only moves the base the next turn counts from.
       const { tokenUsage } = params as ThreadTokenUsageUpdatedNotification;
-      if (current) turn.base ??= minus(tokenUsage.total, tokenUsage.last ?? tokenUsage.total);
-      else if (turn !== undefined && !turn.over) turn.base = tokenUsage.total;
+      if (current) {
+        turn.base ??= minus(tokenUsage.total, tokenUsage.last ?? tokenUsage.total);
+        this.hooks.usage?.(tokenUsage);
+      } else if (turn !== undefined && !turn.over) turn.base = tokenUsage.total;
       this.usage = tokenUsage;
       return;
     }

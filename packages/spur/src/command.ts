@@ -19,6 +19,9 @@ import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { loadDirectory, readLoad, sampleHost } from "./load.js";
+import { latest, readJournal } from "./loop/journal.js";
+import { journalDirectory } from "./persist.js";
+import { profileOf, renderProfile } from "./profile.js";
 import { renderReport, runReport } from "./report.js";
 import { renderStats, runStats, together } from "./stats.js";
 
@@ -57,6 +60,10 @@ Commands:
                                failures per step, waits for files and merges;
                                without an id, every run that is going, and
                                several also added together
+  profile <run-id>             where its time and tokens went: per step, item,
+                               command and compute job, and how much of it was
+                               the model; read from the run's journal, also
+                               long after its end and with no \`tack web\` up
   report [<run-id>...] [--window <min>] [--every <min>] [--out <file>]
                                the same in short, as tables: the last minutes
                                (default 30) beside the whole run, CPU and GPU
@@ -100,6 +107,7 @@ const OPTIONS: Record<string, readonly string[]> = {
   unpause: [],
   add: ["args", "args-file"],
   stats: [],
+  profile: [],
   report: ["window", "every", "out"],
   audit: ["contract", "sha256", "head"],
 };
@@ -246,6 +254,21 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       );
       ctx.out(JSON.stringify(report, null, 2) + "\n");
       return report.ok ? 0 : 2;
+    }
+    if (command === "profile") {
+      if (target === undefined) throw new CommandError("profile needs a run id");
+      const journals = journalDirectory();
+      // The journal of the run that carried it on has all of it.
+      const id = latest(journals, target);
+      let entries;
+      try {
+        entries = readJournal(journals, id);
+      } catch (error) {
+        throw new CommandError(`no journal of run ${id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const profile = profileOf(entries);
+      ctx.out(json ? `${JSON.stringify(profile, null, 2)}\n` : renderProfile(profile));
+      return 0;
     }
     if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
     if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass spur's args with --args or --args-file`);
