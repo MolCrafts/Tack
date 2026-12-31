@@ -244,4 +244,3 @@ export function startWatcher(config: () => TaskforgeConfig | undefined, notify: 
     if (timer !== undefined) clearTimeout(timer);
   };
 }
-

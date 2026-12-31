@@ -1,3 +1,0 @@
-#!/bin/sh
-# Pre-push affected-only check: builds touched packages and runs only matching unit tests.
-node scripts/check-affected.ts

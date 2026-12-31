@@ -63,4 +63,3 @@ export interface Workflows {
   /** `resume` names a run that ended: the new one starts with everything it finished, and `gpus` is the budget somebody named for that. */
   run(request: { args?: Record<string, unknown>; resume?: string; gpus?: number; provider?: string; parent: Agent; toolCall?: { callId: unknown; rootCallId?: unknown }; background?: boolean; signal?: AbortSignal }): { runId: string; jobId?: string; provider: string; result: Promise<WorkflowResult>; name: string };
 }
-
