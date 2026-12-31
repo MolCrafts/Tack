@@ -8,7 +8,7 @@ import { apply, type Fact, type ItemFact, type ItemState, noFacts, type RunFacts
 import { runProgress } from "../../packages/spur/src/progress.ts";
 import { runReport } from "../../packages/spur/src/report.ts";
 import { type RunAgent, RunBoard, type RunView } from "../../packages/spur/src/runs.ts";
-import { badgeOf, board, buildSpurModel } from "../../packages/spur/client/model.ts";
+import { badgeOf, buildSpurModel } from "../../packages/spur/client/model.ts";
 import { happy, ITEM, REVIEWED, runSpur } from "../spur-loop.ts";
 
 const PHASES = ["Census", "Lead", "Implement", "Review", "Deliver", "Chief", "Finish"].map((title) => ({ title }));
@@ -152,8 +152,7 @@ describe("the panel", () => {
   it("calls what is verified To merge, and what is in the target branch Merged", () => {
     const item = (slug: string, state: ItemState) => ({ slug, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} });
     const facts = { ...noFacts(), items: { a: item("a", "green"), b: item("b", "merged") } };
-    const progress = { wave: 1, backends: [], phases: [], items: Object.values(facts.items).map((one) => ({ ...one, through: [] })) } as never;
-    const model = buildSpurModel({ status: "running", agents: [], progress, facts }, board(progress, []).items);
+    const model = buildSpurModel({ status: "running", phases: [], lines: [], agents: [], facts, pace: { waiting: [] } });
     expect(model.stages.filter(({ items }) => items.length > 0).map(({ name, items }) => [name, items.map(({ slug }) => slug)])).toEqual([["To merge", ["a"]], ["Merged", ["b"]]]);
     expect(model.counts.merged).toBe(1);
   });
@@ -161,8 +160,7 @@ describe("the panel", () => {
   const build = (items: Partial<ItemFact>[], more: Partial<RunFacts> = {}, run: { args?: { target_branch?: string }; waiting?: { why: string; items: { slug: string; since: string; for?: string }[] }[] } = {}) => {
     const all = items.map((one) => ({ state: "queued", backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {}, ...one }) as ItemFact);
     const facts = { ...noFacts(), items: Object.fromEntries(all.map((one) => [one.slug, one])), ...more };
-    const progress = { wave: 1, backends: [], phases: [], items: [] } as never;
-    return buildSpurModel({ status: "running", agents: [], progress, facts, saved: { args: run.args }, pace: { waiting: run.waiting ?? [] } as never }, []);
+    return buildSpurModel({ status: "running", phases: [], lines: [], agents: [], facts, saved: { provider: "codex", sessionId: "s", cwd: "/w", args: run.args }, pace: { waiting: run.waiting ?? [] } });
   };
 
   it("shows what an agent decides about, and asks the reader nothing", () => {
@@ -181,9 +179,7 @@ describe("the panel", () => {
     const call = (item: string, phase: string, outcome: string) => ({ seq: 1, item, phase, outcome, label: phase, startedAt: "2026-12-28T01:00:00Z" }) as never;
     const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };
     const agents = [call("parked", "Implement", "completed"), call("parked", "Review", "completed"), call("parked", "Lead", "running"), call("blocked", "Implement", "completed"), call("blocked", "Review", "completed"), call("writing", "Implement", "cancelled"), call("green", "Review", "completed")];
-    const run = { status: "cancelled", agents, facts, phases: [], lines: [] } as never;
-    const progress = runProgress(run);
-    const model = buildSpurModel({ ...(run as object), progress } as never, board(progress, agents).items);
+    const model = buildSpurModel({ status: "cancelled", agents, facts, phases: [], lines: [], pace: { waiting: [] } });
     expect(Object.fromEntries(model.items.map(({ slug, stage }) => [slug, stage]))).toEqual({ parked: "Review", blocked: "Review", writing: "Implement", green: "To merge" });
     const trail = (slug: string) => model.items.find((item) => item.slug === slug)?.trail.map(({ status }) => status);
     expect(trail("parked")).toEqual(["done", "pending"]);
@@ -227,7 +223,7 @@ describe("the panel", () => {
   it("shows on the run what somebody has to know first", () => {
     const calm = build([]);
     const red = build([], { suite: { commit: "c4e109b0a1", at: "", ok: false } });
-    const text = (status: string, model: typeof calm, ending = false, interrupted = false) => badgeOf({ status, interrupted }, model, ending).text;
+    const text = (status: RunView["status"], model: typeof calm, ending = false, interrupted = false) => badgeOf({ status, ...(interrupted && { interrupted }) }, model, ending).text;
     expect([text("running", calm), text("running", red), text("running", red, true)]).toEqual(["Running", "Trunk Red", "Ending"]);
     expect([text("cancelled", red, true), text("completed", calm), text("error", calm), text("error", calm, false, true)]).toEqual(["Canceled", "Completed", "Failed", "Interrupted"]);
   });

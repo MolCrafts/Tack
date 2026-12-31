@@ -91,19 +91,17 @@ export function Telemetry({ run, model, live, facet, onFacet, area, onArea }) {
   return (
     <div className="ad-card ad-telemetry">
       <div className="ad-figures">
-        {pace && <Slots agents={pace.agents} />}
+        <Slots agents={pace.agents} />
         {gates.measured > 0 && <Gates {...gates} live={live} />}
         <Trunk {...trunk} waiting={stages.find(({ name }) => name === "To merge").items.length} live={live} />
-        {pace && (
-          <span className="ad-figure">
-            <span>
-              <b>{pace.merged.perHour}</b> merged/h
-            </span>
-            <span>
-              for <b>{pace.merged.hours} h</b>
-            </span>
+        <span className="ad-figure">
+          <span>
+            <b>{pace.merged.perHour}</b> merged/h
           </span>
-        )}
+          <span>
+            for <b>{pace.merged.hours} h</b>
+          </span>
+        </span>
       </div>
       <div className="ad-facets" role="group" aria-label="Filter items by state">
         {["working", "waiting", "deciding", "blocked", "merged"]

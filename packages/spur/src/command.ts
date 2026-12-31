@@ -14,18 +14,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
-import type { RunView } from "./runs.js";
+import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, webApi } from "@tack/devkit";
 import { gpuBudget, withGpus } from "./gpus.js";
+import { SPUR_API } from "./host.js";
 import { loadDirectory, readLoad, sampleHost } from "./load.js";
-import { latest, readJournal } from "./loop/journal.js";
-import { journalDirectory } from "./persist.js";
+import { hasJournal, latest, readJournal } from "./loop/journal.js";
 import { describeAdvice } from "./loop/tuning.js";
+import { journalDirectory } from "./persist.js";
 import { profileOf, renderProfile } from "./profile.js";
 import { renderReport, runReport } from "./report.js";
+import type { RunView } from "./runs.js";
 import { renderStats, runStats, together } from "./stats.js";
-
-const API = "/api/tack/spur";
 
 const USAGE = `Usage: tack spur <command> [options]
 
@@ -42,8 +41,8 @@ Commands:
                                cancel immediately, or finish active steps /
                                started items / already-queued items first
   stop <run-id> [--policy immediate|after-steps|after-items|after-queue]
-                               stop with explicit policy (same shorthand flags
-                               --immediate, --after-steps, --after-items, --after-queue)
+                               the same, after the active steps unless told
+                               otherwise (--immediate, --after-items … for short)
   pause <run-id> [--immediate|--after-steps]
                                pause new dispatches & step launches without
                                losing active work
@@ -73,8 +72,7 @@ Commands:
 Options for run:
   --args <json>                spur's args (target, goal, oracle, compute, ...), a JSON object
   --args-file <file>           the same, read from a file
-  args.chief_change with checkout, branch and check authorizes
-  checked local Spur changes by the chief (Codex and Rein, see the Spur guide).
+                               (args.chief_change lets the chief change Spur, see the guide)
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
   --title <title>              the new session's title (default: "Spur")
@@ -95,133 +93,71 @@ Examples:
   tack spur status <run-id> --follow
 `;
 
+const text = { type: "string" } as const;
+const flag = { type: "boolean" } as const;
+const POLICIES = { immediate: flag, "after-steps": flag, "after-items": flag, "after-queue": flag };
+const ARGS = { args: text, "args-file": text };
+const START = { ...ARGS, gpus: text, agents: text, provider: text, follow: flag };
+const COMMON = { url: text, "no-start": flag, json: flag, help: { ...flag, short: "h" } };
 /** The options each command reads, besides the common ones: any other is refused, or whoever gave it would think it did something. */
-const COMMON = ["url", "no-start", "json", "help"];
-const OPTIONS: Record<string, readonly string[]> = {
-  run: ["args", "args-file", "workspace", "session", "title", "gpus", "agents", "provider", "follow"],
-  resume: ["args", "args-file", "gpus", "agents", "more-waves", "provider", "follow"],
-  status: ["follow"],
-  cancel: ["immediate", "after-steps", "after-items", "after-queue"],
-  stop: ["policy", "immediate", "after-steps", "after-items", "after-queue"],
-  pause: ["immediate", "after-steps"],
-  unpause: [],
-  add: ["args", "args-file"],
-  stats: [],
-  profile: [],
-  report: ["window", "every", "out"],
+const OPTIONS = {
+  run: { ...START, workspace: text, session: text, title: text },
+  resume: { ...START, "more-waves": text },
+  status: { follow: flag },
+  cancel: POLICIES,
+  stop: { ...POLICIES, policy: text },
+  pause: { immediate: flag, "after-steps": flag },
+  unpause: {},
+  add: ARGS,
+  stats: {},
+  profile: {},
+  report: { window: text, every: text, out: text },
 };
-
-const time = (iso: string) => iso.slice(11, 19);
+const ALL = { ...COMMON, ...OPTIONS.run, ...OPTIONS.resume, ...OPTIONS.stop, ...OPTIONS.report };
 
 /** Lines describing what changed in a run since `seen`, oldest first; marks them seen. */
 export function progressLines(run: RunView, seen: Set<string>): string[] {
-  const events: { at: string; key: string; text: string }[] = [];
-  for (const agent of run.agents) {
-    const name = `agent #${agent.seq} ${agent.label}${agent.phase === undefined ? "" : ` [${agent.phase}]`}`;
-    events.push({ at: agent.startedAt, key: `a${agent.seq}:start`, text: `${name} started` });
-    if (agent.outcome !== "running") events.push({ at: agent.endedAt ?? agent.startedAt, key: `a${agent.seq}:end`, text: `${name} ${agent.outcome}` });
-  }
-  for (const line of run.lines) events.push({ at: line.at, key: `l${line.at}:${line.kind}:${line.text}`, text: line.kind === "phase" ? `phase ${line.text}` : line.text });
-  events.sort((a, b) => a.at.localeCompare(b.at));
+  const agents = run.agents.flatMap(({ seq, label, phase, outcome, startedAt, endedAt }) => {
+    const name = `agent #${seq} ${label} [${phase}]`;
+    return [{ at: startedAt, text: `${name} started` }, ...(endedAt === undefined ? [] : [{ at: endedAt, text: `${name} ${outcome}` }])];
+  });
+  const lines = run.lines.map(({ at, kind, text }) => ({ at, text: kind === "phase" ? `phase ${text}` : text }));
   const out: string[] = [];
-  for (const event of events) {
-    if (seen.has(event.key)) continue;
-    seen.add(event.key);
-    out.push(`${time(event.at)}  ${event.text}`);
+  for (const { at, text } of [...agents, ...lines].sort((a, b) => a.at.localeCompare(b.at))) {
+    if (seen.has(at + text)) continue;
+    seen.add(at + text);
+    out.push(`${at.slice(11, 19)}  ${text}`);
   }
   return out;
 }
 
-function summary(run: RunView): string {
-  const running = run.agents.filter((agent) => agent.outcome === "running").length;
-  return [
-    `run ${run.id}: ${run.status}${run.phase === undefined ? "" : `, phase ${run.phase}`}`,
-    `  agents: ${run.agents.length} started, ${running} running${run.saved === undefined ? "" : `; session ${run.saved.sessionId}; provider ${run.saved.provider}`}`,
-    ...(run.error === undefined ? [] : [`  error: ${run.error}`]),
-  ].join("\n");
+function summary({ id, status, phase, agents, saved, error }: RunView): string {
+  const running = agents.filter((agent) => agent.outcome === "running").length;
+  return `run ${id}: ${status}${phase === undefined ? "" : `, phase ${phase}`}\n  agents: ${agents.length} started, ${running} running; session ${saved!.sessionId}; provider ${saved!.provider}\n${error === undefined ? "" : `  error: ${error}\n`}`;
 }
 
-async function follow(deps: WebClientDeps, connection: WebConnection, runId: string, ctx: CommandContext, json: boolean): Promise<number> {
-  const seen = new Set<string>();
-  for (;;) {
-    const run = (await webApi(deps, connection, API, { query: { run: runId } })).run as RunView;
-    if (!json) for (const line of progressLines(run, seen)) ctx.out(`${line}\n`);
-    if (run.status !== "running") {
-      if (json) ctx.out(`${JSON.stringify(run, null, 2)}\n`);
-      else {
-        ctx.out(`${summary(run)}\n`);
-        if (run.value !== undefined && run.value !== null) ctx.out(`${typeof run.value === "string" ? run.value : JSON.stringify(run.value, null, 2)}\n`);
-      }
-      return run.status === "completed" ? 0 : 1;
-    }
-    await deps.sleep(5_000);
-  }
-}
-
-async function askGpus(): Promise<string> {
+async function askGpus(): Promise<number> {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
   try {
     for (;;) {
       const answer = (await terminal.question("How many GPUs may this run use at the same time? ")).trim();
-      if (/^\d+$/.test(answer)) return answer;
+      if (/^\d+$/.test(answer)) return Number(answer);
     }
   } finally {
     terminal.close();
   }
 }
 
-function readArgs(values: { args?: string; "args-file"?: string }, cwd: string): Record<string, unknown> | undefined {
-  if (values.args !== undefined && values["args-file"] !== undefined) throw new CommandError("pass --args or --args-file, not both");
-  const text = values["args-file"] !== undefined ? readFileSync(resolve(cwd, values["args-file"]), "utf8") : values.args;
-  if (text === undefined) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new CommandError(`spur's args are not JSON: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new CommandError("spur's args must be a JSON object");
-  return parsed as Record<string, unknown>;
-}
-
 export async function run(argv: string[], ctx: CommandContext, overrides: Partial<WebClientDeps> = {}): Promise<number> {
   const deps = { ...defaultWebClientDeps(), ...overrides };
   let parsed;
   try {
-    parsed = parseArgs({
-      args: argv,
-      allowPositionals: true,
-      options: {
-        args: { type: "string" },
-        "args-file": { type: "string" },
-        workspace: { type: "string" },
-        session: { type: "string" },
-        title: { type: "string" },
-        provider: { type: "string" },
-        agents: { type: "string" },
-        gpus: { type: "string" },
-        follow: { type: "boolean" },
-        url: { type: "string" },
-        "no-start": { type: "boolean" },
-        policy: { type: "string" },
-        immediate: { type: "boolean" },
-        "after-steps": { type: "boolean" },
-        "after-items": { type: "boolean" },
-        "after-queue": { type: "boolean" },
-        "more-waves": { type: "string" },
-        json: { type: "boolean" },
-        window: { type: "string" },
-        every: { type: "string" },
-        out: { type: "string" },
-        help: { type: "boolean", short: "h" },
-      },
-    });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: ALL });
   } catch (error) {
-    ctx.err(`tack spur: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
+    ctx.err(`tack spur: ${(error as Error).message}\n${USAGE}`);
     return 2;
   }
-  const { values, positionals } = parsed;
-  const [command, target] = positionals;
+  const { values, positionals: [command, ...ids] } = parsed;
   if (values.help || command === "help") {
     ctx.out(USAGE);
     return 0;
@@ -230,146 +166,153 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     ctx.err(USAGE);
     return 2;
   }
-  const workspace = resolve(deps.cwd, values.workspace ?? ".");
-  const json = values.json === true;
   try {
-    const reads = OPTIONS[command];
-    if (reads === undefined) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
-    const unread = Object.keys(values).filter((name) => !COMMON.includes(name) && !reads.includes(name));
-    if (unread.length > 0) throw new CommandError(`${command} does not take ${unread.map((name) => `--${name}`).join(", ")}`);
-    if (command === "profile") {
-      if (target === undefined) throw new CommandError("profile needs a run id");
-      const journals = journalDirectory();
-      // The journal of the run that carried it on has all of it.
-      const id = latest(journals, target);
-      let entries;
-      try {
-        entries = readJournal(journals, id);
-      } catch (error) {
-        throw new CommandError(`no journal of run ${id}: ${error instanceof Error ? error.message : String(error)}`);
+    return await perform(command, ids, values, ctx, deps);
+  } catch (error) {
+    if (!(error instanceof CommandError)) throw error;
+    ctx.err(`tack spur: ${error.message}\n`);
+    return 1;
+  }
+}
+
+type Values = ReturnType<typeof parseArgs<{ options: typeof ALL }>>["values"];
+
+async function perform(command: string, ids: string[], values: Values, ctx: CommandContext, deps: WebClientDeps): Promise<number> {
+  const { json, provider, session, title } = values;
+  const run = ids[0]!;
+  const say = (value: unknown, words: string): number => {
+    ctx.out(json ? `${JSON.stringify(value, null, 2)}\n` : words);
+    return 0;
+  };
+  const whole = (name: "agents" | "gpus" | "more-waves" | "window" | "every", least = 1): number | undefined => {
+    const given = values[name];
+    if (given === undefined) return undefined;
+    if (!/^\d+$/.test(given) || Number(given) < least) throw new CommandError(`--${name} must be a whole number, ${least} or more (got "${given}")`);
+    return Number(given);
+  };
+  const readArgs = (): Record<string, unknown> | undefined => {
+    const file = values["args-file"];
+    if (values.args !== undefined && file !== undefined) throw new CommandError("pass --args or --args-file, not both");
+    const given = file === undefined ? values.args : readFileSync(resolve(deps.cwd, file), "utf8");
+    if (given === undefined) return undefined;
+    try {
+      const args: unknown = JSON.parse(given);
+      if (typeof args === "object" && args !== null && !Array.isArray(args)) return args as Record<string, unknown>;
+    } catch (error) {
+      throw new CommandError(`spur's args are not JSON: ${(error as Error).message}`);
+    }
+    throw new CommandError("spur's args must be a JSON object");
+  };
+
+  const reads = (OPTIONS as Record<string, object>)[command];
+  if (reads === undefined) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
+  const unread = Object.keys(values).filter((name) => !(name in COMMON) && !(name in reads));
+  if (unread.length > 0) throw new CommandError(`${command} does not take ${unread.map((name) => `--${name}`).join(", ")}`);
+  if (command === "run" && run !== undefined) throw new CommandError(`run takes no positional argument (got "${run}"); pass spur's args with --args or --args-file`);
+  if (!["run", "stats", "report"].includes(command) && run === undefined) throw new CommandError(`${command} needs a run id`);
+
+  if (command === "profile") {
+    const journals = journalDirectory();
+    if (!hasJournal(journals, run)) throw new CommandError(`no journal of run ${run}`);
+    // The journal of the run that carried it on has all of it.
+    const profile = profileOf(readJournal(journals, latest(journals, run)));
+    return say(profile, `${renderProfile(profile)}${profile.advice.length > 0 ? `\nadvice of the chief:\n${profile.advice.map(describeAdvice).join("\n")}\n` : ""}`);
+  }
+
+  const workspace = resolve(deps.cwd, values.workspace ?? ".");
+  const web = await connectWeb(ctx, deps, { probe: `${SPUR_API}?session=none`, plugin: "@tack/spur", url: values.url, start: !values["no-start"], cwd: workspace });
+  const post = (action: string, body: object = {}) => webApi(deps, web, SPUR_API, { body: { action, run, ...body } });
+  const view = async (id: string) => (await webApi(deps, web, SPUR_API, { query: { run: id } })).run as RunView;
+  const follow = async (id: string): Promise<number> => {
+    const seen = new Set<string>();
+    for (;;) {
+      const now = await view(id);
+      if (!json) for (const line of progressLines(now, seen)) ctx.out(`${line}\n`);
+      if (now.status !== "running") {
+        say(now, `${summary(now)}${now.value ? `${JSON.stringify(now.value, null, 2)}\n` : ""}`);
+        return now.status === "completed" ? 0 : 1;
       }
-      const profile = profileOf(entries);
-      ctx.out(json ? `${JSON.stringify(profile, null, 2)}\n` : `${renderProfile(profile)}${profile.advice.length > 0 ? `\nadvice of the chief:\n${profile.advice.map(describeAdvice).join("\n")}\n` : ""}`);
-      return 0;
+      await deps.sleep(5_000);
     }
-    if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);
-    if (command === "run" && target !== undefined) throw new CommandError(`run takes no positional argument (got "${target}"); pass spur's args with --args or --args-file`);
-    const connection = await connectWeb(ctx, deps, { probe: `${API}?session=none`, plugin: "@tack/spur", ...(values.url !== undefined && { url: values.url }), start: values["no-start"] !== true, cwd: workspace });
-    if (command === "status") {
-      if (values.follow) return await follow(deps, connection, target!, ctx, json);
-      const run = (await webApi(deps, connection, API, { query: { run: target! } })).run as RunView;
-      ctx.out(json ? `${JSON.stringify(run, null, 2)}\n` : `${summary(run)}\n${progressLines(run, new Set()).slice(-10).join("\n")}\n`);
-      return 0;
+  };
+  const started = (answer: Record<string, unknown>, how: string): number | Promise<number> => {
+    const { runId, sessionId, jobId } = answer;
+    if (!json || !values.follow) {
+      say({ ...answer, web: web.origin }, `${how} run ${runId} in session ${sessionId}${jobId ? ` (job ${jobId})` : ""}\n  watch it in ${web.origin}: open the session, or the Spur panel; or: tack spur status ${runId} --follow\n`);
     }
-    if (command === "stats") {
-      const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
-      if (ids.length === 0) throw new CommandError("no run is going; name one");
-      const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
-      const reports = [...runs.map((run) => ({ title: `run ${run.id}`, stats: runStats(run) })), ...(runs.length > 1 ? [{ title: `all ${runs.length} runs together`, stats: runStats(together(runs)) }] : [])];
-      ctx.out(json ? `${JSON.stringify(reports.length === 1 ? reports[0]!.stats : reports, null, 2)}\n` : reports.map(({ title, stats }) => (reports.length === 1 ? "" : `== ${title}\n`) + renderStats(stats)).join("\n"));
-      return 0;
+    return values.follow ? follow(String(runId)) : 0;
+  };
+  /** The runs named, or every one that is going; several also as one. */
+  const named = async () => {
+    const wanted = ids.length > 0 ? ids : ((await webApi(deps, web, SPUR_API)).runs as RunView[]).filter(({ status }) => status === "running").map(({ id }) => id);
+    if (wanted.length === 0) throw new CommandError("no run is going; name one");
+    return async () => {
+      const runs = await Promise.all(wanted.map(view));
+      const each = runs.map((one) => ({ title: `spur ${one.id.slice(0, 8)}`, run: one }));
+      return runs.length === 1 ? each : [...each, { title: `All ${runs.length} runs`, run: together(runs) }];
+    };
+  };
+
+  switch (command) {
+    case "status": {
+      if (values.follow) return follow(run);
+      const now = await view(run);
+      return say(now, `${summary(now)}${progressLines(now, new Set()).slice(-10).join("\n")}\n`);
     }
-    if (command === "report") {
-      const minutes = (name: "window" | "every") => {
-        if (values[name] !== undefined && !/^[1-9]\d*$/.test(values[name])) throw new CommandError(`--${name} must be a positive whole number of minutes (got "${values[name]}")`);
-        return values[name] === undefined ? undefined : Number(values[name]);
-      };
-      const every = minutes("every");
-      const windowMin = minutes("window") ?? every ?? 30;
-      const ids = positionals.length > 1 ? positionals.slice(1) : ((await webApi(deps, connection, API)).runs as RunView[]).filter((run) => run.status === "running").map((run) => run.id);
-      if (ids.length === 0) throw new CommandError("no run is going; name one");
+    case "stats": {
+      const stats = (await (await named())()).map(({ title, run }) => ({ title, stats: runStats(run) }));
+      if (stats.length === 1) return say(stats[0]!.stats, renderStats(stats[0]!.stats));
+      return say(stats, stats.map(({ title, stats }) => `== ${title}\n${renderStats(stats)}`).join("\n"));
+    }
+    case "report": {
+      const every = whole("every");
+      const windowMin = whole("window") ?? every ?? 30;
+      const look = await named();
       const stop = every === undefined ? undefined : sampleHost(loadDirectory());
       try {
         for (;;) {
-          const runs = await Promise.all(ids.map(async (id) => (await webApi(deps, connection, API, { query: { run: id } })).run as RunView));
-          const going = runs.some((run) => run.status === "running");
-          const views = runs.length === 1 ? runs : [...runs, together(runs)];
-          const reports = views.map((run, i) => ({ title: i === runs.length ? `All ${runs.length} runs` : `spur ${run.id.slice(0, 8)}`, report: runReport(run, readLoad(loadDirectory()), windowMin) }));
+          const runs = await look();
+          const reports = runs.map(({ title, run }) => ({ title, report: runReport(run, readLoad(loadDirectory()), windowMin) }));
           const text = json ? `${JSON.stringify(reports, null, 2)}\n` : reports.map(({ title, report }) => renderReport(report, title)).join("\n");
           ctx.out(text);
           if (values.out !== undefined) writeFileSync(resolve(deps.cwd, values.out), text);
-          if (every === undefined || !going) return 0;
+          if (every === undefined || !runs.some(({ run }) => run.status === "running")) return 0;
           await deps.sleep(every * 60_000);
         }
       } finally {
         stop?.();
       }
     }
-    if (command === "add") {
-      const items = readArgs(values, deps.cwd)?.items;
-      if (!Array.isArray(items)) throw new CommandError('add needs --args or --args-file with {"items": [...]}');
-      const done = await webApi(deps, connection, API, { body: { action: "add", run: target, items } });
-      ctx.out(json ? `${JSON.stringify(done)}\n` : `${String(done.said)}\n`);
-      return 0;
+    case "add": {
+      const done = await post("add", { items: readArgs()?.items });
+      return say(done, `${done.said}\n`);
     }
-    if (command === "pause") {
+    case "pause": {
       if (values.immediate && values["after-steps"]) throw new CommandError("pick one pause mode: --immediate or --after-steps");
       const mode = values.immediate ? "immediate" : "after_steps";
-      const done = await webApi(deps, connection, API, { body: { action: "pause", run: target, mode } });
-      ctx.out(json ? `${JSON.stringify(done)}\n` : `paused ${target} (${mode}); run tack spur unpause ${target} to resume\n`);
-      return 0;
+      return say(await post("pause", { mode }), `paused ${run} (${mode}); run tack spur unpause ${run} to resume\n`);
     }
-    if (command === "unpause") {
-      const done = await webApi(deps, connection, API, { body: { action: "unpause", run: target } });
-      ctx.out(json ? `${JSON.stringify(done)}\n` : `resumed ${target}\n`);
-      return 0;
+    case "unpause":
+      return say(await post("unpause"), `resumed ${run}\n`);
+    case "cancel":
+    case "stop": {
+      const picked = new Set(Object.keys(POLICIES).filter((name) => values[name as keyof typeof POLICIES]).concat(values.policy ?? []).map((name) => name.replaceAll("-", "_")));
+      if (picked.size > 1) throw new CommandError(`pick one stop policy (got ${[...picked].join(", ")})`);
+      const [policy = command === "stop" ? "after_steps" : "immediate"] = picked;
+      if (policy === "immediate") return say(await post("cancel"), `cancelled ${run}\n`);
+      const done = await (command === "cancel" && policy === "after_steps" ? post("end") : post("stop", { policy }));
+      return say(done, `${run}: ${done.status ?? `stopping (${policy})`}; tack spur status ${run} --follow waits for it\n`);
     }
-    if (command === "cancel" || command === "stop") {
-      const picked = [
-        values.immediate ? "immediate" : undefined,
-        values["after-steps"] ? "after_steps" : undefined,
-        values["after-items"] ? "after_items" : undefined,
-        values["after-queue"] ? "after_queue" : undefined,
-        values.policy?.replace(/-/g, "_"),
-      ].filter((one): one is string => one !== undefined);
-      const unique = [...new Set(picked)];
-      if (unique.length > 1) throw new CommandError(`pick one stop policy (got ${unique.join(", ")})`);
-      const policy = unique[0] ?? (command === "stop" ? "after_steps" : "immediate");
-      if (!["immediate", "after_steps", "after_items", "after_queue"].includes(policy)) {
-        throw new CommandError(`unknown stop policy "${policy}"; choose immediate, after-steps, after-items or after-queue`);
-      }
-      if (policy === "immediate") {
-        const done = await webApi(deps, connection, API, { body: { action: "cancel", run: target } });
-        ctx.out(json ? `${JSON.stringify(done)}\n` : `cancelled ${target}\n`);
-        return 0;
-      }
-      const done = await webApi(deps, connection, API, {
-        body: policy === "after_steps" && command === "cancel" ? { action: "end", run: target } : { action: "stop", run: target, policy },
-      });
-      ctx.out(json ? `${JSON.stringify(done)}\n` : `${target}: ${String(done.status ?? `stopping (${policy})`)}; tack spur status ${target} --follow waits for it\n`);
-      return 0;
+    case "resume":
+      return started(await post("resume", { args: readArgs(), agents: whole("agents"), more_waves: whole("more-waves"), gpu_budget: whole("gpus", 0), provider }), "carrying on as");
+    default: {
+      if (session !== undefined && (values.workspace !== undefined || title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
+      let args = readArgs();
+      const agents = whole("agents");
+      const gpus = whole("gpus", 0) ?? (gpuBudget(args) === "unasked" && process.stdin.isTTY ? await askGpus() : undefined);
+      if (gpus !== undefined) args = withGpus(args, gpus);
+      if (agents !== undefined) args = { ...args, agents };
+      return started(await post("run", { ...(session === undefined ? { workspace, title } : { session }), args, provider }), "started spur:");
     }
-    if (values.agents !== undefined && !/^[1-9]\d*$/.test(values.agents)) throw new CommandError(`--agents must be a positive whole number (got "${values.agents}")`);
-    if (values["more-waves"] !== undefined && !/^[1-9]\d*$/.test(values["more-waves"])) throw new CommandError(`--more-waves must be a positive whole number (got "${values["more-waves"]}")`);
-    const agents = values.agents === undefined ? {} : { agents: Number(values.agents) };
-    const moreWaves = values["more-waves"] === undefined ? {} : { more_waves: Number(values["more-waves"]) };
-    if (command === "run" && values.session !== undefined && (values.workspace !== undefined || values.title !== undefined)) throw new CommandError("--session joins an existing session; --workspace and --title apply only to a new one");
-    if (values.gpus !== undefined && !/^\d+$/.test(values.gpus)) throw new CommandError(`--gpus must be a whole number (got "${values.gpus}")`);
-    let given = readArgs(values, deps.cwd);
-    if (command === "run") {
-      const gpus = values.gpus ?? (gpuBudget(given) === "unasked" && process.stdin.isTTY ? await askGpus() : undefined);
-      if (gpus !== undefined) given = withGpus(given, Number(gpus));
-    }
-    const started = await webApi(deps, connection, API, {
-      body:
-        command === "resume"
-          ? { action: "resume", run: target, ...(given !== undefined && { args: given }), ...agents, ...moreWaves, ...(values.gpus !== undefined && { gpu_budget: Number(values.gpus) }), ...(values.provider !== undefined && { provider: values.provider }) }
-          : {
-              action: "run",
-              ...(values.session !== undefined ? { session: values.session } : { workspace, ...(values.title !== undefined && { title: values.title }) }),
-              ...((given !== undefined || values.agents !== undefined) && { args: { ...given, ...agents } }),
-              ...(values.provider !== undefined && { provider: values.provider }),
-            },
-    });
-    if (json && !values.follow) ctx.out(`${JSON.stringify({ ...started, web: connection.origin }, null, 2)}\n`);
-    else if (!json) {
-      ctx.out(`${command === "resume" ? "carrying on as" : "started spur:"} run ${String(started.runId)} in session ${String(started.sessionId)}${started.jobId === null ? "" : ` (job ${String(started.jobId)})`}\n`);
-      ctx.out(`  watch it in ${connection.origin}: open the session, or the Spur panel; or: tack spur status ${String(started.runId)} --follow\n`);
-    }
-    return values.follow ? await follow(deps, connection, String(started.runId), ctx, json) : 0;
-  } catch (error) {
-    if (!(error instanceof CommandError)) throw error;
-    ctx.err(`tack spur: ${error.message}\n`);
-    return 1;
   }
 }

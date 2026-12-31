@@ -1,121 +1,20 @@
-import { spurState } from "../../../scripts/plugin-viewers/state.ts";
-import { ITEM_STEPS, type RunProgress, type ItemProgress } from "../src/progress.ts";
-import type { ItemFact, RulingFact, RunFacts } from "../src/facts.ts";
+// What the panel shows of a run, from its facts and agent calls: every item at a stage, in a state, with its reasons.
+import { type ItemFact, noFacts, type RulingFact, type RunFacts } from "../src/facts.ts";
 import type { Pace } from "../src/pace.ts";
-import type { RunAgent } from "../src/runs.ts";
-
-const steps = ITEM_STEPS;
-/** What the panel calls the states of an item; one at work or waiting for its merge is shown by its steps. */
-const NAMES = { merged: "merged", again: "continuing", parked: "continuing", handed_over: "blocked", blocked: "blocked", unfinished: "unfinished" };
-
-export function speeds(item: Pick<ItemProgress, "speeds" | "needs">) {
-  return item.speeds.map((speed) => {
-    const target = speed.than === "oracle" ? item.needs[speed.backend] : undefined;
-    return { ...speed, target, met: target === undefined ? undefined : speed.ratio >= target };
-  });
-}
-
-/** What one looks for first is on top; a long run has hundreds of items, most of them merged. */
-const GROUPS = [
-  ["At work", ["running"]],
-  ["Blocked", ["blocked"]],
-  ["Waiting", ["pending", "continuing", "unfinished"]],
-  ["Merged", ["merged"]],
-] as const;
-
-export const grouped = <T extends { status: string }>(items: readonly T[]) =>
-  GROUPS.map(([label, of]) => ({ label, items: items.filter((item) => (of as readonly string[]).includes(item.status)) })).filter((group) => group.items.length > 0);
-
-export interface BoardRow {
-  id: string;
-  name: string;
-  item: ItemProgress;
-  status: string;
-  progress: ReturnType<typeof spurState>;
-  meta: string;
-  trail: { title: string; status: string; elapsed: string }[];
-  height: number;
-}
-
-const HALTS: ReadonlySet<string> = new Set(["blocked", "handed_over", "parked", "again", "unfinished"]);
-
-/** The step an item stopped at: a gate, a decision or the end of the run held it there. */
-function haltedAt(state: string, calls: readonly RunAgent[]): string | undefined {
-  if (!HALTS.has(state) || calls.some((call) => call.outcome === "running" && steps.includes(call.phase ?? ""))) return undefined;
-  // Its last call may be the one that decides about it, which is no step.
-  return calls.findLast(({ phase }) => phase !== undefined && steps.includes(phase))?.phase;
-}
-
-export function board(progress: RunProgress, agents: RunAgent[]) {
-  const byItem = Map.groupBy(agents, (agent) => agent.item);
-  const items: BoardRow[] = progress.items.map((item) => {
-    const calls = byItem.get(item.slug) ?? [];
-    const { state } = item;
-    // Its progress counts an item that rests as through all steps; here it is through those before the one it stopped at.
-    const stopped = steps.indexOf(haltedAt(state, calls) ?? "");
-    const trail = steps.map((title, index) => {
-      const agent = calls.findLast((c) => c.phase === title);
-      let status = "pending";
-      if (agent?.outcome === "running") status = "running";
-      else if ((index === stopped && state === "blocked") || agent?.outcome === "failed") status = "failed";
-      else if ((stopped < 0 || index < stopped) && item.through.includes(title)) status = "done";
-      // Not every item is reviewed: tooling is not, nor any item of a run with review off.
-      if (title === "Review" && !agent && (state === "merged" || state === "green" || calls.some((c) => steps.indexOf(c.phase ?? "") > index))) status = "skipped";
-      return {
-        title,
-        status,
-        elapsed: agent?.label ?? (item.continued && title === "Implement" ? "Continued from an earlier run" : ""),
-      };
-    });
-    const status = NAMES[state as keyof typeof NAMES] ?? (state === "green" || trail.some((s) => s.status === "running") ? "running" : "pending");
-    const best = Math.max(...item.speeds.map((s) => s.ratio));
-    const meta = [
-      item.round > 0 && "census " + item.round,
-      item.continued ? "continued" : item.attempt + " attempt" + (item.attempt === 1 ? "" : "s"),
-      // None: an earlier part of the run did the work.
-      calls.length > 0 && calls.length + " call" + (calls.length === 1 ? "" : "s"),
-    ].filter(Boolean).join(" · ");
-    return {
-      id: JSON.stringify([item.round, item.slug]),
-      name: item.slug,
-      item,
-      status,
-      progress: spurState(status, trail, best),
-      meta,
-      trail,
-      height: 52,
-    };
-  });
-  const tallies = [
-    ["merged", "done"],
-    ["running", "partial"],
-    ["blocked", "failed"],
-  ].map(([label, status]) => ({
-    label,
-    status,
-    count: items.filter((i) => i.progress.tone === status).length,
-  }));
-  return { items, tallies };
-}
-
-/* --------------------------------------------------------------------------
- * High-Density Multi-Scale View Models (100 – 1,000+ Concurrent Agents)
- * -------------------------------------------------------------------------- */
+import { ITEM_STEPS, type ItemProgress, runProgress } from "../src/progress.ts";
+import type { RunAgent, RunView } from "../src/runs.ts";
 
 export type SwarmTone = "working" | "waiting" | "deciding" | "blocked" | "merged";
 
 /** What the panel calls the state a mark shows. */
 export const TONE_NAMES: Record<SwarmTone, string> = { working: "Working", waiting: "Waiting", deciding: "Deciding", blocked: "Blocked", merged: "Merged" };
 
-export const FLOW_STAGES = [
-  "Queue",
-  "Implement",
-  "Review",
-  "To merge",
-  "Merged",
-] as const;
+const FLOW_STAGES = ["Queue", "Implement", "Review", "To merge", "Merged"] as const;
+type FlowStage = (typeof FLOW_STAGES)[number];
 
-export type FlowStage = (typeof FLOW_STAGES)[number];
+type Trail = { title: string; status: "pending" | "running" | "failed" | "done" | "skipped" }[];
+/** What an item waits for, and since when. */
+type Wait = { why: string; since: string; for?: string };
 
 export interface SwarmItem {
   slug: string;
@@ -129,18 +28,16 @@ export interface SwarmItem {
   /** Why it is where it is, in a few words. */
   hint: string;
   note?: string;
-  /** What it waits for, and since when. */
-  wait?: { why: string; since: string; for?: string };
+  wait?: Wait;
   /** What was decided about it last, and is no longer open. */
   decision?: string;
-  since: string;
   /** When it came to its stage: what moved last is drawn last. */
   movedAt: string;
   /** The items it comes after. */
   after: string[];
   gates: ReturnType<typeof speeds>;
   attempt: number;
-  trail: BoardRow["trail"];
+  trail: Trail;
   /** The step before the one it is at. */
   from?: string;
 }
@@ -154,77 +51,84 @@ export interface AreaView {
   rulings: RulingFact[];
 }
 
-/** What a ruling is called: the matter, and what became of it. */
-const MATTERS: Record<RulingFact["kind"], string> = { claim: "Claim", question: "Question", stuck: "Stuck", merge: "Merge" };
-const RULED: Record<RulingFact["kind"], Record<string, string>> = {
-  claim: { go_on: "taken on", give_up: "given up" },
-  question: { go_on: "answered", give_up: "given up" },
-  stuck: { go_on: "goes on another way", accept: "accepted", give_up: "given up" },
-  merge: { accept: "approved", go_on: "sent back", give_up: "refused" },
-};
-export const rulingName = ({ kind, decision }: Pick<RulingFact, "kind" | "decision">): string => `${MATTERS[kind] ?? kind} ${RULED[kind]?.[decision] ?? decision.replaceAll("_", " ")}`;
+const speeds = (item: ItemProgress) =>
+  item.speeds.map((speed) => {
+    const target = speed.than === "oracle" ? item.needs[speed.backend] : undefined;
+    return { ...speed, target, met: target === undefined ? undefined : speed.ratio >= target };
+  });
 
-/** The areas of a run; one that has none is one area, once its lead has ruled. */
-function areasOf(facts: RunFacts | undefined, items: SwarmItem[]): AreaView[] {
-  const rulings = facts?.rulings ?? [];
-  const areas = facts?.areas ?? [];
-  const view = (id: string, name: string, its: SwarmItem[], said: RulingFact[]) => ({ id, name, items: its, merged: its.filter(({ tone }) => tone === "merged").length, rulings: said });
-  if (areas.length === 0) return rulings.length === 0 ? [] : [view(rulings[0]!.area, "All items", items, rulings)];
-  // An item without an area is one of the first, as the loop has it.
-  const known = new Set(areas.map(({ id }) => id));
-  const idOf = ({ areaId }: SwarmItem) => (areaId !== undefined && known.has(areaId) ? areaId : areas[0]!.id);
-  return areas.map(({ id, name }) => view(id, name, items.filter((item) => idOf(item) === id), rulings.filter(({ area }) => area === id)));
+const HALTS: ReadonlySet<string> = new Set(["blocked", "handed_over", "parked", "again", "unfinished"]);
+const isStep = ({ phase }: RunAgent) => ITEM_STEPS.includes(phase!);
+
+/** The step an item stopped at: a gate, a decision or the end of the run held it there. */
+function haltedAt(state: string, calls: readonly RunAgent[]): string | undefined {
+  if (!HALTS.has(state) || calls.some((call) => call.outcome === "running" && isStep(call))) return undefined;
+  // Its last call may be the one that decides about it, which is no step.
+  return calls.findLast(isStep)?.phase;
 }
 
-export interface StageCluster {
-  name: FlowStage;
-  items: SwarmItem[];
+function trailOf({ state, through }: ItemProgress, calls: readonly RunAgent[], halted: string | undefined): Trail {
+  // Its progress counts an item that rests as through all steps; here it is through those before the one it stopped at.
+  const past = through.slice(0, halted === undefined ? undefined : ITEM_STEPS.indexOf(halted));
+  return ITEM_STEPS.map((title) => {
+    const last = calls.findLast(({ phase }) => phase === title);
+    if (last?.outcome === "running") return { title, status: "running" };
+    // Not every item is reviewed: tooling is not, nor any item of a run with review off.
+    if (title === "Review" && !last && (state === "merged" || state === "green")) return { title, status: "skipped" };
+    if ((title === halted && state === "blocked") || last?.outcome === "failed") return { title, status: "failed" };
+    return { title, status: past.includes(title) ? "done" : "pending" };
+  });
 }
 
 /** `state`: what the loop said last. The progress of a run that ended calls every open item unfinished. */
-function stageOfItem(item: ItemProgress | ItemFact, state: string, calls: readonly RunAgent[], row?: BoardRow): FlowStage {
+function stageOf(state: ItemFact["state"], halted: string | undefined, trail: Trail): FlowStage {
   if (state === "merged") return "Merged";
   if (state === "green") return "To merge";
   if (state === "queued" || state === "later") return "Queue";
-  const halted = haltedAt(item.state, calls);
-  if (halted) return halted as FlowStage;
-  const running = row?.trail.find((s) => s.status === "running")?.title;
-  if (running && (FLOW_STAGES as readonly string[]).includes(running)) return running as FlowStage;
-  const failed = row?.trail.findLast((s) => s.status === "failed")?.title;
-  if (failed && (FLOW_STAGES as readonly string[]).includes(failed)) return failed as FlowStage;
-  const done = row?.trail.findLast((s) => s.status === "done")?.title;
-  if (done) {
-    const idx = ITEM_STEPS.indexOf(done);
-    const next = ITEM_STEPS[Math.min(ITEM_STEPS.length - 1, idx + 1)];
-    if (next && (FLOW_STAGES as readonly string[]).includes(next)) return next as FlowStage;
-  }
-  return state === "writing" ? "Implement" : "Queue";
+  const last = (status: string) => trail.findLast((step) => step.status === status)?.title;
+  const at = halted ?? last("running") ?? last("failed") ?? (last("done") ? "Review" : state === "writing" ? "Implement" : "Queue");
+  return at as FlowStage;
 }
 
-function toneOfItem(item: ItemProgress | ItemFact, row: BoardRow | undefined, waitReason: string | undefined, live: boolean): SwarmTone {
-  if (item.state === "merged") return "merged";
-  if (item.state === "blocked" || item.state === "handed_over") return "blocked";
-  if (live && item.asks) return "deciding";
-  if (live && row?.trail.some((s) => s.status === "running")) return "working";
-  if (waitReason || item.state === "queued" || item.state === "green" || item.state === "parked" || item.state === "again" || item.state === "later")
-    return "waiting";
-  return live && item.state === "writing" ? "working" : "waiting";
+function toneOf({ state, asks }: ItemProgress, trail: Trail, waits: boolean, live: boolean): SwarmTone {
+  if (state === "merged") return "merged";
+  if (state === "blocked" || state === "handed_over") return "blocked";
+  if (live && asks) return "deciding";
+  if (live && (trail.some(({ status }) => status === "running") || (state === "writing" && !waits))) return "working";
+  return "waiting";
 }
 
 /** A few words beside the name of an item. */
-function hintOf(item: ItemProgress | ItemFact, { tone, wait, open }: { tone: SwarmTone; wait?: SwarmItem["wait"]; open: string[] }): string {
-  if (tone === "merged") return item.speeds.length > 0 ? `${Math.max(...item.speeds.map((speed) => speed.ratio)).toFixed(2)}×` : "";
+function hintOf(item: ItemProgress, tone: SwarmTone, wait: Wait | undefined, open: string[]): string {
+  if (tone === "merged") return item.speeds.length > 0 ? `${Math.max(...item.speeds.map(({ ratio }) => ratio)).toFixed(2)}×` : "";
   if (wait?.for) return `${wait.for} is being changed`;
   if (open.length > 0) return `after ${open.join(", ")}`;
   return item.note ?? wait?.why ?? "";
 }
 
-function saidOf({ stage, tone, from }: SwarmItem): string {
+/** What a ruling is called: the matter, and what became of it. */
+const RULED: Record<RulingFact["kind"], Record<string, string>> = {
+  claim: { name: "Claim", go_on: "taken on", give_up: "given up" },
+  question: { name: "Question", go_on: "answered", give_up: "given up" },
+  stuck: { name: "Stuck", go_on: "goes on another way", accept: "accepted", give_up: "given up" },
+  merge: { name: "Merge", accept: "approved", go_on: "sent back", give_up: "refused" },
+};
+export const rulingName = ({ kind, decision }: Pick<RulingFact, "kind" | "decision">): string => `${RULED[kind].name} ${RULED[kind][decision] ?? decision}`;
+
+/** The areas of a run; one that has none is one area, once its lead has ruled. */
+function areasOf({ areas, rulings = [] }: RunFacts, items: SwarmItem[]): AreaView[] {
+  const view = (id: string, name: string, its: SwarmItem[], said: RulingFact[]) => ({ id, name, items: its, merged: its.filter(({ tone }) => tone === "merged").length, rulings: said });
+  if (areas.length === 0) return rulings.length === 0 ? [] : [view(rulings[0]!.area, "All items", items, rulings)];
+  // An item without an area is one of the first, as the loop has it.
+  const idOf = ({ areaId }: SwarmItem) => areas.find(({ id }) => id === areaId)?.id ?? areas[0]!.id;
+  return areas.map(({ id, name }) => view(id, name, items.filter((item) => idOf(item) === id), rulings.filter(({ area }) => area === id)));
+}
+
+function saidOf({ stage, tone, from = "Queue" }: SwarmItem): string {
   if (tone === "deciding") return "an agent decides how it goes on";
   if (tone === "blocked") return `blocked at ${stage}`;
   if (stage === "Queue") return "→ Queue";
-  const before = stage === "Merged" ? "To merge" : stage === "To merge" ? "Review" : (from ?? "Queue");
-  return `${before} → ${stage}`;
+  return `${stage === "Merged" ? "To merge" : stage === "To merge" ? "Review" : from} → ${stage}`;
 }
 
 /** What happened last, for the line at the bottom. */
@@ -234,92 +138,66 @@ function latestOf(items: readonly SwarmItem[]) {
 }
 
 /** The state of the run in the toolbar: what somebody has to know first. */
-export function badgeOf({ status, interrupted, paused, stopPolicy }: { status: string; interrupted?: boolean; paused?: boolean; stopPolicy?: string }, { trunk }: Pick<SpurModel, "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
+export function badgeOf({ status, interrupted, paused, stopPolicy }: Pick<RunView, "status" | "interrupted" | "paused" | "stopPolicy">, { trunk }: Pick<SpurModel, "trunk">, ending: boolean): { tone: "accent" | "neutral" | "success" | "warning" | "danger"; text: string } {
   if (status === "cancelled") return { tone: "neutral", text: "Canceled" };
   if (status === "completed") return { tone: "success", text: "Completed" };
-  if (status !== "running") return { tone: "danger", text: interrupted ? "Interrupted" : "Failed" };
+  if (status === "error") return { tone: "danger", text: interrupted ? "Interrupted" : "Failed" };
   if (paused) return { tone: "warning", text: "Paused" };
   if (ending || stopPolicy) return { tone: "neutral", text: stopPolicy === "after_items" ? "Stopping Items" : stopPolicy === "after_queue" ? "Draining Queue" : "Ending" };
   if (trunk.suite?.ok === false) return { tone: "danger", text: "Trunk Red" };
   return { tone: "accent", text: "Running" };
 }
 
-export function buildSpurModel(
-  run: {
-    status: string;
-    agents: RunAgent[];
-    progress: RunProgress;
-    facts?: RunFacts;
-    pace?: Pace;
-    saved?: { args?: { target_branch?: string; [name: string]: unknown } };
-  },
-  rows: BoardRow[],
-) {
+export function buildSpurModel(run: Parameters<typeof runProgress>[0] & { pace: Pick<Pace, "waiting"> }) {
   const live = run.status === "running";
-  const rowBySlug = new Map(rows.map((r) => [r.item.slug, r]));
-  const areaNames = new Map((run.facts?.areas ?? []).map((a) => [a.id, a.name]));
-  const rulings = run.facts?.rulings ?? [];
-  const waitBySlug = new Map<string, { why: string; since: string; for?: string }>();
-  for (const group of run.pace?.waiting ?? []) {
-    for (const w of group.items) waitBySlug.set(w.slug, { why: group.why, since: w.since, for: w.for });
-  }
-  const byItemCalls = Map.groupBy(run.agents, (a) => a.item);
+  const { facts = noFacts() } = run;
+  const areaNames = new Map(facts.areas.map(({ id, name }) => [id, name]));
+  const waits = new Map(run.pace.waiting.flatMap(({ why, items }) => items.map(({ slug, ...wait }): [string, Wait] => [slug, { why, ...wait }])));
+  const callsOf = Map.groupBy(run.agents, ({ item }) => item);
 
-  // Merge progress.items with facts.items so queued/waiting items are always represented in the swarm.
-  const mergedMap = new Map<string, ItemProgress | ItemFact>();
-  for (const item of run.progress.items) mergedMap.set(item.slug, item);
-  for (const fact of Object.values(run.facts?.items ?? {})) {
-    if (!mergedMap.has(fact.slug)) mergedMap.set(fact.slug, fact);
-  }
+  const items = runProgress(run).items.map((item): SwarmItem => {
+    const { slug, state, area, after = [], note, attempt } = item;
+    const calls = callsOf.get(slug) ?? [];
+    const halted = haltedAt(state, calls);
+    const trail = trailOf(item, calls, halted);
+    const open = after.filter((one) => facts.items[one]?.state !== "merged");
+    const waiting = waits.get(slug);
+    const wait = waiting && waiting.for === undefined && state === "queued" && open.length > 0 ? { ...waiting, why: open.join(", ") } : waiting;
+    const tone = toneOf(item, trail, wait !== undefined, live);
+    const last = calls.at(-1);
+    return {
+      slug,
+      area: area && (areaNames.get(area) ?? area),
+      areaId: area,
+      rulings: facts.rulings?.filter((ruling) => ruling.slug === slug) ?? [],
+      stage: stageOf(facts.items[slug]!.state, halted, trail),
+      tone,
+      hint: hintOf(item, tone, wait, open),
+      note,
+      wait,
+      decision: item.asks ? undefined : item.decision,
+      movedAt: last !== undefined && last.startedAt > item.since ? last.startedAt : item.since,
+      after,
+      gates: speeds(item),
+      attempt,
+      trail,
+      from: calls.findLast(({ phase }) => phase !== last?.phase)?.phase,
+    };
+  }).toSorted((a, b) => a.slug.localeCompare(b.slug));
 
-  const merged = new Set([...mergedMap.values()].flatMap((item) => (item.state === "merged" ? [item.slug] : [])));
-  const items = [...mergedMap.values()]
-    .map((raw): SwarmItem => {
-      const row = rowBySlug.get(raw.slug);
-      const calls = byItemCalls.get(raw.slug) ?? [];
-      const stage = stageOfItem(raw, run.facts?.items[raw.slug]?.state ?? raw.state, calls, row);
-      const after = raw.after ?? [];
-      const open = after.filter((slug) => !merged.has(slug));
-      const waiting = waitBySlug.get(raw.slug);
-      const wait = waiting && waiting.for === undefined && raw.state === "queued" && open.length > 0 ? { ...waiting, why: open.join(", ") } : waiting;
-      const tone = toneOfItem(raw, row, wait?.why, live);
-      const last = calls.at(-1);
-      return {
-        slug: raw.slug,
-        area: raw.area && (areaNames.get(raw.area) ?? raw.area),
-        areaId: raw.area,
-        rulings: rulings.filter(({ slug }) => slug === raw.slug),
-        stage,
-        tone,
-        hint: hintOf(raw, { tone, wait, open }),
-        note: raw.note,
-        wait,
-        decision: raw.asks ? undefined : raw.decision,
-        since: raw.since,
-        movedAt: last !== undefined && last.startedAt > raw.since ? last.startedAt : raw.since,
-        after,
-        gates: speeds(raw),
-        attempt: raw.attempt,
-        trail: row?.trail ?? [],
-        from: calls.findLast((call) => call.phase !== last?.phase)?.phase,
-      };
-    })
-    .toSorted((a, b) => a.slug.localeCompare(b.slug));
-
-  const gates = items.flatMap((item) => item.gates).filter((gate) => gate.met !== undefined);
-  const suite = run.facts?.suite;
+  const gates = items.flatMap((item) => item.gates).filter(({ met }) => met !== undefined);
   return {
     items,
     /** How many items are in each state. */
-    counts: Object.fromEntries((Object.keys(TONE_NAMES) as SwarmTone[]).map((tone) => [tone, items.filter((item) => item.tone === tone).length])) as Record<SwarmTone, number>,
-    stages: FLOW_STAGES.map((name): StageCluster => ({ name, items: items.filter((item) => item.stage === name) })),
-    areas: areasOf(run.facts, items),
+    counts: Object.fromEntries(Object.keys(TONE_NAMES).map((tone) => [tone, items.filter((item) => item.tone === tone).length])) as Record<SwarmTone, number>,
+    stages: FLOW_STAGES.map((name) => ({ name, items: items.filter(({ stage }) => stage === name) })),
+    areas: areasOf(facts, items),
     /** What the chief of staff reported, the newest first. */
-    reports: (run.facts?.reports ?? []).toReversed(),
+    reports: facts.reports?.toReversed() ?? [],
     /** Speed gates met, of those measured. */
-    gates: { met: gates.filter((gate) => gate.met).length, measured: gates.length },
-    sentBack: items.filter((item) => item.attempt > 1 && item.tone !== "merged").length,
-    trunk: { name: run.saved?.args?.target_branch || "trunk", suite },
+    gates: { met: gates.filter(({ met }) => met).length, measured: gates.length },
+    sentBack: items.filter(({ attempt, tone }) => attempt > 1 && tone !== "merged").length,
+    trunk: { name: (run.saved?.args as { target_branch?: string } | undefined)?.target_branch || "trunk", suite: facts.suite },
     latest: latestOf(items),
   };
 }

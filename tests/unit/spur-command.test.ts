@@ -33,7 +33,7 @@ function context() {
   return { ctx: { home, out: (text: string) => out.push(text), err: (text: string) => err.push(text) }, out, err, home };
 }
 
-const base: RunView = { id: "run-1", name: "spur", description: "", phases: [], status: "running", agents: [], lines: [], startedAt: "2026-12-12T20:00:00.000Z" };
+const base: RunView = { id: "run-1", name: "spur", description: "", phases: [], saved: { provider: "codex", sessionId: "session-9", cwd: "/w" }, status: "running", agents: [], lines: [], startedAt: "2026-12-12T20:00:00.000Z" };
 
 describe("tack spur", () => {
   it("starts tack web when no login answers, then posts the run with its workspace, title and args", async () => {

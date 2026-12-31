@@ -1,5 +1,5 @@
 /**
- * Start a spur run under a live agent, the way DSH's own `workflow` tool
+ * Starts a spur run under a live agent, the way DSH's own `workflow` tool
  * starts one in the background: the run is an owned job (its settlement reaches the owner as a completion
  * notice, `job_output`/`job_kill` work on it), and its lifecycle is written
  * to the owner's session as the `tool-workflow/*` records, so DSH's
@@ -9,7 +9,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import { TEARDOWN } from "@tack/devkit";
 import type { WorkflowMeta } from "./loop/meta.js";
 import type { Message } from "./loop/types.js";
-import type { RunBoard } from "./runs.js";
+import type { RunBoard, WorkflowEvents } from "./runs.js";
 
 export interface WorkflowResult {
   value: unknown;
@@ -18,21 +18,25 @@ export interface WorkflowResult {
   agentsStarted: number;
 }
 
+/** A run of DSH's engine. */
 export interface WorkflowRun {
-  readonly id: unknown;
-  readonly meta: WorkflowMeta;
+  readonly id: string;
   readonly result: Promise<WorkflowResult>;
   cancel(reason?: string): void;
-  /** Ends the run once the steps under way have answered; absent where a run cannot. */
-  end?(): void;
-  /** A decision or more work for a run that is going; returns what became of it. */
-  tell?(message: Message): string;
   dispose(): Promise<void>;
+}
+
+/** A run of the loop. */
+export interface LoopRun extends Omit<WorkflowRun, "dispose"> {
+  /** Ends the run once the steps under way have answered. */
+  end(): void;
+  /** A decision or more work for a run that is going; returns what became of it. */
+  tell(message: Message): string;
 }
 
 export interface RunRequest {
   meta: WorkflowMeta;
-  args?: unknown;
+  args?: Record<string, unknown>;
   subagentProvider?: string;
   maxTotalAgents?: number;
   parent: Agent;
@@ -41,7 +45,7 @@ export interface RunRequest {
 
 /** Runs spur in this process (./core/engine.ts). */
 export interface RunEngine {
-  start(request: RunRequest): WorkflowRun;
+  start(request: RunRequest): LoopRun;
 }
 
 /** DSH's engine (`ctx.workflowEngine`): runs a script. */
@@ -55,12 +59,14 @@ interface JobHandle {
   updateProgress(line: string): void;
 }
 
+type ToolCall = { callId: unknown; rootCallId?: unknown };
+
 export interface Jobs {
   start(spec: {
     kind: string;
     label: string;
-    owner?: unknown;
-    toolCall?: { callId: unknown; rootCallId?: unknown };
+    owner: unknown;
+    toolCall?: ToolCall;
     run(job: JobHandle): { cancel(reason?: string): void; done: Promise<{ status: string; detail?: string; result?: string }> };
   }): string;
 }
@@ -70,50 +76,36 @@ interface RecordSession {
   append(type: string, data: unknown): void;
 }
 
-/** The workflow/* event taps the job ring and session records follow. */
-export interface Taps {
-  on(event: "workflow/phase", listener: (info: { id: unknown }, title: string) => void): () => void;
-  on(event: "workflow/log", listener: (info: { id: unknown }, message: string) => void): () => void;
-  on(event: "workflow/agent-start", listener: (info: { id: unknown }, agent: { seq: number; label: string; phase?: string; childId: unknown }) => void): () => void;
-  on(event: "workflow/agent-end", listener: (info: { id: unknown }, agent: { seq: number; outcome: string }) => void): () => void;
-}
+export type Taps = WorkflowEvents;
 
 export interface LaunchDeps {
   engine: RunEngine;
-  jobs: () => Jobs | undefined;
+  /** Runs it as an owned job; without them the caller awaits `result`, and `signal` cancels the run. */
+  jobs?: Jobs;
   board: RunBoard;
-  logger: { warn(message: string): void };
   maxResultChars: number;
 }
 
-export interface LaunchRequest {
-  meta: WorkflowMeta;
-  args?: Record<string, unknown>;
-  provider: string;
-  maxTotalAgents?: number;
-  parent: Agent;
+export interface LaunchRequest extends RunRequest {
+  subagentProvider: string;
   cwd: string;
-  toolCall?: { callId: unknown; rootCallId?: unknown };
-  /** Run as an owned job (default). False runs it plainly: the caller awaits `result`. */
-  background?: boolean;
-  /** Cancels a foreground run. */
-  signal?: AbortSignal;
+  toolCall?: ToolCall;
 }
 
-/** The run started for a request, and the job that owns it (absent without a job registry). */
+/** The run started for a request, and the job that owns it, if one does. */
 export interface Launched {
   runId: string;
   jobId?: string;
   result: Promise<WorkflowResult>;
 }
 
-export function renderResult(name: string, result: WorkflowResult, maxChars: number): string {
-  const count = `${result.agentsStarted} agent${result.agentsStarted === 1 ? "" : "s"}`;
-  if (result.stopReason === "cancelled") return `workflow "${name}" was cancelled (${count})${result.error === undefined ? "" : `: ${result.error}`}`;
-  if (result.stopReason === "error") return `workflow "${name}" failed (${count}): ${result.error ?? "unknown error"}`;
-  const rendered = JSON.stringify(result.value, null, 2) ?? "null";
+const agents = (count: number) => `${count} agent${count === 1 ? "" : "s"}`;
+
+export function renderResult(name: string, { stopReason, error, value, agentsStarted }: WorkflowResult, maxChars: number): string {
+  if (stopReason !== "completed") return `workflow "${name}" ${stopReason === "cancelled" ? "was cancelled" : "failed"} (${agents(agentsStarted)}): ${error}`;
+  const rendered = JSON.stringify(value, null, 2);
   const clipped = rendered.length > maxChars ? `${rendered.slice(0, maxChars)}\n… [truncated: ${rendered.length - maxChars} more characters]` : rendered;
-  return `workflow "${name}" completed (${count}).\nReturn value:\n${clipped}`;
+  return `workflow "${name}" completed (${agents(agentsStarted)}).\nReturn value:\n${clipped}`;
 }
 
 /**
@@ -121,122 +113,86 @@ export function renderResult(name: string, result: WorkflowResult, maxChars: num
  * ring and its owner's session records. One router per plugin.
  */
 export class Followers {
-  private readonly jobs = new Map<string, JobHandle>();
-  private readonly sessions = new Map<string, RecordSession>();
+  private readonly runs = new Map<string, { session?: RecordSession; job?: JobHandle }>();
 
   constructor(taps: Taps, private readonly logger: { warn(message: string): void }) {
-    taps.on("workflow/phase", (info, title) => {
-      const job = this.jobs.get(String(info.id));
-      job?.updateProgress(title);
-      job?.append(`▸ ${title}\n`, { channel: "log" });
+    taps.on("workflow/phase", ({ id }, title) => {
+      this.runs.get(id)?.job?.updateProgress(title);
+      this.print(id, `▸ ${title}`);
     });
-    taps.on("workflow/log", (info, message) => this.jobs.get(String(info.id))?.append(`${message}\n`, { channel: "log" }));
-    taps.on("workflow/agent-start", (info, agent) => {
-      const id = String(info.id);
-      this.jobs.get(id)?.append(`agent #${agent.seq} ${agent.label} started\n`, { channel: "log" });
-      this.record(id, "tool-workflow/agent-start", { runId: id, seq: agent.seq, label: agent.label, ...(agent.phase !== undefined && { phase: agent.phase }), childId: agent.childId });
+    taps.on("workflow/log", ({ id }, message) => this.print(id, message));
+    taps.on("workflow/agent-start", ({ id }, { seq, label, phase, childId }) => {
+      this.print(id, `agent #${seq} ${label} started`);
+      this.record(id, "agent-start", { seq, label, phase, childId });
     });
-    taps.on("workflow/agent-end", (info, agent) => {
-      const id = String(info.id);
-      this.jobs.get(id)?.append(`agent #${agent.seq} ${agent.outcome}\n`, { channel: "log" });
-      this.record(id, "tool-workflow/agent-end", { runId: id, seq: agent.seq, outcome: agent.outcome });
+    taps.on("workflow/agent-end", ({ id }, { seq, outcome }) => {
+      this.print(id, `agent #${seq} ${outcome}`);
+      this.record(id, "agent-end", { seq, outcome });
     });
   }
 
   follow(runId: string, name: string, session: RecordSession, job?: JobHandle): void {
-    if (job !== undefined) this.jobs.set(runId, job);
-    this.sessions.set(runId, session);
-    this.record(runId, "tool-workflow/run-start", { runId, name });
+    this.runs.set(runId, { session, job });
+    this.record(runId, "run-start", { name });
   }
 
   finish(runId: string, stopReason: string): void {
-    this.record(runId, "tool-workflow/run-end", { runId, stopReason });
-    this.jobs.delete(runId);
-    this.sessions.delete(runId);
+    this.record(runId, "run-end", { stopReason });
+    this.runs.delete(runId);
+  }
+
+  private print(runId: string, line: string): void {
+    this.runs.get(runId)?.job?.append(`${line}\n`, { channel: "log" });
   }
 
   /** Append a record; the first failure stops recording this run (DSH's own rule), never the run. */
-  private record(runId: string, type: string, data: unknown): void {
-    const session = this.sessions.get(runId);
-    if (session === undefined) return;
+  private record(runId: string, what: string, data: object): void {
+    const follower = this.runs.get(runId);
     try {
-      session.append(type, data);
+      follower?.session?.append(`tool-workflow/${what}`, { runId, ...data });
     } catch (error) {
-      this.sessions.delete(runId);
-      this.logger.warn(`tack-spur: stopped recording run ${runId} after ${type} failed: ${String(error)}`);
+      delete follower!.session;
+      this.logger.warn(`tack-spur: stopped recording run ${runId} after tool-workflow/${what} failed: ${String(error)}`);
     }
   }
 }
 
-/** Start the run as an owned job (or plainly, without a job registry). */
-export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRequest): Launched {
-  const { meta, parent } = request;
-  const { name } = meta;
-  let run: WorkflowRun | undefined;
-  let settled: Promise<WorkflowResult> | undefined;
-  const begin = (job?: JobHandle): WorkflowRun => {
-    const started = deps.engine.start({
-      meta,
-      ...(request.args !== undefined && { args: request.args }),
-      subagentProvider: request.provider,
-      ...(request.maxTotalAgents !== undefined && { maxTotalAgents: request.maxTotalAgents }),
-      parent,
+export function launch({ engine, jobs, board, maxResultChars }: LaunchDeps, followers: Followers, { signal, cwd, toolCall, ...request }: LaunchRequest): Launched {
+  const { meta: { name }, parent, args, subagentProvider: provider } = request;
+  const begin = (job?: JobHandle) => {
+    // A job outlives the tool call it was started by.
+    const run = engine.start({ ...request, signal: job === undefined ? signal : undefined });
+    followers.follow(run.id, name, parent.session as unknown as RecordSession, job);
+    board.adopt(run.id, { provider, sessionId: String(parent.session.id), cwd, args, jobId: job?.id }, run);
+    const result = run.result.then((ended) => {
+      followers.finish(run.id, ended.stopReason);
+      return ended;
     });
-    const runId = String(started.id);
-    followers.follow(runId, name, parent.session as unknown as RecordSession, job);
-    deps.board.adopt(runId, {
-      provider: request.provider,
-      sessionId: String(parent.session.id),
-      cwd: request.cwd,
-      ...(request.args !== undefined && { args: request.args }),
-      ...(job !== undefined && { jobId: job.id }),
-    }, started);
-    settled = started.result.then(async (result) => {
-      try {
-        await started.dispose();
-      } catch (error) {
-        deps.logger.warn(`tack-spur: run ${runId} dispose failed: ${String(error)}`);
-      }
-      followers.finish(runId, result.stopReason);
-      deps.board.settle(runId, result, true);
-      return result;
-    });
-    return started;
+    return { run, launched: { runId: run.id, jobId: job?.id, result } };
   };
-
-  const jobs = request.background === false ? undefined : deps.jobs();
-  if (jobs === undefined) {
-    const started = begin();
-    const { signal } = request;
-    if (signal !== undefined) {
-      const onAbort = () => started.cancel("parent step aborted");
-      if (signal.aborted) onAbort();
-      else signal.addEventListener("abort", onAbort, { once: true });
-      void settled!.finally(() => signal.removeEventListener("abort", onAbort));
-    }
-    return { runId: String(started.id), result: settled! };
-  }
-  const jobId = jobs.start({
+  if (jobs === undefined) return begin().launched;
+  let launched!: Launched;
+  jobs.start({
     // The job kind names the session's Tack task (the tackTasks projection) and its right-sidebar tab.
     kind: "spur",
     label: name,
     owner: parent.id,
-    ...(request.toolCall !== undefined && { toolCall: request.toolCall }),
+    toolCall,
     run: (job) => {
-      run = begin(job);
+      const { run, launched: started } = begin(job);
+      launched = started;
       return {
-        cancel: (reason) => {
-          if (reason !== undefined && TEARDOWN.includes(reason)) deps.board.cutOff(String(run!.id));
-          else deps.board.askedToEnd(String(run!.id), reason ?? "workflow job killed");
-          run!.cancel(reason ?? "workflow job killed");
+        cancel: (reason = "workflow job killed") => {
+          if (TEARDOWN.includes(reason)) board.cutOff(run.id);
+          else board.askedToEnd(run.id, reason);
+          run.cancel(reason);
         },
-        done: settled!.then((result) => {
-          if (result.stopReason === "completed") return { status: "completed", detail: `${result.agentsStarted} agent${result.agentsStarted === 1 ? "" : "s"}`, result: renderResult(name, result, deps.maxResultChars) };
-          if (result.stopReason === "cancelled") return { status: "killed" };
-          return { status: "failed", detail: result.error ?? "unknown error" };
+        done: started.result.then((result) => {
+          if (result.stopReason === "completed") return { status: "completed", detail: agents(result.agentsStarted), result: renderResult(name, result, maxResultChars) };
+          return result.stopReason === "cancelled" ? { status: "killed" } : { status: "failed", detail: result.error };
         }),
       };
     },
   });
-  return { runId: String(run!.id), jobId, result: settled! };
+  return launched;
 }

@@ -2,7 +2,7 @@
 import { IconButton, Reference, Step, insertInChat } from "../../../scripts/plugin-viewers/parts.jsx";
 import { duration } from "../../../scripts/plugin-viewers/format.ts";
 import { byAttention, dependencyGraph } from "./layout.ts";
-import { Mark } from "./marks.jsx";
+import { Mark, pressable, Spark } from "./marks.jsx";
 import { rulingName, TONE_NAMES } from "./model.ts";
 import { stamp } from "./strip.jsx";
 
@@ -78,11 +78,7 @@ function Dependencies({ items, live, onItem }) {
               <g key={from + " " + to} className="ad-edge" data-tone={tone} data-live={flows || undefined}>
                 <path d={way} />
                 <polygon points={`${x2 + 4},${y2} ${x2 - 2},${y2 - 3.2} ${x2 - 2},${y2 + 3.2}`} />
-                {flows && (
-                  <circle className="ad-spark" data-tone={tone} r="2.4">
-                    <animateMotion dur="1.8s" begin="-0.1s" repeatCount="indefinite" path={way} />
-                  </circle>
-                )}
+                {flows && <Spark tone={tone} r="2.4" dur="1.8s" path={way} />}
               </g>
             );
           })}
@@ -91,15 +87,9 @@ function Dependencies({ items, live, onItem }) {
               key={item.slug}
               className="ad-node"
               data-tone={item.tone}
-              role="button"
-              tabIndex={0}
               aria-label={`${item.slug}, ${item.stage}, ${TONE_NAMES[item.tone].toLowerCase()}${item.after.length > 0 ? `, after ${item.after.join(", ")}` : ""}`}
               onClick={() => onItem(item.slug)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onItem(item.slug);
-              }}
+              {...pressable(() => onItem(item.slug))}
             >
               <title>{item.slug}</title>
               <rect x={x} y={y} width={NODE.width} height={NODE.height} rx="8" />
@@ -237,11 +227,9 @@ export function ItemDetail({ item, live }) {
         {note && <Row label={tone === "deciding" ? "To decide" : "Note"}>{note}</Row>}
         {decision && <Row label="Decision">{decision}</Row>}
       </Group>
-      {item.trail.length > 0 && (
-        <Group>
-          <StepChips trail={item.trail} />
-        </Group>
-      )}
+      <Group>
+        <StepChips trail={item.trail} />
+      </Group>
       <Rulings label="From its lead" rulings={item.rulings} />
     </>
   );
@@ -259,7 +247,7 @@ export function Logs({ run }) {
         <Paged items={run.lines.map((line, i) => ({ ...line, i })).toReversed()}>
           {(line) => (
             <div key={line.i} className="ad-row ad-log">
-              <span className="tv-mono">{line.at && stamp(line.at)}</span>
+              <span className="tv-mono">{stamp(line.at)}</span>
               <span>{line.text}</span>
             </div>
           )}
@@ -272,7 +260,7 @@ export function Logs({ run }) {
             <div key={agent.seq} className="ad-row">
               <Step status={agent.outcome} />
               <b className="tv-mono">{agent.label}</b>
-              <span className="tv-meta">{[agent.phase, duration(agent.startedAt, agent.endedAt)].filter(Boolean).join(" · ")}</span>
+              <span className="tv-meta">{`${agent.phase} · ${duration(agent.startedAt, agent.endedAt)}`}</span>
             </div>
           )}
         </Paged>

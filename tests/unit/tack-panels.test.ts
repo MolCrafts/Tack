@@ -6,7 +6,7 @@ import { expect, it } from "@rstest/core";
 
 import { spurBoard } from "../spur-board.ts";
 import { pace } from "../../packages/spur/src/pace.ts";
-import { board, buildSpurModel, grouped, speeds } from "../../packages/spur/client/model.ts";
+import { buildSpurModel } from "../../packages/spur/client/model.ts";
 import { buildResearchModel, splitLineage } from "../../packages/research/client/model.ts";
 function panel(pkg: string) {
   const slots = new Set<string>();
@@ -42,23 +42,19 @@ it("registers both the main slot and the session tab for every plugin", () => {
   }
 });
 
-it("tallies each item once at its latest wave, marks met and missed speeds, and places items on their steps", () => {
-  const run = spurBoard().runs[0]!;
-  const { items, tallies } = board(run.progress, run.agents);
-  expect(tallies.map((t) => t.count)).toEqual([3, 2, 1]);
-  expect(grouped(items).map((group) => [group.label, group.items.length])).toEqual([["At work", 2], ["Blocked", 1], ["Merged", 3]]);
-  const row = items.find((r) => r.item.continued)!;
-  expect(row.trail.map((t) => t.status)).toEqual(["done", "running"]);
-  expect(speeds(row.item).map((s) => s.met)).toEqual([true, false, undefined]);
-  expect(items.at(-1)?.trail.map((s) => s.status)).toEqual(["done", "failed"]);
+it("marks met and missed speeds, and places items on their steps", () => {
+  const { items } = buildSpurModel({ ...spurBoard().runs[0]!, pace: { waiting: [] } });
+  const row = items.find((item) => item.slug === "mp2-df")!;
+  expect(row.trail.map((step) => step.status)).toEqual(["done", "running"]);
+  expect(row.gates.map((gate) => gate.met)).toEqual([true, false, undefined]);
+  expect(items.find((item) => item.slug === "grid-integrals")!.trail.map((step) => step.status)).toEqual(["done", "failed"]);
+  expect(items.find((item) => item.slug === "rhf")!.trail.map((step) => step.status)).toEqual(["done", "done"]);
 });
 
 it("places every item in the flow, queued ones too, at the scale of 500 agents and more", () => {
   const run = spurBoard().runs[0]!;
   const runWithPace = { ...run, pace: pace([run as never]) };
-  const { items: rows } = board(runWithPace.progress, runWithPace.agents);
-  const model = buildSpurModel(runWithPace, rows);
-  // Includes both the 6 progress items AND the 2 queued facts items (ri-mp2, casscf)
+  const model = buildSpurModel(runWithPace);
   expect(model.items).toHaveLength(8);
   expect(model.counts.merged).toBe(3);
   expect(model.counts.working).toBe(2);
@@ -100,7 +96,7 @@ it("places every item in the flow, queued ones too, at the scale of 500 agents a
       }),
     ),
   };
-  const bigModel = buildSpurModel({ ...runWithPace, facts: bigFacts, progress: { ...runWithPace.progress, items: [] } }, []);
+  const bigModel = buildSpurModel({ ...runWithPace, facts: bigFacts });
   expect(bigModel.items).toHaveLength(640);
   expect(new Set(bigModel.items.map((item) => item.area)).size).toBe(6);
   expect(bigModel.items.filter((item) => item.tone === "deciding").map((item) => item.slug)).toEqual(["kernel-0300"]);

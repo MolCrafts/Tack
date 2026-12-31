@@ -138,12 +138,12 @@ describe("P0: race conditions, board durability, fatal errors, and stall watchdo
   it("R3: RunBoard flushes synchronously on adopt, cutOff, resumedAs, and notResumed", () => {
     let saves = 0;
     const store = { load: (): RunView[] => [], save: () => { saves += 1; } };
-    const board = new RunBoard(undefined, undefined, store);
+    const board = new RunBoard(store);
     const events = new EventEmitter();
     board.listen(events as never);
     events.emit("workflow/start", { id: "r1", meta: LOOP });
     expect(saves).toBe(0);
-    board.adopt("r1", { provider: "codex", sessionId: "s1", cwd: "/" }, { cancel() {} });
+    board.adopt("r1", { provider: "codex", sessionId: "s1", cwd: "/" }, { cancel() {}, end() {}, tell: () => "" });
     expect(saves).toBe(1);
     board.cutOff("r1");
     expect(saves).toBe(2);
@@ -180,8 +180,8 @@ describe("P0: race conditions, board durability, fatal errors, and stall watchdo
     const bus = new EventEmitter();
     board.listen(bus as never);
     bus.emit("workflow/start", { id: "f1", meta: LOOP });
-    board.adopt("f1", { provider: "codex", sessionId: "s", cwd: "/" }, { cancel() {} });
-    board.settle("f1", { stopReason: "completed", agentsStarted: 1, value: { status: "fatal_env" } }, true);
+    board.adopt("f1", { provider: "codex", sessionId: "s", cwd: "/" }, { cancel() {}, end() {}, tell: () => "" });
+    bus.emit("workflow/end", { id: "f1", meta: LOOP }, { stopReason: "completed", value: { status: "fatal_env" } });
     let resumed = 0;
     const warned: string[] = [];
     await carryOn(
@@ -1124,7 +1124,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     });
 
     // Empty board (e.g. wiped/pruned during upgrade) + missing legacy session still resumes via journal fallback + openFallback + moreWaves!
-    const emptyBoard = new RunBoard(undefined, undefined, { load: () => [], save: () => undefined });
+    const emptyBoard = new RunBoard({ load: () => [], save: () => undefined });
     const started: Record<string, unknown>[] = [];
     const resumed = await resumeRun(
       emptyBoard,
@@ -1174,7 +1174,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
       startedAt: "t",
       saved: { provider: "codex", sessionId: "s1", cwd: "/w", args: { target: "t" } },
     };
-    const reloaded = new RunBoard(undefined, undefined, { load: () => [structuredClone(pausedStored)], save: () => undefined });
+    const reloaded = new RunBoard({ load: () => [structuredClone(pausedStored)], save: () => undefined });
     expect(reloaded.interrupted).toEqual([]);
     expect(reloaded.get("paused-1")).toMatchObject({ status: "cancelled", paused: true });
     expect(resumable(reloaded, reloaded.get("paused-1")!, dir)).toBe(true);
@@ -1196,7 +1196,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
       startedAt: "t",
       saved: { provider: "codex", sessionId: "s1", cwd: "/w", args: { target: "t" } },
     };
-    const board = new RunBoard(undefined, undefined, { load: () => [endedView], save: () => undefined });
+    const board = new RunBoard({ load: () => [endedView], save: () => undefined });
     expect(resumable(board, endedView, dir)).toBe(true);
 
     const events = new EventEmitter();
@@ -1209,7 +1209,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     expect(board.get("live-1")!.paused).toBe(true);
 
     const req = (body: unknown) =>
-      spurRequest({ workflows: { board, run: () => ({ runId: "n", result: Promise.resolve() }) } as never, config: { provider: "codex", maxResultChars: 1000, persist: false, resumeOnStart: false }, get: () => undefined }, new Request("http://h/api/tack/spur", { method: "POST", body: JSON.stringify(body) }));
+      spurRequest({ workflows: { board, run: () => ({ runId: "n", result: Promise.resolve() }) } as never, provider: "codex", get: () => undefined }, new Request("http://h/api/tack/spur", { method: "POST", body: JSON.stringify(body) }));
 
     expect((await req({ action: "pause", run: "live-1", mode: "bogus" })).status).toBe(400);
     expect((await req({ action: "pause", run: "live-1", mode: "after_steps" })).status).toBe(200);

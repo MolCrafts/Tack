@@ -69,17 +69,17 @@ describe("spur board persistence", () => {
     dirs.push(dir);
     const store = fileBoardStore(join(dir, "board.json"));
     const engine = new Engine();
-    const board = new RunBoard(undefined, undefined, store);
+    const board = new RunBoard(store);
     board.listen(engine);
     const info = (id: string) => ({ id, meta: { name: "spur", description: "d" } });
     engine.emit("workflow/start", info("w-1"));
-    board.adopt("w-1", { provider: "codex", sessionId: "s-1", cwd: "/x" }, { cancel: () => {} });
+    board.adopt("w-1", { provider: "codex", sessionId: "s-1", cwd: "/x" }, { cancel: () => {}, end: () => {}, tell: () => "" });
     engine.emit("workflow/phase", info("w-1"), "Bootstrap");
     engine.emit("workflow/start", info("w-2"));
     engine.emit("workflow/end", info("w-2"), { stopReason: "completed", agentsStarted: 0 });
     board.flush();
 
-    const after = new RunBoard(undefined, undefined, store);
+    const after = new RunBoard(store);
     const done = after.get("w-2")!;
     expect(done.status).toBe("completed");
     const cut = after.get("w-1")!;

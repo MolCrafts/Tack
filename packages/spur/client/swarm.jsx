@@ -1,7 +1,7 @@
 // Every item of the run at the stage it has reached: circles sized by how many are there, from left to right, or from top to bottom where the pane is narrow.
 import { useSize } from "../../../scripts/plugin-viewers/mission.jsx";
 import { ATTENTION, clustersOf, layFrame, leastHeight, markSize, moved } from "./layout.ts";
-import { Mark, Marks } from "./marks.jsx";
+import { Mark, Marks, pressable, Spark } from "./marks.jsx";
 import { TONE_NAMES } from "./model.ts";
 
 const { useLayoutEffect, useMemo, useRef, useState } = React;
@@ -35,14 +35,13 @@ function Ribbon({ from, to, index, down, live }) {
         {...(down ? { x: from.x - half, y: from.y, width: half * 2, height: to.y - from.y } : { x: from.x, y: from.y - half, width: to.x - from.x, height: half * 2 })}
       />
       {live && from.items.length > 0 && (
-        <circle className="ad-spark" data-tone={to.name === "Merged" ? "merged" : "working"} r="2.6">
-          <animateMotion
-            dur={`${(1.5 + (index % 3) * 0.4).toFixed(2)}s`}
-            begin={`-${(index * 0.2).toFixed(2)}s`}
-            repeatCount="indefinite"
-            path={down ? `M${from.x} ${from.y + from.r} L${to.x} ${to.y - to.r}` : `M${from.x + from.r} ${from.y} L${to.x - to.r} ${to.y}`}
-          />
-        </circle>
+        <Spark
+          tone={to.name === "Merged" ? "merged" : "working"}
+          r="2.6"
+          dur={`${(1.5 + (index % 3) * 0.4).toFixed(2)}s`}
+          begin={`-${(index * 0.2).toFixed(2)}s`}
+          path={down ? `M${from.x} ${from.y + from.r} L${to.x} ${to.y - to.r}` : `M${from.x + from.r} ${from.y} L${to.x - to.r} ${to.y}`}
+        />
       )}
     </>
   );
@@ -76,11 +75,7 @@ function SentBack({ count, from, to, between, down, line, live }) {
   return (
     <>
       <path className="ad-arc" data-live={live || undefined} d={way} />
-      {live && (
-        <circle className="ad-spark" r="2.8">
-          <animateMotion dur="2.3s" begin="-0.1s" repeatCount="indefinite" path={way} />
-        </circle>
-      )}
+      {live && <Spark r="2.8" dur="2.3s" path={way} />}
       <polygon className="ad-arrow" points={arrow} />
       <text className="ad-stage-count" {...label}>
         {count} sent{" "}
@@ -179,14 +174,8 @@ function Flow({ width, height, stages, sentBack, live, facet, only, selected, sc
               key={name}
               className="ad-stage"
               data-stage={name}
-              role="button"
-              tabIndex={0}
               aria-label={`${name}: ${inWords(items)}`}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onStage(name);
-              }}
+              {...pressable(() => onStage(name))}
             >
               <circle cx={x} cy={y} r={r} data-tone={worst} />
               <text className="ad-stage-name" {...label} y={under}>

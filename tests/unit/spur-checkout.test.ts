@@ -63,7 +63,7 @@ function plugin(home: string, config: object = {}) {
     inject: (names: string[], callback: (web: unknown) => void) => {
       if (names.join() === "connection") callback({ effect: (work: () => unknown) => void work(), connection: { fetch: { register: (route: { fetch: typeof handler }) => ((handler = route.fetch), () => undefined) } } });
     },
-    effect: () => undefined,
+    effect: (work: () => unknown) => void work(),
     logger: { warn: () => undefined, info: () => undefined },
     workflowEngine: { start: ({ args }: { args: { prompt: string } }) => {
       const ended = Promise.withResolvers<object>();

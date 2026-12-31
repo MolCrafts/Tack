@@ -11,7 +11,8 @@ function tool(providers = ["codex", "rein"]) {
   const ctx = {
     on: () => () => undefined,
     get: (name: string) => services[name],
-    effect: () => undefined,
+    inject: () => undefined,
+    effect: (work: () => unknown) => void work(),
     logger: { warn: () => undefined, info: () => undefined },
     workflowEngine: { start: () => { throw new Error("nothing may start"); } },
     tools: { register: (given: typeof run) => { run = given; return () => undefined; } },

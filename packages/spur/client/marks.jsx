@@ -1,4 +1,4 @@
-// The mark of one item, in its colour and shape, wherever the panel shows it.
+// The mark of one item, in its colour and shape, wherever the panel shows it, and what its drawings share.
 import { markPath, markWidth } from "./layout.ts";
 
 /** Marks of one state, as one path. */
@@ -24,3 +24,21 @@ export function Mark({ tone, pulse }) {
     </span>
   );
 }
+
+/** A spark on its way along a path, for as long as the run is going. */
+export const Spark = ({ tone = undefined, r, dur, begin = "-0.1s", path }) => (
+  <circle className="ad-spark" data-tone={tone} r={r}>
+    <animateMotion dur={dur} begin={begin} repeatCount="indefinite" path={path} />
+  </circle>
+);
+
+/** Makes a part of a drawing a button for the keyboard. */
+export const pressable = (press) => ({
+  role: "button",
+  tabIndex: 0,
+  onKeyDown: (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    press();
+  },
+});

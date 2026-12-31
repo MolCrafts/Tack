@@ -1,7 +1,7 @@
 // Where the marks of the Spur panel's swarm stand, and its dependency graph.
 import { describe, expect, it } from "@rstest/core";
 import { clustersOf, dependencyGraph, layFrame, leastHeight, markSize, moved, type Mark } from "../../packages/spur/client/layout.ts";
-import { board, buildSpurModel, rulingName } from "../../packages/spur/client/model.ts";
+import { buildSpurModel, rulingName } from "../../packages/spur/client/model.ts";
 import { spurBoard } from "../spur-board.ts";
 
 const mark = (slug: string, tone: Mark["tone"] = "working", more: Partial<Mark> = {}): Mark => ({ slug, tone, stage: "Queue", after: [], movedAt: "", ...more });
@@ -77,7 +77,7 @@ describe("the swarm", () => {
 
 describe("areas, their leads and the reports", () => {
   const run = spurBoard().runs[0]!;
-  const model = (facts: Partial<typeof run.facts>) => buildSpurModel({ ...run, facts: { ...run.facts, ...facts } }, board(run.progress, run.agents).items);
+  const model = (facts: Partial<typeof run.facts>) => buildSpurModel({ ...run, pace: { waiting: [] }, facts: { ...run.facts, ...facts } });
   const ruling = (slug: string, area: string, more = {}) => ({ at: "2026-12-30T08:00:00Z", area, slug, kind: "merge" as const, decision: "accept", text: "good", ...more });
 
   it("are not shown for a run that has none", () => {
