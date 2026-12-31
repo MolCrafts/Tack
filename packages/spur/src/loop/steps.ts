@@ -34,9 +34,9 @@ export interface StepsDeps extends Omit<Ground, "usableNames" | "remote"> {
   worker(key: string): Worker | undefined;
   /** The project's quick check of a worktree, where the run was given one. */
   check?(worktree: string): Promise<Ran>;
-  /** The worktree for this branch, which begins at `base` when it is new (./finish.ts). */
-  place(branch: string, base: string): Promise<string>;
-  vacate(branch: string): Promise<void>;
+  /** The worktree of an item for this branch, which begins at `base` when it is new (./finish.ts). */
+  place(slug: string, branch: string, base: string): Promise<string>;
+  vacate(tree: string, branch: string): Promise<void>;
   /** Where a new branch starts: the last commit that passed every suite, or the target branch for work on something just merged. */
   base(item: Item): string;
   /** What a job of this kind should ask for, and where; "" where work runs here. */
@@ -140,7 +140,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
     const { slug } = item;
     const cont = retry ?? (item.continue_branch ? { branch: item.continue_branch, why: item.continue_why ?? "see its entry in the ledger" } : undefined);
     const branched = cont?.branch ?? `${branchPrefix}${slug}`;
-    const tree = await place(branched, base(item));
+    const tree = await place(slug, branched, base(item));
     const goOn = cont && `The last attempt stopped at: ${cont.why}. Do exactly what that asks for; where your lead changed the design, replace the old one.${check === undefined ? ` Merge ${branch} first if it moved.` : ""}`;
     const at: Record<string, string> = { local: "device on this host", remote: "as a molq job", "build-only": "no device: compile and link only, and say it is untested" };
     const others = usable.filter(({ name }) => devicesOf(s).includes(name)).map((one) => `${one.name} (${at[where(one)]})`).join(", ");
@@ -157,7 +157,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       item.kind === "tooling" && "It is tooling: change no product behaviour.",
       speed && `SPEED: ${speed}, on ${benchmarkOf(item)}. Time the first version that is right, and change the algorithm or data layout then. Return only when it is reached, or say what makes it impossible. ${TIMING}`,
       item.kind !== "tooling" && `Use what is new to a user once as they would, through ${item.entry_point || "its public entry point"}, on real input, with the command and its output in ${evidenceRoot}/${slug}/ (evidence).`,
-      `At the end read your diff against the item, demand by demand, as a stranger would who looks for what is wrong; mend it, run the tests of all that the change reaches, format, lint and commit.${checked}${jobNote(item, "build")} green: all of it is done and its tests pass. Return worktree_path, branch, head_sha, test_commands and handover.`,
+      `At the end read your diff against the item, demand by demand, as a stranger would who looks for what is wrong; mend it, run the tests of all that the change reaches, format, lint and commit.${checked}${jobNote(item, "build")} green: all of it is done and its tests pass. Return branch, head_sha, test_commands and handover.`,
     ].filter(Boolean).join("\n");
     const label = `impl-${slug}`;
     const impl = await run<Stage>(
@@ -167,8 +167,8 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       // It stopped for something that is there now.
       ({ status, branch: its, waits_for = [] }) => status !== "blocked" || Boolean(its) || waits_for.length === 0 || (item.decision === undefined && missing(waits_for).length > 0),
     );
-    if (impl?.status === "blocked" && !impl.branch && cont === undefined) await vacate(branched);
-    return { ...s, impl, handover: impl?.handover || s.handover, author: worker(keyOf(s, label)) ?? retry?.author, reviewer: retry?.reviewer };
+    if (impl?.status === "blocked" && !impl.branch && cont === undefined) await vacate(tree, branched);
+    return { ...s, impl: impl && { ...impl, worktree_path: tree }, handover: impl?.handover || s.handover, author: worker(keyOf(s, label)) ?? retry?.author, reviewer: retry?.reviewer };
   };
 
   /** The worker repairs what was found, in its own conversation. */

@@ -34,12 +34,13 @@ function repo(merged: string[], open: string[] = []) {
 const ask = (items: Finish["items"], more: Partial<Finish> = {}): Finish => ({ items, root: "/tmp/tack-work/unit-test-none", target: "dev", others: [], keep: ["dev", "spur/merge-queue"], evidenceRoot: "<repo>/.tack/spur/evidence/x", clusters: [], ...more });
 
 describe("the last stage of an item", () => {
-  it("frees the worktree of an ended item, removes the branch of a merged one, and keeps the branch of one that is not", async () => {
+  it("removes worktree, builds and branch of a merged item, and keeps the branch of one that is not", async () => {
     const r = repo(["mp2"], ["ccsd", "other"]);
     const { left } = await finisher(r.dir, molq, async () => NONE).finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", worktree: r.tree("ccsd") }]));
     expect(left).toEqual([]);
     expect(r.branches()).toEqual(["dev", "spur/ccsd", "spur/other"]);
-    expect(r.git("worktree", "list").match(/detached HEAD/g)).toHaveLength(2);
+    expect(["mp2", "ccsd", "other"].map((slug) => existsSync(r.tree(slug)))).toEqual([false, false, true]);
+    expect(r.git("worktree", "list").trim().split("\n")).toHaveLength(2);
   });
 
   it("keeps uncommitted work as a patch, and the worktree of an item that may go on", async () => {
@@ -49,7 +50,7 @@ describe("the last stage of an item", () => {
     const it = finisher(r.dir, molq, async () => NONE);
     const { left, done } = await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", branch: "spur/ccsd", unfinished: true }]));
     expect(await it.kept([{ slug: "mp2", branch: "spur/mp2" }, { slug: "ccsd", branch: "spur/ccsd" }])).toEqual([{ slug: "ccsd", why: `kept: branch spur/ccsd and worktree ${r.tree("ccsd")}` }]);
-    expect(existsSync(join(r.tree("mp2"), "note.txt"))).toBe(false);
+    expect(existsSync(r.tree("mp2"))).toBe(false);
     const patch = readFileSync(join(r.dir, ".tack/spur/evidence/x/mp2/leftover.patch"), "utf8");
     expect(patch).toContain("+not committed");
     expect(patch).not.toContain("huge.bin");
@@ -58,33 +59,36 @@ describe("the last stage of an item", () => {
     expect(left).toEqual([{ slug: "ccsd", why: `worktree ${r.tree("ccsd")} has uncommitted work and stays` }]);
   });
 
-  it("gives the place of an ended item to the next one, with its builds, and one that is in use to nobody", async () => {
-    const r = repo(["mp2"], ["ccsd"]);
-    const it = finisher(r.dir, molq, async () => NONE);
-    writeFileSync(join(r.tree("mp2"), "scratch.txt"), "x");
-    await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }]));
-    // Its worker looks at an older commit for a moment.
-    r.git("-C", r.tree("ccsd"), "checkout", "-q", "--detach");
-    const [next, other] = await Promise.all([it.place("spur/next", "dev"), it.place("spur/other", "dev")]);
-    expect(next).toBe(r.tree("mp2"));
-    expect(r.git("-C", next, "log", "-1", "--format=%s %D").trim()).toBe("merge mp2 HEAD -> spur/next, spur/other, dev");
-    expect(["build/a.o", "mp2.txt", "scratch.txt"].map((file) => existsSync(join(next, file)))).toEqual([true, true, false]);
-    expect(other).toBe(r.tree("place-1"));
-    // Who goes on with a branch finds it where it is, and its commits where it is nowhere.
-    expect(await it.place("spur/next", "dev")).toBe(next);
-    expect(existsSync(join(await it.place("spur/ccsd", "dev"), "ccsd.txt"))).toBe(true);
-  });
-
-  it("frees the place of an item that has to wait, and removes free places when the disk gets full", async () => {
+  it("makes the worktree of an item under its own name, and finds it, its branch and its commits again", async () => {
     const r = repo([], ["ccsd"]);
     const it = finisher(r.dir, molq, async () => NONE);
-    const path = await it.place("spur/next", "dev");
-    await it.vacate("spur/next");
-    expect(r.branches()).toEqual(["dev", "spur/ccsd"]);
-    const root = mkdtempSync(join(tmpdir(), "builds-"));
-    for (const name of ["place-1", "ccsd"]) mkdirSync(join(root, name));
-    expect(await it.shrink(root)).toEqual([path]);
-    expect([path, r.tree("ccsd"), join(root, "place-1"), join(root, "ccsd")].map((one) => existsSync(one))).toEqual([false, true, false, true]);
+    const home = join(r.dir, ".tack/spur/worktrees/app");
+    const at = (slug: string) => join(home, slug);
+    const next = await it.place(home, "next", "spur/next", "dev");
+    expect(next).toBe(at("next"));
+    expect(r.git("-C", next, "log", "-1", "--format=%s %D").trim()).toBe("init HEAD -> spur/next, dev");
+    // Its worker looks at an older commit for a moment.
+    r.git("-C", next, "checkout", "-q", "--detach");
+    expect(await it.place(home, "next", "spur/next", "dev")).toBe(next);
+    expect(await it.place(home, "ccsd", "spur/ccsd", "dev")).toBe(r.tree("ccsd"));
+    r.git("worktree", "remove", "--force", r.tree("ccsd"));
+    expect(existsSync(join(await it.place(home, "ccsd", "spur/ccsd", "dev"), "ccsd.txt"))).toBe(true);
+    await expect(it.place(home, "../x", "spur/x", "dev")).rejects.toThrow("no name for a directory");
+    // It has to wait and wrote nothing: nothing of it is left.
+    await it.place(home, "waits", "spur/waits", "dev");
+    await it.vacate(at("waits"), "spur/waits");
+    expect([existsSync(at("waits")), r.branches().includes("spur/waits")]).toEqual([false, false]);
+  });
+
+  it("removes the worktree at the merge, and the branch and the work directories when the suites have passed", async () => {
+    const r = repo(["mp2"]);
+    const scratch = join(r.dir, ".tack/tmp/mp2");
+    mkdirSync(scratch, { recursive: true });
+    const it = finisher(r.dir, molq, async () => NONE);
+    await it.finish(ask([{ slug: "mp2", worktree: r.tree("mp2"), proving: true }]));
+    expect([existsSync(r.tree("mp2")), existsSync(scratch), r.branches()]).toEqual([false, true, ["dev", "spur/mp2"]]);
+    await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }]));
+    expect([existsSync(scratch), r.branches()]).toEqual([false, ["dev"]]);
   });
 
   it("never touches the main checkout, a branch the target lacks, or a kept branch, whatever an agent reported", async () => {
@@ -229,11 +233,11 @@ describe("the last stage in the loop", () => {
     const run = await runSpur(args, happy(), { finisher: it });
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.some((label) => label.startsWith("cleanup"))).toBe(false);
-    expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine-0a1b2c3d", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: true }] });
+    expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine-0a1b2c3d", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df-mp2", merged: true }] });
     expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/suite", "spur/green"]);
     expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
-    expect(prompt).toContain("Environments and scratch: /tmp/tack-work/engine-0a1b2c3d/<slug>/");
+    expect(prompt).toContain("scratch go in /tmp/tack-work/engine-0a1b2c3d/<slug>/, where the next step finds them");
     expect(prompt).toContain("Commit no logs, timings, host paths or job ids.");
   });
 
@@ -247,8 +251,8 @@ describe("the last stage in the loop", () => {
 
   it("keeps the branch of a blocked item, and of one that goes on into the next run", async () => {
     const { it, asked } = recorder();
-    await runSpur({ ...args, max_item_attempts: 1 }, happy({ "impl-": () => ({ status: "red", summary: "no", worktree_path: "/w/df", branch: "spur/df-mp2" }) }, [ITEM]), { finisher: it });
-    expect(asked[0]!.items).toEqual([{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: false }]);
+    await runSpur({ ...args, max_item_attempts: 1 }, happy({ "impl-": () => ({ status: "red", summary: "no", worktree_path: "/w/df-mp2", branch: "spur/df-mp2" }) }, [ITEM]), { finisher: it });
+    expect(asked[0]!.items).toEqual([{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df-mp2", merged: false }]);
   });
 
   it("removes the run's own worktree with what was on trial there, and no directory that git does not know as a worktree", async () => {

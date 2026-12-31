@@ -205,7 +205,7 @@ export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Chec
     );
   };
   const running = lines(
-    `FILES: builds outside the worktree go in ${workRoot}/<name of its directory>/. Clean no build: the next item uses it. Environments and scratch: ${workRoot}/<slug>/${remoteOn ? `; what another machine must see, in ${jobRoot}/tmp/<slug>/` : ""}. Commit no logs, timings, host paths or job ids.`,
+    `FILES: builds outside the worktree, environments and scratch go in ${workRoot}/<slug>/, where the next step finds them${remoteOn ? `; what another machine must see, in ${jobRoot}/tmp/<slug>/` : ""}. Commit no logs, timings, host paths or job ids.`,
     "STUCK: what another item has to bring goes in waits_for; what you cannot settle in a few minutes goes in question, and your lead answers. Commit first. What you could not run is not green.",
     remoteOn && compute.cluster && remoteJobs(),
     localOn && slots &&
@@ -270,6 +270,8 @@ export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Chec
     evidenceRoot: a.evidence_root ?? `${jobRoot}/spur/evidence/${targetSlug}`,
     /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts): of this checkout, and the same one when the run is carried on. */
     workRoot,
+    /** The worktree of an item is <worktrees>/<slug>/, from its first step to its merge. */
+    worktrees: `${jobRoot}/spur/worktrees/${workName}`,
     /** Where jobs of this run may still be at work when their item ends. */
     clusters: [...(remoteOn ? machines : []), ...(localOn && slots ? [slots.cluster] : [])],
     maxRepairRounds: within(a.max_repair_rounds ?? 2, 0, 5),

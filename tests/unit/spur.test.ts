@@ -58,7 +58,7 @@ describe("spur workflow", () => {
     expect(spec.execution).toEqual({ env: {}, cwd: "<worktree>", units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", "<script>"] } }] });
     expect(prompt).toContain("job logs --ref");
     for (const one of run.calls) expect(one.prompt).not.toMatch(/tack compute|spur slot|run\.sh|<image>|digest-pinned/);
-    expect(prompt).toContain("Environments and scratch: /tmp/tack-work/atomiverse-0a1b2c3d/<slug>/");
+    expect(prompt).toContain("environments and scratch go in /tmp/tack-work/atomiverse-0a1b2c3d/<slug>/");
     expect(prompt).toContain("REMOTE BACKENDS (molq jobs): cpu, cuda");
     expect(prompt).toContain("The oracle fixes the result and the tolerance, not the method");
     expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["lead-atomiverse-1", "lead-atomiverse-2"]);
@@ -122,7 +122,7 @@ describe("spur workflow", () => {
     });
     const [first, second] = run.calls.filter(({ label }) => label === "impl-df-mp2");
     expect([first, second].map((one) => one!.opts.worktree)).toEqual([true, true]);
-    expect(second!.prompt).toContain("GO ON WITH df-mp2 on its branch spur/df-mp2, in its worktree /w/df");
+    expect(second!.prompt).toContain("GO ON WITH df-mp2 on its branch spur/df-mp2, in its worktree /w/df-mp2");
     expect(second!.prompt).toMatch(/The last attempt stopped at: .*cuda NaN \(after 2 repair rounds\)\. ITS LEAD: use the stable recursion/);
     expect(run.labels.filter((label) => label.startsWith("impl-"))).toHaveLength(2);
     expect(run.value.blocked).toMatchObject([{ slug: "df-mp2", why: expect.stringContaining("cuda NaN") }]);

@@ -35,9 +35,6 @@ export async function worktrees(cwd: string): Promise<Tree[]> {
   });
 }
 
-/** In git's own directory of a worktree: the item that worked there has ended, and the next one may have it with all its builds. */
-export const FREE = "tack-free";
-
 /** Read-only. `undefined` means git could not say (not a repository, no such branch): the loop then goes by what the agents reported. */
 export interface Repository {
   /** Whether everything on `branch` is in `target`. */

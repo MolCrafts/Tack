@@ -38,9 +38,8 @@ export const NOTHING_LEFT: Finisher = {
   untracked: async () => new Set(),
   sweep: async () => ({ removed: [], left: [] }),
   kept: async () => [],
-  place: async () => "/w/df",
+  place: async (_, slug) => `/w/${slug}`,
   vacate: async () => undefined,
-  shrink: async () => [],
 };
 
 /** The settings of a run whose machine has a molq without a default cluster. */
@@ -130,7 +129,7 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
     if (label.startsWith("review")) return REVIEWED;
     if (label.startsWith("chief-")) return { summary: "all well", findings: [], regressions: [], report: "all well" };
     if (label.startsWith("census")) return { gaps_remaining: waves++ === 0 ? 1 : 0, items: waves === 1 ? census : [], summary: "" };
-    if (label.startsWith("impl")) return { status: "green", summary: "", worktree_path: "/w/df", branch: "spur/df-mp2" };
+    if (label.startsWith("impl")) return { status: "green", summary: "", branch: "spur/df-mp2" };
     if (label.startsWith("repair")) return { status: "green", summary: "" };
     // The lead lets everything go on, and approves what nothing is held against; the rest is decided.
     if (label.startsWith("lead-")) return { rulings: mattersOf(prompt).map(({ id, kind, text }) => ({ id, decision: kind === "merge" ? (text.includes("HELD AGAINST IT: nothing") ? "accept" : "give_up") : kind === "stuck" ? "give_up" : "go_on", text: "" })) };

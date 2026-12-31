@@ -1,11 +1,8 @@
 /**
  * The last stage of an item: what it left on disk goes, by code and not by
  * asking an agent. When an item has ended, `finish` cancels its compute jobs
- * and frees its worktree, removes its branch once the target branch holds it, and
- * its work directories here and on the machines its jobs ran on.
- *
- * Worktrees are places that items take by turns: compilers know a source file by its
- * path, so whoever comes next builds only what differs. They go when the disk gets full.
+ * and removes its worktree (with every build in it), its branch once the target
+ * branch holds it, and its work directories here and on the machines its jobs ran on.
  *
  * Nothing unique is lost: a branch that is not merged stays, and what was never
  * committed is kept as `<evidence>/<slug>/leftover.patch`. What could not be
@@ -19,7 +16,7 @@ import { promisify } from "node:util";
 import type { MolqClient } from "@tack/compute";
 import { WORK_ROOT } from "@tack/devkit";
 import { firstLine } from "./calls.js";
-import { FREE, git, must, type Tree, worktrees } from "./git.js";
+import { git, must, type Tree, worktrees } from "./git.js";
 
 export interface Ended {
   slug: string;
@@ -29,6 +26,8 @@ export interface Ended {
   merged?: boolean;
   /** It may go on later: a worktree with uncommitted work stays. */
   unfinished?: boolean;
+  /** Merged, and the complete suites have not said yes yet: its branch and its work directories stay for a repair. */
+  proving?: boolean;
   /** One of the run's own worktrees (merge-queue, suite): what is on trial there may go unmerged. */
   ephemeral?: boolean;
 }
@@ -102,7 +101,6 @@ const inShell: Shell = async (command) => (await promisify(exec)(command, { time
 
 export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shell = inShell) {
   const tack = join(cwd, ".tack");
-  const home = join(real(cwd), ".tack", "worktrees");
   const project = `--project-root ${quoted(tack)}`;
   const asked = async <T>(command: string): Promise<T> => (JSON.parse(await shell(`${molq} ${command}`)) as { result: T }).result;
 
@@ -131,34 +129,10 @@ export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shel
         if (item.unfinished) throw new Error(`worktree ${path} has uncommitted work and stays`);
         done.push(`${item.slug}: ${await saveLeftover(path, item.slug, evidenceRoot)}`);
       }
-      if (item.ephemeral || dirname(path) !== home || !existsSync(path)) await must(cwd, "worktree", "remove", "--force", path);
-      else await release(path);
+      await must(cwd, "worktree", "remove", "--force", path);
       done.push(`worktree ${path}`);
     }
   }
-
-  const freeMark = (path: string) => must(path, "rev-parse", "--path-format=absolute", "--git-path", FREE);
-  /** What git ignores stays: the builds. */
-  async function release(path: string): Promise<void> {
-    await must(path, "checkout", "--force", "--detach");
-    await must(path, "clean", "-ffdq");
-    writeFileSync(await freeMark(path), "");
-  }
-  /** The places no item has. */
-  async function free(): Promise<string[]> {
-    const here = (await worktrees(cwd)).filter(({ path, branch, locked }) => dirname(path) === home && branch === undefined && !locked && existsSync(path));
-    const marks = await Promise.all(here.map(async ({ path }) => existsSync(await freeMark(path))));
-    return here.filter((_, i) => marks[i]).map(({ path }) => path);
-  }
-
-  let taking: Promise<unknown> = Promise.resolve();
-  /** One after another: two items never get the same place. */
-  const inTurn = <T>(act: () => Promise<T>): Promise<T> => {
-    const turn = taking.then(act);
-    taking = turn.catch(() => undefined);
-    return turn;
-  };
-  const placeOf = async (branch: string) => (await worktrees(cwd)).slice(1).find((tree) => tree.branch === branch && existsSync(tree.path))?.path;
 
   async function removeBranch({ branch, merged, ephemeral }: Ended, { target, keep }: Finish, done: string[]): Promise<void> {
     if (!merged || !branch || branch === target || keep.includes(branch)) return;
@@ -170,7 +144,7 @@ export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shel
   }
 
   async function cancelJobs({ items, others, clusters }: Finish, done: string[]): Promise<void> {
-    const slugs = items.map(({ slug }) => slug);
+    const slugs = items.filter(({ proving }) => !proving).map(({ slug }) => slug);
     for (const cluster of clusters) {
       const { snapshots } = await asked<{ snapshots: { name: string | null; ref: unknown }[] }>(`job list ${cluster} ${project} --state running --state queued`);
       for (const { name, ref } of snapshots) {
@@ -183,7 +157,7 @@ export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shel
   }
 
   async function removeWork({ items, root, clusters }: Finish): Promise<void> {
-    const slugs = items.filter(({ slug, ephemeral }) => !ephemeral && plain(slug)).map(({ slug }) => slug);
+    const slugs = items.filter(({ slug, ephemeral, proving }) => !ephemeral && !proving && plain(slug)).map(({ slug }) => slug);
     if (slugs.length === 0) return;
     const builds = mine(WORK_ROOT) && mine(root) ? slugs.map((slug) => join(root, slug)).filter(mine) : [];
     await Promise.all([...builds, ...slugs.map((slug) => join(tack, "tmp", slug))].map((path) => rm(path, { recursive: true, force: true })));
@@ -209,45 +183,25 @@ export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shel
 
   return {
     untracked,
-    /** The worktree where a branch is worked on: the one that has it, else a free one, else a new one. A branch that does not exist yet begins at `base`. */
-    place: (branch: string, base: string): Promise<string> =>
-      inTurn(async () => {
-        const its = await placeOf(branch);
-        if (its !== undefined) return its;
-        const begun = (await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)).code === 0;
-        const [found] = await free();
-        if (found !== undefined) {
-          await rm(await freeMark(found));
-          await must(found, "checkout", ...(begun ? [branch] : ["--no-track", "-b", branch, base]));
-          return found;
-        }
-        await git(cwd, "worktree", "prune");
-        let n = 1;
-        while (existsSync(join(home, `place-${n}`))) n += 1;
-        const path = join(home, `place-${n}`);
-        await must(cwd, "worktree", "add", ...(begun ? [path, branch] : ["--no-track", "-b", branch, path, base]));
-        return path;
-      }),
 
-    /** The item has to wait and has changed nothing yet: others get its place. */
-    async vacate(branch: string): Promise<void> {
-      const path = await placeOf(branch);
-      if (path === undefined) return;
-      await release(path);
-      // Refused when there are commits on it after all: then it stays.
-      await git(path, "branch", "-d", "--", branch);
+    /** The worktree of an item, <dir>/<slug> when it has none yet. A branch that does not exist yet begins at `base`. */
+    async place(dir: string, slug: string, branch: string, base: string): Promise<string> {
+      if (!plain(slug)) throw new Error(`${slug} is no name for a directory`);
+      const path = join(dir, slug);
+      const its = (await worktrees(cwd)).slice(1).find((tree) => (tree.branch === branch || tree.path === path) && existsSync(tree.path));
+      if (its !== undefined) return its.path;
+      const begun = (await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)).code === 0;
+      await git(cwd, "worktree", "prune");
+      await must(cwd, "worktree", "add", ...(begun ? [path, branch] : ["--no-track", "-b", branch, path, base]));
+      return path;
     },
 
-    /** Removes the free places and what was built for them in `root`. */
-    shrink: (root: string): Promise<string[]> =>
-      inTurn(async () => {
-        const paths = await free();
-        for (const path of paths) {
-          await must(cwd, "worktree", "remove", "--force", path);
-          await rm(join(root, basename(path)), { recursive: true, force: true });
-        }
-        return paths;
-      }),
+    /** The item has to wait and has written nothing yet. */
+    async vacate(path: string, branch: string): Promise<void> {
+      await must(cwd, "worktree", "remove", "--force", path);
+      // Refused when there are commits on it after all: then it stays.
+      await git(cwd, "branch", "-d", "--", branch);
+    },
 
     async finish(request: Finish): Promise<Finished> {
       const { items } = request;

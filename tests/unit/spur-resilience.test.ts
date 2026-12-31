@@ -479,7 +479,6 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
 
   it("H1 & H2: periodic health probe triggers disk cleanup, hard-floor halt, external head sync, and diverged greenAt reset", async () => {
     let cleaned = 0;
-    let shrunk = 0;
     let wakes = 0;
     const facts: Fact[] = [];
     const logs: string[] = [];
@@ -493,8 +492,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
         greenAt: "0000000000000000000000000000000000000000" as string | undefined,
         clusterLoad: new Map<string, ClusterStatus>(),
       },
-      settings: { workRoot: "/tmp/tack-work/none" },
-      deps: { cwd: tempDir("spur-health-"), finisher: { shrink: async () => void (shrunk += 1) }, clusterLoad: async () => ({ "gpu-a": { running: 1, queued: 2, open: true } }) },
+      deps: { cwd: tempDir("spur-health-"), clusterLoad: async () => ({ "gpu-a": { running: 1, queued: 2, open: true } }) },
       repository: {
         contains: async () => false,
         head: async () => "2222222222222222222222222222222222222222",
@@ -511,7 +509,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
 
     // 1) Soft disk pressure triggers proactive cleanup + external head move + diverged greenAt clear + clusterLoad refresh.
     await runHealthCheck(baseRun as never, last as never, () => 3 * 1024 ** 3);
-    expect([cleaned, shrunk]).toEqual([1, 1]);
+    expect(cleaned).toBe(1);
     expect(broke).toEqual([]);
     expect(baseRun.state.head).toBe("2222222222222222222222222222222222222222");
     expect(baseRun.state.greenAt).toBeUndefined();

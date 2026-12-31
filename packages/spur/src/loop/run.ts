@@ -403,7 +403,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     worker: (key) => journal.worker(key),
     ...(trunk && { check: (worktree) => trunk.check(worktree) }),
     // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
-    place: deps.finisher.place,
+    place: (slug, its, base) => deps.finisher.place(settings.worktrees.replace("<repo>", deps.cwd), slug, its, base),
     vacate: deps.finisher.vacate,
     base: (one) => (state.greenAt === undefined || one.after?.length ? branch : `${branchPrefix}green`),
     resourceHint: (slug, taskClass, backend) => {

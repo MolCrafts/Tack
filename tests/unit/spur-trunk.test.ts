@@ -640,7 +640,7 @@ describe("what keeps branches from meeting", () => {
 
   it("hands the times the worker took to whoever confirms them, and says nothing of times where no speed is asked for", async () => {
     const cpu = { backend: "cpu", built: true, ran: true, t_s: 4.25, threads: 8 };
-    const impl = () => ({ status: "green", summary: "", worktree_path: "/w/df", branch: "spur/df-mp2", head_sha: "aaa111", backends: [cpu], t_oracle_s: 8.5, oracle_threads: 8 });
+    const impl = () => ({ status: "green", summary: "", branch: "spur/df-mp2", head_sha: "aaa111", backends: [cpu], t_oracle_s: 8.5, oracle_threads: 8 });
     const prompt = async (args: object) => (await runSpur({ max_waves: 1, backends: ["cpu"], ...args }, happy({ impl }))).calls.find((call) => call.label === "review-df-mp2")!.prompt;
     expect(await prompt({ oracle: "B" })).toContain('"backends":[{"backend":"cpu","built":true,"ran":true,"t_s":4.25,"threads":8}],"t_oracle_s":8.5,"oracle_threads":8');
     expect(await prompt({})).not.toContain("4.25");

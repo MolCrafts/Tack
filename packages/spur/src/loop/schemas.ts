@@ -114,7 +114,6 @@ const stage = (asked: Asked) =>
   object(
     { status: oneOf(STATUS), summary: text("what you did and left, in a few sentences") },
     {
-      worktree_path: text(),
       branch: text(),
       head_sha: text(),
       test_commands: text("the exact commands you ran"),

@@ -6,7 +6,7 @@
  *   <project>/.tack/.molq/jobs/       7 days: what a job itself wrote in its
  *                                     directory (molq removes its own files);
  *                                     never a job the compute ledger has open
- *   <project>/.tack/worktrees/        7 days idle, and only when nothing in it
+ *   <project>/.tack/worktrees/, .tack/spur/worktrees/<project>/  7 days idle, and only when nothing in it
  *                                     is held nowhere else: uncommitted or
  *                                     ignored files, commits of no branch
  *   <project>/.tack/spur/evidence/ one archive per item after 2 idle days,
@@ -226,8 +226,6 @@ async function worked(tree: string, enough: number): Promise<number> {
 /** What a worktree holds that nothing else does, or undefined: its branch stays, all else goes with it. */
 async function onlyThere(tree: string): Promise<string | undefined> {
   const git = async (...args: string[]) => (await exec("git", ["-C", tree, ...args], { maxBuffer: 64 * 2 ** 20 })).stdout;
-  // Spur freed it for its next item and saved what was to be saved (packages/spur/src/loop/finish.ts).
-  if (existsSync((await git("rev-parse", "--path-format=absolute", "--git-path", "tack-free")).trim())) return undefined;
   const status = (await git("status", "--porcelain", "--ignored=matching", "-z")).split("\0").filter(Boolean);
   const ignored = status.filter((line) => line.startsWith("!! ")).map((line) => line.slice(3));
   if (ignored.length < status.length) return "it has uncommitted work";
@@ -270,8 +268,10 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
         }
       }
     }
-    for (const { name } of entries(join(root, "worktrees"))) {
-      const tree = join(root, "worktrees", name);
+    // Spur removes its own at the merge; these are what a run that was cut off left.
+    const spurs = join(root, "spur", "worktrees");
+    const trees = [join(root, "worktrees"), ...entries(spurs).map(({ name }) => join(spurs, name))].flatMap((dir) => entries(dir).map(({ name }) => join(dir, name)));
+    for (const tree of trees) {
       if (!existsSync(join(tree, ".git"))) {
         if ((await lastChange(tree, now - 7 * DAY)) >= now - 7 * DAY) continue;
         const left = entries(tree).find((entry) => !REMADE.test(entry.name));

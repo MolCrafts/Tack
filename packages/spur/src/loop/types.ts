@@ -122,8 +122,8 @@ export interface Work {
   retry?: Retry;
   /** The backends it must deliver, the CPU first. */
   required: string[];
-  /** null: no answer. */
-  impl?: Stage | null;
+  /** null: no answer. The worktree is the one Tack made for the item. */
+  impl?: (Stage & { worktree_path?: string }) | null;
   review?: Review | null;
   /** The worker and the reviewer: every later step goes on in their conversations. */
   author?: Worker;

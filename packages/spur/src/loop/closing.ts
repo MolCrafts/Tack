@@ -16,7 +16,10 @@ export function closing(run: Run, chief: Chief, { owed, finishItems }: Lastly) {
       const ended = settled.slice(state.booked, upto);
       const durable = look ? await chief.round([], last) : undefined;
       // An item that goes on keeps its worktree and its build; everything else goes, now that the chief has looked at it.
-      for (const { slug, outcome, note, worktree } of ended) if (outcome !== "in_progress" && !inHand(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && settings.deliver === "merge" });
+      for (const { slug, outcome, note, worktree } of ended) {
+        if (outcome === "in_progress" || inHand(slug)) continue;
+        owed.set(slug, untested.has(slug) ? { slug, worktree, proving: true } : { slug, branch: note.branch, worktree, merged: outcome === "merged" && settings.deliver === "merge" });
+      }
       await Promise.all([withLedger(async () => book(ended, durable)), finishItems(`w${round}`)]);
       state.booked = upto;
       journal.write({ e: "closed", upto, sightings, proposed, regressions });
