@@ -107,7 +107,7 @@ export const drive = (backend: string, entry = true) => ({ backend, entry_point:
 export const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")] };
 /** Nothing holds the branch up, and both backends are fast enough. */
 export const REVIEWED = {
-  status: "green", summary: "sound", problems: [], suggestions: [], test_commands: "ctest -R dfmp2", t_oracle_s: 8, oracle_threads: 8, ...EVIDENCE,
+  status: "green", summary: "sound", tests_ok: true, problems: [], suggestions: [], test_commands: "ctest -R dfmp2", t_oracle_s: 8, oracle_threads: 8, ...EVIDENCE,
   backends: [
     { backend: "cpu", built: true, ran: true, t_s: 4, threads: 8 },
     { backend: "cuda", built: true, ran: true, t_s: 1 },

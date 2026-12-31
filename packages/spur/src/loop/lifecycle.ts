@@ -218,9 +218,9 @@ export function lifecycle(run: Run) {
     const { impl, review, fault, open = [], speed } = work;
     if (work.crashed !== undefined) return `workflow error: ${work.crashed}`;
     if (!green(impl)) return `implement: ${impl?.summary ?? "failed"}`;
-    if (fault !== undefined) return `${fault}${rounded(work)}`;
-    if (!review) return "review: failed";
-    if (open.length > 0) return `review: ${open.map(({ kind, title, where, evidence }) => `[${kind}] ${title} (${where}): ${evidence}`).join("; ")}${rounded(work)}`;
+    if (fault === undefined && !review) return "review: failed";
+    const held = [fault, ...open.map(({ kind, title, where, evidence }) => `[${kind}] ${title} (${where}): ${evidence}`)].filter(Boolean);
+    if (held.length > 0) return `${fault === undefined ? "review: " : ""}${held.join("; ")}${rounded(work)}`;
     return speed?.ok ? undefined : `timing: ${speed?.note ?? "untimed"}`;
   }
 
@@ -295,7 +295,7 @@ export function lifecycle(run: Run) {
     if (last && !sound) return giveBack(task, work, why);
     tell(slug, { state: "writing", note: `its lead looks at it: ${why}` });
     const same = task.retry !== undefined && gates.sameReason(task.retry.why, why) ? "The attempt before this one ended in the same way. " : "";
-    const ruling = await ruled(task, work, "stuck", `${about(task, work)}${same}WHAT IS WRONG STILL: ${why}. ${work.mended ? `The worker said last: ${work.mended}. ` : ""}${sound ? "Its tests pass and its accuracy holds, so it can be accepted." : "It cannot be accepted: a test, its accuracy or a check fails."}${last ? " It has no further attempt." : ""}`);
+    const ruling = await ruled(task, work, "stuck", `${about(task, work)}${same}WHAT IS WRONG STILL: ${why}. ${work.mended ? `The worker said last: ${work.mended}. ` : ""}${sound ? "Its tests pass, so it can be accepted." : "It cannot be accepted: a test or a check fails."}${last ? " It has no further attempt." : ""}`);
     if (ruling === null) return giveBack(task, work, why);
     if (ruling.decision === "accept" && sound) return approve(task, work, { ...doneOf(task, work), why, decision: ruling.text });
     if (ruling.decision === "go_on" && !last) return giveBack(task, work, `${why}. ITS LEAD: ${ruling.text}`, true);

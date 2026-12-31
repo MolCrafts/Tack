@@ -44,13 +44,14 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
     return [undriven.length > 0 && `nobody drove its public entry point on ${undriven.join(", ")}`, irreversible && `irreversible: ${irreversible}`].filter(Boolean).join("; ") || undefined;
   }
 
-  /** Why the branch cannot be taken as it is, or undefined. The problems of a green review and the speed are judged by themselves. */
+  /** Why nobody may take the branch as it is, or undefined. The problems shown and the speed are for its lead to weigh. */
   function reviewFault(required: readonly string[], review: Review): string | undefined {
     const others = accuracyVerdict(required, review);
     if (!others.ok) return others.note;
     const bad = usedForbidden(review.test_commands);
     if (bad !== undefined) return `the review ran a forbidden command: ${bad}`;
-    return green(review) ? undefined : `review: ${proven(review.problems).shown.map(({ title }) => title).join("; ") || review.summary}`;
+    if (!review.tests_ok) return `a test or a number is wrong: ${review.summary}`;
+    return green(review) || proven(review.problems).shown.length > 0 ? undefined : `review: ${review.summary}`;
   }
 
   /** The problems of a review, and those of them that nobody showed. */

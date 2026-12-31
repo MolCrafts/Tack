@@ -106,8 +106,8 @@ describe("spur workflow", () => {
   });
 
   it("does not merge wrong numbers, nor a backend whose public entry point nobody used", async () => {
-    const off = await gate({ require_perf: false }, { ...REVIEWED, status: "red", problems: [{ title: "cuda off by 3e-5", kind: "acceptance", where: "mp2.cu:7", evidence: "printed -0.20403", expected: "-0.20406" }] });
-    expect(off.why).toBe("review: cuda off by 3e-5");
+    const off = await gate({ require_perf: false }, { ...REVIEWED, status: "red", tests_ok: false, problems: [{ title: "cuda off by 3e-5", kind: "acceptance", where: "mp2.cu:7", evidence: "printed -0.20403", expected: "-0.20406" }] });
+    expect(off.why).toBe("a test or a number is wrong: sound; [acceptance] cuda off by 3e-5 (mp2.cu:7): printed -0.20403");
     const unbuilt = await gate({ require_perf: false }, { ...REVIEWED, backends: [{ backend: "cuda", built: false, ran: false }] });
     expect(unbuilt.why).toBe("cuda did not build");
     const internal = await gate({ require_perf: false }, { ...REVIEWED, evidence: [drive("cpu"), drive("cuda", false)] });

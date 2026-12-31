@@ -18,7 +18,11 @@ export function lastly(run: Run) {
 
   let finishing: Promise<void> = Promise.resolve();
   /** One after another: closing a wave, green suites and a full disk each ask for it. */
-  const finishItems = (when: string, keep: readonly string[] = [branch, queue, suite, green]): Promise<void> => (finishing = finishing.then(() => finish(when, keep)));
+  const finishItems = (when: string, keep: readonly string[] = [branch, queue, suite, green]): Promise<void> => {
+    const turn = finishing.then(() => finish(when, keep));
+    finishing = turn.catch(() => undefined);
+    return turn;
+  };
 
   async function finish(when: string, keep: readonly string[]): Promise<void> {
     const working = held().map((task) => task.item.slug);

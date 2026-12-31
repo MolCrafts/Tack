@@ -130,6 +130,7 @@ const review = (asked: Asked) =>
       status: oneOf(STATUS, "blocked: you could not look"),
       summary: text("your judgement in one or two sentences, for the lead"),
       test_commands: text(),
+      tests_ok: flag("every test and every comparison with a reference that ran passed"),
       ...((asked.timed || asked.backends.length > 1) && { backends: rows(asked) }),
       problems: list(
         object({

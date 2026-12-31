@@ -94,7 +94,7 @@ export function packed(item: Item): string {
 export function unpacked(json: string | undefined, card: { slug: string; title: string; text: string }): Item {
   try {
     const item = JSON.parse(json ?? "") as Item;
-    if (usable(item.slug)) return { ...item, title: card.title };
+    if (item.slug && usable(item.slug)) return { ...item, title: card.title };
   } catch {
     // Not JSON.
   }

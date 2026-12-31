@@ -405,7 +405,12 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     begun: (key) => journal.begun(key),
     // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
     base: (one) => (state.greenAt === undefined || one.after?.length ? branch : `${branchPrefix}green`),
-    resourceHint: (slug, taskClass, backend) => (clusters.length === 0 && !settings.remoteOn ? "" : pareto.promptBlock(sizing(slug, taskClass, backend))),
+    resourceHint: (slug, taskClass, backend) => {
+      if (clusters.length === 0 && !settings.remoteOn) return "";
+      // Its first job says where the item stays.
+      pareto.pickBestCluster(slug, taskClass, backend, clusters, state.clusterLoad, state.clusterOf);
+      return pareto.promptBlock(sizing(slug, taskClass, backend));
+    },
     low: () => budgetLeft() <= writing.size * 3,
     roundsOf: ({ slug }) => tuning.roundsOf(slug),
     advice: ({ slug }, label) => tuning.for(label, fieldOf(slug)),

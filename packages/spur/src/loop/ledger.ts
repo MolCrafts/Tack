@@ -50,9 +50,10 @@ function booked(text: string, ended: readonly Settled[], proposed: Item | undefi
   return out.join("\n");
 }
 
-/** The ledger on disk, begun where there is none, for the census to read; returns how to write what ended into it. */
+/** The ledger on disk, begun where there is none, for the census to read; returns how to write what ended into it. An agent that cleans the checkout may remove it. */
 export function ledger(path: string, cwd: string) {
   const file = resolve(cwd, path.replace("<repo>", cwd));
-  if (!existsSync(file)) writeAtomic(file, EMPTY);
-  return (ended: readonly Settled[], proposed: Item | undefined): void => writeAtomic(file, booked(readFileSync(file, "utf8"), ended, proposed));
+  const read = () => (existsSync(file) ? readFileSync(file, "utf8") : EMPTY);
+  writeAtomic(file, read());
+  return (ended: readonly Settled[], proposed: Item | undefined): void => writeAtomic(file, booked(read(), ended, proposed));
 }

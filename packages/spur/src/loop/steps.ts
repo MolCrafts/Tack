@@ -207,7 +207,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
     ].filter(Boolean).join("\n");
     const say =
       again ??
-      `The worker answers: ${s.mended ?? "the branch was changed"}. Look only at what changed since ${s.checked ?? "your report"}${open.length > 0 ? `, and whether these are gone or shown to be wrong: ${open.map(({ title }) => title).join("; ")}. Those still there go in problems under the same title` : ""}; a new problem only where that change made it. ${times && open.some(({ title }) => title === SLOW) ? `${times} ` : ""}Answer in the same form, complete.`;
+      `The worker answers: ${s.mended ?? "the branch was changed"}. Look only at what changed since ${s.checked ?? "your report"}${open.length > 0 ? `, and whether these are gone or shown to be wrong: ${open.map(({ title }) => title).join("; ")}. Those still there go in problems under the same title` : ""}; a new problem only where that change made it: run again what you ran before, the repair may have gone too far. ${times && open.some(({ title }) => title === SLOW) ? `${times} ` : ""}Answer in the same form, complete.`;
     const review = await run<Review>(s, forReviewer(s) + step + (mark && `\n\nIt was reviewed before. ${say}`), { label, phase: "Review", schema: schemas.review(asked(s)), ...goingOn(s.reviewer, say) });
     return { ...s, review, reviewer: worker(keyOf(s, label)) ?? s.reviewer, checked: review?.head_sha ?? s.checked, ...(review && { fault: gates.reviewFault(required, review), speed: gates.speedVerdict(item, required, review) }) };
   };
@@ -234,8 +234,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       const open: Problem[] = ok || unfair ? shown : [...shown, { title: SLOW, kind: "acceptance", where: benchmarkOf(item), evidence: note, expected: speedOf(now) }];
       now = { ...now, open };
       if ((fault === undefined && open.length === 0) || repairs >= roundsOf(item) || low()) return now;
-      // A red review is already called by its problems.
-      log(`${item.slug}: to repair: ${[fault, ...open.map(({ title }) => title).filter((title) => !fault?.includes(title))].filter(Boolean).join("; ")}`);
+      log(`${item.slug}: to repair: ${[fault, ...open.map(({ title }) => title)].filter(Boolean).join("; ")}`);
       const mended = await repair({ ...now, repairs: repairs + 1 }, mark, `The reviewer found: ${fault ? `${fault}. ` : ""}${open.length > 0 ? JSON.stringify(open) : ""}`);
       const passed = begun(keyOf(now, `review-${item.slug}${mark}`)) ? mended : await quick(mended, mark);
       if (passed.fault !== undefined) return passed;

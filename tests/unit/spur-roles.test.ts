@@ -97,6 +97,17 @@ describe("worker and reviewer", () => {
     expect(anew.value).toMatchObject({ landed: [], blocked: [{ slug: "df-mp2" }] });
   });
 
+  it("stay on one cluster, where the build of the item is", async () => {
+    const load = { a: { running: 0, queued: 0, open: true }, b: { running: 40, queued: 0, open: true } };
+    const run = await runSpur({ ...ONE, compute: { clusters: ["a", "b"] } }, team(undefined, {
+      impl: () => {
+        [load.a.running, load.b.running] = [40, 0];
+        return { status: "green", summary: "", ...tree("df-mp2") };
+      },
+    }), { clusterLoad: async () => load });
+    for (const label of ["impl-df-mp2", "review-df-mp2"]) expect(at(run, label).prompt).toContain("[cluster=a,");
+  });
+
   it("do not work on what is no more than a remark, or has no evidence", async () => {
     const review = () => ({ ...REVIEWED, problems: [{ ...problem("I think it is slow"), evidence: "" }], suggestions: [{ title: "a better name", where: "a.py:9", change: "rename it" }] });
     const run = await runSpur(ONE, team(undefined, { review }));
@@ -123,11 +134,10 @@ describe("worker and reviewer", () => {
     expect(asked(both).backends!.items.properties.backend).toMatchObject({ enum: ["cpu", "cuda"] });
   });
 
-  it("are not merged on a red review, whatever its lead says, or on no answer", async () => {
-    for (const answer of [{ ...REVIEWED, status: "red" }, { ...found("odd electrons"), status: "red" }, null]) {
-      const run = await runSpur({ ...ONE, max_item_attempts: 2 }, team(({ kind }) => (kind === "stuck" ? { decision: "accept", text: "good enough" } : undefined), { review: () => answer }));
-      expect(run.value.landed).toEqual([]);
-    }
+  it("are not merged on a failed test, a red review that names nothing, or no answer, whatever the lead says; a problem that was shown is the lead's to weigh", async () => {
+    const landed = async (answer: object | null) => (await runSpur({ ...ONE, max_item_attempts: 2 }, team(({ kind }) => (kind === "stuck" ? { decision: "accept", text: "good enough" } : undefined), { review: () => answer }))).value.landed;
+    for (const answer of [{ ...REVIEWED, status: "red" }, { ...found("odd electrons"), status: "red", tests_ok: false }, null]) expect(await landed(answer)).toEqual([]);
+    expect(await landed({ ...found("odd electrons"), status: "red" })).toEqual(["df-mp2"]);
   });
 });
 
