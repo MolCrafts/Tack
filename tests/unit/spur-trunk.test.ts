@@ -4,7 +4,7 @@
  * a set that fails together, and a merge the complete suites find out later.
  */
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Calls } from "../../packages/spur/src/loop/calls.ts";
@@ -176,6 +176,20 @@ describe("merging first and testing afterwards", () => {
     expect([...run.value.landed].sort()).toEqual(slugs);
     expect(run.logs.some((line) => line.includes("not settled (1/3): the disk was full"))).toBe(true);
     expect(opened).toBe(2);
+  });
+
+  it("makes its worktree anew where taking it away was cut off", async () => {
+    const w = world({});
+    w.git("worktree", "add", "-q", "-b", "spur/a", w.treeOf("a"), "dev");
+    w.commit("a", { a: "1" });
+    await w.trunk.stand("spur/a");
+    const dir = w.git("worktree", "list", "--porcelain").match(/^worktree (.*merge-queue)$/m)![1]!;
+    // git forgot the worktree, and its files stayed.
+    rmSync(join(dir, ".git"));
+    w.git("worktree", "prune");
+    expect(existsSync(dir)).toBe(true);
+    await w.trunk.stand("spur/a");
+    expect(w.at(dir, "rev-parse", "HEAD")).toBe(w.git("rev-parse", "spur/a"));
   });
 
   it("brings the others in while a conflict is being settled", async () => {

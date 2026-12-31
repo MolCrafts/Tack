@@ -90,7 +90,11 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
     const path = join(scratch, name);
     // The agent that looks for a culprit checks out other commits there: it is put back on its branch.
     if (existsSync(path) && (await present()).some((tree) => tree.path === realpathSync(path))) await must(path, "checkout", "--force", "-B", branch, target);
-    else await must(cwd, "worktree", "add", "-B", branch, path, target);
+    else {
+      // Taking it away was cut off: git does not know it any more, and its files are still there.
+      rmSync(path, { recursive: true, force: true });
+      await must(cwd, "worktree", "add", "-B", branch, path, target);
+    }
     return path;
   };
   const queue = () => own("merge-queue");
