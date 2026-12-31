@@ -149,6 +149,35 @@ describe("merging first and testing afterwards", () => {
     expect(run.labels.filter((l) => l.startsWith("merge-"))).toHaveLength(3);
   });
 
+  it("begins a merge anew where one was cut off, and lets one that git fails on hold up no other", async () => {
+    const w = world({});
+    const slugs = ["a", "b", "c"];
+    for (const slug of slugs) {
+      w.git("worktree", "add", "-q", "-b", `spur/${slug}`, w.treeOf(slug), "dev");
+      w.commit(slug, slug === "c" ? { c: "1" } : { list: `one\n${slug}\n`, [slug]: "1" });
+    }
+    const first = await w.trunk.open("spur/a", "spur/b", "both");
+    if (!("dir" in first)) throw new Error("it has to stop");
+    w.at(first.dir, "reset", "-q", "--hard");
+    writeFileSync(join(first.dir, "b"), "left over");
+    writeFileSync(w.at(first.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), "");
+    expect(await w.trunk.open("spur/a", "spur/b", "both")).toMatchObject({ files: ["list"] });
+
+    let opened = 0;
+    const verified = slugs.map((slug) => ({ slug, commit: w.git("rev-parse", `spur/${slug}`) }));
+    const open: typeof w.trunk.open = async (left, right, message) => {
+      if ((opened += 1) === 1) throw new Error("the disk was full");
+      const result = await w.trunk.open(left, right, message);
+      if ("commit" in result) return result;
+      writeFileSync(join(result.dir, "list"), "one\nboth\n");
+      return { commit: (await w.trunk.seal(result.dir, message, result.files, [left, right]))!, joined: ["list"] };
+    };
+    const run = await w.run({ verified }, { trunk: { ...w.trunk, open } });
+    expect([...run.value.landed].sort()).toEqual(slugs);
+    expect(run.logs.some((line) => line.includes("not settled (1/3): the disk was full"))).toBe(true);
+    expect(opened).toBe(2);
+  });
+
   it("brings the others in while a conflict is being settled", async () => {
     const slugs = ["a", "b", "c", "d"];
     const inside = Promise.withResolvers<undefined>();

@@ -192,13 +192,17 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
     }
     said(entries, step, note);
     try {
-      const { answer, commit } = await work();
+      // What goes wrong with one merge holds up no other.
+      const { answer, commit, failed } = await work().then((done) => ({ ...done, failed: undefined }), (error: unknown) => {
+        signal.throwIfAborted();
+        return { answer: null, commit: undefined, failed: firstLine(error) };
+      });
       if (answer?.status === "green" && commit !== undefined) {
         log(`${names(entries)}: merge settled: ${firstLine(answer.summary)}`);
         // Not on the target branch before: this commit is its merge.
         for (const entry of entries) if (entry.piece === undefined) entry.merge = commit;
         together(entries, { commit, tries: after, alone });
-      } else if (answer !== undefined) again(entries, tries + 1, firstLine(answer?.summary ?? "no answer"));
+      } else if (answer !== undefined) again(entries, tries + 1, firstLine(answer?.summary ?? failed ?? "no answer"));
     } finally {
       for (const entry of entries) if (reconciling.delete(entry.done.slug)) mergeQueue.push(entry);
       wake();
