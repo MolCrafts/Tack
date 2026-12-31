@@ -32,3 +32,6 @@ export function projectDir(cwd: string, ...parts: string[]): string {
   if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
   return dir;
 }
+
+/** Ignored files of a worktree that a build or a tool makes again. Anything else ignored may be somebody's only copy. */
+export const REMADE = /^(node_modules|target|build([-_.].*)?|cmake-build-.*|_deps|dist|out|lib|bin|obj|coverage|CMakeFiles|CMakeCache\.txt|compile_commands\.json|__pycache__|\.?venv|\.(pytest|mypy|ruff|rslib|rspack)?_?cache|\.tox|\.turbo|\.next|\.eggs|.*\.egg-info|.*\.(pyc|o|a|so|dylib|mod|tsbuildinfo)|\.DS_Store)$/;

@@ -158,7 +158,7 @@ time, and a free place takes the next one at once (see [Many agents at once](#ma
    directories here and on the build machine, and its branch if the target
    branch holds it; work never committed is
    kept as `leftover.patch` with the item's evidence. An item that is not merged keeps
-   its branch, worktree and builds, and only its jobs are cancelled: `tack tidy` removes them [when they are old](usage.md#disk). What cannot be removed is
+   its branch and its worktree, without what was built there: `tack tidy` removes the worktree [when it is old](usage.md#disk). What cannot be removed is
    tried again with the next items. At the end of the run the merge queue's
    worktree and profiler output in the checkout
    go too, as do Python's `__pycache__` and core dumps. No other directory is removed for

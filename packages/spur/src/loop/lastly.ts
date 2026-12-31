@@ -47,7 +47,7 @@ export function lastly(run: Run) {
 
   const whereOf = ({ item, retry }: Task) => ({ slug: item.slug, branch: retry?.branch ?? item.continue_branch, worktree: retry?.worktree });
 
-  /** The run is over: its own worktrees and builds go as well; items that are not merged keep all they have. */
+  /** The run is over: its own worktrees and builds go as well; items that are not merged keep their worktrees and branches. */
   async function finishRun(before: ReadonlySet<string>): Promise<void> {
     // Others may go on with what this run leaves; what only waits for its merge is a person's.
     const verified = [...mergeQueue, ...breakers.map(({ entry }) => entry)];

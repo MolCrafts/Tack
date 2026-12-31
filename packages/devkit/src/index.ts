@@ -10,7 +10,7 @@
  */
 export { type AuthState, CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, discoverWeb, login, originOf, readAuth, startWeb, webApi, webInstances, type WebInstance, webLogPath } from "./web-client.js";
 export { expandHome, resolveTackHome, TACK_HOME_DIR_NAME, TACK_HOME_ENV } from "./home.js";
-export { projectDir, projectRoot, WORK_ROOT } from "./project-dir.js";
+export { projectDir, projectRoot, REMADE, WORK_ROOT } from "./project-dir.js";
 export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost, TEARDOWN } from "./sessions.js";
 export { GIT_GUARD, guardGit } from "./git-guard.js";
 export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
