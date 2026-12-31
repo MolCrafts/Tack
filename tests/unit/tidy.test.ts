@@ -35,6 +35,7 @@ describe("tack-tidy", () => {
       put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "spur/journals/old.jsonl", 8), put(home, "spur/load/gpu.jsonl", 8),
     ];
     const stay = [
+      put(home, "spur/journals/.chief-" + "a".repeat(64), 8),
       put(project, `${jobs}/fresh/results.json`, 6), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/spur/ledgers/t.md", 400),
       put(project, ".tack/spur/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
       put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "spur/journals/new.jsonl", 3),
@@ -180,7 +181,7 @@ describe("tack-tidy", () => {
     const git = (...args: string[]) => execFileSync("git", ["-C", project, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" });
     git("init", "-q");
     git("commit", "-q", "--allow-empty", "-m", "i");
-    const tree = (name: string) => join(project, ".tack", "worktrees", name);
+    const tree = (name: string) => join(project, ".tack/spur/worktrees/app", name);
     for (const name of ["idle", "dirty"]) git("worktree", "add", "-q", "-b", name, tree(name));
     writeFileSync(join(tree("dirty"), "work.txt"), "x");
     expect((await tidy({ home, projects: [project], tmp, work, now })).removed).toEqual([]);
@@ -191,20 +192,15 @@ describe("tack-tidy", () => {
     expect(git("branch", "--list", "idle")).toContain("idle");
   });
 
-  it("reclaims idle pipeline .molab/spur directories and unregistered orphan worktree directories", async () => {
+  it("reclaims unregistered orphan worktree directories", async () => {
     const { home, project, tmp, work } = scene();
-    const oldPipe = dirname(put(project, ".molab/spur/run-old/task/request.json", 3));
-    const oldPipeRun = dirname(oldPipe);
-    const freshPipe = put(project, ".molab/spur/run-fresh/task/request.json", 1);
     const orphanEmpty = join(project, ".tack", "worktrees", "orphan-build");
     put(project, ".tack/worktrees/orphan-build/build/a.o", 9);
     const orphanUser = join(project, ".tack", "worktrees", "orphan-user");
     put(project, ".tack/worktrees/orphan-user/notes.txt", 9);
 
     const { removed, kept } = await tidy({ home, projects: [project], tmp, work, now });
-    expect(removed.sort()).toEqual([oldPipeRun, orphanEmpty].sort());
-    expect(existsSync(oldPipeRun)).toBe(false);
-    expect(existsSync(freshPipe)).toBe(true);
+    expect(removed).toEqual([orphanEmpty]);
     expect(existsSync(orphanEmpty)).toBe(false);
     expect(existsSync(orphanUser)).toBe(true);
     expect(kept).toEqual([{ path: orphanUser, reason: "not a git worktree and has files: notes.txt" }]);

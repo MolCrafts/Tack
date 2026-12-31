@@ -5,13 +5,14 @@ import { apply } from "../../packages/spur/src/index.ts";
 import { ASK_GPUS, gpuBudget, withGpus } from "../../packages/spur/src/gpus.ts";
 
 /** The `spur_run` tool as a session has it. */
-function tool() {
+function tool(providers = ["codex", "rein"]) {
   let run: { execute(args: unknown, exec: unknown): Promise<unknown> } | undefined;
-  const services: Record<string, unknown> = { subagents: { list: () => ["codex", "rein"] } };
+  const services: Record<string, unknown> = { subagents: { list: () => providers } };
   const ctx = {
     on: () => () => undefined,
     get: (name: string) => services[name],
-    effect: () => undefined,
+    inject: () => undefined,
+    effect: (work: () => unknown) => void work(),
     logger: { warn: () => undefined, info: () => undefined },
     workflowEngine: { start: () => { throw new Error("nothing may start"); } },
     tools: { register: (given: typeof run) => { run = given; return () => undefined; } },
@@ -26,8 +27,16 @@ describe("the GPUs of a run", () => {
     await expect(tool().execute({ args: { target: "x" } }, { agent, signal: new AbortController().signal })).rejects.toThrow(ASK_GPUS);
   });
 
+  it("requires Rein, and persistence, for chief changes", async () => {
+    const agent = { id: "s", session: { id: "s", header: { cwd: process.cwd() } } };
+    const exec = { agent, signal: new AbortController().signal };
+    const args = { compute: { enabled: false }, chief_change: { checkout: process.cwd(), branch: "test", check: "true" } };
+    await expect(tool(["codex"]).execute({ args }, exec)).rejects.toThrow(/chief_change requires Rein.*or omit chief_change$/);
+    await expect(tool().execute({ args }, exec)).rejects.toThrow("persistent journals");
+  });
+
   it("are a whole number, and not needed where no compute is used", () => {
-    expect([gpuBudget(undefined), gpuBudget({ compute: { enabled: false } }), gpuBudget({ pipeline: ["opt"] }), gpuBudget({ compute: { gpu_budget: 0 } })]).toEqual(["unasked", "not needed", "not needed", 0]);
+    expect([gpuBudget(undefined), gpuBudget({ compute: { enabled: false } }), gpuBudget({ compute: { gpu_budget: 0 } })]).toEqual(["unasked", "not needed", 0]);
     expect(() => gpuBudget({ compute: { gpu_budget: "four" } })).toThrow(/whole number/);
     expect(withGpus({ goal: "g", compute: { cpus: 8 } }, 4)).toEqual({ goal: "g", compute: { cpus: 8, gpu_budget: 4 } });
   });

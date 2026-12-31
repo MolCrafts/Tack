@@ -1,36 +1,35 @@
-/**
- * What agents answer (their schemas are in ./schemas.ts) and what the loop
- * keeps about an item. An answer is checked against its schema by the engine,
- * and only `required` fields are sure to be there.
- */
+/** What agents answer, read from the schemas the engine checks each answer against, and what the loop keeps about an item. */
+import type { Worker } from "../core/engine.js";
 import type { Speed } from "../facts.js";
 import type { Pass } from "./calls.js";
+import type { Answer, Schemas } from "./schemas.js";
 
-export interface Item {
-  slug: string;
-  kind: "capability" | "backend" | "perf" | "refactor" | "tooling";
-  title: string;
-  acceptance: string;
-  area?: string;
-  rationale?: string;
-  oracle_ref?: string;
-  files?: string;
-  backends?: string[];
-  entry_point?: string;
-  shared_cause?: string;
-  closes?: string[];
-  irreversible?: string;
-  benchmark?: string;
-  /** How often its branch may be repaired and checked again: the census judges how hard it is. */
-  rounds?: number;
-  /** Unfinished work of an earlier run: the branch to go on with, and where it stopped. */
-  continue_branch?: string;
-  continue_why?: string;
-  /** It starts when these items are merged. */
-  after?: string[];
+export type Census = Answer<Schemas["census"]>;
+type Found = Census["items"][number];
+/** From a census, a board or a person; only its first fields are sure to be there. */
+export type Item = Pick<Found, "slug" | "kind" | "title" | "acceptance"> & Partial<Found> & {
   /** What was decided about it before it had a branch. */
   decision?: string;
-}
+};
+
+/** What the worker answers, for the item and for a repair. */
+export type Stage = Answer<ReturnType<Schemas["stage"]>>;
+/** Why a worker stopped and gave up its place until its lead answers. */
+export type Question = NonNullable<Stage["question"]>;
+export type Review = Answer<ReturnType<Schemas["review"]>>;
+/** What must be fixed before a branch may merge. Without evidence it does not count. */
+export type Problem = Review["problems"][number];
+/** What could be better and holds nothing up: it goes to the ledger. */
+export type Suggestion = Review["suggestions"][number];
+/** What the agent that settled a merge says. */
+export type Merged = Answer<Schemas["merged"]>;
+export type Culprits = Answer<Schemas["culprits"]>;
+export type Deliver = Answer<Schemas["deliver"]>;
+export type Rulings = Answer<Schemas["rulings"]>;
+/** What a lead says about one matter (./lead.ts). */
+export type Ruling = Omit<Rulings["rulings"][number], "id">;
+/** What the chief of staff answers (./chief.ts): what it learnt, the levers it pulls, and its report. */
+export type Steering = Answer<Schemas["steering"]>;
 
 /** How a live run may be stopped. */
 export type StopPolicy = "immediate" | "after_steps" | "after_items" | "after_queue";
@@ -39,64 +38,17 @@ export type StopPolicy = "immediate" | "after_steps" | "after_items" | "after_qu
 export type PauseMode = "immediate" | "after_steps";
 
 /** What a person tells a run that is going (./loop.ts `receive`). */
-export type Message =
-  | { kind: "add"; items: Item[] }
-  | { kind: "stop"; policy: StopPolicy }
-  | { kind: "pause"; mode?: PauseMode }
-  | { kind: "unpause" };
-
-/** How an item goes on that could not by itself: what an agent that had no part in it says. */
-export interface Decision {
-  /** `accept`: verified work is merged as it is. */
-  decision: "go_on" | "accept" | "give_up";
-  text: string;
-}
+export type Message = { kind: "add"; items: Item[] } | { kind: "stop"; policy: StopPolicy } | { kind: "pause"; mode?: PauseMode } | { kind: "unpause" };
 
 export interface Backend {
   name: string;
-  toolchain: boolean;
+  /** A device of this kind is on this host. */
   device: boolean;
+  /** Its tests and timings run as molq jobs. */
   remote?: boolean;
-  build?: string;
-  test?: string;
-  notes?: string;
 }
 
-export interface Boot {
-  status: string;
-  summary: string;
-  branch: string;
-  backends: Backend[];
-}
-
-export interface Verifier {
-  status: "proven" | "draft" | "missing";
-  summary: string;
-  skill_dir?: string;
-  worktree_path?: string;
-  branch?: string;
-  catalogue?: string;
-  proof?: { feature: string; command: string; evidence: string };
-}
-
-export interface Research {
-  status: "ok" | "blocked";
-  algorithm: string;
-  oracle_files: string;
-  plan: string;
-  complexity?: string;
-  optimizations?: string;
-  backend_design?: string;
-  pin_command?: string;
-  touches?: string[];
-  rewrites?: string[];
-  changes?: string[];
-  /** Prerequisite item slugs discovered during Research that must be merged before this item can be implemented. */
-  waits_for?: string[];
-  risks?: string;
-}
-
-/** Structured or raw-log telemetry from compute/build jobs read by the agent so Spur can refine the Pareto frontier. */
+/** What a job used, for ./pareto.ts: from an agent's answer or the output of a check. */
 export interface ResourceLogEntry {
   task_class?: "build" | "test" | "bench" | "verify" | "port" | "custom";
   backend?: string;
@@ -109,211 +61,20 @@ export interface ResourceLogEntry {
   queue_s?: number;
   run_s?: number;
   peak_rss_gib?: number;
-  cpu_util_pct?: number;
-  gpu_util_pct?: number;
-  exit_code?: number;
   outcome?: "ok" | "oom" | "timeout" | "gpu_idle" | "overqueued" | "failed";
-  cache_hit?: boolean;
   raw_log_excerpt?: string;
-  note?: string;
 }
 
-/** What Implement, Port and Repair answer. */
-export interface Stage {
-  status: "green" | "red" | "blocked";
-  summary: string;
-  worktree_path?: string;
-  branch?: string;
-  head_sha?: string;
-  build_command?: string;
-  test_commands?: string;
-  /** The user documentation it changed, or why none. */
-  docs?: string;
-  /** The benchmark as timed at head_sha. */
-  backends?: BackendResult[];
-  t_oracle_s?: number;
-  oracle_threads?: number;
-  /** Not green because of something elsewhere: slugs of other items, or OWNER. */
-  waits_for?: string[];
-  /** Stopped by what stopped the attempt before it. */
-  same_obstacle?: boolean;
-  /** Resource & timing observations read from molq/build logs for Spur's Pareto allocator. */
-  resource_logs?: ResourceLogEntry[];
-}
-
-export interface BackendResult {
-  backend: string;
-  built: boolean;
-  ran: boolean;
-  tests_ok?: boolean;
-  accuracy_ok?: boolean;
-  max_error?: string;
-  t_s?: number;
-  /** CPU threads that really computed in that timing. */
-  threads?: number;
-  t_before_s?: number;
-  notes?: string;
-}
-
-export interface Evidence {
-  backend: string;
-  entry_point: string;
-  public: boolean;
-  command: string;
-  action?: string;
-  state: string;
-  path: string;
-}
-
-export interface Verify {
-  status: "green" | "red" | "blocked";
-  summary: string;
-  test_commands: string;
-  backends: BackendResult[];
-  head_sha?: string;
-  evidence?: Evidence[];
-  negative_control?: { command: string; broke: string; failed: boolean };
-  gates_weakened?: string;
-  irreversible?: string;
-  tolerance?: string;
-  t_oracle_s?: number;
-  oracle_threads?: number;
-  /** The oracle cannot run this at all: no comparison with it, every other speed rule holds. */
-  no_oracle_time?: string;
-  waits_for?: string[];
-  /** What must be fixed in what changed since the review. */
-  problems?: Problem[];
-  perf_exempt?: boolean;
-  perf_exempt_reason?: string;
-  resource_logs?: ResourceLogEntry[];
-}
-
-export interface Suggestion {
-  title: string;
-  /** fault: something wrong the target branch already has. */
-  area: "architecture" | "performance" | "fault";
-  when: "now" | "later";
-  where: string;
-  problem: string;
-  change: string;
-  benefit: string;
-  not_taken?: string;
-}
-
-/** What must be fixed before a branch may merge. Without evidence it does not count. */
-export interface Problem {
-  title: string;
-  kind: "bug" | "gate" | "rule" | "docs";
-  where: string;
-  evidence: string;
-  expected: string;
-  /** The target branch has it too: it goes to the ledger and holds nobody up. */
-  pre_existing?: boolean;
-}
-
-export interface Review {
-  summary: string;
-  head_sha?: string;
-  problems?: Problem[];
-  suggestions: Suggestion[];
-}
-
-/** The check of a repair: only the problems it was for and what it changed. */
-export interface Recheck {
-  status: "green" | "red" | "blocked";
-  summary: string;
-  problems: Problem[];
-  head_sha?: string;
-  evidence?: Evidence[];
-  /** Timed again when the repair could change the speed. */
-  t_oracle_s?: number;
-  oracle_threads?: number;
-  backends?: BackendResult[];
-  /** The repair changed behaviour or much code: verify and review the whole branch again. */
-  full_check: boolean;
-  /** It was decided that its speed is accepted as it is. */
-  perf_exempt?: boolean;
-  resource_logs?: ResourceLogEntry[];
-}
-
-export interface Optimize {
-  status: "green" | "red" | "blocked";
-  summary: string;
-  committed: boolean;
-  commit?: string;
-  backend?: string;
-  t_before_s?: number;
-  t_after_s?: number;
-  /** The oracle and the backend, timed in the same job as the two times above. */
-  t_oracle_s?: number;
-  oracle_threads?: number;
-  threads?: number;
-  accuracy_ok?: boolean;
-  waits_for?: string[];
-  resource_logs?: ResourceLogEntry[];
-}
-
-export interface Simplify {
-  status: "green" | "red" | "blocked";
-  summary: string;
-  test_commands?: string;
-  head_sha?: string;
-  no_oracle_time?: string;
-  review?: { title: string; taken: boolean; why: string }[];
-  t_oracle_s?: number;
-  oracle_threads?: number;
-  backends?: BackendResult[];
-  resource_logs?: ResourceLogEntry[];
-}
-
-/** What the agent that settled a merge says. */
-export interface Merged {
-  status: "green" | "red" | "blocked";
-  summary: string;
-  /** How much has to be checked again now, and why that is enough. */
-  rerun: "nothing" | "quick" | "affected" | "all";
-  why: string;
-  /** The target branch has the same fault without this branch. */
-  elsewhere?: boolean;
-  head_sha?: string;
-}
-
-/** Who broke the target branch, by the agent that looked. */
-export interface Culprits {
-  /** branches: merged ones. machine: nothing is wrong with the code. older: the fault was there before all of them. */
-  cause: "branches" | "machine" | "older";
-  summary: string;
-  culprits: { slug: string; tests?: string[]; why: string }[];
-}
-
-export interface Census {
-  gaps_remaining: number;
-  items: Item[];
-  summary: string;
-}
-
-export interface Deliver {
-  status: string;
-  summary: string;
-  merged: string[];
-  failed: string[];
-  reasons?: { slug: string; why: string }[];
-  head?: string;
-  prs?: string[];
-}
-
-export interface Retro {
-  summary: string;
-  findings: { key: string; detail: string; count: number }[];
-  proposal?: { finding: string; fix: string; title: string; files?: string; acceptance: string };
-  map_files?: string[];
-  regressions?: string[];
+/** What the chief said to the person who started the run. */
+export interface Report {
+  at: string;
+  text: string;
 }
 
 export interface Gate {
   ok: boolean;
   note: string;
-  /** The times were not taken alike: take them again, the code is not at fault. */
+  /** The times were not taken, or not alike: take them again, the code is not at fault. */
   unfair?: boolean;
   /** Missed by so little that the machine's noise may have done it: time it again before anybody works on it. */
   close?: boolean;
@@ -322,7 +83,13 @@ export interface Gate {
   needs?: Record<string, number>;
 }
 
-/** An unfinished item's next attempt: the branch it goes on with and what stopped the last one. */
+/** A prerequisite that no item brings yet, and the items that wait for it. */
+export interface Needed {
+  slug: string;
+  by: string[];
+}
+
+/** An unfinished item's next attempt: the branch it goes on with, what stopped the last one, and the conversations of its worker and reviewer. */
 export interface Retry {
   branch: string;
   worktree?: string;
@@ -332,22 +99,16 @@ export interface Retry {
   reverted?: boolean;
   /** How often this attempt was set aside for another item: its steps are asked anew after each. */
   waited?: number;
-  /** The last attempt was right and only too slow: this one works on the speed alone. */
-  tune?: Tune;
+  author?: Worker;
+  reviewer?: Worker;
+  /** What its worker left for whoever comes after. */
+  handover?: string;
 }
 
-/** A verified branch that missed the speed gate, and what was found about it. */
-export interface Tune extends Pick<Work, "evidence" | "checked" | "faults"> {
-  impl: Stage;
-  /** With the newest times. */
-  verify: Verify;
-  speed: Gate;
-}
-
-/** What an item waits for that needs a decision. Nobody is asked: an agent that had no part in it decides (./lifecycle.ts). */
+/** What an item waits for that needs a decision. No person is asked: its lead decides (./lifecycle.ts). */
 export const OWNER = "owner";
 
-export const DECIDED = " DECIDED by an independent agent: ";
+export const DECIDED = " DECIDED by its lead: ";
 /** The attempt goes on with what was decided. */
 export const decided = (retry: Retry, text: string): Retry => ({ ...retry, why: `${retry.why}${DECIDED}${text}` });
 
@@ -356,42 +117,34 @@ export interface Work {
   /** Where this walk through the steps stands in the journal (calls.ts). */
   pass?: Pass;
   item: Item;
+  /** What its lead said when it took the item on. */
+  order?: Ruling;
   retry?: Retry;
+  /** The backends it must deliver, the CPU first. */
   required: string[];
-  research: Research | null;
-  impl?: Stage | null;
-  ports?: { backend: string; result: Stage | null }[];
-  verify?: Verify | null;
-  fault?: string;
-  /** Repair rounds used on code, by whatever check asked for them. */
+  /** null: no answer. The worktree is the one Tack made for the item. */
+  impl?: (Stage & { worktree_path?: string }) | null;
+  review?: Review | null;
+  /** The worker and the reviewer: every later step goes on in their conversations. */
+  author?: Worker;
+  reviewer?: Worker;
+  /** What the worker left for whoever comes after it: reviewer, lead, a new worker, and the items that build on this one. */
+  handover?: string;
+  /** What the workers of the items it builds on left. */
+  builds?: string;
+  /** What the worker said of its last repair. */
+  mended?: string;
+  /** Rounds of repair it had. */
   repairs?: number;
-  /** A problem was worked on as often as it may be in one attempt. */
-  spent?: boolean;
-  /** Its tests pass and these problems of a review are still there. */
-  unresolved?: Problem[];
-  /** Found by the review and said to be repaired: the verification looks at them again. */
-  carried?: Problem[];
-  /** Suggestions the branch did not take, with the reason. */
-  left?: Suggestion[];
-  /** How often each problem, by title, was worked on. */
-  tried?: Record<string, number>;
-  /** The last commit somebody other than its author checked. */
+  /** What holds it up after its last review, a missed speed among it. */
+  open?: Problem[];
+  /** Why the last check or repair was not good enough. */
+  fault?: string;
+  speed?: Gate;
+  /** The commit the reviewer saw last. */
   checked?: string;
-  /** Faults of the target branch itself, met on the way. */
-  faults?: Suggestion[];
   /** Verified in an earlier run: only its merge is left. */
   earlier?: boolean;
-  suggestions?: Suggestion[];
-  rounds?: { round: number; kept: boolean; note: string }[];
-  untried?: Suggestion[];
-  /** What a blocked Optimize waits for. */
-  waits?: string[];
-  simplify?: Simplify | null;
-  /** The verification with the newest times: what `speed` was judged from. */
-  timed?: Verify;
-  speed?: Gate;
-  followUps?: Suggestion[];
-  evidence?: Evidence[];
   crashed?: string;
 }
 
@@ -400,16 +153,12 @@ export interface Task {
   item: Item;
   /** The census round that found it. */
   round: number;
-  /** The files its plan edits, and those of them it restructures; its real diff is added once there is one. */
+  /** The files it edits as far as known; its real diff is added once there is one. `rewrites`: those it restructures, which nobody else may edit meanwhile. */
   touches: string[];
   rewrites: string[];
-  /** Existing functions it changes, as path#name: two items that change the same one go one after the other. */
-  changes?: string[];
   /** How often its merge was settled by an agent. */
   merges?: number;
   retry?: Retry;
-  /** What its research found; set once it may be written. */
-  work?: Work;
   /** Its writing began before the run was cut off: it goes first. */
   begun?: boolean;
   /** An earlier part of the run left it, or it had to be taken out of the target branch: it gets its attempt also when no census is left. */
@@ -438,8 +187,8 @@ export interface Done {
   decision?: string;
   backends?: string[];
   accuracy?: string;
-  /** What each optimize round came to. */
-  optimize?: string[];
+  /** What its worker left for the items that build on it. */
+  handover?: string;
 }
 
 export type Outcome = "merged" | "handed_over" | "blocked" | "in_progress";
@@ -452,10 +201,8 @@ export interface Settled {
   note: Partial<Omit<Done, "branch">> & { branch?: string | null; attempt?: number; waits_for?: string[] };
   fault?: string;
   repairs?: number;
-  research?: string;
   implement?: string;
-  verify?: string;
-  rounds?: string[];
+  review?: string;
   follow_ups?: Suggestion[];
   worktree?: string;
 }

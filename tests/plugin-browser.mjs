@@ -214,22 +214,22 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await check("08-spur-flow");
   await facet.click();
   // By keyboard alone: a stage opens its list, the list an item, and Escape goes back the same way.
-  const optimize = pane.getByRole("button", { name: "Optimize: 1 blocked, 1 working", exact: true });
+  const review = pane.getByRole("button", { name: "Review: 1 blocked, 1 working", exact: true });
   const sheet = (name) => pane.getByRole("complementary", { name, exact: true });
   const focused = (name) => page.waitForFunction((name) => document.activeElement?.getAttribute("aria-label")?.startsWith(name), name);
-  await optimize.focus();
+  await review.focus();
   await page.keyboard.press("Enter");
-  await focused("Optimize");
-  assert.deepEqual((await sheet("Optimize").locator("button.ad-row .tv-mono").allInnerTexts()).toSorted(), ["grid-integrals", "mp2-df"]);
+  await focused("Review");
+  assert.deepEqual((await sheet("Review").locator("button.ad-row .tv-mono").allInnerTexts()).toSorted(), ["grid-integrals", "mp2-df"]);
   await check("08-stage");
-  await sheet("Optimize").getByRole("button", { name: /grid-integrals/ }).focus();
+  await sheet("Review").getByRole("button", { name: /grid-integrals/ }).focus();
   await page.keyboard.press("Enter");
   await focused("grid-integrals");
   await check("08-item");
   await page.keyboard.press("Escape");
-  await focused("Optimize");
+  await focused("Review");
   await page.keyboard.press("Escape");
-  await focused("Optimize: 1 blocked");
+  await focused("Review: 1 blocked");
   await pane.getByRole("button", { name: "Queue: 2 waiting", exact: true }).focus();
   await page.keyboard.press("Enter");
   await sheet("Queue").getByText("src/scf/rhf.cpp is being changed").waitFor();
@@ -269,6 +269,33 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await sheet("ecp-grad").getByText("Go on without the shared grid.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
+  // Areas with their leads, the question of a worker with its answer, and the report of the chief of staff.
+  facts.areas = [{ id: "scf", name: "Self-consistent field" }, { id: "corr", name: "Correlation and its gradients" }];
+  for (const one of Object.values(facts.items)) one.area = /mp2|cc|cas/.test(one.slug) ? "corr" : "scf";
+  facts.rulings = [
+    { at: since, area: "corr", slug: "mp2-df", kind: "claim", decision: "go_on", text: "The reference numbers have to test the frozen core." },
+    { at: since, area: "corr", slug: "mp2-df", kind: "question", decision: "go_on", asked: "The shared grid has no batch size. Extend it here, or wait?", text: "Extend it here; the scf lead agrees to the interface." },
+  ];
+  facts.reports = [{ at: since, text: "Three features are in.\nThe CUDA transfer time limits the correlation items; two places went there from the finished scf items. Next is the shared grid, which three items wait for." }];
+  await pane.getByRole("region", { name: "Last report", exact: true }).getByText("Three features are in.").waitFor();
+  await pane.getByRole("group", { name: "Areas", exact: true }).getByRole("button", { name: /^Correlation/ }).click();
+  await focused("Correlation");
+  assert.ok((await pane.locator('.ad-marks[data-dim="true"]').count()) > 0, "an area leaves the marks of the others as they are");
+  await check("08-area-sidebar");
+  await sheet("Correlation and its gradients").getByRole("article").getByRole("button", { name: "mp2-df" }).first().click();
+  await focused("mp2-df");
+  await sheet("mp2-df").getByText("Extend it here; the scf lead agrees to the interface.", { exact: true }).waitFor();
+  await check("08-ruling-sidebar");
+  await page.keyboard.press("Escape");
+  await focused("Correlation");
+  await page.keyboard.press("Escape");
+  await pane.getByRole("button", { name: /^Report of/ }).click();
+  await focused("Reports");
+  await check("08-reports-sidebar");
+  await page.keyboard.press("Escape");
+  const [seen, tall] = await pane.locator(".ad-page").evaluate((el) => [el.clientHeight, el.scrollHeight]);
+  assert.ok(tall <= Math.max(seen, 860), `with areas and a report the panel takes ${tall} px of ${seen}`);
+  await check("08-areas-sidebar");
   board.runs[0].facts = calm;
   await pane.getByRole("region", { name: "Trunk red", exact: true }).waitFor({ state: "detached" });
   await button("Fullscreen").click();
@@ -298,44 +325,10 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     await check(file);
     await close();
   }
-  const pipeline = ["Discovery", "Research", "Baseline", "Profile", "Opt", "Verify", "Delivery", "Review", "Summary"];
-  const example = {
-    ...board.runs[0],
-    saved: { provider: "codex", args: { pipeline: ["opt"] } },
-    status: "completed",
-    endedAt: new Date().toISOString(),
-    phase: "Summary",
-    phases: pipeline.map((title) => ({ title })),
-    progress: {
-      wave: 0, items: [], calls: [],
-      phases: pipeline.map((phase) => ({ phase, wave: 0, status: "completed", current: 1, total: 1, unit: "steps" })),
-    },
-    value: {
-      status: "pr_open", pipeline: ["opt"], base: "b".repeat(40), head: "c".repeat(40),
-      gap: { title: "Reduce time spent on matrix evaluation" },
-      attempts: [{ title: "Reuse workspace", stage: "opt-1", accepted: true, head: "c".repeat(40) }],
-      pull: { repo: "team/example", number: 1, url: "https://github.com/team/example/pull/1" },
-      reviews: [{
-        head_sha: "c".repeat(40), verdict: "clean",
-        summary: "The implementation preserves the verified outputs.", findings: [],
-      }],
-      measured: { verdict: {
-        baseline: "b".repeat(40),
-        tests: [{ name: "unit", passed: 17, failed: 0, skipped: 0 }],
-        comparisons: [{ caseId: "matrix", role: "primary", beforeMs: 250, afterMs: 220, pairs: 9, reduction: 0.12,
-          ci95: [0.08,0.14], maxErrors: { value: 1e-12 } }],
-      } },
-      evidence: { ref: "molab:asset/fixture", sha256: "a".repeat(64) },
-    },
-  };
-  board.runs = [example];
-  await pane.getByText("End-to-end wall time", { exact: true }).waitFor();
-  await pane.getByText("12.00%", { exact: true }).waitFor();
-  await pane.getByText("The implementation preserves the verified outputs.", { exact: true }).waitFor();
-  await check("spur-series");
+  // Over, so that nobody asks for it any more when it is gone.
+  Object.assign(board.runs[0], { status: "completed", endedAt: new Date().toISOString() });
+  await button("Stop…").waitFor({ state: "detached" });
   await button("Exit fullscreen").click();
-  await pane.getByText("Molab evidence", { exact: true }).waitFor();
-  await check("spur-series-sidebar");
   board.runs = [];
   await pane.getByText("No Spur run in this session yet.").waitFor();
   await page.locator('.tack-session i[data-tone="warning"]').waitFor();

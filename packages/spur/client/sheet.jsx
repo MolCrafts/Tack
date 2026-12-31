@@ -2,8 +2,8 @@
 import { IconButton, Reference, Step, insertInChat } from "../../../scripts/plugin-viewers/parts.jsx";
 import { duration } from "../../../scripts/plugin-viewers/format.ts";
 import { byAttention, dependencyGraph } from "./layout.ts";
-import { Mark } from "./marks.jsx";
-import { TONE_NAMES } from "./model.ts";
+import { Mark, pressable, Spark } from "./marks.jsx";
+import { rulingName, TONE_NAMES } from "./model.ts";
 import { stamp } from "./strip.jsx";
 
 const { useLayoutEffect, useMemo, useRef, useState } = React;
@@ -78,11 +78,7 @@ function Dependencies({ items, live, onItem }) {
               <g key={from + " " + to} className="ad-edge" data-tone={tone} data-live={flows || undefined}>
                 <path d={way} />
                 <polygon points={`${x2 + 4},${y2} ${x2 - 2},${y2 - 3.2} ${x2 - 2},${y2 + 3.2}`} />
-                {flows && (
-                  <circle className="ad-spark" data-tone={tone} r="2.4">
-                    <animateMotion dur="1.8s" begin="-0.1s" repeatCount="indefinite" path={way} />
-                  </circle>
-                )}
+                {flows && <Spark tone={tone} r="2.4" dur="1.8s" path={way} />}
               </g>
             );
           })}
@@ -91,15 +87,9 @@ function Dependencies({ items, live, onItem }) {
               key={item.slug}
               className="ad-node"
               data-tone={item.tone}
-              role="button"
-              tabIndex={0}
               aria-label={`${item.slug}, ${item.stage}, ${TONE_NAMES[item.tone].toLowerCase()}${item.after.length > 0 ? `, after ${item.after.join(", ")}` : ""}`}
               onClick={() => onItem(item.slug)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onItem(item.slug);
-              }}
+              {...pressable(() => onItem(item.slug))}
             >
               <title>{item.slug}</title>
               <rect x={x} y={y} width={NODE.width} height={NODE.height} rx="8" />
@@ -117,6 +107,50 @@ function Dependencies({ items, live, onItem }) {
     </section>
   );
 }
+
+/** What a lead ruled, the newest first, each with the question it answers. */
+function Rulings({ label, rulings, onItem }) {
+  if (rulings.length === 0) return null;
+  return (
+    <Group label={label}>
+      <Paged items={rulings.map((ruling, i) => ({ ...ruling, i })).toReversed()}>
+        {(ruling) => (
+          <article key={ruling.i} className="ad-row ad-ruling">
+            <header>
+              <b>{rulingName(ruling)}</b>
+              {onItem && (
+                <button type="button" className="tv-mono" onClick={() => onItem(ruling.slug)}>
+                  {ruling.slug}
+                </button>
+              )}
+              <span className="tv-meta">{stamp(ruling.at)}</span>
+            </header>
+            {ruling.asked && <blockquote>{ruling.asked}</blockquote>}
+            {ruling.text && <p>{ruling.text}</p>}
+          </article>
+        )}
+      </Paged>
+    </Group>
+  );
+}
+
+/** What one lead answers for. */
+export function AreaDetail({ area, onItem }) {
+  return (
+    <>
+      <ItemList name="Items" items={area.items} onItem={onItem} />
+      <Rulings label="What the lead ruled" rulings={area.rulings} onItem={onItem} />
+    </>
+  );
+}
+
+/** What the chief of staff reported, the newest first. */
+export const Reports = ({ reports }) =>
+  reports.map(({ at, text }) => (
+    <Group key={at} label={stamp(at)}>
+      <p className="ad-row ad-text">{text}</p>
+    </Group>
+  ));
 
 export function ItemList({ name, items, all, live, onItem }) {
   return (
@@ -193,45 +227,32 @@ export function ItemDetail({ item, live }) {
         {note && <Row label={tone === "deciding" ? "To decide" : "Note"}>{note}</Row>}
         {decision && <Row label="Decision">{decision}</Row>}
       </Group>
-      {item.trail.length > 0 && (
-        <Group>
-          <StepChips trail={item.trail} />
-        </Group>
-      )}
+      <Group>
+        <StepChips trail={item.trail} />
+      </Group>
+      <Rulings label="From its lead" rulings={item.rulings} />
     </>
   );
 }
 
 export const ChatReference = ({ slug, inputActions }) => inputActions && <Reference onClick={() => insertInChat(inputActions, slug + " ")} />;
 
-/** What the run said, newest first, the agents it started, and what it returned. With `phase`, only the agents of that phase of a pipeline. */
-export function Logs({ run, phase, onPhase }) {
-  const agents = (phase ? run.agents.filter((agent) => agent.phase === phase.phase) : run.agents).toReversed();
+/** What the run said, newest first, the agents it started, and what it returned. */
+export function Logs({ run }) {
+  const agents = run.agents.toReversed();
   return (
     <>
-      {phase && (
-        <Group label="Phases">
-          {run.progress.phases.map((one) => (
-            <button key={one.phase} type="button" className="ad-row" aria-current={one === phase || undefined} onClick={() => onPhase(one.phase)}>
-              <Step status={one.status} />
-              {one.phase}
-            </button>
-          ))}
-        </Group>
-      )}
-      {!phase && (
-        <Group label="What it said">
-          {run.lines.length === 0 && <div className="ad-row tv-meta">Nothing yet.</div>}
-          <Paged items={run.lines.map((line, i) => ({ ...line, i })).toReversed()}>
-            {(line) => (
-              <div key={line.i} className="ad-row ad-log">
-                <span className="tv-mono">{line.at && stamp(line.at)}</span>
-                <span>{line.text}</span>
-              </div>
-            )}
-          </Paged>
-        </Group>
-      )}
+      <Group label="What it said">
+        {run.lines.length === 0 && <div className="ad-row tv-meta">Nothing yet.</div>}
+        <Paged items={run.lines.map((line, i) => ({ ...line, i })).toReversed()}>
+          {(line) => (
+            <div key={line.i} className="ad-row ad-log">
+              <span className="tv-mono">{stamp(line.at)}</span>
+              <span>{line.text}</span>
+            </div>
+          )}
+        </Paged>
+      </Group>
       <Group label={`Agents (${agents.length})`}>
         {agents.length === 0 && <div className="ad-row tv-meta">None yet.</div>}
         <Paged items={agents}>
@@ -239,7 +260,7 @@ export function Logs({ run, phase, onPhase }) {
             <div key={agent.seq} className="ad-row">
               <Step status={agent.outcome} />
               <b className="tv-mono">{agent.label}</b>
-              <span className="tv-meta">{[agent.phase, duration(agent.startedAt, agent.endedAt)].filter(Boolean).join(" · ")}</span>
+              <span className="tv-meta">{`${agent.phase} · ${duration(agent.startedAt, agent.endedAt)}`}</span>
             </div>
           )}
         </Paged>

@@ -6,7 +6,7 @@
  *   <project>/.tack/.molq/jobs/       7 days: what a job itself wrote in its
  *                                     directory (molq removes its own files);
  *                                     never a job the compute ledger has open
- *   <project>/.tack/worktrees/        7 days idle, and only when nothing in it
+ *   <project>/.tack/worktrees/, .tack/spur/worktrees/<project>/  7 days idle, and only when nothing in it
  *                                     is held nowhere else: uncommitted or
  *                                     ignored files, commits of no branch
  *   <project>/.tack/spur/evidence/ one archive per item after 2 idle days,
@@ -14,6 +14,8 @@
  *   <project>/.tack/spur/backlog.git  kept: one small repository with who has
  *                                     which item of a shared backlog, which
  *                                     every run brings up to date
+ *   <project>/.tack/spur/areas/       kept: one brief per area, of at most
+ *                                     five parts of 2,000 characters
  *   <project>/.tack/tmp/, /tmp/tack-work/  2 days; tack-work 100 GiB in all,
  *                                     the longest idle go first
  *   <project>/projects/taskforge/work/<batch>/<item>/<task>/  30 days after the
@@ -37,7 +39,7 @@ import { lstat, readdir, rename, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { projectRoot, resolveTackHome, WORK_ROOT } from "@tack/devkit";
+import { projectRoot, REMADE, resolveTackHome, WORK_ROOT } from "@tack/devkit";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -45,8 +47,6 @@ const DAY = 24 * HOUR;
 const WORK_LIMIT = 100 * 2 ** 30;
 /** Directories Tack makes in the system's temporary directory and removes itself, unless it is killed. */
 const OWN_TMP = /^(tack-(molq|patch|index)|molplot-chart)-\w+$/;
-/** Ignored files of a worktree that a build or a tool makes again. Anything else ignored may be somebody's only copy. */
-const REMADE = /^(node_modules|target|build([-_.].*)?|cmake-build-.*|_deps|dist|out|lib|bin|obj|coverage|CMakeFiles|CMakeCache\.txt|compile_commands\.json|__pycache__|\.?venv|\.(pytest|mypy|ruff|rslib|rspack)?_?cache|\.tox|\.turbo|\.next|\.eggs|.*\.egg-info|.*\.(pyc|o|a|so|dylib|mod|tsbuildinfo)|\.DS_Store)$/;
 
 export interface TidyRequest {
   home: string;
@@ -239,7 +239,7 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
   const report: TidyReport = { removed: [], packed: [], kept: [] };
   const due: Due[] = [
     ...older(tmp, now - DAY, (name) => OWN_TMP.test(name) && ownDirectory(join(tmp, name))),
-    ...older(join(home, "spur", "journals"), now - 7 * DAY),
+    ...older(join(home, "spur", "journals"), now - 7 * DAY, (name) => !/^\.chief-[a-f0-9]{64}$/.test(name)),
     ...older(join(home, "spur", "load"), now - 7 * DAY, (name) => name.endsWith(".jsonl")),
     ...closedRecords(home, now - 90 * DAY),
   ];
@@ -251,7 +251,6 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
     due.push(
       ...older(join(root, ".molq", "jobs"), now - 7 * DAY, (name) => open !== undefined && !open.has(name)),
       ...older(join(root, "tmp"), now - 2 * DAY),
-      ...older(join(project, ".molab", "spur"), now - 2 * DAY),
       ...deliveredLeftovers(project, now - 30 * DAY).map((path) => ({ path, before: Number.POSITIVE_INFINITY })),
     );
     for (const target of entries(join(root, "spur", "evidence"))) {
@@ -267,8 +266,10 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
         }
       }
     }
-    for (const { name } of entries(join(root, "worktrees"))) {
-      const tree = join(root, "worktrees", name);
+    // Spur removes its own at the merge; these are what a run that was cut off left.
+    const spurs = join(root, "spur", "worktrees");
+    const trees = [join(root, "worktrees"), ...entries(spurs).map(({ name }) => join(spurs, name))].flatMap((dir) => entries(dir).map(({ name }) => join(dir, name)));
+    for (const tree of trees) {
       if (!existsSync(join(tree, ".git"))) {
         if ((await lastChange(tree, now - 7 * DAY)) >= now - 7 * DAY) continue;
         const left = entries(tree).find((entry) => !REMADE.test(entry.name));

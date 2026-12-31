@@ -96,11 +96,7 @@ export function openWorkspace(root: string, options: { name?: string } = {}): Wo
  */
 export function entityDir(container: string, name: string): string {
   const slug = slugify(name);
-  if (slug === "") {
-    // Earlier versions named these at random: found by the name they record.
-    const known = (existsSync(container) ? readdirSync(container).sort() : []).find((dir) => peekRecord(join(container, dir, "index.md"))?.name === name);
-    return join(container, known ?? entitySlug(name, nameHash(name)));
-  }
+  if (slug === "") return join(container, entitySlug(name, nameHash(name)));
   const dir = join(container, slug);
   const own = `${dir}-${nameHash(name)}`;
   if (existsSync(join(own, "index.md"))) return own;
@@ -148,8 +144,7 @@ abstract class Host {
     const slug = input.slug ?? (slugify(input.name, 120, true) || "note");
     const path = join(this.dir, "knowledges", `${slug}.md`);
     const previous = readDoc(path);
-    // A writer may still turn a document of its own into another class: earlier versions of Tack wrote Plans this way.
-    if (previous?.record.class === "Plan" && previous.record.created_by !== input.createdBy) throw new Error(`${path} is a Plan; it grows with appendPlan and nothing replaces it`);
+    if (previous?.record.class === "Plan") throw new Error(`${path} is a Plan; it grows with appendPlan and nothing replaces it`);
     const createdAt = typeof previous?.record.created_at === "string" ? previous.record.created_at : now();
     const body = withRelations(input.body, input.links ?? []);
     writeDoc(path, {

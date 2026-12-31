@@ -1,5 +1,5 @@
-/** Package digests and Python's caches, the task lock, and the configuration's retired key. */
-import { describe, expect, it, rs } from "@rstest/core";
+/** Package digests and Python's caches, the task lock, and the design brief. */
+import { describe, expect, it } from "@rstest/core";
 import { execFile } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,12 +7,11 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { itemRun, syncItem } from "../../packages/taskforge/src/batch/lab.js";
 import { blindTask } from "../../packages/taskforge/src/flow/blind.js";
-import { directoryDigest, dropCaches, publishedDigest, stagePackageDigest } from "../../packages/taskforge/src/flow/digest.js";
+import { directoryDigest, dropCaches, stagePackageDigest } from "../../packages/taskforge/src/flow/digest.js";
 import { publishFinalize, publishPrepare } from "../../packages/taskforge/src/flow/publish.js";
 import { exportTaskAtif } from "../../packages/taskforge/src/index.js";
-import { parseConfig } from "../../packages/taskforge/src/shared/config.js";
 import { withTaskLock } from "../../packages/taskforge/src/shared/lock.js";
-import { readJson, sha256File, writeJson } from "../../packages/taskforge/src/shared/task.js";
+import { sha256File, writeJson } from "../../packages/taskforge/src/shared/task.js";
 import { plannedTask, taskWithPackage, temp } from "../taskforge-fixtures.js";
 
 const cache = (dir: string) => {
@@ -22,22 +21,14 @@ const cache = (dir: string) => {
 };
 
 describe("package digests", () => {
-  it("know a package by its files without Python's caches, and one recorded with them still", () => {
+  it("know a package by its files without Python's caches", () => {
     const task = taskWithPackage(temp("q-digest-"));
     const root = blindTask(task).packageRoot;
     const clean = stagePackageDigest(root);
     cache(join(root, "tests"));
     expect(stagePackageDigest(root)).toBe(clean);
-    const withCaches = directoryDigest(root);
-    expect(withCaches).not.toBe(clean);
-    expect(publishedDigest(root, clean)).toBe(clean);
-    // Stage07 of earlier versions recorded this one.
-    expect(publishedDigest(root, withCaches)).toBe(withCaches);
-    expect(publishedDigest(root, "another")).toBe(clean);
-    const path = join(task, "inputs", "input-manifest.json");
-    const manifest = readJson<{ current_package: { sha256: string } }>(path)!;
-    writeJson(path, { ...manifest, current_package: { ...manifest.current_package, sha256: withCaches } });
-    expect(blindTask(task).packageSha256).toBe(withCaches);
+    expect(directoryDigest(root)).not.toBe(clean);
+    expect(blindTask(task).packageSha256).toBe(clean);
     dropCaches(root);
     expect(readdirSync(join(root, "tests")).sort()).toEqual(["reference.txt", "test.sh"]);
     expect(directoryDigest(root)).toBe(clean);
@@ -114,7 +105,7 @@ describe("the task lock", () => {
     expect(existsSync(lockOf(task))).toBe(true);
   });
 
-  it("takes over from a holder that died, from one long gone, and from the empty file earlier versions left", async () => {
+  it("takes over from a holder that died, from one long gone, and from one that died before it wrote its name", async () => {
     const { hostname } = await import("node:os");
     expect(withTaskLock(locked(JSON.stringify({ pid: 2 ** 30, host: hostname(), token: "other" })), () => "taken", 1000)).toBe("taken");
     expect(withTaskLock(locked(owner(1), 3600_000), () => "taken", 1000)).toBe("taken");
@@ -129,16 +120,7 @@ describe("the task lock", () => {
   });
 });
 
-describe("configuration and records", () => {
-  it("ignores the retired blindThreshold, and says so", () => {
-    const warned = rs.spyOn(process, "emitWarning").mockImplementation(() => {});
-    try {
-      expect(parseConfig({ blindThreshold: 0.9 })).not.toHaveProperty("blindThreshold");
-      parseConfig({ blindThreshold: 0.9 });
-      expect(warned.mock.calls.map(([text]) => String(text))).toEqual([expect.stringContaining("blindThreshold")]);
-    } finally { warned.mockRestore(); }
-  });
-
+describe("records", () => {
   it("writes the design brief as a note, which it may replace, not as a Plan", () => {
     const dir = temp("q-brief-");
     const task = join(dir, "task");

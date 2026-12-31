@@ -30,7 +30,7 @@ const fail = (message: string): never => {
 export const REQUIRED_PATHS = ["instruction.md", "task.toml", "environment", "environment/resources.yaml", "environment/resource.json", "tests", "tests/test.sh"];
 export const REQUIRED_DIRECTORIES = ["environment", "tests"];
 const RESOURCE_FIELDS = ["name", "source", "usage", "conditions", "access"];
-const INSTRUCTION = "Read the stage Skill, shared quality requirements, bound question-type definition, Brief and sources. Deliver a complete standalone scientific package with consistent resources and evaluation. Write for a scientifically literate reader unfamiliar with this specialty, following the shared background guidance: develop the Brief research setting into an understandable statement and explain necessary terms on first use, while preserving scientific difficulty and solver freedom. The main agent chooses investigation, reproduction, reference solutions and review methods according to the user request and Skill. Live inquiry is required for new tasks: ask, investigate, answer and review in order, deciding follow-ups from the evidence. Final review must inspect the actual package; finish with its path. Legacy dialogue tools are optional aids; follow the configured validation controls. For repeats, author the smallest useful instance with a reproducible build/Dockerfile, digest-pinned image, private solution/baseline.sh and solution/solve.sh. Use progressively larger inputs only when smaller ones fail scientific checks. Keep the verifier and answers outside the public environment. Explain changes to research claims and preserve truthful evidence. Structural ready is not scientific acceptance.";
+const INSTRUCTION = "Read the stage Skill, shared quality requirements, bound question-type definition, Brief and sources. Deliver a complete standalone scientific package with consistent resources and evaluation. Write for a scientifically literate reader unfamiliar with this specialty, following the shared background guidance: develop the Brief research setting into an understandable statement and explain necessary terms on first use, while preserving scientific difficulty and solver freedom. The main agent chooses investigation, reproduction, reference solutions and review methods according to the user request and Skill. Live inquiry is required for new tasks: ask, investigate, answer and review in order, deciding follow-ups from the evidence. Final review must inspect the actual package; finish with its path. Follow the configured validation controls. For repeats, author the smallest useful instance with a reproducible build/Dockerfile, digest-pinned image, private solution/baseline.sh and solution/solve.sh. Use progressively larger inputs only when smaller ones fail scientific checks. Keep the verifier and answers outside the public environment. Explain changes to research claims and preserve truthful evidence. Structural ready is not scientific acceptance.";
 
 function stageSkill(): { root: string; digest: string } {
   const root = join(guidanceRoot(), "taskforge_author", "skill");
@@ -252,7 +252,7 @@ function publishCopy(source: string, destination: string): void {
 }
 
 function controlFiles(config: Obj) {
-  return configuredPlan(config)?.repeats ? ["build/Dockerfile", "solution/baseline.sh", "solution/solve.sh"] : [];
+  return configuredPlan(config).repeats ? ["build/Dockerfile", "solution/baseline.sh", "solution/solve.sh"] : [];
 }
 
 export function checkRunContract(task: string, root: string, config: Obj): void {
@@ -281,10 +281,8 @@ export function checkRunContract(task: string, root: string, config: Obj): void 
     const path = join(root, file);
     if (!existsSync(path) || !lstatSync(path).isFile() || statSync(path).size === 0) fail(`validation requires ${file}`);
   }
-  const plan = configuredPlan(config);
-  if (!plan) return;
   const env = toml.environment as Obj;
-  if (plan.repeats) {
+  if (configuredPlan(config).repeats) {
     const digest = fileSha256(join(root, "build", "Dockerfile"));
     const receipt = join(task, "work", "images", "builds", `${digest}.json`);
     if (!/@sha256:[0-9a-f]{64}$/.test(String(env.docker_image)) || !existsSync(receipt) || !readFileSync(receipt, "utf8").includes(JSON.stringify(env.docker_image))) {

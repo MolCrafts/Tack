@@ -21,23 +21,6 @@ export function domainSpec(): unknown {
   return { name: "research_executions", version: 1, layout: "per-record", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
 }
 
-/** The ledger as earlier versions kept it, in one file. It is read once, into a new one that is still empty. */
-const EARLIER = { name: "research", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
-
-async function takeOver(ctx: Pick<SessionContext, "storageDomain" | "logger">, table: KvTable<SessionExecution>): Promise<void> {
-  if (table.entries().next().done !== true) return;
-  try {
-    const earlier = await ctx.storageDomain.open(EARLIER);
-    try {
-      for (const [, job] of (earlier.table("executions") as KvTable<SessionExecution>).entries()) await table.put(keyOf(job.id), job);
-    } finally {
-      await earlier.close();
-    }
-  } catch (error) {
-    ctx.logger.warn(`tack-research: the earlier ledger (research.json) could not be read: ${String(error)}`);
-  }
-}
-
 /** Every attempt of the served scope, one row each. */
 async function executions(molab: ResearchReads) {
   const { runs } = await molab.workspaceRuns();
@@ -112,7 +95,6 @@ export interface SessionContext {
 export async function bindSessions(ctx: SessionContext, molab: MolabClient, pollMs: number): Promise<void> {
   const domain = await ctx.storageDomain.open(domainSpec());
   const table = domain.table("executions") as KvTable<SessionExecution>;
-  await takeOver(ctx, table);
   const controller = () => ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
   const service = new SessionExecutions({
     table,

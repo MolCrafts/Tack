@@ -334,10 +334,8 @@ export function intakeFinalize(taskDir: string, rawEnvironment: unknown): Obj {
   const identity = { task_id: config.task_id, question_id: config.question_id, task_dir: task };
   if (environment.ready !== true) return { ...identity, ready: false };
   const skillManifest = join(task, "skillbank", "manifest.json");
-  if (!existsSync(skillManifest)) fail("skillbank manifest is missing");
   const questionId = String(config.question_id);
   const revision = `artifacts/${questionId}/v1`;
-  const validation = config.validation === undefined ? { intent: "solvability" } : config.validation;
   const files = { question_config: "inputs/question-config.json", environment_config: "inputs/environment-config.json", skillbank_manifest: "skillbank/manifest.json" };
   const manifest: Obj = {
     schema_version: 1,
@@ -347,7 +345,7 @@ export function intakeFinalize(taskDir: string, rawEnvironment: unknown): Obj {
     execution: config.execution,
     requirements: config.requirements,
     researcher: config.researcher,
-    validation: realThreshold(validation),
+    validation: realThreshold(config.validation),
     files,
     file_sha256: { question_config: fileSha256(configPath), environment_config: fileSha256(environmentPath), skillbank_manifest: fileSha256(skillManifest) },
     source_package: config.source_package ?? null,

@@ -5,13 +5,13 @@
 export const ASK_GPUS =
   "Ask the person first how many GPUs this run may use at the same time, then start it with that number: gpu_budget for spur_run, --gpus for tack spur run, the field in the Spur panel (args.compute.gpu_budget). Do not guess it. molq's present value is shown by `molq rpc config.get --params '{\"key\":\"gpu_budget\"}'`.";
 
-type Asked = { pipeline?: unknown; compute?: unknown } | undefined;
+type Asked = { compute?: unknown } | undefined;
 const computeOf = (args: Asked) => (args?.compute ?? {}) as { enabled?: boolean; gpu_budget?: unknown };
 
-/** The number the person gave; undefined when they were not asked yet. A run without compute, or a pipeline with its own contract, needs none. */
+/** The number the person gave; undefined when they were not asked yet. A run without compute needs none. */
 export function gpuBudget(args: Asked): number | "unasked" | "not needed" {
   const { enabled, gpu_budget: given } = computeOf(args);
-  if (args?.pipeline !== undefined || enabled === false) return "not needed";
+  if (enabled === false) return "not needed";
   if (given === undefined) return "unasked";
   if (!Number.isSafeInteger(given) || (given as number) < 0) throw new Error(`compute.gpu_budget must be a whole number of GPUs, 0 or more (got ${JSON.stringify(given)})`);
   return given as number;

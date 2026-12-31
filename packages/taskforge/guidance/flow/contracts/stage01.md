@@ -47,7 +47,7 @@ DeepSeek route.
 
 Scores strictly above analysis_threshold enter Stage06; lower scores continue to
 max_blind_rounds and then scientific review. Defaults are threshold0.6, three blind
-rounds and five author review cycles. Explicit configured values are preserved.
+rounds. Explicit configured values are preserved.
 Only research-loop-v2 is supported; the protocol does not infer behavior from type.
 
 `brief.path` is required only for `provided`. `source_package` is required
@@ -84,4 +84,4 @@ All input snapshots remain editable. Running `prepare` again refreshes the
 snapshots, removes the previous readiness manifest, and retains the existing
 `task_id` and `question_id` for the task directory.
 
-Authoring methods belong to the main agent. Legacy Oracle/review-limit fields are records only; no implicit Oracle requirement or authoring count cap is introduced.
+Authoring methods belong to the main agent. There is no implicit Oracle requirement or authoring count cap.

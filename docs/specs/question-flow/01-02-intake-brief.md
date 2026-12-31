@@ -466,7 +466,7 @@ common.md 中与 Brief 相关的要求：
 - 分数要对应科学成果，不按步骤数或字段数制造梯度。
 - 提高难度靠改变科学条件，不靠扩大量级或增加隐藏用例。
 
-**历史版本**：optimization-teacher v1–v8、method-selection-teacher v10、inverse-synthesis-teacher v1 只服务于已冻结版本的旧任务。
+**历史版本**：optimization-teacher v1–v8、method-selection-teacher v10、inverse-synthesis-teacher v1 不再提供。
 
 ### 5.4 Brief 交付物的硬性要求汇总
 

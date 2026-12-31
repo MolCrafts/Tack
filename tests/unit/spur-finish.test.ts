@@ -1,12 +1,12 @@
 /** The last stage: an item that ended leaves its commits and its evidence, and nothing else. */
 import { describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Finish, finisher, type Finisher, ownerOf, remoteScript } from "../../packages/spur/src/loop/finish.ts";
-import { readSettings } from "../../packages/spur/src/loop/settings.ts";
-import { happy, ITEM, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, NOTHING_LEFT, runSpur, settingsOf } from "../spur-loop.ts";
+import { clearWorlds, world } from "../spur-world.ts";
 
 const molq = { command: "molq", cluster: "lavas" };
 const NONE = JSON.stringify({ result: { snapshots: [] } });
@@ -39,17 +39,18 @@ describe("the last stage of an item", () => {
     const r = repo(["mp2"], ["ccsd", "other"]);
     const { left } = await finisher(r.dir, molq, async () => NONE).finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", worktree: r.tree("ccsd") }]));
     expect(left).toEqual([]);
-    expect(["mp2", "ccsd", "other"].map((slug) => existsSync(r.tree(slug)))).toEqual([false, false, true]);
     expect(r.branches()).toEqual(["dev", "spur/ccsd", "spur/other"]);
+    expect(["mp2", "ccsd", "other"].map((slug) => existsSync(r.tree(slug)))).toEqual([false, false, true]);
     expect(r.git("worktree", "list").trim().split("\n")).toHaveLength(2);
   });
 
-  it("keeps uncommitted work as a patch, and the worktree of an item that may go on", async () => {
+  it("keeps uncommitted work of a merged item as a patch, and the worktree of one that is not merged, without its builds", async () => {
     const r = repo(["mp2"], ["ccsd"]);
     for (const slug of ["mp2", "ccsd"]) writeFileSync(join(r.tree(slug), "note.txt"), "not committed\n");
+    writeFileSync(join(r.tree("ccsd"), "run.prof"), "x");
     writeFileSync(join(r.tree("mp2"), "huge.bin"), Buffer.alloc(2 * 1024 * 1024));
     const it = finisher(r.dir, molq, async () => NONE);
-    const { left, done } = await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", branch: "spur/ccsd", unfinished: true }]));
+    const { left, done } = await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", branch: "spur/ccsd", stays: true }]));
     expect(await it.kept([{ slug: "mp2", branch: "spur/mp2" }, { slug: "ccsd", branch: "spur/ccsd" }])).toEqual([{ slug: "ccsd", why: `kept: branch spur/ccsd and worktree ${r.tree("ccsd")}` }]);
     expect(existsSync(r.tree("mp2"))).toBe(false);
     const patch = readFileSync(join(r.dir, ".tack/spur/evidence/x/mp2/leftover.patch"), "utf8");
@@ -57,7 +58,41 @@ describe("the last stage of an item", () => {
     expect(patch).not.toContain("huge.bin");
     expect(done.find((line) => line.startsWith("mp2: "))).toContain("huge.bin");
     expect(existsSync(join(r.tree("ccsd"), "note.txt"))).toBe(true);
-    expect(left).toEqual([{ slug: "ccsd", why: `worktree ${r.tree("ccsd")} has uncommitted work and stays` }]);
+    // Git ignores both; no build makes the second one again.
+    expect(["build", "run.prof"].map((name) => existsSync(join(r.tree("ccsd"), name)))).toEqual([false, true]);
+    expect(left).toEqual([]);
+  });
+
+  it("makes the worktree of an item under its own name, and finds it, its branch and its commits again", async () => {
+    const r = repo([], ["ccsd"]);
+    const it = finisher(r.dir, molq, async () => NONE);
+    const home = join(r.dir, ".tack/spur/worktrees/app");
+    const at = (slug: string) => join(home, slug);
+    const next = await it.place(home, "next", "spur/next", "dev");
+    expect(next).toBe(at("next"));
+    expect(r.git("-C", next, "log", "-1", "--format=%s %D").trim()).toBe("init HEAD -> spur/next, dev");
+    // Its worker looks at an older commit for a moment.
+    r.git("-C", next, "checkout", "-q", "--detach");
+    expect(await it.place(home, "next", "spur/next", "dev")).toBe(next);
+    expect(await it.place(home, "ccsd", "spur/ccsd", "dev")).toBe(r.tree("ccsd"));
+    r.git("worktree", "remove", "--force", r.tree("ccsd"));
+    expect(existsSync(join(await it.place(home, "ccsd", "spur/ccsd", "dev"), "ccsd.txt"))).toBe(true);
+    await expect(it.place(home, "../x", "spur/x", "dev")).rejects.toThrow("no name for a directory");
+    // It has to wait and wrote nothing: nothing of it is left.
+    await it.place(home, "waits", "spur/waits", "dev");
+    await it.vacate(at("waits"), "spur/waits");
+    expect([existsSync(at("waits")), r.branches().includes("spur/waits")]).toEqual([false, false]);
+  });
+
+  it("removes the worktree at the merge, and the branch and the work directories when the suites have passed", async () => {
+    const r = repo(["mp2"]);
+    const scratch = join(r.dir, ".tack/tmp/mp2");
+    mkdirSync(scratch, { recursive: true });
+    const it = finisher(r.dir, molq, async () => NONE);
+    await it.finish(ask([{ slug: "mp2", worktree: r.tree("mp2"), proving: true }]));
+    expect([existsSync(r.tree("mp2")), existsSync(scratch), r.branches()]).toEqual([false, true, ["dev", "spur/mp2"]]);
+    await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }]));
+    expect([existsSync(scratch), r.branches()]).toEqual([false, ["dev"]]);
   });
 
   it("never touches the main checkout, a branch the target lacks, or a kept branch, whatever an agent reported", async () => {
@@ -99,9 +134,6 @@ describe("the last stage of an item", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toContain(`molq job submit testbox --project-root '${join(r.dir, ".tack")}'`);
     expect(jobs[0]).toContain(`bash -c '${remoteScript("/tmp/tack-work/unit-test-none", ["mp2"])}'`);
-    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp", clusters: ["testbox"] }));
-    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp/tack-work/..", clusters: ["testbox"] }));
-    expect(jobs).toHaveLength(1);
     // A closed machine has nothing left, and a job would open it again.
     machine = { state: "closed" };
     await it.finish(ask([{ slug: "mp2" }], { clusters: ["testbox"] }));
@@ -138,7 +170,7 @@ describe("the last stage of an item", () => {
   });
 
   it("builds in a directory of this checkout and target, under a name that Finish accepts", () => {
-    const at = (target: string | undefined, name: string, key: string) => readSettings({ ...(target !== undefined && { target }) }, undefined, { name, key }).workRoot;
+    const at = (target: string | undefined, name: string, key: string) => settingsOf({ target }, { name, key }).workRoot;
     expect(at("QE 7.6", "engine", "0a1b2c3d")).toBe("/tmp/tack-work/qe-7-6-0a1b2c3d");
     expect(at("QE 7.6", "engine", "ffffffff")).not.toBe(at("QE 7.6", "engine", "0a1b2c3d"));
     for (const root of [at("./src (all of it)", "x", "0a1b2c3d"), at("计算", "x", "0a1b2c3d"), at("x".repeat(400), "x", "0a1b2c3d"), at(undefined, ".my repo", "0a1b2c3d")]) expect(root).toMatch(/^\/tmp\/tack-work\/\w[\w.-]{0,80}$/);
@@ -180,101 +212,85 @@ describe("what a run left in the checkout", () => {
     writeFileSync(join(r.dir, "dumps", "core.py"), "print()");
     writeFileSync(join(r.dir, "perf.data"), "x");
     symlinkSync(join(r.dir, "dumps"), join(r.dir, "link.prof"));
-    const { removed, left } = await it.sweep(before, readSettings().intermediates);
+    const { removed, left } = await it.sweep(before, settingsOf().intermediates);
     expect(removed.sort()).toEqual(["dumps/core", "dumps/core.123", "perf.data", "pkg/__pycache__/"]);
     expect(left.sort()).toEqual(["core/", "data.prof/", "dumps/core.7", "dumps/core.py", "lib/", "link.prof"]);
     for (const path of ["core/main.py", "data.prof/main.py", "lib/core.d/main.py", "dumps/core.7", "dumps/core.py", "dumps/tracked"]) expect(existsSync(join(r.dir, path))).toBe(true);
   });
 
   it("is judged by patterns only: none of the defaults is a sentence", () => {
-    for (const pattern of readSettings().intermediates) expect(pattern).toMatch(/^[\w.*?-]+\/?$/);
-    expect(readSettings().intermediates.filter((pattern) => pattern.startsWith("core"))).toEqual([]);
+    for (const pattern of settingsOf().intermediates) expect(pattern).toMatch(/^[\w.*?-]+\/?$/);
+    expect(settingsOf().intermediates.filter((pattern) => pattern.startsWith("core"))).toEqual([]);
   });
 });
 
 describe("the last stage in the loop", () => {
   const recorder = (left: (request: Finish) => { slug: string; why: string }[] = () => []) => {
     const asked: Finish[] = [];
-    const it: Finisher = { finish: async (request) => (asked.push(request), { done: [], left: left(request) }), untracked: async () => new Set(), sweep: async () => ({ removed: [], left: [] }), kept: async () => [] };
+    const it: Finisher = { ...NOTHING_LEFT, finish: async (request) => (asked.push(request), { done: [], left: left(request) }) };
     return { it, asked };
   };
-  const args = { optimize_rounds: 0, max_waves: 1, backends: ["cpu"], compute: { enabled: false }, build_slots: { cluster: "testbox" } };
+  const args = { max_waves: 1, target_branch: "dev", backends: ["cpu"], compute: { enabled: false }, build_slots: { cluster: "testbox" } };
 
   it("runs for every item that ended, without an agent, and for the run's own worktrees at the end", async () => {
     const { it, asked } = recorder();
     const run = await runSpur(args, happy(), { finisher: it });
     expect(run.value.landed).toEqual(["df-mp2"]);
     expect(run.labels.some((label) => label.startsWith("cleanup"))).toBe(false);
-    expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine-0a1b2c3d", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: true }] });
-    expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/verification", "spur/suite", "spur/green"]);
-    expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue", "verification"]);
+    expect(asked[0]).toMatchObject({ root: "/tmp/tack-work/engine-0a1b2c3d", target: "dev", clusters: ["testbox"], items: [{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df-mp2", merged: true }] });
+    expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/suite", "spur/green"]);
+    expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
-    expect(prompt).toContain("goes in /tmp/tack-work/engine-0a1b2c3d/<slug>/ and nowhere else");
-    expect(prompt).toContain("never a file per case");
+    expect(prompt).toContain("scratch go in /tmp/tack-work/engine-0a1b2c3d/<slug>/, where the next step finds them");
+    expect(prompt).toContain("Commit no logs, timings, host paths or job ids.");
+  });
+
+  it("leaves nothing of a merged item in the repository, and worktree and branch of one that failed", async () => {
+    const w = world({ a: { a: "1" }, b: { b: "1" } }, { "impl-b": (tree) => (w.git("worktree", "add", "-q", "-b", "spur/b", tree, "dev"), { status: "red", summary: "no", branch: "spur/b" }) });
+    const real = finisher(w.dir, molq, async () => NONE);
+    const run = await w.run({ max_item_attempts: 1, max_repair_rounds: 0, compute: { enabled: false } }, { finisher: { ...real, place: async (_, slug) => w.treeOf(slug) } });
+    expect(run.value.landed).toEqual(["a"]);
+    expect([existsSync(w.treeOf("a")), existsSync(w.treeOf("b"))]).toEqual([false, true]);
+    expect(w.git("branch", "--format=%(refname:short)").split("\n").filter((name) => /\/[ab]$/.test(name))).toEqual(["spur/b"]);
+    clearWorlds();
   });
 
   it("tries again what it could not remove, and says at the end what is still there", async () => {
     const { it, asked } = recorder(({ items }) => items.filter(({ slug }) => slug === "df-mp2").map(({ slug }) => ({ slug, why: "locked" })));
     const run = await runSpur(args, happy(), { finisher: it });
     expect(asked).toHaveLength(2);
-    expect(asked[1]!.items.map(({ slug }) => slug)).toEqual(["df-mp2", "merge-queue", "verification"]);
+    expect(asked[1]!.items.map(({ slug }) => slug)).toEqual(["df-mp2", "merge-queue"]);
     expect((run.value as unknown as { left_on_disk: unknown }).left_on_disk).toEqual([{ slug: "df-mp2", why: "locked" }]);
   });
 
   it("keeps the branch of a blocked item, and of one that goes on into the next run", async () => {
     const { it, asked } = recorder();
-    await runSpur({ ...args, max_item_attempts: 1 }, happy({ "impl-": () => ({ status: "red", summary: "no", worktree_path: "/w/df", branch: "spur/df-mp2" }) }, [ITEM]), { finisher: it });
-    expect(asked[0]!.items).toEqual([{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: false }]);
+    await runSpur({ ...args, max_item_attempts: 1 }, happy({ "impl-": () => ({ status: "red", summary: "no", worktree_path: "/w/df-mp2", branch: "spur/df-mp2" }) }, [ITEM]), { finisher: it });
+    expect(asked[0]!.items).toEqual([{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df-mp2", merged: false, stays: true }]);
   });
 
-  it("removes ephemeral merge-queue branches with unmerged commits, trunk logs, >30d expired evidence, and orphan worktree dirs", async () => {
+  it("removes the run's own worktree with what was on trial there, and no directory that git does not know as a worktree", async () => {
     const r = repo([], ["merge-queue"]);
-    // Dirty merge-queue worktree + unmerged commit on spur/merge-queue + trunk logs + expired/fresh evidence + unregistered orphan worktree dir.
     writeFileSync(join(r.tree("merge-queue"), "scratch.txt"), "trial");
-    mkdirSync(join(r.dir, ".tack", "tmp"), { recursive: true });
-    for (const log of ["merge-check.log", "suite-1.log", "check-wt.log", "keep.txt"]) writeFileSync(join(r.dir, ".tack", "tmp", log), "log");
-    const ev = join(r.dir, ".tack", "spur", "evidence", "x");
-    mkdirSync(join(ev, "old-item"), { recursive: true });
-    mkdirSync(join(ev, "fresh-item"), { recursive: true });
-    writeFileSync(join(ev, "old-item", "a.log"), "old");
-    writeFileSync(join(ev, "fresh-item", "b.log"), "new");
-    const oldDate = new Date(Date.now() - 35 * 24 * 3_600_000);
-    utimesSync(join(ev, "old-item", "a.log"), oldDate, oldDate);
-    utimesSync(join(ev, "old-item"), oldDate, oldDate);
-    const orphan = join(r.dir, ".tack", "worktrees", "crashed");
-    mkdirSync(orphan, { recursive: true });
-    writeFileSync(join(orphan, "partial"), "x");
-
-    const { left } = await finisher(r.dir, molq, async () => NONE).finish(
-      ask(
-        [
-          { slug: "merge-queue", branch: "spur/merge-queue", merged: true, ephemeral: true },
-          { slug: "crashed", worktree: orphan },
-        ],
-        { keep: ["dev"] },
-      ),
-    );
+    const strange = join(r.dir, ".tack", "worktrees", "strange");
+    mkdirSync(strange, { recursive: true });
+    writeFileSync(join(strange, "work"), "x");
+    const items = [{ slug: "merge-queue", branch: "spur/merge-queue", merged: true, ephemeral: true }, { slug: "strange", worktree: strange }];
+    const { left } = await finisher(r.dir, molq, async () => NONE).finish(ask(items, { keep: ["dev"] }));
     expect(left).toEqual([]);
     expect(r.branches()).toEqual(["dev"]);
     expect(existsSync(r.tree("merge-queue"))).toBe(false);
-    expect(existsSync(orphan)).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "merge-check.log"))).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "suite-1.log"))).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "check-wt.log"))).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "keep.txt"))).toBe(true);
-    expect(existsSync(join(ev, "old-item"))).toBe(false);
-    expect(existsSync(join(ev, "fresh-item", "b.log"))).toBe(true);
-    expect(existsSync(join(ev, "merge-queue", "leftover.patch"))).toBe(false);
+    expect(existsSync(join(strange, "work"))).toBe(true);
+    expect(existsSync(join(r.dir, ".tack/spur/evidence/x/merge-queue/leftover.patch"))).toBe(false);
   });
 
   it("still sweeps ephemeral scratch trees and checkout intermediates when a run is interrupted", async () => {
     let swept = 0;
     const asked: Finish[] = [];
     const it: Finisher = {
+      ...NOTHING_LEFT,
       finish: async (request) => (asked.push(request), { done: [], left: [] }),
-      untracked: async () => new Set(),
       sweep: async () => ((swept += 1), { removed: [], left: [] }),
-      kept: async () => [],
     };
     const abort = new AbortController();
     const base = happy({

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { repository } from "../../packages/spur/src/loop/git.ts";
 import { trunk, type Trunk } from "../../packages/spur/src/loop/trunk.ts";
-import { happy, ITEM, runSpur } from "../spur-loop.ts";
+import { EVIDENCE, happy, ITEM, NOTHING_LEFT, REVIEWED, runSpur } from "../spur-loop.ts";
 import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -127,6 +127,18 @@ describe("moving the target branch", () => {
 });
 
 describe("a branch an earlier run verified", () => {
+  it("worker and reviewer speak in tests, and leave the project's check to Tack", async () => {
+    const answers = [{ ...REVIEWED, status: "red", tests_ok: false, problems: [{ title: "odd electrons", kind: "acceptance", where: "a:1", evidence: "1 failed", expected: "E", test: "pytest -k odd_electrons" }] }, REVIEWED];
+    const w = world({ a: { left: "1" } }, { "review-a": () => answers.shift(), "repair-a": () => ({ status: "green", summary: "guarded" }) });
+    const run = await w.run({}, { conversations: true });
+    const of = (label: string) => run.calls.find((call) => call.label === label)!;
+    expect(of("review-a").prompt).toContain("A PROBLEM IS A TEST");
+    const { say } = of("repair-a-r1").opts.resume!;
+    expect(say).toContain("pytest -k odd_electrons");
+    for (const text of [of("impl-a").prompt, say]) expect(text).toContain(`Tack runs \`${MERGE.check}\``);
+    expect(run.value.landed).toEqual(["a"]);
+  });
+
   it("is worked on again when its head is another commit, and merged when it is that one", async () => {
     for (const merge of [MERGE, undefined]) {
       const w = world({ kept: { kept: "1" }, moved: { moved: "1" } }, NO_CENSUS);
@@ -144,7 +156,7 @@ describe("a branch an earlier run verified", () => {
         },
         impl: (prompt) => ({ status: "green", summary: "", branch: "spur/moved", worktree_path: w.treeOf("moved"), prompt }),
       });
-      const run = merge ? await w.run({ verified, max_waves: 2 }) : await runSpur({ optimize_rounds: 0, max_waves: 2, agents: 4, backends: ["cpu"], target_branch: "dev", verified }, base, { repository: repository(w.dir) });
+      const run = merge ? await w.run({ verified, max_waves: 2 }) : await runSpur({ max_waves: 2, agents: 4, backends: ["cpu"], target_branch: "dev", verified }, base, { repository: repository(w.dir) });
       expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-moved"]);
       expect(run.calls.find((call) => call.label === "impl-moved")!.prompt).toContain("not at the verified commit");
       expect([...run.value.landed].sort()).toEqual(["kept", "moved"]);
@@ -193,9 +205,10 @@ describe("carried on around a merge", () => {
     await w.trunk.test(w.git("rev-parse", "dev"));
     // Every step has its answer, the merge is in the target branch, and nothing says so.
     journal.write({ e: "queued", item: item("b"), round: 1 });
-    for (const label of ["research", "impl", "review", "simplify", "verify"]) {
+    journal.write({ e: "answer", key: "b/0/claim", value: { id: "b/0/claim", decision: "go_on", text: "" } });
+    for (const label of ["impl", "review"]) {
       const answer = agents("", `${label}-b`) as object;
-      journal.write({ e: "answer", key: `b/0/${label}-b`, value: label === "impl" ? { ...answer, branch: "spur/b", worktree_path: w.treeOf("b") } : answer });
+      journal.write({ e: "answer", key: `b/0/${label}-b`, value: label === "impl" ? { ...EVIDENCE, ...answer, branch: "spur/b", worktree_path: w.treeOf("b") } : answer });
     }
     w.git("merge", "-q", "--no-ff", "--no-edit", "spur/b");
     const merge = w.git("rev-parse", "dev");
@@ -229,19 +242,17 @@ describe("carried on around a merge", () => {
     const green = w.git("rev-parse", "dev");
     await w.trunk.test(green);
     expect(result(await w.run()).suites).toEqual({ last_green: green, target: "red", unproven: ["a"] });
-    expect((await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy())).value).toMatchObject({ suites: null });
+    expect((await runSpur({ max_waves: 1 }, happy())).value).toMatchObject({ suites: null });
   });
 
   it("goes on removing what an earlier part of the run could not remove", async () => {
     const dir = journalled();
     const asked: string[][] = [];
     const finisher = (stuck: boolean) => ({
+      ...NOTHING_LEFT,
       finish: async ({ items }: { items: readonly { slug: string }[] }) => (asked.push(items.map(({ slug }) => slug)), { done: [], left: stuck ? items.filter(({ slug }) => slug === "df-mp2").map(({ slug }) => ({ slug, why: "locked" })) : [] }),
-      untracked: async () => new Set<string>(),
-      sweep: async () => ({ removed: [], left: [] }),
-      kept: async () => [],
     });
-    const args = { optimize_rounds: 0, max_waves: 1 };
+    const args = { max_waves: 1 };
     const first = Journal.open("one", { dir });
     await runSpur(args, happy(), { journal: first, finisher: finisher(true) });
     first.close();

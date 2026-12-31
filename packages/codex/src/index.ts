@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { recordTarget } from "./record.js";
 import { codexCredentialEnv } from "./credentials.js";
 import { CODEX_VERSION, startCodexRun, type RunSpec } from "./run.js";
+import { needSandbox } from "./sandbox.js";
 import { PERMISSION_MODES, type PermissionMode } from "./wire.js";
 
 export const name = "tack-codex";
@@ -68,6 +69,9 @@ export function parseConfig(raw: unknown): Config {
   return parsed.data;
 }
 
+/** Whether a run is held to Codex's read-only sandbox: whoever starts it says so, else the row. */
+export const sandboxed = ({ readOnly }: Pick<Config, "readOnly">, order: AgentOrder | undefined): boolean => (order?.readOnly === undefined ? readOnly : order.readOnly === true);
+
 class CodexProvider implements SubagentProvider {
   readonly capabilities = { ...NO_START_CAPABILITIES, outputSchema: true };
   readonly inheritsParentContext = false;
@@ -104,10 +108,12 @@ class CodexProvider implements SubagentProvider {
     }
   }
 
-  start(request: ResolvedSubagentStartRequest): Promise<SubagentRun> {
+  async start(request: ResolvedSubagentStartRequest): Promise<SubagentRun> {
     const cwd = assertUsableCwd("codex", "child cwd", request.cwd);
     const target = recordTarget(cwd, this.config.activityDir);
     const order = request.label === undefined ? undefined : (this.ctx as unknown as { bail(event: string, label: string): AgentOrder | undefined }).bail(AGENT_ORDER, request.label);
+    const readOnly = sandboxed(this.config, order);
+    if (readOnly) await needSandbox();
     return startCodexRun(request, {
       cwd,
       // One that may have to be gone on with later is kept by Codex.
@@ -116,7 +122,7 @@ class CodexProvider implements SubagentProvider {
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
       ...(this.config.instructions !== undefined && { instructions: this.config.instructions }),
       permissionMode: this.config.permissionMode,
-      ...((this.config.readOnly || order?.readOnly === true) && { readOnly: true }),
+      ...(readOnly && { readOnly }),
       // The session the work belongs to: shell-only workers name it to Tack commands.
       env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,

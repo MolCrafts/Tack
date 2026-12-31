@@ -140,14 +140,15 @@ what Tack cannot read, a link, and another user's directory stay.
 | What | Kept |
 | --- | --- |
 | `.tack/.molq/jobs/` what a job itself wrote in its directory | 7 days, and never while Tack's compute ledger has the job open; molq removes its own files when the job ends |
-| `.tack/worktrees/` | 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count); `tack tidy` says which and why |
+| `.tack/worktrees/`, `.tack/spur/worktrees/<project>/` | spur removes the worktree of an item at its merge; that of one that failed or was cut off stays 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count); `tack tidy` says which and why |
 | `.tack/spur/evidence/` | one archive per item after 2 idle days, removed after 30 |
 | `.tack/spur/backlog.git` ([a shared backlog](spur.md#backlog)) | kept: one small repository with who has which item; what others gave up goes from it with each run |
+| `.tack/spur/areas/` ([area briefs](spur.md#what-an-agent-knows)) | kept: one file per area, at most 10,000 characters |
 | `.tack/tmp/` | 2 days |
 | `projects/taskforge/work/<batch>/<item>/<task>/`: `work/validation-archive/`, `work/scales/`, `atif/vN/trajectories.zip` ([Taskforge](../../packages/taskforge/README.md)) | 30 days after the task's delivery; a task not delivered keeps them, and the rest of a task always stays |
 | `/tmp/tack-work/<target>-<checkout key>/<slug>/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |
 | Tack's own temporary directories in `/tmp` | 1 day |
-| `$TACK_HOME/spur/journals/`, `load/` | 7 days |
+| `$TACK_HOME/spur/journals/`, `load/` | 7 days. One hard link per pending [chief change](spur.md#chief-change) keeps its latest journal until resolved |
 | `$TACK_HOME/question/jobs/`, `notices/` | 90 days, once the job is settled or the notice delivered, and its task is delivered or gone |
 | `$TACK_HOME/tack-main/sessions.json` | one entry per session; the main harness drops entries unused for 60 days itself |
 | `$TACK_HOME/footage.db` ([Footage](footage.md)) | 7 days, and 50 MB in all; a session, run or agent stays while a kept call belongs to it |

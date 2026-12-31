@@ -3,18 +3,7 @@ import type { RunFacts } from "../packages/spur/src/facts.ts";
 import type { RunAgent } from "../packages/spur/src/runs.ts";
 
 export function spurBoard(now = Date.now()) {
-  const phases = [
-    "Bootstrap",
-    "Census",
-    "Research",
-    "Implement",
-    "Port",
-    "Simplify",
-    "Optimize",
-    "Verify",
-    "Deliver",
-    "Ledger",
-  ];
+  const phases = ["Census", "Implement", "Review", "Deliver"];
   const progress: RunProgress = {
     wave: 2,
     maxWaves: 3,
@@ -23,9 +12,9 @@ export function spurBoard(now = Date.now()) {
     phases: phases.map((phase, i) => ({
       phase,
       wave: i ? 2 : 0,
-      status: i < 6 ? "completed" : i === 6 ? "running" : "pending",
+      status: i < 2 ? "completed" : i === 2 ? "running" : "pending",
       unit: "items",
-      current: i < 6 ? 3 : 0,
+      current: i < 2 ? 3 : 0,
       total: 3,
     })),
   };
@@ -41,14 +30,14 @@ export function spurBoard(now = Date.now()) {
       attempt: 1,
       needs: {},
       speeds: [],
-      through: phases.slice(2, extra.state ? 8 : 2 + count),
+      through: phases.slice(1, extra.state ? 3 : 1 + count),
       ...extra,
     };
     progress.items.push(row);
     const active = row.state === "writing";
-    for (const phase of phases.slice(2, 2 + count + Number(active))) {
+    for (const phase of phases.slice(1, 1 + count + Number(active))) {
       const seq = agents.length + 1;
-      const running = active && phase === phases[2 + count];
+      const running = active && phase === phases[1 + count];
       agents.push({
         seq,
         phase,
@@ -66,8 +55,8 @@ export function spurBoard(now = Date.now()) {
     ["eri-transform", 1.82],
     ["core-hamiltonian", 3.1],
   ] as const)
-    item(slug, 1, 6, { state: "merged", speeds: [{ backend: "cpu", ratio, than: "oracle" }], needs: { cpu: 1.2 } });
-  item("mp2-df", 2, 4, {
+    item(slug, 1, 2, { state: "merged", speeds: [{ backend: "cpu", ratio, than: "oracle" }], needs: { cpu: 1.2 } });
+  item("mp2-df", 2, 1, {
     continued: true,
     attempt: 2,
     note: "Reduce the CUDA transfer time before landing.",
@@ -78,8 +67,8 @@ export function spurBoard(now = Date.now()) {
       { backend: "cuda", ratio: 1.1, than: "cpu" },
     ],
   });
-  item("ccsd", 2, 3);
-  item("grid-integrals", 2, 5, {
+  item("ccsd", 2, 0);
+  item("grid-integrals", 2, 2, {
     state: "blocked",
     attempt: 2,
     needs: { cpu: 1.2, cuda: 2 },
@@ -92,12 +81,12 @@ export function spurBoard(now = Date.now()) {
   const run = {
     id: "wave/engine-042",
     name: "Spur",
-    status: "running",
-    phase: "Optimize",
+    status: "running" as const,
+    phase: "Review",
     startedAt: time(0),
-    saved: { provider: "codex", args: { agents: 8 } },
+    saved: { provider: "codex", sessionId: "s", cwd: "/w", args: { agents: 8 } },
     description: "Port the integral kernels.",
-    lines: [{ text: "census w2: two more" }],
+    lines: [{ at: time(1), kind: "log" as const, text: "census w2: two more" }],
     phases: phases.map((title) => ({ title, detail: "Inspect the " + title + " calls." })),
     cancellable: true,
     agents,

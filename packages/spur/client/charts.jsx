@@ -194,8 +194,8 @@ function Cost({ cost }) {
 export function Charts({ run, live }) {
   return (
     <div className="ad-charts">
-      {run.pace?.slices.length > 0 && <Concurrency pace={run.pace} live={live} />}
-      {run.cost && <Cost cost={run.cost} />}
+      <Concurrency pace={run.pace} live={live} />
+      <Cost cost={run.cost} />
     </div>
   );
 }

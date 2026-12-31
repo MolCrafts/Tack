@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { apply, type Fact, noFacts } from "../../packages/spur/src/facts.ts";
 import type { RunView } from "../../packages/spur/src/runs.ts";
 import { cost } from "../../packages/spur/src/cost.ts";
+import { placesUse } from "../../packages/spur/src/limit.ts";
 import { chainOf, pace } from "../../packages/spur/src/pace.ts";
 import { pulse } from "../../packages/spur/src/pulse.ts";
 import { machineLoad, readLoad } from "../../packages/spur/src/load.ts";
@@ -32,8 +33,34 @@ describe("spur run statistics", () => {
       facts: factsOf([[0, item("a", "queued")], [20, item("a", "merged")], [55, item("b", "merged")], [58, item("d", "green")], [59, item("e", "blocked")], [59, item("f", "later")]]),
     };
     expect(pulse(run, 64, 15, { running: 4, queued: 16 }, Date.parse(at(60)))).toBe(
-      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked; GPU jobs: 4 running, 16 waiting",
+      "report: 1 of 64 agents at work (1.3 on average in the last 15 min); 2 merged in 1 h, 1 in the last 15 min (2 per hour); 1 wait for the merge, 0 for a place, 0 for something else; 1 left to another run or for later; 1 blocked; jobs: 4 running, 16 waiting for a machine; limited by the supply of work: places stood empty (92% of the places' time)",
     );
+  });
+
+  it("names the machines as the limit when agents wait for them, whatever the median wait is", () => {
+    const run = (facts: [number, Fact][], busy = 10): RunView => ({
+      id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0), lines: [], saved: { provider: "codex", sessionId: "s", cwd: "/", args: { agents: 10 } },
+      agents: Array.from({ length: busy }, (_, seq) => ({ seq, label: `impl-i${seq}`, item: `i${seq}`, childId: `c${seq}`, startedAt: at(0), outcome: "running" as const })),
+      facts: factsOf(facts),
+    });
+    const of = (view: RunView, from = 0) => placesUse(view, Date.parse(at(from)), Date.parse(at(60)))!;
+    // For half of the time four of ten waited: a fifth of all agent time.
+    const queue = of(run([[0, { fact: "jobs", running: 5, queued: 4 }], [30, { fact: "jobs", running: 5, queued: 0 }]]));
+    expect(queue.queued).toBeCloseTo(0.2);
+    expect(queue.running).toBeCloseTo(0.5);
+    expect(queue.limit).toMatch(/^the compute machines: .* \(20% of the places' time\)$/);
+    // Later on nobody waits any more.
+    expect(of(run([[0, { fact: "jobs", running: 5, queued: 4 }], [30, { fact: "jobs", running: 5, queued: 0 }]]), 30).limit).toMatch(/^the work itself/);
+    const held = of(run([[0, { fact: "places", size: 5 }]], 5));
+    expect(held.held).toBeCloseTo(0.5);
+    expect(held.empty).toBeCloseTo(0);
+    expect(held.limit).toMatch(/^the model service/);
+    expect(of(run([[0, { fact: "waiting", slug: "x", path: "src/a.rs" }]], 5)).limit).toMatch(/^the supply of work: places stood empty, and 1 items wait for a file/);
+    const text = renderReport(runReport(run([[0, { fact: "jobs", running: 5, queued: 4 }], [5, { fact: "outside", commits: [{ commit: "0123456789abc", author: "Ann", subject: "hotfix" }] }]]), [], 30, Date.parse(at(60))), "spur r");
+    expect(text).toContain("Limited by the compute machines");
+    expect(text).toContain("  012345678 Ann: hotfix");
+    // Of several runs together no place count is known.
+    expect(runReport(together([run([]), run([])]), [], 30, Date.parse(at(60))).use).toBeUndefined();
   });
 
   it("counts a run that was carried on as one, and says what its open items wait for and since when", () => {
@@ -41,7 +68,8 @@ describe("spur run statistics", () => {
     const base = { name: "spur", description: "", phases: [], lines: [], saved: { provider: "codex", sessionId: "s", cwd: "/", args: { agents: 4 } } };
     const first: RunView = {
       ...base, id: "first", status: "cancelled", startedAt: at(0), endedAt: at(60), resumedAs: "second",
-      agents: [call(1, "impl-a", 0, 60), call(2, "impl-b", 0, 30)],
+      // The stop of the process left the last one without an end: it worked no longer than its run.
+      agents: [call(1, "impl-a", 0, 60), call(2, "impl-b", 0, 30), { ...call(3, "impl-d", 50), outcome: "cancelled" }],
       facts: factsOf([[10, item("a", "merged")], [30, item("b", "merged")], [5, item("c", "queued")], [50, item("d", "writing")]]),
     };
     const second: RunView = {
@@ -59,7 +87,7 @@ describe("spur run statistics", () => {
     // b was taken out again: a and f are left, over the hour and a half the run was going.
     expect(now.merged).toEqual({ total: 2, lastHour: 1, perHour: 1.3, hours: 1.5 });
     expect(now.agents).toEqual({ now: 1, places: 4, lastHour: 0.5 });
-    expect(now).toMatchObject({ restarts: 1, sliceMin: 5 });
+    expect(now.sliceMin).toBe(5);
     expect(now.slices).toHaveLength(24);
     expect([now.slices[0], now.slices[2], now.slices[6], now.slices[13], now.slices[20]]).toEqual([{ agents: 2, merged: 0 }, { agents: 2, merged: 1 }, { agents: 1, merged: 0 }, { agents: 0, merged: 0 }, { agents: 1, merged: 1 }]);
     expect(now.waiting).toEqual([
@@ -85,17 +113,16 @@ describe("spur run statistics", () => {
       agents: [
         call("a1", "impl-a", "Implement", 30, 34),
         call("b2", "impl-b", "Implement", 30, 36),
-        call("b3", "optimize-b", "Optimize", 36, 40, { redo: "slow" }),
-        call("a2", "recheck-a", "Verify", 40, 42),
+        call("b3", "impl-b", "Implement", 36, 40, { redo: "slow" }),
+        call("a2", "review-a-r1", "Review", 40, 42),
         call("m", "merge-b", "Deliver", 42, 44, { redo: "failed" }),
         call("c1", "impl-c", "Implement", 40, 50, { redo: "failed" }),
       ],
     };
     const all = cost([first, second], Date.parse(at(60)));
     expect(all.steps).toEqual([
-      { step: "Implement", minutes: 15, tokens: 15000 },
-      { step: "Optimize", minutes: 2, tokens: 2000 },
-      { step: "Verify", minutes: 1, tokens: 1000 },
+      { step: "Implement", minutes: 17, tokens: 17000 },
+      { step: "Review", minutes: 1, tokens: 1000 },
       { step: "Merge", minutes: 1, tokens: 1000 },
     ]);
     expect(all).toMatchObject({ items: 2, minutes: 19, tokens: 19000, spent: { first: 32, cut: 10, slow: 4, failed: 10, repair: 2 } });
@@ -131,7 +158,7 @@ describe("spur run statistics", () => {
     const call = (seq: number, label: string, from: number, to?: number, outcome: "completed" | "failed" = "completed") => ({ seq, label, ...itemOf(label), childId: `c${seq}`, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : outcome });
     const run: RunView = {
       id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0),
-      agents: [call(1, "impl-a", 0, 10), call(2, "impl-b", 0, 20, "failed"), call(3, "verify-a", 10, 14), call(4, "deliver-w1", 14, 20), call(5, "impl-c", 20)],
+      agents: [call(1, "impl-a", 0, 10), call(2, "impl-b", 0, 20, "failed"), call(3, "review-a", 10, 14), call(4, "deliver-w1", 14, 20), call(5, "impl-c", 20)],
       lines: [],
       facts: factsOf([
         [2, { fact: "waiting", slug: "c", path: "src/mod.rs" }], [3, { fact: "waiting", slug: "d", path: "src/mod.rs" }],
@@ -153,8 +180,8 @@ describe("spur run statistics", () => {
       id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0),
       agents: [
         call("census-w1", 0, 5),
-        call("research-pair", 5, 10), call("impl-pair", 10, 30), call("verify-pair-r1", 30, 35), call("review-pair", 35, 38), call("impl-pair", 38, 45),
-        call("research-pair-dpd", 5, 15), call("impl-pair-dpd", 15, 45), call("port-pair-dpd-cuda", 45, 55),
+        call("impl-pair", 5, 30), call("review-pair", 30, 35), call("repair-pair-r1", 35, 38), call("review-pair-r1", 38, 45),
+        call("impl-pair-dpd", 5, 45), call("review-pair-dpd", 45, 55),
         call("impl-kept", 20), call("deliver-w1", 55, 60),
       ],
       lines: [],
@@ -162,8 +189,8 @@ describe("spur run statistics", () => {
     };
     const { features } = runStats(run, Date.parse(at(60)));
     // pair-dpd is not counted as an attempt of pair.
-    expect(features.merged).toEqual([{ slug: "pair-dpd", agentMin: 50, agents: 3, elapsedMin: 55 }, { slug: "pair", agentMin: 40, agents: 5, elapsedMin: 55 }]);
-    expect(features).toMatchObject({ averageAgentMin: 45, averageAgents: 4, averageElapsedMin: 55, allInAgentMin: 70, unfinished: { items: 1, agentMin: 40 } });
+    expect(features.merged).toEqual([{ slug: "pair-dpd", agentMin: 50, agents: 2, elapsedMin: 55 }, { slug: "pair", agentMin: 40, agents: 4, elapsedMin: 55 }]);
+    expect(features).toMatchObject({ averageAgentMin: 45, averageAgents: 3, averageElapsedMin: 55, allInAgentMin: 70, unfinished: { items: 1, agentMin: 40 } });
     expect(renderStats(runStats(run, Date.parse(at(60))))).toContain("agent time per feature: 45 min on average");
     // Two runs side by side, with items of the same names: twice the agents at once, twice the features.
     const other = { ...run, id: "s" };
@@ -177,12 +204,12 @@ describe("spur report", () => {
   const call = (label: string, from: number, to?: number) => ({ seq: 0, label, ...itemOf(label), childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
   const run: RunView = {
     id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0),
-    agents: [call("impl-a", 0, 30), call("impl-b", 30, 110), call("impl-c", 60), call("research-d", 100, 110), call("impl-e", 0, 10)],
+    agents: [call("impl-a", 0, 30), call("impl-b", 30, 110), call("impl-c", 60), call("impl-d", 100, 110), call("impl-e", 0, 10)],
     lines: [],
     facts: factsOf([
       [0, { fact: "setup", backends: [], areas: [{ id: "A", name: "force fields" }, { id: "H", name: "molecular DFT" }] }],
       ...([["a", "A", ["cpu", "cuda"]], ["b", "H", ["cuda"]], ["c", "H", ["cpu"]], ["d", "H", ["cpu"]], ["e", "A", ["cpu"]]] as const).map(([slug, area, backends]) => [0, item(slug, "queued", { area, backends })] as [number, Fact]),
-      [10, item("e", "blocked", { note: "research blocked: no reference" })], [40, item("a", "merged")], [110, item("b", "merged")],
+      [10, item("e", "blocked", { note: "implement: no reference" })], [40, item("a", "merged")], [110, item("b", "merged")],
     ]),
   };
   const gpu = (minute: number, machine: string, busy: number) => JSON.stringify({ at: at(minute), kind: "gpu", machine, units: 1, busy, seconds: 1800 });

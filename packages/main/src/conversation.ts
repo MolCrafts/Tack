@@ -61,20 +61,19 @@ export function knownAfter(messages: Messages, instructions: string): Known {
 }
 
 /** The user messages the session lacks. A conversation that is no longer the one it was told (compacted, rewound) counts from the last answer. */
-function unsent(messages: Messages, known: Known | undefined): string {
-  if (known === undefined) return pendingInput(messages);
+function unsent(messages: Messages, known: Known): string {
   const users = userTexts(messages);
   return digestOf(users.slice(0, known.users)) === known.digest ? users.slice(known.users).join("\n\n") : pendingInput(messages);
 }
 
-/** The message of this step, for a session that knows `known` (undefined: a binding of an older Tack, which did not say). */
-export function stepMessage(messages: Messages, instructions: string, known: Known | undefined): string {
-  if (known?.users === 0) {
+/** The message of this step, for a session that knows `known`. */
+export function stepMessage(messages: Messages, instructions: string, known: Known): string {
+  if (known.users === 0) {
     const earlier = transcript(messages);
     const input = pendingInput(messages) || "Continue.";
     return earlier === "" ? input : `Conversation so far (you are joining it now):\n\n${earlier}\n\n---\n\n${input}`;
   }
   const input = unsent(messages, known) || "Continue.";
-  if (known === undefined || known.instructions === digestOf(instructions)) return input;
+  if (known.instructions === digestOf(instructions)) return input;
   return `Your instructions have changed. These replace all the ones you were given before:\n\n<instructions>\n${instructions}\n</instructions>\n\n---\n\n${input}`;
 }

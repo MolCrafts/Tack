@@ -4,9 +4,8 @@
  * GitHub's issues, lets the runs of several people work on one project: what
  * one of them takes, no other can take.
  *
- * A backend only stores; those on a tracker share how (./leased.ts). When to ask, to try again and to give up is the same
- * for all of them (../loop/demand.ts). Another one is a file here and a line
- * in `BACKENDS`.
+ * A backend only stores; those on a tracker share how (./leased.ts). When to
+ * ask, to try again and to give up is the same for all (../loop/demand.ts).
  */
 import type { Item } from "../loop/types.js";
 import { type GitHubOptions, github } from "./github.js";
@@ -20,7 +19,7 @@ export interface Entry {
   item: Item;
   state: EntryState;
   /** The commit that brought it in, where it is merged. */
-  commit?: string;
+  commit?: string | undefined;
 }
 
 export interface Outcome {
@@ -41,8 +40,8 @@ export interface Backlog {
   renew(slugs: readonly string[]): Promise<string[]>;
   /** What became of an item this run had; `open` gives it back, `claimed` takes back an outcome that did not last. */
   settle(item: Item, outcome: Outcome): Promise<void>;
-  /** Updates an item's card details (such as newly discovered `after` prerequisites) without changing its lease state. */
-  update?(item: Item, note?: string): Promise<void>;
+  /** Writes on the item's card what it builds on by now; who has it stays the same. */
+  update(item: Item, note?: string): Promise<void>;
   /** One census at a time: two would find the same gaps and name them differently. false: another run takes one now. */
   beginCensus(): Promise<boolean>;
   endCensus(): Promise<void>;
@@ -60,22 +59,19 @@ export interface Place {
   dir: string;
   /** The branch that has what is done, for everybody. */
   target: string;
-  /** The project's git objects, where there are any. */
-  objects?: string;
+  /** The project's git objects. */
+  objects: string;
+  /** The project's git directory: what a backend commits bears the name git is configured with there. */
+  project: string;
   signal: AbortSignal;
 }
 
 export type BacklogArg = string | ({ kind: string } & Record<string, unknown>);
 
-const BACKENDS: Record<string, (options: Record<string, unknown>, place: Place) => Promise<Backlog>> = {
-  local: async () => local,
-  github: (options, place) => github(options as unknown as GitHubOptions, place),
-  plane: (options, place) => plane(options as unknown as PlaneOptions, place),
-};
-
-export function openBacklog(arg: BacklogArg | undefined, place: Place): Promise<Backlog> {
-  const { kind, ...options } = typeof arg === "object" ? arg : { kind: arg ?? "local" };
-  const open = Object.hasOwn(BACKENDS, kind) ? BACKENDS[kind] : undefined;
-  if (open === undefined) throw new Error(`spur: no backlog of kind ${JSON.stringify(kind)}; there are ${Object.keys(BACKENDS).join(", ")}`);
-  return open(options, place);
+export function openBacklog(arg: BacklogArg = "local", place: Place): Promise<Backlog> {
+  const { kind, ...options } = typeof arg === "string" ? { kind: arg } : arg;
+  if (kind === "local") return Promise.resolve(local);
+  if (kind === "github") return github(options as unknown as GitHubOptions, place);
+  if (kind === "plane") return plane(options as unknown as PlaneOptions, place);
+  throw new Error(`spur: no backlog of kind ${JSON.stringify(kind)}; there are local, github, plane`);
 }

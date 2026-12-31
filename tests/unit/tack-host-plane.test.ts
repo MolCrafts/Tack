@@ -46,16 +46,12 @@ describe("one composition", () => {
     expect(await rows(home)).toBe(await rows(scratch()) + 1);
   });
 
-  it("drops a retired bundle from the profile's manifest without a word", async () => {
+  it("skips a bundle it cannot load, and says so", async () => {
     const home = scratch();
     await spawnTack(["doctor"], { home });
     const path = join(home, "profiles", "default", "package.json");
     const manifest = JSON.parse(readFileSync(path, "utf8")) as { dsh: { profile: { bundles: string[] } } };
     const add = (name: string) => writeFileSync(path, JSON.stringify({ ...manifest, dsh: { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: [...manifest.dsh.profile.bundles, name] } } }));
-    add("@tack/workflows");
-    const run = await spawnTack(["doctor", "--dump-config"], { home });
-    expect(run.stderr).not.toContain("workflows");
-    expect(readFileSync(path, "utf8")).not.toContain("workflows");
     add("their-plugin");
     const theirs = await spawnTack(["doctor", "--tools"], { home });
     expect([theirs.code, theirs.stderr]).toEqual([0, expect.stringContaining('skipping profile bundle "their-plugin"')]);

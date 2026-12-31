@@ -13,7 +13,8 @@ import * as plugin from "../packages/taskforge/src/index.js";
 import { parseConfig, type TaskforgeConfig } from "../packages/taskforge/src/shared/config.js";
 import { roundPackage, type Headless } from "../packages/taskforge/src/solve/index.js";
 import { stagePackageDigest } from "../packages/taskforge/src/flow/digest.js";
-import { validationPlan } from "../packages/taskforge/src/flow/validation.js";
+import { fileSha256, listing } from "../packages/taskforge/src/flow/files.js";
+import { ANALYSIS_THRESHOLD, validationPlan } from "../packages/taskforge/src/flow/validation.js";
 import { writeJson, readJson, sha256File, parseToml } from "../packages/taskforge/src/shared/task.js";
 import { watchOnce } from "../packages/taskforge/src/watch.js";
 import { useCompute, type ComputePort } from "../packages/taskforge/src/shared/molq.js";
@@ -158,6 +159,23 @@ export function config(dir: string, molq: string): TaskforgeConfig {
   });
 }
 
+/** Stage01's configuration and ready manifest, bound to each other, over the package as it is now. */
+function bindTask(task: string, mode: string, question_type: string, validation: Record<string, unknown>): string {
+  const inputs = join(task, "inputs");
+  const root = "artifacts/q1/v1/problems";
+  const sha256 = stagePackageDigest(join(task, root));
+  writeJson(join(inputs, "question-config.json"), {
+    schema_version: 1, task_id: "t", question_id: "q1", execution: { mode, question_type, profile: "default" }, researcher: {},
+    validation: { workflow: "research-loop-v2", analysis_threshold: ANALYSIS_THRESHOLD, hint_enabled: false, ...validationPlan(validation, mode) },
+    skillbank: { root: "skillbank", manifest: "skillbank/manifest.json", sha256: fileSha256(join(task, "skillbank/manifest.json")) },
+  });
+  writeJson(join(inputs, "input-manifest.json"), {
+    schema_version: 1, status: "ready", task_id: "t", question_id: "q1", current_package: { root, sha256 },
+    file_sha256: { question_config: fileSha256(join(inputs, "question-config.json")) },
+  });
+  return sha256;
+}
+
 /**
  * A flow task as Stage03 leaves it: Stage01's question config and ready
  * manifest, a Skill snapshot, and the package published at
@@ -168,16 +186,17 @@ export function taskWithPackage(dir: string, rounds = 3): string {
   const root = join(task, "artifacts", "q1", "v1", "problems");
   for (const sub of ["environment/inputs", "tests", "solution"]) mkdirSync(join(root, sub), { recursive: true });
   mkdirSync(join(task, "inputs"), { recursive: true });
+  const skill = join(task, "skillbank", "001-SKILL.md");
   mkdirSync(join(task, "skillbank"), { recursive: true });
-  writeFileSync(join(task, "skillbank", "SKILL.md"), "# fixture skill\n");
+  writeFileSync(skill, "# fixture skill\n");
+  writeJson(join(task, "skillbank", "manifest.json"), { schema_version: 1, entries: [{ stored: "skillbank/001-SKILL.md", files: listing(skill) }] });
   writeFileSync(join(root, "instruction.md"), "Sum 1..N.\n");
   writeFileSync(join(root, "environment", "inputs", "n.txt"), "100\n");
   writeFileSync(join(root, "tests", "test.sh"), "echo 1 > /logs/verifier/reward.txt\n");
   writeFileSync(join(root, "tests", "reference.txt"), "the hidden reference value is 5050, with enough text to count as content\n");
   writeFileSync(join(root, "solution", "solve.sh"), "echo 5050 > /app/outputs/answer.txt\n");
   writeFileSync(join(root, "task.toml"), `schema_version = "1.3"\nartifacts = [{source = "/app/outputs", destination = "outputs"}]\n[task]\nname = "t/sum"\n[environment]\nworkdir = "/app"\ndocker_image = "${IMAGE}"\ncpus = 2\nmemory_mb = 2048\n[agent]\ntimeout_sec = 600\n[verifier]\nenvironment_mode = "separate"\ntimeout_sec = 120\n`);
-  writeFileSync(join(task, "inputs", "question-config.json"), JSON.stringify({ schema_version: 1, task_id: "t", question_id: "q1", execution: { mode: "author-and-validate", question_type: "optimization", profile: "default" }, validation: { workflow: "research-loop-v2", analysis_threshold: 0.6, hint_enabled: false, max_blind_rounds: rounds }, researcher: {} }));
-  writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ schema_version: 1, status: "ready", task_id: "t", question_id: "q1", current_package: { root: "artifacts/q1/v1/problems", sha256: stagePackageDigest(root) } }));
+  bindTask(task, "author-and-validate", "optimization", { max_blind_rounds: rounds });
   return task;
 }
 
@@ -200,12 +219,8 @@ export async function plannedTask(validation: Record<string, unknown>, rewards: 
     cpSync(new URL("./fixtures/terminal-v1/", import.meta.url), root, { recursive: true });
     image = (parseToml(join(root, "task.toml")).environment as { docker_image: string }).docker_image;
   }
-  const inputs = join(task, "inputs");
   if (["cases","bad-cases"].includes(rewards[0]!)) writeJson(join(root,"solution/verifier-cases.json"),quality.verifier_cases);
-  const digest = stagePackageDigest(root);
-  writeJson(join(inputs, "input-manifest.json"), { schema_version: 1, status: "ready", task_id: "t", question_id: "q1", current_package: { root: "artifacts/q1/v1/problems", sha256: digest } });
-  const mode = authored ? "author-and-validate" : "validate-only";
-  writeJson(join(inputs, "question-config.json"), { schema_version: 1, task_id: "t", question_id: "q1", execution: { mode, question_type: rewards[0] === "claim" ? "inverse-synthesis" : "optimization" }, validation: validationPlan(validation, mode) });
+  const digest = bindTask(task, authored ? "author-and-validate" : "validate-only", rewards[0] === "claim" ? "inverse-synthesis" : "optimization", validation);
   const cfg = config(dir, "unused");
   Object.assign(cfg.solver, solver);
   cfg.harborPython = join(dir, "fake-atif");
@@ -268,10 +283,9 @@ console.log(JSON.stringify({valid:true, steps:1, errors:[], out:file}));`, { mod
 /**
  * What taskforge sees of a compute service, with what one test hides of it:
  * `hidden` jobs are on their way to molq (no ref yet), `missing` ones are gone
- * from the ledger. `byId` is whether `byRef` finds a job by its own id, as the
- * present service does and older ones did not.
+ * from the ledger.
  */
-export function ledgerView(compute: ComputeService, options: { byId?: boolean } = {}) {
+export function ledgerView(compute: ComputeService) {
   const hidden = new Set<string>();
   const missing = new Set<string>();
   const seen = { hideNew: false };
@@ -279,15 +293,13 @@ export function ledgerView(compute: ComputeService, options: { byId?: boolean } 
     if (job === undefined || missing.has(job.id)) return undefined;
     return hidden.has(job.id) ? { ...job, ref: undefined, state: "submitting" } : job;
   };
-  const real = (ref: Record<string, unknown>) => compute.list().find((job) => job.ref?.run_id === ref.run_id && !hidden.has(job.id));
   const port: ComputePort = {
     submit: async (request) => {
       const job = await compute.submit(request);
       if (seen.hideNew) hidden.add(job.id);
       return view(job)!;
     },
-    get: (id) => view(compute.get(id)),
-    byRef: (ref) => view((options.byId === true ? compute.get(String(ref.run_id)) : undefined) ?? real(ref)),
+    byRef: (ref) => view(compute.byRef(ref)),
     cancel: (id) => compute.cancel(id),
     logs: (id, stream) => compute.logs(id, stream),
     image: (cluster, action, input) => compute.image(cluster, action, input),

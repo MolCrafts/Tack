@@ -53,6 +53,8 @@ export function follow(listener: (activity: Activity) => void): () => void {
   return () => void activities.unsubscribe(heard);
 }
 
+/** What a here-document feeds a command is text, not commands. */
+const HEREDOC = /(<<-?[ \t]*(['"]?)([\w.-]+)\2[^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\3(?=\n|$)/g;
 const SHELL = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+/;
 /** Words before the program a command is about, and commands that say nothing about it. */
 const PREFIX = new Set(["sudo", "env", "time", "nohup", "exec", "command", "then", "do", "else", "if", "while", "until", "!", "{", "("]);
@@ -102,8 +104,8 @@ function* segments(line: string): Generator<string[]> {
   if (words.length > 0) yield words;
 }
 
-/** What a shell command is, by the name of its program alone. Submitting a molq job counts as the job. */
-export function commandOf(line: string): { kind: "command" | "job"; name: string } {
+/** The line that a shell was given with -c, or the line itself. */
+function inner(line: string): string {
   let text = line.trim();
   const shell = SHELL.exec(text);
   if (shell !== null) {
@@ -111,17 +113,88 @@ export function commandOf(line: string): { kind: "command" | "job"; name: string
     const quote = text[0];
     if (quote === "'" || quote === '"') text = text.slice(1, text.lastIndexOf(quote) > 0 ? text.lastIndexOf(quote) : undefined);
   }
+  return text.replace(HEREDOC, "$1");
+}
+
+/** The program a segment runs and the words after it. */
+function programOf(words: readonly string[]): { name: string; rest: readonly string[] } | undefined {
+  const at = words.findIndex((word) => !/^\w+=/.test(word) && !PREFIX.has(word));
+  const program = words[at];
+  if (program === undefined || !PROGRAM.test(program)) return undefined;
+  const name = program.slice(program.lastIndexOf("/") + 1).slice(0, 40);
+  return name === "" ? undefined : { name, rest: words.slice(at + 1) };
+}
+
+/** What a shell command is, by the name of its program alone. Submitting a molq job counts as the job. */
+export function commandOf(line: string): { kind: "command" | "job"; name: string } {
+  const text = inner(line);
   if (/\bmolq\b[^\n;|]*\bjob\s+submit\b/.test(text)) return { kind: "job", name: "molq" };
   let setup: string | undefined;
   for (const words of segments(text)) {
-    const program = words.find((word) => !/^\w+=/.test(word) && !PREFIX.has(word));
-    if (program === undefined || !PROGRAM.test(program)) continue;
-    const name = program.slice(program.lastIndexOf("/") + 1).slice(0, 40);
-    if (name === "") continue;
+    const name = programOf(words)?.name;
+    if (name === undefined) continue;
     if (!SETUP.has(name)) return { kind: "command", name };
     setup ??= name;
   }
   return { kind: "command", name: setup ?? "shell" };
+}
+
+/** Programs that only look at files, or say what is there: they take no time worth a name beside another one in the same line. */
+const LOOKS = new Set(["rg", "grep", "sed", "cat", "head", "tail", "ls", "find", "wc", "awk", "cut", "sort", "uniq", "diff", "stat", "test", "[", "[[", "pwd", "which", "jq", "tr", "xargs", "tee", "nl", "git"]);
+/** Programs that say little without the word after them, and those that run another program. */
+const VERBS = new Set(["git", "npm", "pnpm", "yarn", "cargo", "go", "docker", "make", "ninja", "molq", "tack", "gh", "pip", "uv", "ruff", "molci"]);
+const RUNNERS: Record<string, readonly string[]> = { uv: ["run"], npm: ["run", "exec"], pnpm: ["run", "exec"], poetry: ["run"], npx: [], uvx: [], python: ["-m"], python3: ["-m"], timeout: [] };
+/** Options of those that take the next word with them. */
+const VALUED = new Set(["-C", "-c", "--extra", "--with", "--group", "--package", "--project", "--directory", "--python", "-p", "--prefix", "-w", "--workspace", "--service", "-k", "-s"]);
+/** A shell with its line in quotes, after anything whose own quotes are closed. */
+const WRAPPED = /^(?:[^'"`]|"[^"]*"|'[^']*')*?(?:^|[\s/])(?:ba|z|da)?sh\s+-\w*c\s+(['"])/;
+const WORD = /^[a-z][\w:.-]{0,30}$/i;
+
+/** What a line runs in the end, where a script or a program of the project is given a shell line to run ("check.sh run bash -c '…'"). */
+function innermost(line: string): string {
+  let text = inner(line);
+  for (let found = WRAPPED.exec(text); found !== null; found = WRAPPED.exec(text)) {
+    const quoted = text.slice(found[0].length);
+    const end = quoted.lastIndexOf(found[1]!);
+    text = (end > 0 ? quoted.slice(0, end) : quoted).replaceAll("'\\''", "'").replace(HEREDOC, "$1");
+  }
+  return text;
+}
+
+/** The same for whoever looks for where time went: of a line with several programs the one that does the work, and what it was told to do ("uv run pytest", "npm run build", "molq job wait"). Never an argument beyond that. */
+export function detailOf(line: string): string {
+  let found: { name: string; rest: readonly string[] } | undefined;
+  for (const words of segments(innermost(line))) {
+    const one = programOf(words);
+    if (one === undefined || SETUP.has(one.name)) continue;
+    // Following a job is what a line waits in, whatever comes before it.
+    if (one.name === "molq" && /^job (?:.* )?wait\b/.test(one.rest.filter((word) => WORD.test(word)).join(" "))) return "molq job wait";
+    if (found === undefined || (LOOKS.has(found.name) && !LOOKS.has(one.name))) found = one;
+  }
+  if (found === undefined) return commandOf(line).name;
+  const said = [found.name];
+  let { name, rest } = found;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const lead = RUNNERS[name] ?? (name.endsWith(".sh") ? ["run"] : undefined);
+    const words = rest.filter((word, at) => (!word.startsWith("-") || word === "-m") && !VALUED.has(rest[at - 1] ?? ""));
+    if (lead !== undefined && (lead.length === 0 || lead.includes(words[0] ?? ""))) {
+      const at = lead.length === 0 ? 0 : 1;
+      const next = name === "timeout" ? words.find((word) => !/^\d/.test(word)) : words[at];
+      if (at === 1) said.push(words[0]!);
+      if (next === undefined || !PROGRAM.test(next)) break;
+      const short = next.slice(next.lastIndexOf("/") + 1).slice(0, 40);
+      said.push(short);
+      // What `npm run` starts is a script of the project, no program.
+      if (name === "npm" || name === "pnpm") break;
+      rest = words.slice(words.indexOf(next) + 1);
+      name = short;
+      continue;
+    }
+    if (name === "molq") said.push(...words.filter((word) => WORD.test(word)).slice(0, 2));
+    else if ((VERBS.has(name) || lead !== undefined) && words[0] !== undefined && WORD.test(words[0]) && !/^python3?$/.test(name)) said.push(words[0]);
+    break;
+  }
+  return said.join(" ");
 }
 
 /** The events of a harness session this needs (`HarnessEvent` of @tack/harness). */

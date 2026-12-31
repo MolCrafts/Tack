@@ -55,25 +55,53 @@ function Trunk({ name, suite, waiting, live }) {
   );
 }
 
-export function Telemetry({ run, model, live, facet, onFacet }) {
+/** The areas of the run, each with what is merged of what is known; one opens what its lead answers for. */
+function Areas({ areas, area, onArea }) {
+  return (
+    <div className="ad-facets" role="group" aria-label="Areas">
+      {areas.map(({ id, name, merged, items }) => (
+        <button key={id} type="button" aria-pressed={area === id} title={`${merged} of ${items.length} items merged`} onClick={() => onArea(id)}>
+          <span className="tv-clip">{name}</span>
+          <b>
+            {merged}/{items.length}
+          </b>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What the chief of staff said last; the whole of it, and what it said before, are one click away. */
+export function LastReport({ reports, onOpen }) {
+  if (reports.length === 0) return null;
+  const [{ at, text }] = reports;
+  return (
+    <section className="ad-card ad-report" aria-label="Last report">
+      <p>{text}</p>
+      <button type="button" className="ad-more" onClick={onOpen}>
+        Report of {stamp(at)}
+      </button>
+    </section>
+  );
+}
+
+export function Telemetry({ run, model, live, facet, onFacet, area, onArea }) {
   const { pace } = run;
   const { counts, gates, stages, trunk } = model;
   return (
     <div className="ad-card ad-telemetry">
       <div className="ad-figures">
-        {pace && <Slots agents={pace.agents} />}
+        <Slots agents={pace.agents} />
         {gates.measured > 0 && <Gates {...gates} live={live} />}
         <Trunk {...trunk} waiting={stages.find(({ name }) => name === "To merge").items.length} live={live} />
-        {pace && (
-          <span className="ad-figure">
-            <span>
-              <b>{pace.merged.perHour}</b> merged/h
-            </span>
-            <span>
-              for <b>{pace.merged.hours} h</b>
-            </span>
+        <span className="ad-figure">
+          <span>
+            <b>{pace.merged.perHour}</b> merged/h
           </span>
-        )}
+          <span>
+            for <b>{pace.merged.hours} h</b>
+          </span>
+        </span>
       </div>
       <div className="ad-facets" role="group" aria-label="Filter items by state">
         {["working", "waiting", "deciding", "blocked", "merged"]
@@ -86,6 +114,7 @@ export function Telemetry({ run, model, live, facet, onFacet }) {
             </button>
           ))}
       </div>
+      {model.areas.length > 0 && <Areas areas={model.areas} area={area} onArea={onArea} />}
     </div>
   );
 }

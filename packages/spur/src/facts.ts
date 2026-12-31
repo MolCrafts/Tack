@@ -57,6 +57,17 @@ export interface Wait {
   to?: string;
 }
 
+/** What a lead ruled on a matter of an item; `asked`: the question of the worker it answers. */
+export interface RulingFact {
+  at: string;
+  area: string;
+  slug: string;
+  kind: "claim" | "question" | "stuck" | "merge";
+  decision: string;
+  text: string;
+  asked?: string;
+}
+
 export interface RunFacts {
   backends: { name: string; where: string }[];
   areas: { id: string; name: string }[];
@@ -67,11 +78,19 @@ export interface RunFacts {
   items: Record<string, ItemFact>;
   waits: Wait[];
   /** The last complete test of the target branch. */
-  suite?: { commit: string; ok: boolean; at: string };
+  suite?: { commit: string; ok: boolean; at: string; minutes?: number };
+  /** Commits on the target branch that the run did not make. */
+  outside?: { commit: string; author: string; subject: string }[];
+  /** How many agents may work at once, each time that changed: fewer than the run was given while the model service cannot serve more. */
+  places?: { at: string; size: number }[];
+  /** Jobs of the run's clusters, looked at every few minutes: with a machine, and waiting for one. */
+  jobs?: { at: string; running: number; queued: number }[];
+  /** The last rulings of the leads, the newest last. */
+  rulings?: RulingFact[];
+  /** What the chief of staff reported, the newest last. */
+  reports?: { at: string; text: string }[];
   /** When a further attempt at an item began. */
   retries: string[];
-  /** Live dynamic dependency graph (`slug -> prerequisite slugs`), present once dependencies exist. */
-  deps?: Record<string, string[]>;
   /** Live control state for pause/unpause and stop policies. */
   paused?: boolean;
   pauseMode?: PauseMode;
@@ -81,12 +100,23 @@ export interface RunFacts {
 export type Fact =
   | { fact: "setup"; backends: RunFacts["backends"]; areas: RunFacts["areas"]; maxRounds?: number }
   | { fact: "census"; round: number }
+  /** The chief gave a part of an area a lead of its own. */
+  | { fact: "areas"; areas: RunFacts["areas"] }
+  /** The chief of staff reports. */
+  | { fact: "report"; text: string }
+  /** A lead ruled. */
+  | ({ fact: "ruling" } & Omit<RulingFact, "at">)
   /** What changed about an item. `earlier`: it happened before the run was carried on. */
   | ({ fact: "item"; slug: string; earlier?: boolean } & Partial<Omit<ItemFact, "slug" | "since" | "mergedAt">>)
   /** It could be written, but another item is changing `path`. */
   | { fact: "waiting"; slug: string; path: string }
   /** The complete suites ran on this commit of the target branch. */
-  | { fact: "suite"; commit: string; ok: boolean }
+  | { fact: "suite"; commit: string; ok: boolean; minutes?: number }
+  /** Others committed to the target branch. */
+  | { fact: "outside"; commits: NonNullable<RunFacts["outside"]> }
+  /** So many agents may work at once from now on. */
+  | { fact: "places"; size: number }
+  | { fact: "jobs"; running: number; queued: number }
   /** Its next step waits for a free place. */
   | { fact: "next"; slug: string; phase: string }
   /** Live run control state changed (paused / resumed / stop policy). */
@@ -95,47 +125,70 @@ export type Fact =
 /** The states in which no step of the item is going on. */
 export const RESTS: ReadonlySet<ItemState> = new Set(["green", "merged", "handed_over", "blocked", "again", "parked"]);
 
+/** Samples of the jobs a run keeps: two days of them at least. */
+const JOB_SAMPLES = 1000;
+/** Reports of the chief a run keeps: two days of them at least. */
+const REPORTS = 30;
+/** Rulings a run shows, and how much of each: all of them, in full, are in its journal. */
+const RULINGS = 100;
+const RULING_CHARS = 600;
+
 export const noFacts = (): RunFacts => ({ backends: [], areas: [], round: 0, items: {}, waits: [], retries: [] });
+
+const appended = <T>(list: readonly T[] | undefined, one: T, most = Infinity): T[] => [...(list ?? []), one].slice(-most);
+const short = (text: string) => (text.length > RULING_CHARS ? `${text.slice(0, RULING_CHARS)}…` : text);
 
 export function apply(facts: RunFacts, said: Fact, at: string): void {
   switch (said.fact) {
-    case "setup": {
-      const { fact: _, ...setup } = said;
-      Object.assign(facts, setup);
+    case "setup":
+    case "census":
+    case "areas":
+    case "control": {
+      const { fact, ...change } = said;
+      Object.assign(facts, fact === "control" && { pauseMode: undefined }, change);
       return;
     }
-    case "census":
-      facts.round = said.round;
+    case "report":
+      facts.reports = appended(facts.reports, { at, text: said.text }, REPORTS);
       return;
-    case "control":
-      if (said.paused !== undefined) facts.paused = said.paused;
-      if (said.pauseMode !== undefined) facts.pauseMode = said.pauseMode;
-      else if (said.paused === false) delete facts.pauseMode;
-      if (said.stopPolicy !== undefined) facts.stopPolicy = said.stopPolicy;
+    case "ruling": {
+      const { fact: _, ...ruling } = said;
+      facts.rulings = appended(facts.rulings, { ...ruling, at, text: short(ruling.text), asked: ruling.asked && short(ruling.asked) }, RULINGS);
       return;
+    }
     case "suite":
-      facts.suite = { commit: said.commit, ok: said.ok, at };
+      facts.suite = { commit: said.commit, ok: said.ok, at, minutes: said.minutes };
       return;
+    case "outside":
+      facts.outside = [...(facts.outside ?? []), ...said.commits];
+      return;
+    case "places":
+      facts.places = appended(facts.places, { at, size: said.size });
+      return;
+    case "jobs": {
+      const { running, queued } = said;
+      const last = facts.jobs?.at(-1);
+      if (last?.running !== running || last.queued !== queued) facts.jobs = appended(facts.jobs, { at, running, queued }, JOB_SAMPLES);
+      return;
+    }
     case "waiting":
       facts.waits.push({ kind: "file", slug: said.slug, path: said.path, from: at });
       return;
     case "item": {
-      const { fact: _, slug, earlier = false, ...change } = said;
+      const { fact: _, slug, earlier, ...change } = said;
       const old = facts.items[slug] ?? { slug, backends: [], round: 0, state: "queued", since: at, attempt: 1, speeds: [], needs: {} };
-      const item: ItemFact = { ...old, ...change, ...(change.state !== undefined && { since: at }) };
-      // Taken out of the target branch again: it is not merged any more.
-      if (change.state !== undefined && change.state !== "merged") delete item.mergedAt;
-      // Moving off `parked` without explicitly asking again clears any prior question flag.
-      if (change.state !== undefined && change.state !== "parked" && change.asks === undefined) delete item.asks;
+      const item: ItemFact = { ...old, ...change };
       facts.items[slug] = item;
-      if (change.after !== undefined) {
-        if (change.after.length > 0) (facts.deps ??= {})[slug] = [...change.after];
-        else if (facts.deps !== undefined) delete facts.deps[slug];
-      }
+      if (change.state === undefined) return;
+      item.since = at;
+      // Taken out of the target branch again: it is not merged any more.
+      if (change.state !== "merged") delete item.mergedAt;
+      // Moving off `parked` without explicitly asking again clears any prior question flag.
+      if (change.state !== "parked" && change.asks === undefined) delete item.asks;
       if (change.state === "writing") {
         const wait = facts.waits.findLast((one) => one.kind === "file" && one.slug === slug && one.to === undefined);
         if (wait !== undefined) wait.to = at;
-        if (item.attempt > 1) facts.retries.push(at);
+        if (item.attempt > 1 && old.state !== "writing") facts.retries.push(at);
       }
       if (change.state === "merged" && !earlier) {
         item.mergedAt = at;

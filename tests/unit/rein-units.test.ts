@@ -254,9 +254,9 @@ describe("requests", () => {
 });
 
 describe("config, store, backoff, workspaces", () => {
-  it("has the bot off until it is switched on, and says which settings stand in the wrong place", () => {
-    for (const config of [undefined, {}, { bot: { repos: ["a/b"] } }, { repos: [] }]) expect(parseConfig(config, "/s")).toEqual({ misplaced: [] });
-    expect(parseConfig({ repos: ["a/b"], auth: "app" }, "/s")).toEqual({ misplaced: ["repos", "auth"] });
+  it("has the bot off until it is switched on, and refuses settings that stand in the wrong place", () => {
+    for (const config of [undefined, {}, { bot: { repos: ["a/b"] } }]) expect(parseConfig(config, "/s")).toBeUndefined();
+    expect(() => parseConfig({ repos: ["a/b"], auth: "app" }, "/s")).toThrow(/repos, auth.*under bot/);
     expect(() => parseConfig({ bot: true }, "/s")).toThrow(/enabled: true/);
   });
 

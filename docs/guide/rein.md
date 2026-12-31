@@ -8,7 +8,7 @@ There are two ways to ask it:
 
 | | Who asks | What it needs |
 |---|---|---|
-| Inside Tack, always on | Spur, when an item is written; a conversation, through `subagent_rein` | nothing: no GitHub App, no key of its own |
+| Inside Tack, always on | a conversation, through `subagent_rein`; Spur, before its chief changes Spur itself | nothing: no GitHub App, no key of its own |
 | The GitHub bot, off by default | people who mention it on an issue or a pull request | a GitHub App and a deployment patch |
 
 Both reach the same subagent. The row `subagent-rein` in
@@ -31,23 +31,21 @@ from none.
     effort: high
 ```
 
-Inside Tack, Rein runs with the row's `permissionMode`, by default `never`:
-Codex's own configured sandbox, the same as Spur's workers. So it can build and
+Inside Tack, Rein runs in Codex's `read-only` sandbox. Where Spur's row says
+`sandboxReaders: false`, what Spur asks of it runs with the row's `permissionMode` instead, by default `never`:
+Codex's own configured sandbox, the same as Spur's workers. So they can build and
 run tests in a temporary directory where that sandbox lets it, and where Codex
 is configured without a sandbox only its instructions keep it from writing. The
 bot's readers always run in Codex's `read-only` sandbox, whatever the row or
 the machine's Codex configuration says.
 
-## Spur's review
+## Rein and Spur
 
-Spur asks Rein in the review step of its loop, and in a
-[pipeline](spur-pipelines.md) with `"review": "rein"`. It is a local call:
-Rein reads the commit in the local repository, before anything is merged or
-delivered, and answers Spur in a fixed form. GitHub has no part in it, with or
-without a pull request. Spur then changes the code itself and asks again.
+Spur's items are reviewed by an agent of its own, which also runs the tests. It asks Rein
+where nothing may be run or changed: before the [chief of staff](spur.md#chief-change) changes Spur itself, Rein
+reads the exact commit in the local repository, and only what it approves lands. GitHub has no part in it.
 
-A run that wants a review and finds no provider `rein` says so when it starts.
-`"review": false` runs without one.
+A run with `chief_change` that finds no provider `rein` says so when it starts. No other run needs it.
 
 ## The GitHub bot
 
@@ -108,8 +106,8 @@ gets a warning in the log and in the panel.
 
 **Where to run it.** Give each repository to exactly one `tack web`: two that
 poll the same one both answer. The machine must let Codex's sandbox start; in a
-container without user namespaces the readers can run no command, so they read
-next to nothing.
+container without user namespaces the readers could run no command, so they are
+not started and the error says why.
 
 - **Intake.** Polling needs no public URL. A webhook at `webhookPath` (HMAC
   with `github.webhookSecretFile`) is faster. Both produce the same ids, so
