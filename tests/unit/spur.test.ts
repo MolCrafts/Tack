@@ -70,8 +70,8 @@ describe("spur workflow", () => {
     ...REVIEWED, t_oracle_s: 1, ...more,
     backends: [{ ...REVIEWED.backends[0], t_s: cpu }, cuda === undefined ? { backend: "cuda", built: true, ran: false } : { ...REVIEWED.backends[1], t_s: cuda }],
   });
-  const gate = async (args: Record<string, unknown>, review: object, item: object = ITEM) => {
-    const run = await runSpur({ oracle: "PySCF", backends: ["cpu", "cuda"], max_waves: 1, max_item_attempts: 1, max_repair_rounds: 0, ...args }, happy({ review: () => review }, [item as typeof ITEM]));
+  const gate = async (args: Record<string, unknown>, review: object, item: object = ITEM, impl: object = {}) => {
+    const run = await runSpur({ oracle: "PySCF", backends: ["cpu", "cuda"], max_waves: 1, max_item_attempts: 1, max_repair_rounds: 0, ...args }, happy({ review: () => review, impl: () => ({ status: "green", summary: "", worktree_path: "/w/df", branch: "spur/df-mp2", ...impl }) }, [item as typeof ITEM]));
     return { run, landed: run.value.landed, why: run.value.blocked[0]?.why, logs: run.logs.join("\n") };
   };
 
@@ -110,7 +110,7 @@ describe("spur workflow", () => {
     expect(off.why).toBe("a test or a number is wrong: sound; [acceptance] cuda off by 3e-5 (mp2.cu:7): printed -0.20403");
     const unbuilt = await gate({ require_perf: false }, { ...REVIEWED, backends: [{ backend: "cuda", built: false, ran: false }] });
     expect(unbuilt.why).toBe("cuda did not build");
-    const internal = await gate({ require_perf: false }, { ...REVIEWED, evidence: [drive("cpu"), drive("cuda", false)] });
+    const internal = await gate({ require_perf: false }, REVIEWED, ITEM, { evidence: [drive("cpu"), drive("cuda", false)] });
     expect(internal.run.labels).not.toContain("deliver-w1");
     expect(internal.landed).toEqual([]);
   });

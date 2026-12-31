@@ -1,7 +1,7 @@
 /** The judgements that are the loop's own: pure, over what the agents answered. */
 import type { Speed } from "../facts.js";
 import type { Settings } from "./settings.js";
-import { DECIDED, type Gate, type Item, type Problem, type Review, type Steering } from "./types.js";
+import { DECIDED, type Gate, type Item, type Problem, type Review, type Stage, type Steering } from "./types.js";
 
 export type Gates = ReturnType<typeof gates>;
 
@@ -37,9 +37,9 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
   }
 
   /** What is held against a branch that passed, for its lead to weigh: nobody drove it as a user would, or a git revert would not undo it. */
-  function holdReason(item: Item, required: readonly string[], review: Review): string | undefined {
+  function holdReason(item: Item, required: readonly string[], { evidence = [] }: Stage, review: Review): string | undefined {
     const ran = ["capability", "backend"].includes(item.kind) ? required.filter((name) => name === "cpu" || rowOf(review, name)?.ran) : [];
-    const undriven = ran.filter((name) => !review.evidence.some((one) => one.backend === name && one.public && one.command && one.path));
+    const undriven = ran.filter((name) => !evidence.some((one) => one.backend === name && one.public && one.command && one.path));
     const irreversible = item.irreversible || review.irreversible;
     return [undriven.length > 0 && `nobody drove its public entry point on ${undriven.join(", ")}`, irreversible && `irreversible: ${irreversible}`].filter(Boolean).join("; ") || undefined;
   }

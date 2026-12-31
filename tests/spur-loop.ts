@@ -68,7 +68,9 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
         // The engine refuses a schema outside its subset, and the item is lost.
         assertObjectJsonSchema(request.schema);
         onCall?.(request);
-        return reply(request.prompt, request.label);
+        const answer = await reply(request.prompt, request.label);
+        const finished = request.label.startsWith("impl-") && (answer as { status?: string } | null)?.status === "green";
+        return finished ? { ...EVIDENCE, ...(answer as object) } : answer;
       },
     },
     {
@@ -103,11 +105,11 @@ export const NO_GIT: Repository = { contains: async () => undefined, changed: as
 export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark", string> & { area?: string; backends?: string[] } = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
 
 export const drive = (backend: string, entry = true) => ({ backend, entry_point: "atomiverse run mp2.toml", public: entry, command: "atomiverse run mp2.toml", action: "DF-MP2 on water", state: "E within 1e-8", path: `/ev/df-mp2/${backend}.log` });
-/** What a reviewer that drove the public entry point reports, unless a test says otherwise. */
+/** A worker that finished has driven the public entry point, unless a test says otherwise. */
 export const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")] };
 /** Nothing holds the branch up, and both backends are fast enough. */
 export const REVIEWED = {
-  status: "green", summary: "sound", tests_ok: true, problems: [], suggestions: [], test_commands: "ctest -R dfmp2", t_oracle_s: 8, oracle_threads: 8, ...EVIDENCE,
+  status: "green", summary: "sound", tests_ok: true, problems: [], suggestions: [], test_commands: "ctest -R dfmp2", t_oracle_s: 8, oracle_threads: 8,
   backends: [
     { backend: "cpu", built: true, ran: true, t_s: 4, threads: 8 },
     { backend: "cuda", built: true, ran: true, t_s: 1 },

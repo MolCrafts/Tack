@@ -48,13 +48,13 @@ const itemIn = (areas: readonly { id: string }[]) =>
       slug: text("kebab-case, the same one in every census"),
       kind: oneOf(["capability", "backend", "perf", "refactor", "tooling"], "refactor: only for an entry of the ledger"),
       title: text(),
-      acceptance: text("how one sees that it is right"),
+      acceptance: text("how one sees that it is right; every demand of the source, in its words"),
       after: list(text(), "slugs of items that bring what it builds on and the tree lacks; [] when you looked and all is there"),
     },
     {
       rationale: text(),
       oracle_ref: text("what in the oracle defines it, and where the numbers to compare with come from"),
-      files: text("where to begin: each path with the function or line that matters and what is there, an example of how it is done here, and the test file it belongs in"),
+      files: text("the places you came across that matter for it: path, function, what is there"),
       backends: list(text()),
       entry_point: text("how a user reaches it"),
       shared_cause: text(),
@@ -119,6 +119,10 @@ const stage = (asked: Asked) =>
       head_sha: text(),
       test_commands: text("the exact commands you ran"),
       handover: text("what the next one would have to find out again: the places that matter as path:line with what is there, who calls what you changed, the quickest test, what you looked up and decided, and why. Facts, at most 2000 characters, whole again after a repair"),
+      evidence: list(
+        object({ backend: oneOf(asked.backends), entry_point: text(), public: flag("false for an internal or test-only way in"), command: text(), state: text("what came out"), path: text("the file with the output") }),
+        "how you used what is new to a user, once for each backend that runs; else []",
+      ),
       ...(asked.timed && { backends: rows(asked), ...times("the oracle on the same benchmark, if you timed it") }),
       ...besides(asked),
     },
@@ -130,7 +134,7 @@ const review = (asked: Asked) =>
       status: oneOf(STATUS, "blocked: you could not look"),
       summary: text("your judgement in one or two sentences, for the lead"),
       test_commands: text(),
-      tests_ok: flag("every test and every comparison with a reference that ran passed"),
+      tests_ok: flag("nothing that you ran failed"),
       ...((asked.timed || asked.backends.length > 1) && { backends: rows(asked) }),
       problems: list(
         object({
@@ -142,10 +146,6 @@ const review = (asked: Asked) =>
         }),
       ),
       suggestions: list(object({ title: text(), where: text(), change: text() }, { fault: flag("a fault the target branch has already") })),
-      evidence: list(
-        object({ backend: oneOf(asked.backends), entry_point: text(), public: flag("false for an internal or test-only way in"), command: text(), state: text("what came out"), path: text("the file with the output") }),
-        "how you used what is new to a user, once for each backend that runs; else []",
-      ),
     },
     {
       head_sha: text("the commit you looked at"),
@@ -191,8 +191,8 @@ const rulings = object(
           text: text(),
         },
         {
-          study: text("claim only: what has to be looked up before it is written; '' when nothing has"),
-          effort: oneOf(SETTABLE, "claim only: how hard its worker and its reviewer think"),
+          effort: oneOf(SETTABLE, "claim only: how hard its worker thinks"),
+          parts: list(object({ slug: text(), title: text(), acceptance: text(), after: list(text(), "parts it builds on") }, { files: text() }), "claim only: what other workers do before it; [] as a rule"),
         },
       ),
     ),

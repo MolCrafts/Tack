@@ -162,6 +162,13 @@ export function lifecycle(run: Run) {
     }
   }
 
+  /** Its lead has other workers do parts of it first: they are items like any other, and it does what they leave. Returns those it still waits for. */
+  function split(task: Task, parts: NonNullable<Ruling["parts"]>): string[] {
+    const { kind, area, backends } = task.item;
+    for (const part of parts.filter(({ slug }) => !taken.has(slug))) take({ item: { ...part, kind, area, backends }, round: task.round, touches: [], rewrites: [], carried: true }, true);
+    return parts.length > 0 ? link(task, parts.map(({ slug }) => slug)).on : [];
+  }
+
   async function writeTask(task: Task): Promise<void> {
     const { slug } = task.item;
     if (demand.shared && task.retry === undefined && !(await demand.claim(task.item))) {
@@ -174,7 +181,7 @@ export function lifecycle(run: Run) {
     const pass = { at: -1 };
     let work: Work = { item: task.item, required, pass, builds: builds || undefined, retry: task.retry, handover: task.retry?.handover };
     try {
-      // How much an item needs depends on how hard it is: its lead says so, for all that begin at the same moment in one turn.
+      // Its lead hands it over, whole or in parts, all that begin at the same moment in one turn.
       const claim = stepKey(slug, undefined, "claim");
       const fresh = task.retry === undefined && task.item.continue_branch === undefined;
       const order = fresh
@@ -183,6 +190,12 @@ export function lifecycle(run: Run) {
       if (fresh && order?.decision === "give_up" && !decidedOnce(task)) {
         writing.delete(slug);
         return finish(task, work, "blocked", { why: `its lead did not take it on: ${order.text}`, branch: null });
+      }
+      const on = fresh ? split(task, order?.parts ?? []) : [];
+      if (on.length > 0) {
+        writing.delete(slug);
+        claims.delete(slug);
+        return setAside({ ...task, carried: true }, on, `after its parts: ${on.join(", ")}`);
       }
       work.order = order ?? undefined;
       for (const step of item.write) {
@@ -279,7 +292,7 @@ export function lifecycle(run: Run) {
   /** Nothing goes into the target branch before the lead of its area said so. */
   async function judge(task: Task, work: Work, done: Done): Promise<void> {
     const review = work.review!;
-    const hold = gates.holdReason(task.item, work.required, review);
+    const hold = gates.holdReason(task.item, work.required, work.impl!, review);
     const ruling = await ruled(task, work, "merge", `${about(task, work)}The worker: ${work.impl!.summary}. The reviewer: ${review.summary}. Accuracy: ${done.accuracy}. Speed: ${done.speed}. Evidence: ${done.evidence.join(", ") || "none"}. HELD AGAINST IT: ${hold ?? "nothing"}.`);
     if (ruling === null) return finish(task, work, "handed_over", { ...done, why: "it passed, and its lead gave no answer" });
     if (ruling.decision === "accept") return approve(task, work, { ...done, ...(hold !== undefined && { why: hold, decision: ruling.text }) });
@@ -319,7 +332,7 @@ export function lifecycle(run: Run) {
     return {
       closes: task.item.closes ?? [],
       repairs: work.repairs,
-      evidence: (work.review!.evidence ?? []).map((entry) => entry.path).filter(Boolean),
+      evidence: (work.impl!.evidence ?? []).map((entry) => entry.path).filter(Boolean),
       slug: task.item.slug,
       kind: task.item.kind,
       branch: work.impl!.branch,

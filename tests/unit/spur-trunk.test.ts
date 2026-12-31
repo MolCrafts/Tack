@@ -12,7 +12,7 @@ import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { Places } from "../../packages/spur/src/loop/places.ts";
 import { firstSize, nextSize } from "../../packages/spur/src/loop/throttle.ts";
 import type { Message } from "../../packages/spur/src/loop/types.ts";
-import { happy, ITEM, mattersOf, REVIEWED, runSpur } from "../spur-loop.ts";
+import { EVIDENCE, happy, ITEM, mattersOf, REVIEWED, runSpur } from "../spur-loop.ts";
 import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -629,7 +629,7 @@ describe("what keeps branches from meeting", () => {
     for (const slug of ["new-1", "new-2", "old-1", "old-2"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
     for (const slug of ["old-1", "old-2"]) {
       journal.write({ e: "answer", key: `${slug}/0/claim`, value: { id: `${slug}/0/claim`, decision: "go_on", text: "" } });
-      journal.write({ e: "answer", key: `${slug}/0/impl-${slug}`, value: { status: "green", summary: "", worktree_path: `/w/${slug}`, branch: `spur/${slug}` } });
+      journal.write({ e: "answer", key: `${slug}/0/impl-${slug}`, value: { status: "green", summary: "", ...EVIDENCE, worktree_path: `/w/${slug}`, branch: `spur/${slug}` } });
     }
     const run = await runSpur({ max_waves: 1, agents: 2 }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["new-1", "new-2", "old-1", "old-2"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
     expect(run.labels.filter((label) => /^(impl|review)-/.test(label)).slice(0, 2).sort()).toEqual(["review-old-1", "review-old-2"]);
@@ -672,7 +672,7 @@ describe("what keeps branches from meeting", () => {
     for (const slug of ["old", "read", "new"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
     journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug: "branch", continue_branch: "spur/branch" }, round: 1 });
     for (const slug of ["old", "read"]) journal.write({ e: "answer", key: `${slug}/0/claim`, value: { id: `${slug}/0/claim`, decision: "go_on", text: "" } });
-    journal.write({ e: "answer", key: "old/0/impl-old", value: { status: "green", summary: "", worktree_path: "/wt/old", branch: "spur/old" } });
+    journal.write({ e: "answer", key: "old/0/impl-old", value: { status: "green", summary: "", ...EVIDENCE, worktree_path: "/wt/old", branch: "spur/old" } });
     const run = await runSpur({ agents: 4, new_items: false, cpu_first: true }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["old", "branch"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }), { journal });
     expect([...run.value.landed].sort()).toEqual(["branch", "old"]);
     expect(run.logs).toContain("new: left for later: nobody has begun it");

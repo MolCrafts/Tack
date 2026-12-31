@@ -14,7 +14,7 @@ Five kinds of agent take part, and each is started once and goes on in its own c
 |---|---|---|
 | Chief of staff | one, where the run has several `areas` | looks over the whole run, moves capacity, reports |
 | Census | one a round | finds the work, what builds on what, and hands both to the leads |
-| Lead | one for each area | takes an item on and says how much it needs, answers the worker, approves the merge |
+| Lead | one for each area | hands an item to its worker, whole or in parts, answers the worker, approves the merge |
 | Worker | one an item | all of the item, from the first look at the code to the repairs |
 | Reviewer | one an item | wrote none of it; checks the branch and settles with the worker what is wrong |
 
@@ -132,18 +132,17 @@ time, and a free place takes the next one at once (see [Many agents at once](#ma
 2. **Census**: what is missing, broken or too slow, from the goal, the project's own list (`gap_sources`), `feedback` and the reference.
    Gaps that share a cause are one item, so one item may close several. An item says why it is worth
    doing, when it is done (a relative limit has an absolute floor, and none is below what double precision
-   or the reference itself reaches), what must be merged before it, and where in the code to begin. The census runs again when the pool is low.
-3. **The lead takes the item on.** It judges how hard the item is and says how much it needs: whether anything is to be
-   *looked up first* (the reference's source, a paper, somebody else's code) and what that has to settle, how hard
-   the worker thinks, and what it knows of the place from its own look. Most items need nothing but the change, and are told so.
-   All that begin at the same moment are answered in one turn.
-4. **The worker does it**, in a worktree and on a branch of its own. How much to do is its own judgment. The least is the change, a test that
-   fails without it, and the tests around it. It reads the reference, designs, documents or times only where this item needs it.
-   Further backends come after the CPU path, and each is compared with it. With a [speed](#gates) to meet, the worker answers for that
+   or the reference itself reaches), in the words of its source, and what must be merged before it. How it is done is not its business. The census runs again when the pool is low.
+3. **The lead hands the item over**, whole as a rule. Only what is too big for one agent, or falls into pieces in different files, it
+   splits into parts for several workers; the item itself then does what they leave. It opens no file for this, and all that
+   begin at the same moment are answered in one turn.
+4. **The worker does all of it**, in a worktree and on a branch of its own, in one conversation: it looks up, designs, writes, compares, tests,
+   uses what is new once as a user would, and reads its own diff against the item. How much of that an item needs is its own
+   judgment. Further backends come after the CPU path, and each is compared with it. With a [speed](#gates) to meet, the worker answers for that
    from its first version.
 5. **The quick check** of the project (`merge.check`) runs in the worktree, by program. What it finds the worker mends before anybody reads the code.
-6. **The reviewer checks it**, as hard as the change is hard: it reads the diff and what it touches, runs what the change can
-   reach and the worker did not run, uses what is new once as a user would, and confirms the times where a speed is asked for.
+6. **The reviewer reads the diff** once, with fresh eyes, and runs only what settles a suspicion, the tests on further
+   backends, and the times where a speed is asked for.
    What it holds against the branch goes straight to the worker, which mends it in its own conversation, and
    the reviewer looks at that again: [two rounds](#repair-rounds) at most.
 7. **The lead approves the merge**, or sends the branch back when the acceptance is not met or something that worked is broken.
@@ -172,7 +171,7 @@ But nobody begins from nothing. Each agent gets what those before it found out:
 | Who begins | What it is given |
 |---|---|
 | The lead | the census's own conversation where there is one area; else the brief of its area and what each item builds on |
-| The worker | the item with the files to begin in, the brief of the area, what the lead says of the place, and what the workers of the items it builds on left |
+| The worker | the item with the files to begin in, the brief of the area, what the lead adds, and what the workers of the items it builds on left |
 | The reviewer | the item, the facts of the brief, the worker's summary and commands, and where the worker says to look |
 | The lead, at the merge | both reports, the evidence, and what the worker left |
 | A later attempt | the same branch, worktree and conversation, and why the last one stopped |
@@ -374,7 +373,7 @@ The loop enforces these gates on what the agents report. It does not open the
 evidence files itself.
 
 <a id="effort"></a>
-**How hard an agent thinks.** `medium`, unless the lead asks for more when it takes an item on, or the [chief of staff](#chief) for all or one step; it can choose between `medium` and `xhigh`.
+**How hard an agent thinks.** The worker `high`, or `medium` for a plain change, as its lead says when it hands the item over; everybody else `medium`, unless said otherwise by the [chief of staff](#chief) for all or one step; it can choose between `medium` and `xhigh`.
 `"effort": {"lead": "medium", "code": "medium"}` sets it yourself: `lead` is the census and the chief, `code` everybody else, and a `code` you name holds for the whole run. Each
 is one of `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; name only the one to change.
 It holds for `codex` and takes the place of `effort` in its row. A model that does not

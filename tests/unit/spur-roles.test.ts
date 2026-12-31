@@ -39,21 +39,28 @@ describe("an item", () => {
     expect(at(run, "lead-app-2").opts.resume?.say).not.toContain("You LEAD the area");
   });
 
-  it("has its lead say how hard it is, in one turn for all that begin together", async () => {
+  it("is handed over by its lead, in one turn for all that begin together", async () => {
     const items = [PLAIN, { ...PLAIN, slug: "route" }, { ...PLAIN, slug: "done-before" }];
-    const run = await runSpur(ONE, team(({ kind, id }) => (kind !== "claim" ? undefined : id.startsWith("df-mp2") ? { study: "how pyscf fits the density", effort: "xhigh", text: "keep fit() as it is" } : id.startsWith("done") ? { decision: "give_up", text: "it is there" } : { study: "", effort: "medium" }), {}, items));
+    const run = await runSpur(ONE, team(({ kind, id }) => (kind !== "claim" ? undefined : id.startsWith("df-mp2") ? { effort: "xhigh", text: "keep fit() as it is" } : id.startsWith("done") ? { decision: "give_up", text: "it is there" } : { effort: "medium" }), {}, items));
     expect(mattersOf(at(run, "lead-app-1").prompt).map(({ kind }) => kind)).toEqual(["claim", "claim", "claim"]);
-    expect(at(run, "impl-df-mp2").prompt).toContain("LOOK UP FIRST: how pyscf fits the density");
     expect(at(run, "impl-df-mp2").prompt).toContain("YOUR LEAD SAYS: keep fit() as it is");
-    expect(at(run, "impl-route").prompt).not.toMatch(/LOOK UP FIRST|YOUR LEAD SAYS/);
+    expect(at(run, "impl-route").prompt).not.toMatch(/YOUR LEAD SAYS/);
     expect(run.labels).not.toContain("impl-done-before");
     expect(run.value).toMatchObject({ landed: ["df-mp2", "route"], blocked: [{ slug: "done-before", why: "its lead did not take it on: it is there" }] });
   });
 
-  it("gives worker and reviewer the effort its lead names, unless the person said one", async () => {
+  it("is split by its lead into parts for other workers, once, and does what they leave", async () => {
+    const parts = [{ slug: "parse", title: "parse it", acceptance: "reads it", after: [] }, { slug: "fit", title: "fit it", acceptance: "fits", after: ["parse"] }];
+    const run = await runSpur(ONE, team(({ kind, id }) => (kind === "claim" && id.startsWith("df-mp2") ? { parts } : undefined)));
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-parse", "impl-fit", "impl-df-mp2"]);
+    expect(run.value.landed).toEqual(["parse", "fit", "df-mp2"]);
+    expect(matters(run, "claim")).toHaveLength(3);
+  });
+
+  it("gives the worker the effort its lead names, unless the person said one", async () => {
     const say: Say = ({ kind }) => (kind === "claim" ? { effort: "xhigh" } : undefined);
     const efforts = (run: Run) => ["impl-df-mp2", "review-df-mp2"].map((label) => at(run, label).opts.effort);
-    expect(efforts(await runSpur({ ...ONE, effort: undefined }, team(say)))).toEqual(["xhigh", "xhigh"]);
+    expect(efforts(await runSpur({ ...ONE, effort: undefined }, team(say)))).toEqual(["xhigh", undefined]);
     expect(efforts(await runSpur({ ...ONE, effort: { code: "medium" } }, team(say)))).not.toContain("xhigh");
   });
 
@@ -116,7 +123,7 @@ describe("worker and reviewer", () => {
   });
 
   it("repair a speed that was missed, and take the times again where they do not compare", async () => {
-    const timed = (cpu: number, threads = 8) => ({ ...REVIEWED, evidence: [REVIEWED.evidence[0]], backends: [{ ...REVIEWED.backends[0], t_s: cpu, threads }] });
+    const timed = (cpu: number, threads = 8) => ({ ...REVIEWED, backends: [{ ...REVIEWED.backends[0], t_s: cpu, threads }] });
     const go = async (...answers: object[]) => of(await runSpur({ ...ONE, oracle: "pyscf" }, team(undefined, { review: () => (answers.length > 1 ? answers.shift() : answers[0]) })));
     expect(await go(timed(4))).toEqual(["impl-df-mp2", "review-df-mp2"]);
     expect(await go(timed(40), timed(4))).toEqual(["impl-df-mp2", "review-df-mp2", "repair-df-mp2-r1", "review-df-mp2-r1"]);
@@ -252,7 +259,7 @@ describe("a prompt", () => {
       return workerPrompt({ ...opts, prompt }).length + JSON.stringify(opts.schema).length;
     };
     const sizes = Object.fromEntries(["census-w1", "lead-app-1", "impl-df-mp2", "review-df-mp2"].map((label) => [label, size(label)]));
-    for (const [label, most] of Object.entries({ "census-w1": 5_500, "lead-app-1": 3_700, "impl-df-mp2": 4_500, "review-df-mp2": 5_300 })) expect([label, sizes[label], sizes[label]! <= most]).toEqual([label, sizes[label], true]);
+    for (const [label, most] of Object.entries({ "census-w1": 5_500, "lead-app-1": 3_700, "impl-df-mp2": 4_800, "review-df-mp2": 4_600 })) expect([label, sizes[label], sizes[label]! <= most]).toEqual([label, sizes[label], true]);
   });
 });
 

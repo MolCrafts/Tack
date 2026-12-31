@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { repository } from "../../packages/spur/src/loop/git.ts";
 import { trunk, type Trunk } from "../../packages/spur/src/loop/trunk.ts";
-import { happy, ITEM, runSpur } from "../spur-loop.ts";
+import { EVIDENCE, happy, ITEM, runSpur } from "../spur-loop.ts";
 import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -196,7 +196,7 @@ describe("carried on around a merge", () => {
     journal.write({ e: "answer", key: "b/0/claim", value: { id: "b/0/claim", decision: "go_on", text: "" } });
     for (const label of ["impl", "review"]) {
       const answer = agents("", `${label}-b`) as object;
-      journal.write({ e: "answer", key: `b/0/${label}-b`, value: label === "impl" ? { ...answer, branch: "spur/b", worktree_path: w.treeOf("b") } : answer });
+      journal.write({ e: "answer", key: `b/0/${label}-b`, value: label === "impl" ? { ...EVIDENCE, ...answer, branch: "spur/b", worktree_path: w.treeOf("b") } : answer });
     }
     w.git("merge", "-q", "--no-ff", "--no-edit", "spur/b");
     const merge = w.git("rev-parse", "dev");

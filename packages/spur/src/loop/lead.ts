@@ -77,8 +77,8 @@ export interface LeadsDeps {
 
 const HOW: Record<MatterKind, string> = {
   claim:
-    "CLAIM: take the item on. Judge how hard it is, from the item and at most a short look. study: what has to be looked up first (which reference or code, and what it has to settle), only where a method must be understood or matched; usually ''. effort: medium; high where a passing test does not show that it is right (numerics, parallel or GPU code). " +
-    "text: what you know of the place that item and brief do not say: path and function, an example to follow, what depends on it, the test to run, the trap. The worker has nothing else, and is not to search again for what you saw; '' when they say it all. give_up: it is done already, or not worth doing.",
+    "CLAIM: hand the item to its worker, who does all of it: looks up, designs, writes, compares, tests. Open no file for this. parts: [] is the rule. Split only what is too big for one agent, or falls into pieces in different files that several can write at the same time: as few as possible, each complete with its tests; the item itself comes after them and does what is left. " +
+    "effort: high; medium for a plain change of a few lines. text: what you know already and item and brief do not say, never how to write it; '' is usual. give_up: it is done already, or not worth doing.",
   question: "QUESTION: an agent waits for your answer. go_on with one way to go, the smallest that serves. give_up only when the code cannot be made right in this attempt.",
   stuck:
     "STUCK: it did not come right in its rounds, or waits for a decision. go_on gives fresh rounds: name another way in text, not the same once more. accept, only where the matter allows it: what is held against it is wrong, or touches neither the acceptance nor anything that worked. give_up: it is not worth more; its branch is kept.",
@@ -163,9 +163,9 @@ export class Leads {
             continue;
           }
           const { id: _, ...value } = ruling;
-          const { decision, study, text } = value;
+          const { decision, parts = [], text } = value;
           journal.write({ e: "answer", key, value });
-          log(`lead of ${area}, ${kind} of ${slug}: ${decision.replace("_", " ")}${study ? ` (first: ${study})` : ""}${text ? `: ${text}` : ""}`);
+          log(`lead of ${area}, ${kind} of ${slug}: ${decision.replace("_", " ")}${parts.length > 0 ? ` (first: ${parts.map(({ slug: part }) => part).join(", ")})` : ""}${text ? `: ${text}` : ""}`);
           fact({ fact: "ruling", area, slug, kind, decision, text, ...(asked !== undefined && { asked }) });
           matter.resolve(value);
         }

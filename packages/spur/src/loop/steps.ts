@@ -102,7 +102,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
     const call = {
       ...step,
       item: slug,
-      ...(!settings.said.effort && { effort: order?.effort }),
+      ...(!settings.said.effort && step.phase !== "Review" && { effort: order?.effort }),
       ...(step.resume && { resume: { ...step.resume, say: step.resume.say + told } }),
     };
     const key = stepKey(slug, retry, call.label);
@@ -145,13 +145,14 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
         ? `GO ON WITH ${slug} on its branch ${cont.branch}, in ${cont.worktree ? `its worktree ${cont.worktree}` : "the worktree git worktree list shows for it"} (none: git worktree add ${tree} ${cont.branch}). ${goOn}`
         : `DO ${slug}: git worktree add -b ${branchPrefix}${slug} ${tree} ${base(item)}, and work there. When another item has to bring something first, return blocked with waits_for before you make a branch.`,
       order?.text && `YOUR LEAD SAYS: ${order.text}`,
-      order?.study && `LOOK UP FIRST: ${order.study}`,
-      "HOW MUCH TO DO is yours to judge. The least is the change, a test that fails without it, and the tests around it; a plain change needs no more. Look up how others do it, design, document or time only where this item cannot do without. Begin where the item, your lead and the brief point: they have read the code.",
+      "ALL OF IT IS YOURS: understand what is asked, look up how the reference or others do it where that decides what is right, design, write, test. How much of that it needs you judge yourself; a plain change needs the change and a test that fails without it. " +
+        "Think of the input that comes in practice, not only of the one the item names. A demand nobody stated is none: refuse no input that worked before unless the item says so.",
       others && `It has to run on ${others} too: the CPU path first, then each compared with it on the same input.`,
       ["perf", "refactor"].includes(item.kind) && "Results stay as they are, within the existing tolerance.",
       item.kind === "tooling" && "It is tooling: change no product behaviour.",
       speed && `SPEED: ${speed}, on ${benchmarkOf(item)}. Time the first version that is right, and change the algorithm or data layout then. Return only when it is reached, or say what makes it impossible. ${TIMING}`,
-      `At the end format, lint and commit, and read your diff once as a stranger would.${jobNote(item, "build")} green: all of it is done and its tests pass. Return worktree_path, branch, head_sha, test_commands and handover.`,
+      item.kind !== "tooling" && `Use what is new to a user once as they would, through ${item.entry_point || "its public entry point"}, on real input, with the command and its output in ${evidenceRoot}/${slug}/ (evidence).`,
+      `At the end read your diff against the item, demand by demand, as a stranger would who looks for what is wrong; mend it, run the tests of all that the change reaches, format, lint and commit.${jobNote(item, "build")} green: all of it is done and its tests pass. Return worktree_path, branch, head_sha, test_commands and handover.`,
     ].filter(Boolean).join("\n");
     const label = `impl-${slug}`;
     const impl = await run<Stage>(
@@ -197,13 +198,11 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       speed &&
       `SPEED: ${speed}. The worker measured ${JSON.stringify({ backends: impl.backends, t_oracle_s: impl.t_oracle_s, oracle_threads: impl.oracle_threads })}. Time it on ${benchmarkOf(item)} at that size${item.kind === "perf" ? `, and ${branch} too (t_before_s)` : ""}; a slow time never makes the status red, Tack judges it. ${TIMING}`;
     const step = [
-      `REVIEW ${item.slug} in ${impl.worktree_path} (branch ${impl.branch}, against ${branch}). You wrote none of it; change nothing in it. Look as hard as the change is hard: a few plain lines need their diff read and their test run.`,
-      `1. Read the diff and what it touches. The worker's summary: ${impl.summary || "none"}`,
-      `2. ${check === undefined ? "" : "The project's quick check passed on this commit: do not repeat it. "}The worker ran ${JSON.stringify(impl.test_commands ?? "nothing it named")}: run what the change reaches and that leaves out${item.kind === "tooling" ? "" : `, on ${required.filter((name) => runnable.includes(name)).join(" and ") || "cpu"}`}.`,
-      `3. What is new to a user use once as they would, through ${item.entry_point || "its public entry point"}, with the command and its output in ${evidenceRoot}/${item.slug}/ (evidence).`,
+      `REVIEW ${item.slug} in ${impl.worktree_path} (branch ${impl.branch}, against ${branch}). You wrote none of it; change nothing in it. The worker's summary: ${impl.summary || "none"}`,
+      `Read the diff and what it touches, once, and look for what is wrong: a demand of the item that is not met, input from practice that goes wrong, something that worked and no longer does. Run what settles a suspicion${devicesOf(s).some((name) => runnable.includes(name)) ? `, and its tests on ${required.filter((name) => runnable.includes(name)).join(" and ")}` : ""}, not what the worker ran already: ${JSON.stringify(impl.test_commands ?? "nothing it named")}${check === undefined ? "" : ", nor the project's quick check, which passed on this commit"}.`,
       times,
       HOLDS,
-      `green: what ran passes; red: a test or the accuracy fails, as problems says.${jobNote(item, "verify", devicesOf(s)[0])}`,
+      `green: nothing you ran failed; red: a test or the accuracy fails, as problems says.${jobNote(item, "verify", devicesOf(s)[0])}`,
     ].filter(Boolean).join("\n");
     const say =
       again ??
