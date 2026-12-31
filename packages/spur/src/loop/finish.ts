@@ -1,11 +1,10 @@
 /**
  * The last stage of an item: what it left on disk goes, by code and not by
- * asking an agent. When an item has ended, `finish` cancels its compute jobs
- * and removes its worktree (with every build in it), its branch once the target
- * branch holds it, and its work directories here and on the machines its jobs ran on.
+ * asking an agent. When an item has ended, `finish` cancels its compute jobs. When
+ * it is merged it removes its worktree (with every build in it), its branch, and its
+ * work directories here and on the machines its jobs ran on; one that is not keeps all.
  *
- * Nothing unique is lost: a branch that is not merged stays, and what was never
- * committed is kept as `<evidence>/<slug>/leftover.patch`. What could not be
+ * Nothing unique is lost: what was never committed is kept as `<evidence>/<slug>/leftover.patch`. What could not be
  * removed is returned, and the loop tries it again. Logs and evidence go by age (`tack tidy`).
  */
 import { exec } from "node:child_process";
@@ -24,8 +23,8 @@ export interface Ended {
   worktree?: string;
   /** The target branch has it: its own branch goes too. */
   merged?: boolean;
-  /** It may go on later: a worktree with uncommitted work stays. */
-  unfinished?: boolean;
+  /** Not merged: all it has stays for whoever looks at it or goes on with it, until `tack tidy` finds it old. Only its jobs are cancelled. */
+  stays?: boolean;
   /** Merged, and the complete suites have not said yes yet: its branch and its work directories stay for a repair. */
   proving?: boolean;
   /** One of the run's own worktrees (merge-queue, suite): what is on trial there may go unmerged. */
@@ -122,11 +121,11 @@ export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shel
     real(tree.path) !== real(cwd) && ((branch != null && tree.branch === branch) || (worktree !== undefined && real(tree.path) === real(worktree)));
 
   async function removeTrees(item: Ended, { keep, evidenceRoot }: Finish, [, ...linked]: readonly Tree[], done: string[]): Promise<void> {
+    if (item.stays) return;
     for (const { path, branch, locked } of linked.filter(isIts(item))) {
       if (branch !== undefined && keep.includes(branch)) continue;
       if (locked) throw new Error(`worktree ${path} is locked`);
       if (!item.ephemeral && existsSync(path) && (await must(path, "status", "--porcelain")) !== "") {
-        if (item.unfinished) throw new Error(`worktree ${path} has uncommitted work and stays`);
         done.push(`${item.slug}: ${await saveLeftover(path, item.slug, evidenceRoot)}`);
       }
       await must(cwd, "worktree", "remove", "--force", path);
@@ -157,7 +156,7 @@ export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shel
   }
 
   async function removeWork({ items, root, clusters }: Finish): Promise<void> {
-    const slugs = items.filter(({ slug, ephemeral, proving }) => !ephemeral && !proving && plain(slug)).map(({ slug }) => slug);
+    const slugs = items.filter(({ slug, ephemeral, proving, stays }) => !ephemeral && !proving && !stays && plain(slug)).map(({ slug }) => slug);
     if (slugs.length === 0) return;
     const builds = mine(WORK_ROOT) && mine(root) ? slugs.map((slug) => join(root, slug)).filter(mine) : [];
     await Promise.all([...builds, ...slugs.map((slug) => join(tack, "tmp", slug))].map((path) => rm(path, { recursive: true, force: true })));

@@ -151,13 +151,14 @@ time, and a free place takes the next one at once (see [Many agents at once](#ma
    When worker and reviewer did not get there in their rounds, the lead names another way to do it, accepts what is
    sound as it is, or gives the item up.
 8. **Merge**, by program: see [Merging](#merging). With `"deliver": "pr"` the branches are pushed and PRs opened instead.
-9. **Clean-up**, by program: once an item is merged or blocked, Tack
+9. **Clean-up**, by program: once an item is merged, Tack
    cancels its molq jobs, and removes its worktree, its build
    directories here and on the build machine, and its branch if the target
-   branch holds it. A branch that is not merged stays; work never committed is
-   kept as `leftover.patch` with the item's evidence. What cannot be removed is
+   branch holds it; work never committed is
+   kept as `leftover.patch` with the item's evidence. An item that is not merged keeps
+   its branch, worktree and builds, and only its jobs are cancelled: `tack tidy` removes them [when they are old](usage.md#disk). What cannot be removed is
    tried again with the next items. At the end of the run the merge queue's
-   worktree, the builds of unfinished items and profiler output in the checkout
+   worktree and profiler output in the checkout
    go too, as do Python's `__pycache__` and core dumps. No other directory is removed for
    its name, and a file called `core` only when it is a core dump. `left_on_disk` in the result lists what is still there, and why:
    also the branches and worktrees that stay because their items are not merged or not proven.
