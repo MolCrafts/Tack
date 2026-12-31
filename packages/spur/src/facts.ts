@@ -62,7 +62,7 @@ export interface RulingFact {
   at: string;
   area: string;
   slug: string;
-  kind: "order" | "plan" | "question" | "report" | "merge";
+  kind: "claim" | "question" | "stuck" | "merge";
   decision: string;
   text: string;
   asked?: string;
@@ -198,7 +198,7 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
       if (change.state === "writing") {
         const wait = facts.waits.findLast((one) => one.kind === "file" && one.slug === slug && one.to === undefined);
         if (wait !== undefined) wait.to = at;
-        if (item.attempt > 1) facts.retries.push(at);
+        if (item.attempt > 1 && old.state !== "writing") facts.retries.push(at);
       }
       if (change.state === "merged" && !earlier) {
         item.mergedAt = at;

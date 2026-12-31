@@ -112,17 +112,16 @@ describe("spur run statistics", () => {
       agents: [
         call("a1", "impl-a", "Implement", 30, 34),
         call("b2", "impl-b", "Implement", 30, 36),
-        call("b3", "optimize-b", "Optimize", 36, 40, { redo: "slow" }),
-        call("a2", "recheck-a", "Verify", 40, 42),
+        call("b3", "impl-b", "Implement", 36, 40, { redo: "slow" }),
+        call("a2", "review-a-r1", "Review", 40, 42),
         call("m", "merge-b", "Deliver", 42, 44, { redo: "failed" }),
         call("c1", "impl-c", "Implement", 40, 50, { redo: "failed" }),
       ],
     };
     const all = cost([first, second], Date.parse(at(60)));
     expect(all.steps).toEqual([
-      { step: "Implement", minutes: 15, tokens: 15000 },
-      { step: "Optimize", minutes: 2, tokens: 2000 },
-      { step: "Verify", minutes: 1, tokens: 1000 },
+      { step: "Implement", minutes: 17, tokens: 17000 },
+      { step: "Review", minutes: 1, tokens: 1000 },
       { step: "Merge", minutes: 1, tokens: 1000 },
     ]);
     expect(all).toMatchObject({ items: 2, minutes: 19, tokens: 19000, spent: { first: 32, cut: 10, slow: 4, failed: 10, repair: 2 } });
@@ -158,7 +157,7 @@ describe("spur run statistics", () => {
     const call = (seq: number, label: string, from: number, to?: number, outcome: "completed" | "failed" = "completed") => ({ seq, label, ...itemOf(label), childId: `c${seq}`, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : outcome });
     const run: RunView = {
       id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0),
-      agents: [call(1, "impl-a", 0, 10), call(2, "impl-b", 0, 20, "failed"), call(3, "verify-a", 10, 14), call(4, "deliver-w1", 14, 20), call(5, "impl-c", 20)],
+      agents: [call(1, "impl-a", 0, 10), call(2, "impl-b", 0, 20, "failed"), call(3, "review-a", 10, 14), call(4, "deliver-w1", 14, 20), call(5, "impl-c", 20)],
       lines: [],
       facts: factsOf([
         [2, { fact: "waiting", slug: "c", path: "src/mod.rs" }], [3, { fact: "waiting", slug: "d", path: "src/mod.rs" }],
@@ -180,8 +179,8 @@ describe("spur run statistics", () => {
       id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0),
       agents: [
         call("census-w1", 0, 5),
-        call("research-pair", 5, 10), call("impl-pair", 10, 30), call("verify-pair-r1", 30, 35), call("review-pair", 35, 38), call("impl-pair", 38, 45),
-        call("research-pair-dpd", 5, 15), call("impl-pair-dpd", 15, 45), call("port-pair-dpd-cuda", 45, 55),
+        call("impl-pair", 5, 30), call("review-pair", 30, 35), call("repair-pair-r1", 35, 38), call("review-pair-r1", 38, 45),
+        call("impl-pair-dpd", 5, 45), call("review-pair-dpd", 45, 55),
         call("impl-kept", 20), call("deliver-w1", 55, 60),
       ],
       lines: [],
@@ -189,8 +188,8 @@ describe("spur run statistics", () => {
     };
     const { features } = runStats(run, Date.parse(at(60)));
     // pair-dpd is not counted as an attempt of pair.
-    expect(features.merged).toEqual([{ slug: "pair-dpd", agentMin: 50, agents: 3, elapsedMin: 55 }, { slug: "pair", agentMin: 40, agents: 5, elapsedMin: 55 }]);
-    expect(features).toMatchObject({ averageAgentMin: 45, averageAgents: 4, averageElapsedMin: 55, allInAgentMin: 70, unfinished: { items: 1, agentMin: 40 } });
+    expect(features.merged).toEqual([{ slug: "pair-dpd", agentMin: 50, agents: 2, elapsedMin: 55 }, { slug: "pair", agentMin: 40, agents: 4, elapsedMin: 55 }]);
+    expect(features).toMatchObject({ averageAgentMin: 45, averageAgents: 3, averageElapsedMin: 55, allInAgentMin: 70, unfinished: { items: 1, agentMin: 40 } });
     expect(renderStats(runStats(run, Date.parse(at(60))))).toContain("agent time per feature: 45 min on average");
     // Two runs side by side, with items of the same names: twice the agents at once, twice the features.
     const other = { ...run, id: "s" };
@@ -204,12 +203,12 @@ describe("spur report", () => {
   const call = (label: string, from: number, to?: number) => ({ seq: 0, label, ...itemOf(label), childId: label, startedAt: at(from), ...(to !== undefined && { endedAt: at(to) }), outcome: to === undefined ? ("running" as const) : ("completed" as const) });
   const run: RunView = {
     id: "r", name: "spur", description: "", phases: [], status: "running", startedAt: at(0),
-    agents: [call("impl-a", 0, 30), call("impl-b", 30, 110), call("impl-c", 60), call("research-d", 100, 110), call("impl-e", 0, 10)],
+    agents: [call("impl-a", 0, 30), call("impl-b", 30, 110), call("impl-c", 60), call("impl-d", 100, 110), call("impl-e", 0, 10)],
     lines: [],
     facts: factsOf([
       [0, { fact: "setup", backends: [], areas: [{ id: "A", name: "force fields" }, { id: "H", name: "molecular DFT" }] }],
       ...([["a", "A", ["cpu", "cuda"]], ["b", "H", ["cuda"]], ["c", "H", ["cpu"]], ["d", "H", ["cpu"]], ["e", "A", ["cpu"]]] as const).map(([slug, area, backends]) => [0, item(slug, "queued", { area, backends })] as [number, Fact]),
-      [10, item("e", "blocked", { note: "research blocked: no reference" })], [40, item("a", "merged")], [110, item("b", "merged")],
+      [10, item("e", "blocked", { note: "implement: no reference" })], [40, item("a", "merged")], [110, item("b", "merged")],
     ]),
   };
   const gpu = (minute: number, machine: string, busy: number) => JSON.stringify({ at: at(minute), kind: "gpu", machine, units: 1, busy, seconds: 1800 });

@@ -125,14 +125,14 @@ describe("a run's journal", () => {
       { at: at(9), e: "resource", sample: job },
       spent(10, "impl-a", 600_000),
       spent(30, "review-a", 600_000, { answered: false }),
-      { at: at(30), e: "begin", key: "a/0/verify-a" },
+      { at: at(30), e: "begin", key: "a/0/review-a" },
       { at: at(40), e: "settled", settled: { slug: "a", outcome: "merged", wave: 1, note: {} } as never },
     ]);
     expect(p.items).toMatchObject([{ name: "a", outcome: "merged", agents: 2, unanswered: 1, wallMin: 30, idleMin: 10, waitMin: 2 }]);
     expect(p.steps.map(({ name, minutes, jobMin }) => ({ name, minutes, jobMin }))).toEqual([{ name: "impl", minutes: 10, jobMin: 5 }, { name: "review", minutes: 10, jobMin: 5 }]);
     expect(p.tools[0]).toEqual({ name: "molq job wait", calls: 2, failed: 0, ms: 600_000, chars: 20 });
     expect(p.jobs).toEqual([{ kind: "build", jobs: 1, failed: 1, queueMin: 1, runMin: 2 }]);
-    expect(p.going).toEqual(["a/0/verify-a"]);
+    expect(p.going).toEqual(["a/0/review-a"]);
     const text = renderProfile(p);
     expect(text).toContain("the model 33%, commands and tools 67% (following jobs 50%)");
     expect(text).toContain("200k read (80% from the cache, 40k new)");

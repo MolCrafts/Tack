@@ -1,14 +1,18 @@
-/** Bookkeeping: the chief's look back, the last stage and the ledger, for whatever finished meanwhile. */
-import type { Worker } from "../core/engine.js";
-import { diagnoseCiChecks, shouldProposePreCommitRule } from "./ci.js";
+/** Bookkeeping by program: the ledger, the last stage, and where there is a chief its look back, for whatever finished meanwhile. */
+import { firstLine } from "./calls.js";
+import type { Chief } from "./chief.js";
 import { FatalRunError } from "./errors.js";
 import type { Lastly } from "./lastly.js";
-import type { Chief } from "./chief.js";
+import { ledger } from "./ledger.js";
 import type { Run } from "./run.js";
+import type { Settled } from "./types.js";
 
 export function closing(run: Run, chief: Chief, { owed, finishItems }: Lastly) {
-  const { state, settings, calls, journal, office, briefs, leads, log, phase, begin, busy, withLedger, untested, settled, areaOf, sightings, proposed, regressions, of, inHand, skipped, wake } = run;
-  const { deliver } = settings;
+  const { state, settings, deps, journal, log, begin, busy, withLedger, untested, settled, sightings, proposed, regressions, inHand, wake } = run;
+  const book = ledger(settings.ledger, deps.cwd);
+
+  /** What ended and could not be written into the ledger: the next round writes it too. */
+  let unwritten: Settled[] = [];
 
   /** `look`: the chief looks over the run first; with `last`, it reports. */
   async function closeRound(look: boolean, last: boolean): Promise<void> {
@@ -17,47 +21,15 @@ export function closing(run: Run, chief: Chief, { owed, finishItems }: Lastly) {
     try {
       const batch = settled.slice(from, upto);
       state.booked = upto;
-      const merged = of("merged", batch);
-      const mergedSlugs = merged.map((entry) => entry.slug);
-      const handed = of("handed_over", batch).map((entry) => entry.note);
-      const followUps = [...merged, ...of("handed_over", batch)].flatMap((entry) => (entry.follow_ups ?? []).map((one) => ({ from: entry.slug, ...one })));
-
-      // Classify deterministic static/CI failures in this batch into stable sighting keys (Rule of Two).
-      const ciChecks = batch
-        .filter((entry) => entry.outcome === "blocked" || entry.fault !== undefined)
-        .map((entry) => ({ name: entry.slug, conclusion: "failure", log: [entry.fault, entry.note.why].filter(Boolean).join("\n") }));
-      for (const diag of diagnoseCiChecks(ciChecks)) {
-        if (diag.kind === "static") {
-          const count = (sightings[diag.findingKey] ?? 0) + 1;
-          sightings[diag.findingKey] = count;
-          if (shouldProposePreCommitRule(diag, count)) log(`close w${round}: recurring static failure ${diag.findingKey} (${count}x) qualifies for a fast pre-commit rule`);
-        }
-      }
-
       const durable = look ? await chief.round([], last) : undefined;
-
       // An item that goes on keeps its worktree and its build; everything else goes, now that the chief has looked at it.
-      for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !inHand(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && deliver === "merge" });
-      const learnt = [...new Set(batch.map(({ slug }) => slug))].map((slug) => ({ slug, area: areaOf.get(slug), handed: journal.handovers(slug) })).filter(({ handed }) => handed.length > 0);
-      const book = (lead: Worker | undefined) =>
-        withLedger(() => {
-          phase("Ledger");
-          return office.ledger({ round, merged, blocked: of("blocked", batch), again: of("in_progress", batch), skipped: skipped(), held: handed, followUps, durable, learnt, lead });
-        });
-      const its = new Set(batch.map(({ slug }) => areaOf.get(slug)));
-      let tried = 0;
-      // What is all of one area, its lead books; asked again after a failure, a new agent does.
-      const record = () => (its.size === 1 && tried++ === 0 ? leads.within([...its][0], book) : book(undefined));
-      const [written] = await Promise.all([calls.insist(record), finishItems(`w${round}`)]);
-      if (written !== null) {
-        for (const line of briefs.put(written.briefs)) log(line);
-        journal.write({ e: "closed", upto, sightings, proposed, regressions });
-      } else {
-        // The next run reads the ledger: what is not in it is written when this one is carried on.
-        log(`ledger w${round}: not written, ${upto - from} results wait`);
-        state.booked = from;
-        state.halt ??= "no_answers";
-      }
+      for (const { slug, outcome, note, worktree } of batch) if (outcome !== "in_progress" && !inHand(slug) && !untested.has(slug)) owed.set(slug, { slug, branch: note.branch, worktree, merged: outcome === "merged" && settings.deliver === "merge" });
+      const ended = [...unwritten, ...batch];
+      const written = withLedger(async () => book.book({ ended, proposed: durable, today: new Date().toISOString().slice(0, 10) }));
+      const [failed] = await Promise.all([written.then(() => undefined, firstLine), finishItems(`w${round}`)]);
+      unwritten = failed === undefined ? [] : ended;
+      if (failed !== undefined) log(`ledger: not written: ${failed}`);
+      else journal.write({ e: "closed", upto, sightings, proposed, regressions });
     } catch (error) {
       state.booked = from;
       if (error instanceof FatalRunError) return;

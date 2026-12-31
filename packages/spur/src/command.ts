@@ -15,7 +15,6 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, type WebClientDeps, type WebConnection, webApi } from "@tack/devkit";
-import { auditPerformance } from "./benchmark/audit.js";
 import type { RunView } from "./runs.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { loadDirectory, readLoad, sampleHost } from "./load.js";
@@ -30,9 +29,9 @@ const API = "/api/tack/spur";
 
 const USAGE = `Usage: tack spur <command> [options]
 
-Spur runs dev, opt or dev followed by opt when args.pipeline is set.
-Independent checks gate each change. PR delivery and a read-only Rein
-review are opt-in. Omit pipeline to use the classic workflow. Every run belongs to a session of \`tack web\`
+A census finds what the project needs, a lead takes the items on, one worker
+does each of them, a reviewer checks it, and it is merged or opened as a PR.
+Every run belongs to a session of \`tack web\`
 (started in the background when none is running), so the browser's Spur
 panel and the session's conversation show it live.
 
@@ -70,13 +69,11 @@ Commands:
                                (default 30) beside the whole run, CPU and GPU
                                load, and progress per area; --every repeats it
                                until the runs end, --out also writes it to a file
-  audit <evidence.json> --contract <contract.json> --sha256 <digest> --head <commit>
-                               verify a performance record offline
 
 Options for run:
   --args <json>                spur's args (target, goal, oracle, compute, ...), a JSON object
   --args-file <file>           the same, read from a file
-  In classic runs, args.chief_change with checkout, branch and check authorizes
+  args.chief_change with checkout, branch and check authorizes
   checked local Spur changes by the chief (Codex and Rein, see the Spur guide).
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
@@ -112,7 +109,6 @@ const OPTIONS: Record<string, readonly string[]> = {
   stats: [],
   profile: [],
   report: ["window", "every", "out"],
-  audit: ["contract", "sha256", "head"],
 };
 
 const time = (iso: string) => iso.slice(11, 19);
@@ -156,9 +152,7 @@ async function follow(deps: WebClientDeps, connection: WebConnection, runId: str
         ctx.out(`${summary(run)}\n`);
         if (run.value !== undefined && run.value !== null) ctx.out(`${typeof run.value === "string" ? run.value : JSON.stringify(run.value, null, 2)}\n`);
       }
-      if (run.status !== "completed") return 1;
-      const result = run.value as { pipeline?: unknown; status?: string } | undefined;
-      return Array.isArray(result?.pipeline) && result?.status === "blocked" ? 2 : 0;
+      return run.status === "completed" ? 0 : 1;
     }
     await deps.sleep(5_000);
   }
@@ -199,9 +193,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
       allowPositionals: true,
       options: {
         args: { type: "string" },
-        contract: { type: "string" },
-        sha256: { type: "string" },
-        head: { type: "string" },
         "args-file": { type: "string" },
         workspace: { type: "string" },
         session: { type: "string" },
@@ -246,18 +237,6 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
     if (reads === undefined) throw new CommandError(`unknown command: ${command}\n${USAGE}`);
     const unread = Object.keys(values).filter((name) => !COMMON.includes(name) && !reads.includes(name));
     if (unread.length > 0) throw new CommandError(`${command} does not take ${unread.map((name) => `--${name}`).join(", ")}`);
-    if (command === "audit") {
-      if (!target || !values.contract || !values.sha256 || !values.head)
-        throw new CommandError("audit needs an evidence file, --contract, --sha256 and --head");
-      const report = auditPerformance(
-        readFileSync(resolve(deps.cwd, values.contract), "utf8"),
-        readFileSync(resolve(deps.cwd, target)),
-        values.sha256,
-        values.head,
-      );
-      ctx.out(JSON.stringify(report, null, 2) + "\n");
-      return report.ok ? 0 : 2;
-    }
     if (command === "profile") {
       if (target === undefined) throw new CommandError("profile needs a run id");
       const journals = journalDirectory();

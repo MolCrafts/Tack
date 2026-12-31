@@ -1,15 +1,15 @@
 /**
- * The leads: one for each area, responsible for its items. Workers do one
- * step each; the lead gives them their order, checks the plan before anybody
- * writes, answers what they ask, reads what the reviewer and the verifier
- * found, and says whether a finished branch goes on to its merge.
+ * The leads: one for each area, responsible for its items. A lead takes an
+ * item on and says how much it needs, answers what a worker cannot settle,
+ * says how a branch goes on that did not come right, and whether a finished
+ * one is merged. It rules on nothing in between: worker and reviewer talk to
+ * each other.
  *
- * A lead holds no place while nothing waits for it. What comes in meanwhile
- * is answered in one turn of its conversation, which goes on where the
- * provider keeps it (the first one in the conversation of the census that
- * found the items); a new agent begins with the
- * brief of the area and what was ruled before. A ruling is kept in the
- * journal under the key of its matter, so it is not asked for twice.
+ * A lead is one conversation for the whole run, and holds no place while
+ * nothing waits for it. What comes in meanwhile is answered in one turn; the
+ * lead of the only area goes on in the conversation of the census that found
+ * the items. A ruling is kept in the journal under the key of its matter, so it
+ * is not asked for twice.
  */
 import { STEP } from "../core/prompt.js";
 import type { Fact } from "../facts.js";
@@ -18,7 +18,6 @@ import type { Calls, Pass } from "./calls.js";
 import type { Journal } from "./journal.js";
 import type { Schemas } from "./schemas.js";
 import { Talk } from "./talk.js";
-import type { Worker } from "../core/engine.js";
 import type { Item, Rulings, Ruling } from "./types.js";
 
 /** Turns a matter may go without a ruling before it is left to whoever asked. */
@@ -26,7 +25,7 @@ const TRIES = 3;
 /** Rulings a new lead is told of. */
 const RECENT = 15;
 
-export type MatterKind = "order" | "plan" | "question" | "report" | "merge";
+export type MatterKind = "claim" | "question" | "stuck" | "merge";
 
 /** Something a lead has to rule on; `text` says all there is to know about it. */
 export interface Matter {
@@ -65,16 +64,14 @@ export interface LeadsDeps {
 }
 
 const HOW: Record<MatterKind, string> = {
-  order:
-    "ORDER: make a work order of an item before anybody begins it. theory=false when what to change is clear from the item and the code (a rule to enforce, a wrong bound, a missing check): then the worker who writes begins at once, so say in text what to do and where, step by step, and name in touches the files it edits; theory=true when an algorithm has to be understood, derived or designed first: then say in text what the theory has to settle. " +
-    "Say also why this item now, which interfaces must stay as they are, and where its reference numbers come from. Name in waits_for the items of this run or the ledger that must be merged before (they must be real prerequisites; otherwise []). give_up when it is done already or not worth doing, with the reason in text. ",
-  plan: "PLAN: check a plan before anybody writes it. Is everything it builds on in the target branch now? What is missing and belongs to another item goes in waits_for. Can its reference numbers be had the way it says, and do they test what the acceptance asks? Is its benchmark the smallest that answers the question (SIZE in BENCHMARK), and does it check its own result? Does it fit the decisions of this area? go_on, with what the writer must know beyond the plan in text ('' when nothing); redo when it has to be thought through again, with what is wrong in it. ",
-  question: "QUESTION: a worker stopped and gave up its place until you answer. go_on with the answer in text: one way to go, not a choice between several; the worker follows it above the plan. You decide, also where two rules pull apart: take what each is there for, and choose the smallest step that serves both. A wording, a document, a table or what a tool cannot do never ends an attempt: say how it is written, or that it stays as it is and who takes it up later. give_up only when the code itself cannot be made right in this attempt, with the reason. An answer that later items need belongs in the brief, too. ",
-  report:
-    "REPORT: somebody who did not write the branch found these problems. Each is repaired unless you list it in refused with the reason: only when you have shown that it is wrong, or that it does not touch the acceptance, the rules of the project or a user. Look at the evidence and the code first; what is right is repaired, however late. In text say how the repair is to go, and whether the problems share a cause that calls for another approach. Of the faults that the target branch has too, take those without which the acceptance or the rule this item enforces does not hold: found at the merge, they would cost the item another attempt. The others go to the ledger. " +
-    "LOOK AHEAD TO THE MERGE: you will be asked to accept this branch when it is verified. Look now for what you would send it back for then (the acceptance, the rules of the project for benchmarks, tests and documentation, a check or a timing that compares with no independent reference) and put it into text too, so that it is done in this same repair. ",
+  claim:
+    "CLAIM: take the item on. Judge how hard it is, from the item and at most a short look. study: what has to be looked up first (which reference or code, and what it has to settle), only where a method must be understood or matched; usually ''. effort: medium; high where a passing test does not show that it is right (numerics, parallel or GPU code). " +
+    "text: what you know of the place that item and brief do not say: path and function, an example to follow, what depends on it, the test to run, the trap. The worker has nothing else, and is not to search again for what you saw; '' when they say it all. give_up: it is done already, or not worth doing.",
+  question: "QUESTION: an agent waits for your answer. go_on with one way to go, the smallest that serves. give_up only when the code cannot be made right in this attempt.",
+  stuck:
+    "STUCK: it did not come right in its rounds, or waits for a decision. go_on gives fresh rounds: name another way in text, not the same once more. accept, only where the matter allows it: what is held against it is wrong, or touches neither the acceptance nor anything that worked. give_up: it is not worth more; its branch is kept.",
   merge:
-    "MERGE: a branch passed its checks. It goes into the target branch only when you accept it. Read what the reviewer and the verifier say, and what is held against it; compare the result with the acceptance. accept, with your reason in text; go_on to send it back, only for what the acceptance or a written rule asks for, and with all of it at once and exactly what is to be done: each return costs a repair and another check. That a report is older than the last small repair, or that tests should run once more, is no reason: Tack runs them itself before and after the merge. What would merely be nicer goes to the brief or the ledger; give_up when you cannot settle it: the chief of staff decides then. An effect that a git revert would not undo is accepted only when the acceptance cannot be met without it. ",
+    "MERGE: accept is the rule, with the reason in one sentence. go_on sends it back, only when the acceptance is not met or something that worked is broken: all of it at once, and exactly what to do. What would be nicer is no reason. Accept an effect that git revert cannot undo only when the acceptance needs it. Tack runs the checks and the suites.",
 };
 
 export class Leads {
@@ -85,6 +82,8 @@ export class Leads {
   private readonly since = new Map<string, Map<string, number>>();
   /** What the chief has to say to a lead at its next turn. */
   private readonly words = new Map<string, string[]>();
+  /** The kinds of matter each lead was told how to rule on, in this part of the run. */
+  private readonly told = new Map<string, Set<MatterKind>>();
   /** What each item waits for. */
   private readonly waitingFor = new Map<string, MatterKind[]>();
 
@@ -140,11 +139,6 @@ export class Leads {
     }
   };
 
-  /** Does work that goes on in the lead's own conversation, where there is one. */
-  within<T>(area: string | undefined, work: (lead: Worker | undefined) => Promise<T>): Promise<T> {
-    return this.talk(this.areaOf(area === undefined ? {} : { area })).within(work);
-  }
-
   private talk(area: string): Talk {
     const { areas, journal } = this.deps;
     let talk = this.talks.get(area);
@@ -177,7 +171,7 @@ export class Leads {
             if (ruling !== undefined) {
               const { id: _, ...value } = ruling;
               this.deps.journal.write({ e: "answer", key: matter.key, value });
-              this.deps.log(`lead of ${area}, ${matter.kind} of ${matter.slug}: ${ruling.decision.replace("_", " ")}${ruling.refused?.length ? `, refused ${ruling.refused.map(({ title, why }) => `"${title}" (${why})`).join("; ")}` : ""}${ruling.text ? `: ${ruling.text}` : ""}`);
+              this.deps.log(`lead of ${area}, ${matter.kind} of ${matter.slug}: ${ruling.decision.replace("_", " ")}${ruling.study ? ` (first: ${ruling.study})` : ""}${ruling.text ? `: ${ruling.text}` : ""}`);
               this.deps.fact({ fact: "ruling", area, slug: matter.slug, kind: matter.kind, decision: ruling.decision, text: ruling.text, ...(matter.asked !== undefined && { asked: matter.asked }) });
               matter.resolve(value);
             } else if (answer === null || ++matter.tries >= TRIES) {
@@ -199,16 +193,23 @@ export class Leads {
     const kinds = [...new Set(matters.map(({ kind }) => kind))];
     const words = this.words.get(area) ?? [];
     this.words.delete(area);
-    const asked =
+    const said = this.told.get(area);
+    /** What a kind of matter is, once in a conversation. */
+    const asked = (all: boolean) =>
       `${words.length > 0 ? `THE CHIEF OF STAFF SAYS, and it holds from now on: ${words.join("; ")}\n\n` : ""}` +
-      `${kinds.map((kind) => HOW[kind]).join("\n")}\nTHE ITEMS OF YOUR AREA now:\n${this.deps.standing(area).map((line) => `- ${line}`).join("\n") || "- none"}\n\n` +
+      `${kinds.map((kind) => (all || !said?.has(kind) ? HOW[kind] : `${kind.toUpperCase()}: as before.`)).join("\n")}\nTHE ITEMS OF YOUR AREA now:\n${this.deps.standing(area).map((line) => `- ${line}`).join("\n") || "- none"}\n\n` +
       `${matters.map(({ id, kind, text }) => `MATTER ${id} (${kind}): ${text}`).join("\n\n")}\n\n` +
-      "Return one ruling for every matter, under its id. A text is complete in itself: whoever reads it sees nothing else of yours. In briefs return only what coming items of the area need and the brief lacks or has wrong." +
+      "Return one ruling for each matter, under its id; whoever reads its text sees nothing else of yours. In briefs only what coming items need and the brief lacks or has wrong." +
       this.deps.advice(area);
     const role =
-      `You are the LEAD of the area ${area} (${this.deps.areas.find(({ id }) => id === area)!.name}) in this run. Workers do the work, one step each; you see to it that each has what it needs, and you answer for what goes into the target branch. ` +
-      "What waits for you is below as matters. Look into the code, the diff or the evidence where a ruling rests on it, and only so far: workers wait. You change no file, commit nothing and start no job. PROJECT LAW stands: accuracy, tolerances and tests are not yours to loosen. An acceptance that no program can meet may be brought to the nearest limit that can be met and still catches a wrong result, shown with numbers. ";
-    const answer = await this.talk(area).turn<Rulings>(law + STEP + role + briefs.text(area) + this.recent(area) + asked, (begins) => (begins ? `Your census is done, and you go on with another task. ${role}` : "") + asked, { phase: "Lead", schema: schemas.rulings, readOnly: true });
+      `You LEAD the area ${area} (${this.deps.areas.find(({ id }) => id === area)!.name}) to the end of this run, and answer for what goes into the target branch. A worker does each item, a reviewer checks it, and the two settle what is wrong. ` +
+      "What waits for you is below. Somebody waits: look into code, diff or evidence only where a ruling rests on it. Change no file and start no job. Accuracy, tolerances, speeds and tests are not yours to loosen; an acceptance no program can meet may be brought to the nearest limit that still catches a wrong result.\n\n";
+    const answer = await this.talk(area).turn<Rulings>(
+      law + STEP + role + briefs.text(area) + this.recent(area) + asked(true),
+      (begins) => (begins ? `Your census is done. ${role}` : "") + asked(begins),
+      { phase: "Lead", schema: schemas.rulings, readOnly: true },
+    );
+    if (answer !== null) this.told.set(area, new Set([...(this.told.get(area) ?? []), ...kinds]));
     // Not heard: the next turn says it again.
     if (answer === null && words.length > 0) this.words.set(area, [...words, ...(this.words.get(area) ?? [])]);
     for (const line of briefs.put(answer?.briefs?.map((brief) => ({ ...brief, area })))) log(line);

@@ -6,7 +6,7 @@ import { type Queued, type Run, stateOf } from "./run.js";
 import { type Done, type Item, OWNER, type Task } from "./types.js";
 
 export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { takenOut }: Landings, { mend }: Merging): Promise<void> {
-  const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
+  const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, touchesOf, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
   settled.push(...past.settled);
   state.booked = past.closed;
@@ -39,7 +39,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     tell(its.slug, { ...told(its, 0), state: "green", note: one.note ?? "verified in an earlier run" });
     mergeQueue.push({
       task: { item: its, round: 0, touches: [], rewrites: [], begun: true },
-      work: { item: its, required, research: null, impl: { status: "green", summary: "verified in an earlier run", branch: kept, worktree_path: one.worktree }, earlier: true },
+      work: { item: its, required, impl: { status: "green", summary: "verified in an earlier run", branch: kept, worktree_path: one.worktree }, earlier: true },
       done: {
         slug: its.slug,
         kind: its.kind,
@@ -52,7 +52,6 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
         evidence: [],
         speed: one.note ?? "timed in an earlier run",
         accuracy: "verified in an earlier run",
-        optimize: [],
       },
     });
   }
@@ -62,14 +61,13 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
       log(`${one.slug}: left out: this run takes no tooling`);
       continue;
     }
-    // Research alone is no beginning: many items are read ahead of those that are written.
     const code = retry !== undefined || one.continue_branch !== undefined || written === true || (done > 0 && ((await repository.changed(branch, `${branchPrefix}${one.slug}`)) ?? []).length > 0);
     if (!newItems && !code) {
       log(`${one.slug}: left for later: nobody has begun it`);
       tell(one.slug, { ...told(one, round), state: "later", note: "nobody has begun it, and new_items is off" });
       continue;
     }
-    const task: Task = { item: one, round, touches: [], rewrites: [], carried: true, ...(retry !== undefined && { retry }), ...(code && { begun: true }) };
+    const task: Task = { item: one, round, ...touchesOf(one), carried: true, ...(retry !== undefined && { retry }), ...(code && { begun: true }) };
     const graphDeps = [...new Set([...(one.after ?? []), ...on.filter((dep) => dep !== OWNER)])];
     if (graphDeps.length > 0) depsGraph.add(one.slug, graphDeps);
     const waitsOn = [...new Set([...on, ...depsGraph.prereqs(one.slug)])];
@@ -84,9 +82,9 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
         work: {
           item: one,
           required,
-          research: null,
           impl: { status: "green", summary: "verified before restart", branch: cached.done.branch, worktree_path: cached.done.worktree },
           earlier: true,
+          ...(cached.done.handover !== undefined && { handover: cached.done.handover }),
         },
         done: cached.done,
         ...(cached.settledTimes !== undefined && { settledTimes: cached.settledTimes }),
@@ -99,7 +97,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn, ...(why !== undefined && { why }) });
     else pool.push(task);
     const allDeps = depsGraph.prereqs(one.slug);
-    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: why ?? retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(allDeps.length > 0 && { after: allDeps }), ...(retry !== undefined && { redo: retry.tune === undefined ? "failed" : "slow" }) });
+    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: why ?? retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(allDeps.length > 0 && { after: allDeps }), ...(retry !== undefined && { redo: "failed" }) });
     taken.add(one.slug);
   }
   for (const { slug } of settled) taken.add(slug);
@@ -111,10 +109,10 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
       if (merge === undefined || (state.greenAt !== undefined && (await repository.contains(state.greenAt, merge)))) continue;
       const its = past.taken[slug]?.item ?? { slug, title: slug, kind: "capability" as const, acceptance: "as its ledger entry says" };
       const kept = { ...its, continue_branch: note.branch ?? `${branchPrefix}${slug}` };
-      const entry: Queued = { task: { item: kept, round: wave, touches: [], rewrites: [] }, work: { item: kept, required: its.backends ?? usableNames, research: null, impl: { status: "green", summary: "merged before", branch: kept.continue_branch, worktree_path: worktree }, earlier: true }, done: { ...(note as Done), slug, merge } };
+      const entry: Queued = { task: { item: kept, round: wave, touches: [], rewrites: [] }, work: { item: kept, required: its.backends ?? usableNames, impl: { status: "green", summary: "merged before", branch: kept.continue_branch, worktree_path: worktree }, earlier: true }, done: { ...(note as Done), slug, merge } };
       const undone = await trunk.undone(merge);
       // Cut off between the revert and its record.
-      if (undone !== undefined) giveBack(entry.task, entry.work, takenOut("it was merged and taken out again", undone), false, true);
+      if (undone !== undefined) giveBack(entry.task, entry.work, takenOut("it was merged and taken out again", undone), true, true);
       else untested.set(slug, entry);
     }
   // Its repair was cut off, or had not begun.

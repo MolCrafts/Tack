@@ -7,7 +7,6 @@ import type { WorkflowMeta } from "../loop/meta.js";
 import type { Message } from "../loop/types.js";
 import type { WorkflowEvents } from "../runs.js";
 import { type Effort, effortFor, effortsOf } from "./effort.js";
-import type { Decide } from "./pipeline.js";
 import { workerPrompt } from "./prompt.js";
 
 const GO_ON =
@@ -19,7 +18,7 @@ const ONE_AGENT = "return await agent(args.prompt, args.options)";
 /** The run asked as many agents as it may: no failure of the step that would have been next, and trying again is no use. */
 export class BudgetSpent extends Error {
   constructor(most: number) {
-    super(`the run used up its ${most} agent calls; maxTotalAgents of the tack-spur plugin sets how many a pipeline may make`);
+    super(`the run used up its ${most} agent calls; maxTotalAgents of the tack-spur plugin sets how many a run may make`);
     this.name = "BudgetSpent";
   }
 }
@@ -71,8 +70,6 @@ export interface AgentCall {
 }
 
 export interface Steps {
-  /** Ask one read-only agent whose answer the caller cannot do without. */
-  decide: Decide;
   phase(title: string): void;
   log(message: string): void;
   signal: AbortSignal;
@@ -152,7 +149,7 @@ export class SeriesEvents {
   } as WorkflowEvents & Taps;
 
   /** An engine whose runs are `work`, done by this process. A run may ask at most `most` agents. */
-  engine(native: WorkflowEngine, work: (steps: HostSteps) => Promise<unknown>, most = 48, stallTimeoutMs = 0): RunEngine {
+  engine(native: WorkflowEngine, work: (steps: HostSteps) => Promise<unknown>, most = Infinity, stallTimeoutMs = 0): RunEngine {
     return {
       start: (request) => {
         const efforts = effortsOf(request.args);
@@ -251,14 +248,8 @@ export class SeriesEvents {
             this.members.delete(name);
           }
         };
-        const decide: Decide = async ({ phase, prompt, schema, by }) => {
-          const value = await call({ label: phase, phase, prompt, schema, readOnly: true, ...(by !== undefined && { by }) });
-          if (value === null) throw new Error("No structured result from " + phase);
-          return value;
-        };
         const steps: HostSteps = {
           call,
-          decide,
           signal,
           runId: id,
           phase: (title) => this.events.emit("workflow/phase", info, title),

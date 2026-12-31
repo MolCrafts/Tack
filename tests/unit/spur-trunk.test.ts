@@ -4,7 +4,7 @@
  * a set that fails together, and a merge the complete suites find out later.
  */
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Calls } from "../../packages/spur/src/loop/calls.ts";
@@ -12,7 +12,7 @@ import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { Places } from "../../packages/spur/src/loop/places.ts";
 import { firstSize, nextSize } from "../../packages/spur/src/loop/throttle.ts";
 import type { Message } from "../../packages/spur/src/loop/types.ts";
-import { happy, ITEM, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, mattersOf, REVIEWED, runSpur } from "../spur-loop.ts";
 import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -47,11 +47,11 @@ describe("merging first and testing afterwards", () => {
     const second = run.labels.find((l) => l.startsWith("merge-"))!.split("-")[1]!;
     expect(run.calls.filter((c) => c.label.startsWith("merge-")).map((c) => c.prompt.includes("git merge conflicts in list."))).toEqual([true]);
     expect(run.logs).toContain(`${second}: merge settled, to check again: nothing (only the list was in conflict)`);
-    expect(run.labels.filter((l) => l.startsWith("verify-")).sort()).toEqual(["verify-a", "verify-b"]);
+    expect(run.labels.filter((l) => l.startsWith("review-")).sort()).toEqual(["review-a", "review-b"]);
 
     one = world({ a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } }, { "merge-": settled("all") });
     const whole = await one.run({ merge_batch: 2 });
-    expect(whole.labels.filter((l) => /^verify-.-m1$/.test(l))).toHaveLength(1);
+    expect(whole.labels.filter((l) => /^review-.-m1$/.test(l))).toHaveLength(1);
     expect(whole.value.landed).toHaveLength(2);
   });
 
@@ -259,19 +259,19 @@ describe("merging first and testing afterwards", () => {
   });
 
   it("makes one item of a failure that stops one branch after another", async () => {
-    // Right by itself, every feature fails the check once it is merged, until it has its own way around the cause.
-    const slugs = ["a", "b", "c"];
+    // Right by itself, every feature after the first fails the check once it is merged, until it has its own way around the cause.
+    const slugs = ["a", "b", "c", "d"];
     const w = world(Object.fromEntries(slugs.map((slug) => [slug, { [`f_${slug}`]: "1" }])), {
       "merge-": (tree) => {
         w.at(tree, "merge", "-q", "--no-edit", "dev");
         w.commit(tree.at(-1)!, { [`ok_${tree.at(-1)!}`]: "1" }, "around it");
         return { status: "green", summary: "", rerun: "quick", why: "split its own part" };
       },
-    }, { ...MERGE, check: "[ $(basename $PWD) = merge-queue ] || exit 0; for f in f_*; do test -f ok_${f#f_} || { echo 'failing: bind_potentials is too complex'; exit 1; }; done" });
+    }, { ...MERGE, check: "set -- f_*; f=$#; set -- ok_*; [ -e $1 ] || shift; [ $f -le $(($# + 1)) ] || { echo 'failing: bind_potentials is too complex'; exit 1; }" });
     const run = await w.run({ merge_batch: 1 });
     expect(run.logs.filter((line) => line.includes("its cause is repaired once"))).toHaveLength(1);
     expect(run.facts.items["cause-bind-potentials-is-too-complex"]).toBeDefined();
-    expect(run.calls.find(({ label }) => label === "research-cause-bind-potentials-is-too-complex")!.prompt).toContain("no limit, check or test is loosened");
+    expect(run.calls.find(({ label }) => label === "impl-cause-bind-potentials-is-too-complex")!.prompt).toContain("no limit, check or test is loosened");
   });
 
   it("says so when the complete suites take much longer than at first", async () => {
@@ -305,7 +305,7 @@ describe("merging first and testing afterwards", () => {
           return { cause: "branches", summary: "b breaks test_total", culprits: [{ slug: "b", why: "test_total: remove bad" }] };
         },
         "impl-b": (tree, prompt) => {
-          if (!prompt.includes("CONTINUE")) {
+          if (!prompt.includes("GO ON WITH")) {
             w.git("worktree", "add", "-q", "-b", "spur/b", tree, "dev");
             w.commit("b", { b: "1", bad: "1" });
           } else {
@@ -371,7 +371,7 @@ describe("merging first and testing afterwards", () => {
           return { cause: "branches", summary: "b", culprits: [{ slug: "b", tests: ["bad-b"], why: "bad-b" }] };
         },
         "impl-b": (tree, prompt) => {
-          if (!prompt.includes("CONTINUE")) begin("b", tree, { list: "b", "bad-b": "1" });
+          if (!prompt.includes("GO ON WITH")) begin("b", tree, { list: "b", "bad-b": "1" });
           else expect(prompt).toContain("has not been reviewed: bad-b is gone");
           return { status: "green", summary: "", worktree_path: tree, branch: "spur/b" };
         },
@@ -384,7 +384,7 @@ describe("merging first and testing afterwards", () => {
           return { status: "green", summary: "bad-b is gone", rerun: "all", why: "it computes" };
         },
         "impl-d": async (tree, prompt) => {
-          if (!prompt.includes("CONTINUE")) {
+          if (!prompt.includes("GO ON WITH")) {
             await found.promise;
             begin("d", tree, { "bad-d": "1", d: "1" });
           } else repair("d", tree, prompt);
@@ -407,10 +407,10 @@ describe("merging first and testing afterwards", () => {
     // The known failure alone did not make dev green.
     expect(w.git("ls-tree", "--name-only", green ?? "dev~99")).not.toContain("bad-b");
     expect([...run.value.landed].sort()).toEqual(["b", "d"]);
-    // Merged as soon as it was repaired; reviewed and verified after that.
+    // Merged as soon as it was repaired; reviewed after that.
     const at = (label: string) => run.labels.lastIndexOf(label);
     expect(run.labels.filter((label) => label.startsWith("mend-"))).toEqual(["mend-b"]);
-    expect(at("verify-b")).toBeGreaterThan(at("mend-b"));
+    expect(at("review-b")).toBeGreaterThan(at("mend-b"));
     expect(run.logs.filter((line) => line.startsWith("merged b "))).toHaveLength(3);
     expect(w.git("rev-parse", "spur/green")).toBe(w.git("rev-parse", "dev"));
     expect(journal.past().broken).toEqual({});
@@ -467,21 +467,45 @@ describe("merging first and testing afterwards", () => {
   it("runs the quick check before anybody reads the code, and has its author repair what it finds", async () => {
     const w = world({ a: { left: "1", right: "1" } }, { "repair-a": (tree) => (w.at(tree, "rm", "-q", "right"), w.commit("a", {}, "fix"), { status: "green", summary: "" }) });
     const run = await w.run();
-    expect(run.labels.filter((l) => l.includes("-a"))).toEqual(["research-a", "impl-a", "repair-a-review-1", "review-a", "simplify-a", "verify-a"]);
+    expect(run.labels.filter((l) => l.includes("-a"))).toEqual(["impl-a", "repair-a-quick1", "review-a"]);
     expect(run.value.landed).toEqual(["a"]);
+  });
+
+  it("does not check the same files twice: at the merge only where the target branch moved, or the branch did", async () => {
+    // Every run of the check leaves the name of its directory outside git.
+    const count = "echo $(basename $PWD) >> $(dirname $(git rev-parse --path-format=absolute --git-common-dir))/.tack/checks";
+    const checks = (w: ReturnType<typeof world>) => readFileSync(join(w.dir, ".tack", "checks"), "utf8").trim().split("\n");
+    const still = world({ a: { a: "1" } }, {}, { ...MERGE, check: count });
+    expect((await still.run()).value.landed).toEqual(["a"]);
+    expect(checks(still)).toEqual(["a"]);
+
+    // Somebody commits to dev while it is reviewed: the merged files are others than those that were checked.
+    const moved: ReturnType<typeof world> = world({ a: { a: "1" } }, { "review-a": () => (moved.git("commit", "-q", "--allow-empty", "-m", "nothing changed"), writeFileSync(join(moved.dir, "theirs"), "1"), moved.git("add", "theirs"), moved.git("commit", "-qm", "theirs"), REVIEWED) }, { ...MERGE, check: count });
+    expect((await moved.run()).value.landed).toEqual(["a"]);
+    expect(checks(moved)).toEqual(["a", "merge-queue"]);
+
+    // What is not committed was checked with the rest and is not merged: that check proves nothing.
+    const dirty: ReturnType<typeof world> = world({ a: {} }, { "impl-a": (tree) => {
+      dirty.git("worktree", "add", "-q", "-b", "spur/a", tree, "dev");
+      dirty.commit("a", { a: "1" });
+      writeFileSync(join(tree, "forgotten"), "1");
+      return { status: "green", summary: "", worktree_path: tree, branch: "spur/a" };
+    } }, { ...MERGE, check: count });
+    expect((await dirty.run()).value.landed).toEqual(["a"]);
+    expect(checks(dirty)).toEqual(["a", "merge-queue"]);
   });
 
   it("does not run it again when carried on behind it: the worktree holds what the later step was doing", async () => {
     // The check would fail now: the step that was cut off had written half of something.
-    const w = world({ a: { a: "1" } }, { "optimize-a": (tree) => (writeFileSync(join(tree, "left"), ""), writeFileSync(join(tree, "right"), ""), stop.abort("restart"), Promise.reject(new Error("cut off"))) });
+    const w = world({ a: { a: "1" } }, { "review-a": (tree) => (writeFileSync(join(tree, "left"), ""), writeFileSync(join(tree, "right"), ""), stop.abort("restart"), Promise.reject(new Error("cut off"))) });
     const stop = new AbortController();
     const dir = mkdtempSync(join(tmpdir(), "spur-trunk-journal-"));
     worlds.push(dir);
     const first = Journal.open("one", { dir });
-    await expect(w.run({ optimize_rounds: 1 }, { journal: first, signal: stop.signal })).rejects.toBe("restart");
+    await expect(w.run({}, { journal: first, signal: stop.signal })).rejects.toBe("restart");
     first.close();
     const second = Journal.open("two", { dir, from: "one" });
-    const rest = await w.run({ optimize_rounds: 0 }, { journal: second });
+    const rest = await w.run({}, { journal: second });
     second.close();
     expect(rest.labels.filter((l) => l.startsWith("repair-"))).toEqual([]);
     expect(rest.logs.filter((line) => line.includes("quick check"))).toEqual([]);
@@ -519,40 +543,51 @@ describe("what keeps branches from meeting", () => {
   const OWN = ["a", "b", "c"];
   const OTHERS = ["d", "e", "f", "g"];
 
-  it("keeps others from the functions a plan names in a file it restructures, not from the whole file", async () => {
-    const items = [...OWN, ...OTHERS].map((slug) => ({ ...ITEM, slug }));
-    const waits = async (changes: Record<string, string[]>, agents: number) => {
-      const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: [...OWN, ...OTHERS].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
-      return (await runSpur({ optimize_rounds: 0, max_waves: 1, agents, research_ahead: 9 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: OWN.includes(label.at(-1)!) ? ["src/scf.py"] : [], rewrites: label === "research-a" ? ["src/scf.py"] : [], changes: changes[label.at(-1)!] ?? [] } : base(prompt, label)))).logs.filter((line) => line.startsWith("waiting"));
-    };
-    expect(await waits({ a: ["src/scf.py#MP2"], b: ["src/scf.py#MP2"] }, 2)).toEqual(["waiting b: a is changing src/scf.py#MP2"]);
-    expect(await waits({}, 4)).toEqual(["waiting b: a is changing src/scf.py", "waiting c: a is changing src/scf.py"]);
+  const all = [...OWN, ...OTHERS];
+  const mergesAll = { deliver: (prompt: string) => ({ status: "ok", summary: "", merged: all.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) };
+
+  it("keeps others from a file while it is split, and gives their places to the rest", async () => {
+    const items = all.map((slug) => ({ ...ITEM, slug: slug === "a" ? "split-a" : slug, ...(slug === "a" && { kind: "refactor", files: "src/scf.py" }), ...(OWN.includes(slug) && { touches: ["src/scf.py"] }) }));
+    const run = await runSpur({ max_waves: 1, agents: 4, research_ahead: 9 }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: items.map(({ slug }) => slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items));
+    expect(run.logs.filter((line) => line.startsWith("waiting"))).toEqual(["waiting b: split-a is changing src/scf.py", "waiting c: split-a is changing src/scf.py"]);
+    const written = run.labels.filter((label) => label.startsWith("impl-"));
+    expect(written.slice(0, 4)).toEqual(["impl-split-a", "impl-d", "impl-e", "impl-f"]);
+    expect([...run.value.landed].sort()).toEqual([...all.slice(1), "split-a"]);
   });
 
-  it("does items that change the same function one after the other, and the rest at once", async () => {
-    const items = [...OWN, ...OTHERS].map((slug) => ({ ...ITEM, slug }));
-    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: [...OWN, ...OTHERS].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
-    const changes: Record<string, string[]> = { a: ["src/hf.py#run_scf", "bind.cpp#bind"], b: ["src/hf.py#run_scf"], c: ["src/hf.py#mix", "bind.cpp#bind"] };
-    // Everybody registers in bind.cpp: that holds nobody up.
-    const run = await runSpur({ shared_files: ["bind.cpp"], optimize_rounds: 0, max_waves: 1, agents: 2, research_ahead: 9 }, (prompt, label) => (label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: OWN.includes(label.at(-1)!) ? ["src/hf.py"] : [], changes: changes[label.at(-1)!] ?? [] } : base(prompt, label)));
-    expect(run.logs.filter((line) => line.startsWith("waiting"))).toEqual(["waiting b: a is changing src/hf.py#run_scf"]);
-    expect([...run.value.landed].sort()).toEqual([...OWN, ...OTHERS]);
+  it("leaves no place empty because two items change the same file: git merges it", async () => {
+    const items = ["a", "b"].map((slug) => ({ ...ITEM, slug, touches: ["src/hf.py"] }));
+    const base = happy(mergesAll, items);
+    const both = Promise.withResolvers<undefined>();
+    let begun = 0;
+    // Three rounds are allowed and gaps remain: nobody waits for a census to bring something else either.
+    const run = await runSpur({ agents: 4, max_waves: 3 }, async (prompt, label) => {
+      if (label.startsWith("impl-")) {
+        if ((begun += 1) === 2) both.resolve(undefined);
+        await Promise.race([both.promise, new Promise((_, no) => setTimeout(() => no(new Error("the second one never began")), 5_000))]);
+      }
+      return base(prompt, label);
+    });
+    expect(begun).toBe(2);
+    expect(run.logs.filter((line) => line.startsWith("waiting"))).toEqual([]);
+    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
   });
 
   it("merges the CPU path of a capability first and goes on with the other backends from there", async () => {
     const order: string[] = [];
     const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["df-mp2", "df-mp2-cuda"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) });
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, cpu_first: true }, (prompt, label) => (order.push(label), base(prompt, label)));
+    const run = await runSpur({ max_waves: 1, cpu_first: true, backends: ["cpu", "cuda"] }, (prompt, label) => (order.push(label), base(prompt, label)));
     expect(run.value.landed).toEqual(["df-mp2", "df-mp2-cuda"]);
-    expect(order).not.toContain("port-df-mp2-cuda");
-    expect(order.indexOf("research-df-mp2-cuda")).toBeGreaterThan(order.indexOf("deliver-w1"));
-    expect(order).toContain("port-df-mp2-cuda-cuda");
+    expect(order.indexOf("impl-df-mp2-cuda")).toBeGreaterThan(order.indexOf("deliver-w1"));
+    const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
+    expect(prompt("impl-df-mp2")).not.toContain("It has to run on");
+    expect(prompt("impl-df-mp2-cuda")).toContain("It has to run on cuda");
   });
 
   it("takes more work while it is going", async () => {
     let tell!: (message: Message) => string;
     const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["df-mp2", "extra"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) });
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, (prompt, label) => {
+    const run = await runSpur({ max_waves: 1 }, (prompt, label) => {
       if (label === "impl-df-mp2") expect(tell({ kind: "add", items: [{ ...ITEM, slug: "extra" } as never, ITEM as never] })).toBe("1 items added; the run has already: df-mp2");
       return base(prompt, label);
     }, { receive: (listener) => (tell = listener) });
@@ -563,13 +598,12 @@ describe("what keeps branches from meeting", () => {
     let tell!: (message: Message) => string;
     const journal = Journal.open("again");
     const items = [ITEM, { ...ITEM, slug: "other" }, { ...ITEM, slug: "after", after: ["df-mp2"] }] as (typeof ITEM)[];
-    const verify = happy()("", "verify-df-mp2") as object;
     const base = happy({
-      "verify-df-mp2": () => ({ ...verify, status: journal.written().some((entry) => entry.e === "settled" && entry.retry !== undefined) ? "green" : "red" }),
-      decide: () => ({ decision: "go_on", text: "it waits" }),
+      "review-df-mp2": () => ({ ...REVIEWED, status: journal.written().some((entry) => entry.e === "settled" && entry.retry !== undefined) ? "green" : "red" }),
+      "lead-": (prompt) => ({ rulings: mattersOf(prompt).map(({ id, kind }) => ({ id, decision: kind === "merge" ? "accept" : id.startsWith("df-mp2/") && kind === "stuck" ? "give_up" : "go_on", text: "it waits" })) }),
       deliver: (prompt) => ({ status: "ok", summary: "", merged: items.map(({ slug }) => slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
     }, items);
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 3 }, async (prompt, label) => {
+    const run = await runSpur({ max_waves: 1, agents: 3 }, async (prompt, label) => {
       if (label === "impl-other") {
         while (!journal.written().some((entry) => entry.e === "settled" && entry.settled.outcome === "blocked")) await new Promise((next) => setTimeout(next, 1));
         expect(tell({ kind: "add", items: [ITEM as never] })).toBe("1 items added");
@@ -578,128 +612,73 @@ describe("what keeps branches from meeting", () => {
     }, { receive: (listener) => (tell = listener), journal });
     expect([...run.value.landed].sort()).toEqual(["after", "df-mp2", "other"]);
     const again = run.calls.filter(({ label }) => label === "impl-df-mp2").at(-1)!.prompt;
-    expect(again).toContain("CONTINUE df-mp2 (capability), attempt 2: check out the existing branch spur/df-mp2");
+    expect(again).toContain("GO ON WITH df-mp2 on its branch spur/df-mp2");
     expect(again).toContain("a person asks for it all the same");
   });
 
   it("leaves the tooling of an earlier part of the run out when it takes none", async () => {
     const journal = Journal.open("tools");
     journal.write({ e: "queued", item: { ...ITEM, slug: "tool", kind: "tooling" }, round: 1 });
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 2, tooling: false }, happy({ census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
+    const run = await runSpur({ max_waves: 1, agents: 2, tooling: false }, happy({ census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
     expect(run.logs).toContain("tool: left out: this run takes no tooling");
     expect(run.labels.filter((label) => label.endsWith("-tool"))).toEqual([]);
-  });
-
-  it("reads no further ahead than research_ahead while items wait to be written", async () => {
-    const slugs = ["a", "b", "c", "d", "e", "f"];
-    const release = Promise.withResolvers<undefined>();
-    let read = 0;
-    const seen: number[] = [];
-    const base = happy({
-      research: () => ((read += 1), { status: "ok", algorithm: "a", oracle_files: "f", plan: "p", touches: ["x"], rewrites: ["x"] }),
-      deliver: (prompt) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
-    }, slugs.map((slug) => ({ ...ITEM, slug })));
-    // All of them restructure one file, so one is written at a time and places stay free.
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 4, research_ahead: 2, backends: ["cpu"] }, async (prompt, label) => {
-      if (label.startsWith("impl-")) {
-        if (seen.length === 0) setTimeout(() => (seen.push(read), release.resolve(undefined)), 200);
-        await release.promise;
-        return { status: "green", summary: "", worktree_path: `/w/${label}`, branch: `spur/${label.slice(5)}` };
-      }
-      return base(prompt, label);
-    });
-    // The one being written, two ahead, and at most what was under way when the second was ready.
-    expect(seen[0]).toBeLessThan(6);
-    expect([...run.value.landed].sort()).toEqual(slugs);
   });
 
   it("finishes what was begun before it starts anything new", async () => {
     const journal = Journal.open("unfinished");
     for (const slug of ["new-1", "new-2", "old-1", "old-2"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
-    for (const slug of ["old-1", "old-2"]) journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p" } });
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 2 }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["new-1", "new-2", "old-1", "old-2"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
-    expect(run.labels.filter((label) => /^(research|impl)-/.test(label)).slice(0, 2).sort()).toEqual(["impl-old-1", "impl-old-2"]);
-    const firstNew = run.labels.findIndex((label) => label.startsWith("research-new"));
-    expect(firstNew).toBeGreaterThan(run.labels.findIndex((label) => label.startsWith("verify-old")));
+    for (const slug of ["old-1", "old-2"]) {
+      journal.write({ e: "answer", key: `${slug}/0/claim`, value: { id: `${slug}/0/claim`, decision: "go_on", text: "" } });
+      journal.write({ e: "answer", key: `${slug}/0/impl-${slug}`, value: { status: "green", summary: "", worktree_path: `/w/${slug}`, branch: `spur/${slug}` } });
+    }
+    const run = await runSpur({ max_waves: 1, agents: 2 }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["new-1", "new-2", "old-1", "old-2"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { journal });
+    expect(run.labels.filter((label) => /^(impl|review)-/.test(label)).slice(0, 2).sort()).toEqual(["review-old-1", "review-old-2"]);
+    const firstNew = run.labels.findIndex((label) => label.startsWith("impl-new"));
+    expect(firstNew).toBeGreaterThan(run.labels.findIndex((label) => label.startsWith("review-old")));
     expect([...run.value.landed].sort()).toEqual(["new-1", "new-2", "old-1", "old-2"]);
   });
 
-  it("hands the times taken on the way to Simplify, and still times the finished branch in Verify", async () => {
+  it("hands the times the worker took to whoever confirms them, and says nothing of times where no speed is asked for", async () => {
     const cpu = { backend: "cpu", built: true, ran: true, t_s: 4.25, threads: 8 };
     const impl = () => ({ status: "green", summary: "", worktree_path: "/w/df", branch: "spur/df-mp2", head_sha: "aaa111", backends: [cpu], t_oracle_s: 8.5, oracle_threads: 8 });
-    const run = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy({ impl }));
-    const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
-    expect(prompt("simplify-df-mp2")).toContain('"head_sha":"aaa111","backends":[{"backend":"cpu","built":true,"ran":true,"t_s":4.25,"threads":8}],"t_oracle_s":8.5,"oracle_threads":8');
-    expect(prompt("verify-df-mp2")).not.toContain("4.25");
-    const untimed = await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy());
-    expect(untimed.calls.find((call) => call.label === "simplify-df-mp2")!.prompt).not.toContain("Timed already");
+    const prompt = async (args: object) => (await runSpur({ max_waves: 1, backends: ["cpu"], ...args }, happy({ impl }))).calls.find((call) => call.label === "review-df-mp2")!.prompt;
+    expect(await prompt({ oracle: "B" })).toContain('"backends":[{"backend":"cpu","built":true,"ran":true,"t_s":4.25,"threads":8}],"t_oracle_s":8.5,"oracle_threads":8');
+    expect(await prompt({})).not.toContain("4.25");
   });
 
-  it("lets items change the same function at once when nothing else is left for the places", async () => {
-    const journal = Journal.open("last");
-    const slugs = ["a", "b"];
-    for (const slug of slugs) {
-      journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug, continue_branch: `spur/${slug}` }, round: 1 });
-      journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p", touches: ["src/hf.py"], changes: ["src/hf.py#run_scf"] } });
-    }
-    const both = Promise.withResolvers<undefined>();
-    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) });
-    let begun = 0;
-    const run = await runSpur({ optimize_rounds: 0, agents: 4, new_items: false }, async (prompt, label) => {
-      if (label.startsWith("impl-")) {
-        if ((begun += 1) === 2) both.resolve(undefined);
-        await both.promise;
-      }
-      return base(prompt, label);
-    }, { journal });
-    expect([...run.value.landed].sort()).toEqual(slugs);
-  });
-
-  it("does not leave a place empty for a function while a census may still come", async () => {
-    const items = ["a", "b"].map((slug) => ({ ...ITEM, slug }));
-    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
-    const both = Promise.withResolvers<undefined>();
-    let begun = 0;
-    // Three rounds are allowed and gaps remain: the run is not dry, and still nobody else is there for the place.
-    const run = await runSpur({ optimize_rounds: 0, agents: 4, max_waves: 3 }, async (prompt, label) => {
-      if (label.startsWith("impl-")) {
-        if ((begun += 1) === 2) both.resolve(undefined);
-        await Promise.race([both.promise, new Promise((_, no) => setTimeout(() => no(new Error("the second one never began")), 5_000))]);
-      }
-      return label.startsWith("research-") ? { ...(base(prompt, label) as object), touches: ["src/hf.py"], changes: ["src/hf.py#run_scf"] } : base(prompt, label);
-    });
-    expect(begun).toBe(2);
-    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
-  });
-
-  it("tries again after the last census what another item waits for, and nothing else", async () => {
-    const items = [{ ...ITEM, slug: "a" }, { ...ITEM, slug: "b", after: ["a"] }, { ...ITEM, slug: "c" }];
-    const base = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["a", "b", "c"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+  it("tries again after the last census what another item waits for or its lead sends back, and nothing else", async () => {
+    const items = [{ ...ITEM, slug: "a" }, { ...ITEM, slug: "b", after: ["a"] }, { ...ITEM, slug: "c" }, { ...ITEM, slug: "d" }];
     const tried: string[] = [];
-    const run = await runSpur({ optimize_rounds: 0, agents: 4, max_waves: 1, max_repair_rounds: 0, forbidden_commands: ["gh"] }, (prompt, label) => {
+    const base = happy({
+      ...mergesAll,
+      // Only d's lead has a word on what stopped it.
+      "lead-": (prompt) => ({ rulings: mattersOf(prompt).flatMap(({ id, kind }) => (kind !== "stuck" ? [{ id, decision: kind === "merge" ? "accept" : "go_on", text: "" }] : id.startsWith("d/") ? [{ id, decision: "go_on", text: "ask nobody" }] : [])) }),
+    }, items);
+    const run = await runSpur({ agents: 4, max_waves: 1, max_repair_rounds: 0, forbidden_commands: ["gh"] }, (prompt, label) => {
       const answer = base(prompt, label);
-      if (!label.startsWith("verify-")) return answer;
+      if (!label.startsWith("review-")) return answer;
       const slug = label.slice(7, 8);
       tried.push(slug);
       return { ...(answer as object), test_commands: tried.filter((one) => one === slug).length === 1 && slug !== "b" ? "cd x && /usr/bin/gh pr view" : "ctest # every error is caught" };
     });
-    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
-    expect(run.logs.some((line) => line.startsWith("a: continues next (attempt 1/"))).toBe(true);
-    expect(run.logs.some((line) => line.startsWith("c: left for the next run, no census is to come: verify ran a forbidden command: gh"))).toBe(true);
+    expect([...run.value.landed].sort()).toEqual(["a", "b", "d"]);
+    expect(run.logs.some((line) => line.startsWith("a: continues next (attempt 2/"))).toBe(true);
+    expect(run.logs.some((line) => line.startsWith("c: left for the next run, no census is to come: the review ran a forbidden command: gh"))).toBe(true);
+    expect(run.calls.findLast(({ label }) => label === "impl-d")!.prompt).toContain("ITS LEAD: ask nobody");
   });
 
   it("with new_items off finishes what was begun, starts nothing else and ends", async () => {
     const journal = Journal.open("closing");
     for (const slug of ["old", "read", "new"]) journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug }, round: 1 });
     journal.write({ e: "queued", item: { ...ITEM, kind: "capability", slug: "branch", continue_branch: "spur/branch" }, round: 1 });
-    for (const slug of ["old", "read"]) journal.write({ e: "answer", key: `${slug}/0/research-${slug}`, value: { status: "ok", algorithm: "DF", oracle_files: "", plan: "p" } });
+    for (const slug of ["old", "read"]) journal.write({ e: "answer", key: `${slug}/0/claim`, value: { id: `${slug}/0/claim`, decision: "go_on", text: "" } });
     journal.write({ e: "answer", key: "old/0/impl-old", value: { status: "green", summary: "", worktree_path: "/wt/old", branch: "spur/old" } });
-    const run = await runSpur({ optimize_rounds: 0, agents: 4, new_items: false, cpu_first: true }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["old", "branch"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }), { journal });
+    const run = await runSpur({ agents: 4, new_items: false, cpu_first: true }, happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: ["old", "branch"].filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }), { journal });
     expect([...run.value.landed].sort()).toEqual(["branch", "old"]);
     expect(run.logs).toContain("new: left for later: nobody has begun it");
     expect(run.logs).toContain("read: left for later: nobody has begun it");
     for (const slug of ["new", "read"]) expect(run.facts.items[slug]).toMatchObject({ state: "later" });
-    expect(run.labels.filter((label) => /^census|-(new|read)$/.test(label))).toEqual([]);
+    expect(run.labels.filter((label) => /^census|-(new|read)$|^impl-old$/.test(label))).toEqual([]);
     expect(run.value.status).toBe("finished_begun");
   });
 });
@@ -725,7 +704,7 @@ describe("how many agents work at once", () => {
 
   it("goes on with as many as before when it is carried on, and never with more than it may", async () => {
     const traffic = () => ({ served: 0, lost: 0 });
-    const sizes = async (journal: Journal | undefined, agents: number) => (await runSpur({ optimize_rounds: 0, max_waves: 1, agents }, happy(), { traffic, ...(journal && { journal }) })).facts.places?.map(({ size }) => size);
+    const sizes = async (journal: Journal | undefined, agents: number) => (await runSpur({ max_waves: 1, agents }, happy(), { traffic, ...(journal && { journal }) })).facts.places?.map(({ size }) => size);
     const kept = () => {
       const journal = Journal.open("kept");
       journal.write({ e: "places", size: 14 });
@@ -741,7 +720,7 @@ describe("how many agents work at once", () => {
     const order: string[] = [];
     const calls = new Calls({ call: async ({ label }) => (order.push(label), {}), places, journal: Journal.open("first"), log: () => undefined, wait: async () => undefined, signal: new AbortController().signal, first: (slug) => slug === "repair" });
     await places.take(0);
-    const all = [["a", "Verify"], ["repair", "Implement"]].map(([item, phase]) => calls.step("", { label: item!, item, phase: phase!, schema: {} }));
+    const all = [["a", "Review"], ["repair", "Implement"]].map(([item, phase]) => calls.step("", { label: item!, item, phase: phase!, schema: {} }));
     places.give();
     await Promise.all(all);
     expect(order).toEqual(["repair", "a"]);

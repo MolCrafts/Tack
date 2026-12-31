@@ -1,12 +1,13 @@
 /**
- * How hard an agent thinks. Code decides what the run is worth, so whoever
- * writes, designs or judges it thinks hard; what only leads the run does with
- * less. Unsaid, an engine takes its model's own default, which may be the lowest.
+ * How hard an agent thinks. Medium did best on ordinary application code;
+ * where being right is hard to see, the lead of an item
+ * asks for more. Unsaid, an engine takes its model's own default, which may be
+ * the lowest.
  */
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type Effort = (typeof EFFORTS)[number];
 export interface Efforts {
-  /** Bootstrap, census, ledger and the chief of staff. */
+  /** The census and the chief of staff. */
   lead: Effort;
   /** Every other step. */
   code: Effort;
@@ -15,8 +16,8 @@ export interface Efforts {
 /** What the chief may set while the run goes: whoever judges code thinks at least this hard, and the dearest are for a person to choose. */
 export const SETTABLE = ["medium", "high", "xhigh"] as const satisfies readonly Effort[];
 
-const LEAD = new Set(["Bootstrap", "Census", "Chief", "Ledger"]);
-const DEFAULT: Efforts = { lead: "medium", code: "high" };
+const LEAD = new Set(["Census", "Chief"]);
+const DEFAULT: Efforts = { lead: "medium", code: "medium" };
 
 /** `args.effort`: `{"lead": …, "code": …}`, either of them, or neither. */
 export function effortsOf(args: unknown): Efforts {

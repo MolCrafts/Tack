@@ -15,7 +15,7 @@ import { openRun, type Queued } from "../../packages/spur/src/loop/run.ts";
 import type { Trunk } from "../../packages/spur/src/loop/trunk.ts";
 import { type Args, readSettings } from "../../packages/spur/src/loop/settings.ts";
 import { Tuning } from "../../packages/spur/src/loop/tuning.ts";
-import { happy, ITEM, NO_GIT, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, mattersOf, NO_GIT, runSpur } from "../spur-loop.ts";
 
 // Offline pin: the twenty answered repair spent records in event order.
 // Columns are input, output and elapsed ms. Tuning counts both token columns.
@@ -137,13 +137,13 @@ function fixture() {
         sequence.push("review ends");
         return { sha: fault === "stale" ? original : sha, correct: fault !== "wrong", preserved: fault !== "weaker", why: fault === "malformed" ? "" : "checked" };
       }
-      if (options.decision && label === "research-other") {
+      if (options.decision && label === "impl-other" && !sequence.includes("decision")) {
         await editing.promise;
-        return { status: "ok", algorithm: "a", oracle_files: "f", plan: "A or B", waits_for: ["owner"] };
+        return { status: "blocked", summary: "A or B", waits_for: ["owner"] };
       }
-      if (options.decision && label === "decide-other") {
+      if (options.decision && label.startsWith("lead-") && mattersOf(prompt).some(({ kind }) => kind === "stuck")) {
         sequence.push("decision");
-        return { decision: "go_on", text: "use approach B" };
+        return { rulings: mattersOf(prompt).map(({ id }) => ({ id, decision: "go_on", text: "use approach B" })) };
       }
       if (options.decision && label === "impl-other") {
         sequence.push("item resumes");
@@ -172,7 +172,7 @@ function fixture() {
       return base(prompt, label);
     };
     try {
-      const result = await runSpur({ target: "T", backends: ["cpu"], max_waves: 3, optimize_rounds: 0, agents, chief_change: target, ...options.args,
+      const result = await runSpur({ target: "T", backends: ["cpu"], max_waves: 3, agents, chief_change: target, ...options.args,
         ...(options.effort && { effort: { code: options.effort } }) }, answer, {
         cwd, journal, runtime, conversations: true, signal: abort.signal, onCall: (call) => seen.set(call.label, call),
       });
@@ -248,14 +248,15 @@ describe("chief local changes", () => {
     expect(result.value.landed).toContain("other");
   });
 
-  it("resumes a parked project item through a fresh decision reader during the edit", async () => {
+  it("resumes a parked project item through its lead during the edit", async () => {
     const result = await fixture().run({ decision: true });
     expect(result.sequence).toEqual(["edit begins", "decision", "item resumes", "edit resumes", "review begins", "review ends"]);
-    const decision = result.calls.find(({ label }) => label === "decide-other")!;
+    const decision = result.calls.find(({ prompt, label }) => label.startsWith("lead-") && prompt.includes("(stuck)"))!;
     expect(decision.opts.readOnly).toBe(true);
-    expect(decision.opts.resume).toBeUndefined();
+    // The chief's own conversation is busy with the edit.
+    expect(decision.opts.resume?.child).not.toBe("chief-1");
     expect(decision.prompt).toContain("A or B");
-    expect(result.calls.find(({ label }) => label === "impl-other")!.prompt).toContain("DECISION: use approach B");
+    expect(result.calls.findLast(({ label }) => label === "impl-other")!.prompt).toContain("use approach B");
     expect(result.value.landed).toContain("other");
     expect(result.events).toEqual(success);
   });
@@ -297,7 +298,7 @@ describe("chief local changes", () => {
     expect((await w.run()).events).toEqual(success);
     const revision = w.head();
     const cheaper = repairs.map(() => [100, 10, 100] as const);
-    for (const args of [{ speed_beside: true }, { compute: { enabled: false } }, { backends: ["cpu", "cuda"] }, { law: "Additional acceptance requirements" }]) {
+    for (const args of [{ require_perf: true }, { compute: { enabled: false } }, { backends: ["cpu", "cuda"] }, { law: "Additional acceptance requirements" }]) {
       for (const rows of [cheaper, repairs]) {
         const pending = await w.run({ revision, args, rows });
         expect(pending.events).toEqual(["active"]);
@@ -390,7 +391,7 @@ describe("chief local changes", () => {
     const blocked = await w.run({ revision, fault: "weaker" });
     expect(blocked.events).toEqual(["landed", "active", "reverse", "reverting", "candidate", "checked", "reverse_failed"]);
     expect(w.head()).toBe(later);
-    const mismatch = await w.run({ revision, args: { speed_beside: true } });
+    const mismatch = await w.run({ revision, args: { require_perf: true } });
     expect(mismatch.events).toEqual(["reverse_failed"]);
     expect(mismatch.reviews).toHaveLength(0);
     expect(w.head()).toBe(later);
@@ -474,11 +475,11 @@ describe("chief local changes", () => {
     } as unknown as Trunk;
     const run = await openRun({
       runId: "suite", signal: new AbortController().signal, ending: new AbortController().signal,
-      phase() {}, log() {}, fact() {}, receive() {}, cancel() {}, decide: async () => { throw Error(); },
+      phase() {}, log() {}, fact() {}, receive() {}, cancel() {},
       call: async ({ label }) => label.startsWith("culprits-")
         ? { cause: "branches", summary: "bad", culprits: [{ slug: "c", why: "repair it" }] }
         : { branch: "dev" },
-    }, { settings: readSettings({ merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk, wait: async () => {} });
+    }, { settings: readSettings({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk, wait: async () => {} });
     if ("stopped" in run) throw Error("setup failed");
     const items = lifecycle(run);
     const merges = merging(run, items, landings(run, items), lastly(run));
@@ -493,7 +494,7 @@ describe("chief local changes", () => {
     }
     const item = { ...ITEM, slug: "c", kind: "capability" } as const;
     const entry: Queued = {
-      task: { item, round: 1, touches: [], rewrites: [] }, work: { item, required: ["cpu"], research: null },
+      task: { item, round: 1, touches: [], rewrites: [] }, work: { item, required: ["cpu"] },
       done: { slug: "c", kind: item.kind, branch: "spur/c", merge: "bad", closes: [], evidence: [] },
     };
     run.untested.set("c", entry);

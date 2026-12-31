@@ -12,7 +12,7 @@ import { findWorkspaceRoot, readRunView } from "@tack/lab";
 import { cost } from "./cost.js";
 import { chainOf, pace } from "./pace.js";
 import { runProgress } from "./progress.js";
-import { isPipeline, type RunView } from "./runs.js";
+import type { RunView } from "./runs.js";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession } from "@tack/devkit";
 import { describeWorkflow, providers, type Workflows, type WorkflowsConfig } from "./host.js";
@@ -49,7 +49,6 @@ export async function spurRequest(deps: WebDeps, request: Request): Promise<Resp
   const board = deps.workflows.board;
   // A run and those it carries on count as one.
   const paces = (run: RunView) => {
-    if (isPipeline(run)) return {};
     const chain = chainOf(board, run);
     return { pace: pace(chain), cost: cost(chain) };
   };

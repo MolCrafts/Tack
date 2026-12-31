@@ -75,7 +75,7 @@ export class Places {
  * Who goes first: what ends work already paid for. A merge frees finished
  * items, a census keeps everyone else busy, and of an item's steps the later go first.
  */
-const ORDER = ["Bootstrap", "Deliver", "Lead", "Chief", "Census", "Decide", "Verify", "Optimize", "Simplify", "Review", "Port", "Ledger", "Implement", "Research"];
+const ORDER = ["Deliver", "Lead", "Chief", "Census", "Review", "Implement"];
 
 export const rankOf = (phase: string): number => {
   const at = ORDER.indexOf(phase);

@@ -66,7 +66,7 @@ export class Briefs {
     const id = this.areaOf(area);
     const brief = id === undefined ? undefined : this.kept.get(id);
     const parts = NAMES.filter((name) => brief?.[name] && (!facts || PARTS[name].facts)).map((name) => `${PARTS[name].title}: ${brief![name]}`);
-    return parts.length === 0 ? "" : `AREA BRIEF of ${id}, kept by those who worked here before you; where the files say something else, the files are right:\n${parts.join("\n")}\n\n`;
+    return parts.length === 0 ? "" : `AREA BRIEF of ${id}, from those who worked here before; where it differs, the files are right:\n${parts.join("\n")}\n\n`;
   }
 
   /** Takes over what agents wrote; returns what was cut or refused, to be logged. */

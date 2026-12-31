@@ -15,7 +15,6 @@ import type { AgentProfile } from "@tack/devkit";
 import type { Change } from "./chief-change.js";
 import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
-import type { Handed, Handover } from "./handover.js";
 import type { ResourceObservation } from "./pareto.js";
 import type { Tuned } from "./tuning.js";
 import { decided, type Done, type Item, OWNER, type Report, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
@@ -35,8 +34,6 @@ export type Entry =
   | { e: "agent"; key: string; worker: Worker }
   /** An agent ended, with or without an answer: what it cost (../profile.ts reads it). `waitMs`: until it had a place; `prompt`: characters it was told. */
   | { e: "spent"; key: string; label: string; phase: string; item?: string; answered: boolean; ms: number; waitMs: number; prompt: number; profile?: AgentProfile }
-  /** Git HEAD of the worktree right before an idempotent step began (for clean retry on crash). */
-  | { e: "step_base"; key: string; head: string }
   /** The host took no further agent just then: the step did not start after all. */
   | { e: "refused"; key: string }
   | { e: "answer"; key: string; value: unknown }
@@ -181,9 +178,6 @@ export class Journal {
   private readonly before = new Map<string, Worker>();
   /** Who worked on each step last, the newest at the end; not those of another version of Tack. */
   private readonly workers = new Map<string, Worker>();
-  /** Recorded pre-step worktree HEAD commit per step key, for clean reset after a hard crash. */
-  private readonly bases = new Map<string, string>();
-
   private constructor(
     private readonly entries: Written[],
     private file: number | undefined,
@@ -295,17 +289,6 @@ export class Journal {
       .map(([key, { value }]) => ({ key, slug: key.split("/")[0]!, ruling: value as Ruling }));
   }
 
-  /** What the agents of an item handed on, oldest first. */
-  handovers(slug: string): Handed[] {
-    return [...this.answers]
-      .flatMap(([key, { value, at }]) => {
-        const handover = key.startsWith(`${slug}/`) ? (value as { handover?: Handover } | null)?.handover : undefined;
-        return handover === undefined ? [] : [{ at, handed: { ...handover, step: key.slice(key.lastIndexOf("/") + 1) } }];
-      })
-      .sort((a, b) => a.at - b.at)
-      .map(({ handed }) => handed);
-  }
-
   /** An agent started on this step and gave no answer: what it did may still be lying around. */
   cutOff(key: string): boolean {
     return (this.started.get(key) ?? -1) > (this.answers.get(key)?.at ?? -1);
@@ -316,16 +299,6 @@ export class Journal {
     const worker = this.cutOff(key) ? this.before.get(key) : undefined;
     this.before.delete(key);
     return worker;
-  }
-
-  /** Whether a resumable worker conversation is still queued for this cut-off step. */
-  hasWorker(key: string): boolean {
-    return this.cutOff(key) && this.before.has(key);
-  }
-
-  /** Pre-step worktree HEAD recorded before a step began, if any. */
-  stepBase(key: string): string | undefined {
-    return this.bases.get(key);
   }
 
   /** An agent was asked for this step, whether it answered or not. */
@@ -440,7 +413,7 @@ export class Journal {
     else if (entry.e === "agent") {
       this.workers.delete(entry.key);
       this.workers.set(entry.key, entry.worker);
-    } else if (entry.e === "step_base") this.bases.set(entry.key, entry.head);
+    }
   }
 }
 

@@ -158,7 +158,8 @@ export class Calls {
         begun = true;
         this.used += 1;
         journal.write({ e: "begin", key });
-        const effort = this.deps.effort?.(call.label, call.phase);
+        // What the lead said of this item goes before what holds for the whole step.
+        const effort = call.effort ?? this.deps.effort?.(call.label, call.phase);
         const answer = ((await this.deps.call({ ...call, prompt, ...(effort !== undefined && { effort }), started: (worker) => journal.write({ e: "agent", key, worker }), profiled: (one) => (profile = one) })) ?? null) as T | null;
         // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
         if (answer === null) signal.throwIfAborted();

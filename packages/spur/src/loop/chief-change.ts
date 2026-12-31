@@ -83,9 +83,8 @@ export function chiefChange(run: Run) {
     usable: run.usable.map((b) => [b.name, run.where(b), b.build, b.test, settings.oracleSpeedup(b.name)]),
     remote: settings.remoteOn, local: settings.localOn, compute: settings.compute, clusters: settings.clusters,
     agents: settings.agents, maxAgents: settings.maxAgents, ahead: settings.ahead, cpuFirst: settings.cpuFirst, buildOnly: settings.allowBuildOnly,
-    speedBeside: settings.speedBeside, requirePerf: settings.requirePerf, minSpeedup: settings.minSpeedup, gpuMinSpeedup: settings.gpuMinSpeedup,
-    optimize: settings.optimizeRounds, maxOptimize: settings.maxOptimizeRounds, gain: settings.minRoundGain,
-    attempts: settings.maxItemAttempts, review: settings.reviewOn, verifiers: settings.verifiers,
+    requirePerf: settings.requirePerf, minSpeedup: settings.minSpeedup, gpuMinSpeedup: settings.gpuMinSpeedup,
+    attempts: settings.maxItemAttempts,
     delivery: settings.deliver, merge: settings.merge, batch: settings.mergeBatch, effort: effortsOf(settings),
   }, (_, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)).digest("hex");
   let owner: Awaited<ReturnType<typeof claim>> | undefined;

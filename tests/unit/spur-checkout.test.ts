@@ -114,7 +114,7 @@ describe("the checkout of a run", () => {
     const t = plugin(scratch());
     const first = t.start(sub, LOCAL);
     const prompt = await t.next();
-    expect(prompt).toContain(`/tmp/tack-work/x-${checkoutOf(root).key}/<slug>/`);
+    expect(prompt).toContain("CENSUS round 1");
     expect([existsSync(join(root, ".tack", "spur")), existsSync(join(sub, ".tack"))]).toEqual([true, false]);
     await expect(t.start(root, LOCAL)).rejects.toThrow("is already at work in");
     await expect(t.start(linked, { ...LOCAL, target_branch: "dev" })).rejects.toThrow("is already at work in");

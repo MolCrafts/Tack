@@ -13,7 +13,6 @@
  * they finish is done, one they put back is open again, and one they write is
  * taken like any other.
  */
-import { prose } from "../delivery/github.js";
 import type { Item } from "../loop/types.js";
 import type { Backlog, Entry, EntryState, Outcome, Place } from "./backlog.js";
 import { type Lease, type Leases, latest } from "./leases.js";
@@ -64,6 +63,7 @@ const FORGOTTEN_MS = 30 * 60_000;
 export const usable = (slug: unknown): slug is string => typeof slug === "string" && /^[A-Za-z0-9](?:[\w-]|\.(?!\.|lock$|$))*$/.test(slug) && slug.length <= 100;
 /** Where things are on this machine is nobody's business and of no use elsewhere. */
 const placeless = (text: string) => text.replace(/(^|[\s"'`(=:,])(?:\/[^\s/"'`),:]+){2,}(?=\/|[\s"'`),:]|$)/g, (path, before: string) => `${before}…/${path.split("/").at(-1)}`);
+const prose = (text: string): string => text.replace(/[@#\p{Cc}]/gu, " ").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/\s+/g, " ").trim().slice(0, 1800);
 export const shown = (text: string): string => prose(placeless(text));
 /** A title is plain text everywhere: nothing in it is escaped. */
 export const titled = ({ title, slug }: Item): string => placeless(title).replace(/[@\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200) || slug;

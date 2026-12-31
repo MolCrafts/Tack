@@ -13,7 +13,6 @@
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -22,12 +21,7 @@ import { agentOf, projectDir, sessionCwd } from "@tack/devkit";
 import { openBacklog } from "./backlog/backlog.js";
 import { local } from "./backlog/local.js";
 import { checkoutOf, clash, type Place, placeOf } from "./checkout.js";
-import { deployments, mostCalls, planFor } from "./core/config.js";
-import { stages } from "./core/pipeline.js";
-import { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
 import { SeriesEvents } from "./core/engine.js";
-import { runSeries } from "./core/series.js";
-import type { Compute } from "./benchmark/execute.js";
 import { ASK_GPUS, gpuBudget, withGpus } from "./gpus.js";
 import { needRein, parseConfig, providers, type Workflows } from "./host.js";
 import { every, pulse } from "./pulse.js";
@@ -49,12 +43,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
 import { mountSpurWeb, type SpurWebContext } from "./web.js";
 
-export { Extensions, EXTENSIONS_SERVICE } from "./core/extensions.js";
-export type { GapSource, Gap } from "./discovery/gaps.js";
-export type { Strategy, Context as StrategyContext } from "./strategies/patch.js";
-export type { Patch, Edit } from "./core/repository.js";
-export type { Deployment } from "./core/config.js";
-export type { Pipeline, Decision } from "./core/pipeline.js";
 const SPUR_VERSION = (createRequire(import.meta.url)("../package.json") as { version?: string }).version;
 
 export const name = "tack-spur";
@@ -67,14 +55,13 @@ const runtime = { revision: typeof __SPUR_REVISION__ === "string" ? __SPUR_REVIS
 const HEADLESS_SERVICE = "headlessStartup";
 
 export { LOOP } from "./loop/meta.js";
-export { JUDICIOUS_NOTE, workerPrompt } from "./core/prompt.js";
+export { workerPrompt } from "./core/prompt.js";
 export { RunBoard } from "./runs.js";
 export { describeWorkflow, parseConfig, providers, type Workflows, type WorkflowsConfig } from "./host.js";
 
 type Context = WorkflowEvents & Taps & Partial<SpurWebContext> & {
   tools: { register(definition: unknown): () => void };
   workflowEngine: WorkflowEngine;
-  provide?(name: string, service: Extensions):unknown;
   get(name: string): unknown;
   effect(execute: () => () => void, label?: string): void;
   logger: { warn(message: string): void; info(message: string): void };
@@ -90,10 +77,7 @@ interface ToolExec {
 
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = parseConfig(rawConfig);
-  const adapters = deployments((rawConfig as { adapters?: unknown } | undefined)?.adapters);
   const events = new SeriesEvents(ctx, config.sandboxReaders);
-  const extensions = new Extensions();
-  ctx.provide?.(EXTENSIONS_SERVICE, extensions);
   // Runs started here are also recorded in the session's workspace (molab format); DSH's workspaces are read at each run.
   const workspaceDirs = (): string[] => {
     try {
@@ -131,22 +115,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       const checkout = checkoutOf(workspace);
       const cwd = checkout.root;
       const changing = request.args?.chief_change !== undefined;
-      if (changing && request.args?.pipeline !== undefined) throw new Error("chief_change needs a classic run");
-      const adapter =
-        request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === cwd || d.checkout === realpathSync(workspace));
-      const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
-      if (changing || (plan?.review ?? request.args?.review !== false)) needRein((service) => ctx.get(service), changing);
-      const meta = plan
-        ? {
-            ...LOOP,
-            description: "Spur " + plan.pipeline.join(" → "),
-            phases: adapter
-              ? stages(plan.pipeline, plan.review, !!plan.resumeFrom)
-              : ["Discovery", "Research", "Summary"].map((title) => ({ title })),
-          }
-        : LOOP;
+      if (changing) needRein((service) => ctx.get(service));
       const place = placeOf(checkout, request.args);
-      const other = plan === undefined ? [...working].find(([, one]) => clash(one, place)) : undefined;
+      const other = [...working].find(([, one]) => clash(one, place));
       if (other !== undefined) {
         const [id, its] = other;
         const instead = its.root === cwd ? "" : `. A run in another worktree of the same repository needs a target_branch and a branch_prefix of its own (that one has ${its.target ?? "no branch"} and ${its.prefix})`;
@@ -161,17 +132,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       const known = providers((service) => ctx.get(service));
       if (changing && (!journals || provider !== "codex" || !known.includes(provider) || ctx.get(HEADLESS_SERVICE) !== undefined)) throw new Error("chief_change needs tack web with persistent journals, codex and rein");
       if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
-      const engine = plan
-        ? events.engine(ctx.workflowEngine, (steps) =>
-            runSeries(steps, cwd, plan, adapter, {
-              sessionId: String(request.parent.session.id),
-              ...extensions.resolve(adapter?.extensions),
-              compute: ctx.get("tackCompute") as Compute | undefined,
-            }),
-            mostCalls(plan, adapter),
-            config.stallTimeoutMs,
-          )
-        : events.engine(ctx.workflowEngine, async (steps) => {
+      const engine = events.engine(ctx.workflowEngine, async (steps) => {
             // Ledger, evidence and worktrees go here (loop/settings.ts, core/prompt.ts).
             const home = projectDir(cwd, "spur");
             const journal = Journal.open(steps.runId, {
@@ -252,26 +213,22 @@ export function apply(ctx: Context, rawConfig: unknown): void {
             }
           }, Infinity, config.stallTimeoutMs);
       const launched = launch({ ...deps, engine }, followers, {
-        meta,
-        ...(adapter && { labRoot: adapter.labRoot }),
+        meta: LOOP,
         ...(request.args !== undefined && { args: request.args }),
         provider,
-        ...(plan && config.maxTotalAgents !== undefined && { maxTotalAgents: config.maxTotalAgents }),
         parent: request.parent,
         cwd: workspace,
         ...(request.toolCall !== undefined && { toolCall: request.toolCall }),
         ...(request.background !== undefined && { background: request.background }),
         ...(request.signal !== undefined && { signal: request.signal }),
       });
-      if (plan === undefined) {
-        working.set(launched.runId, place);
-        const free = () => void working.delete(launched.runId);
-        launched.result.then(free, free);
-      }
-      if (config.resumeOnStart && !plan && launched.jobId !== undefined) {
+      working.set(launched.runId, place);
+      const free = () => void working.delete(launched.runId);
+      launched.result.then(free, free);
+      if (config.resumeOnStart && launched.jobId !== undefined) {
         void launched.result.then(({ stopReason, error }) => stopReason === "error" && !isFatalMessage(error) && again(launched.runId));
       }
-      return { ...launched, provider, name: meta.name };
+      return { ...launched, provider, name: LOOP.name };
     },
   };
   const resumer: Resumer = { board, workflows, agentOf: (sessionId) => agentOf<Agent>((service) => ctx.get(service), sessionId), journals: config.persist ? journalDirectory() : undefined, logger: ctx.logger };
@@ -295,12 +252,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const run = defineTool({
     name: "spur_run",
     description:
-      "For independently verified runs set args.pipeline to [dev], [opt] or [dev,opt], target, target_branch, goal, compute and deliver (local or pr). Optional review=rein has Rein review the verified commit before it is delivered. Unconfigured projects return a researched gap only. Without pipeline, run the classic loop on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/rein, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Spur panel. Pass spur's documented `args` (target, goal, oracle, compute, ...).",
+      "Unattended development of a project towards a goal, for as long as there is something to do. A census finds what is needed and what depends on what; a lead takes the items on; one worker does each of them, from research where it is needed to the tests; a reviewer who wrote none of it checks it; and the lead merges it, or a PR is opened. With a reference implementation (oracle) results are held to it, and speed too, on every backend; compute goes through molq. Each agent runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Spur panel. Pass spur's documented `args` (target, goal, oracle, compute, ...).",
     parameters: {
       args: { type: "object", additionalProperties: true, properties: {
         chief_change: {
           type: "object", additionalProperties: false,
-          description: "Classic only. Authorize the chief to edit Spur with tests, check, obtain Rein approval and advance an unoccupied local Tack branch. Never push.",
+          description: "Authorize the chief to edit Spur with tests, check, obtain Rein approval and advance an unoccupied local Tack branch. Never push.",
           properties: { checkout: { type: "string", required: true }, branch: { type: "string", required: true }, check: { type: "string", required: true } },
         },
       }, description: "spur's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },

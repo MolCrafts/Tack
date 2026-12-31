@@ -1,14 +1,12 @@
 /**
  * An agent that is asked again and again while the run goes, in one
  * conversation: a lead or the chief. It knows what was said before, and holds
- * no place in between. After TURNS turns a new agent takes over, from what
- * its full prompt tells it: a longer conversation costs more each time.
+ * no place in between. A new agent takes over only where that conversation
+ * gives no answer, from what the full prompt tells it.
  */
 import type { AgentCall, Worker } from "../core/engine.js";
 import type { Calls } from "./calls.js";
 import type { Journal } from "./journal.js";
-
-const TURNS = 20;
 
 export class Talk {
   private turns: number;
@@ -46,7 +44,7 @@ export class Talk {
 
   private conversation(): Worker | undefined {
     if (this.turns === 0) return this.first();
-    return this.turns % TURNS === 0 ? undefined : this.deps.journal.lastWorker(`${this.name}-`);
+    return this.deps.journal.lastWorker(`${this.name}-`);
   }
 
   private alone<T>(work: () => Promise<T>): Promise<T> {

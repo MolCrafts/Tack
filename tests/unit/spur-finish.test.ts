@@ -198,7 +198,7 @@ describe("the last stage in the loop", () => {
     const it: Finisher = { finish: async (request) => (asked.push(request), { done: [], left: left(request) }), untracked: async () => new Set(), sweep: async () => ({ removed: [], left: [] }), kept: async () => [] };
     return { it, asked };
   };
-  const args = { optimize_rounds: 0, max_waves: 1, backends: ["cpu"], compute: { enabled: false }, build_slots: { cluster: "testbox" } };
+  const args = { max_waves: 1, target_branch: "dev", backends: ["cpu"], compute: { enabled: false }, build_slots: { cluster: "testbox" } };
 
   it("runs for every item that ended, without an agent, and for the run's own worktrees at the end", async () => {
     const { it, asked } = recorder();
@@ -209,8 +209,8 @@ describe("the last stage in the loop", () => {
     expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/suite", "spur/green"]);
     expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
-    expect(prompt).toContain("goes in /tmp/tack-work/engine-0a1b2c3d/<slug>/ and nowhere else");
-    expect(prompt).toContain("never a file per case");
+    expect(prompt).toContain("scratch go in /tmp/tack-work/engine-0a1b2c3d/<slug>/, where the next step finds them");
+    expect(prompt).toContain("Commit no logs, timings, host paths or job ids.");
   });
 
   it("tries again what it could not remove, and says at the end what is still there", async () => {

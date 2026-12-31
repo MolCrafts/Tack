@@ -47,13 +47,13 @@ export interface RunView {
   description: string;
   phases: { title: string; detail?: string }[];
   /** Set for runs started by this plugin. */
-  saved?: { provider: string; sessionId: string; cwd: string; labRoot?: string; args?: unknown; jobId?: string };
+  saved?: { provider: string; sessionId: string; cwd: string; args?: unknown; jobId?: string };
   journalLocation?: { root: string; execution: string };
   status: RunStatus;
   phase?: string;
   agents: RunAgent[];
   lines: RunLine[];
-  /** What the loop reported about itself; a pipeline and a script of the model report nothing. */
+  /** What the loop reported about itself; a script of the model reports nothing. */
   facts?: RunFacts;
   startedAt: string;
   endedAt?: string;
@@ -73,8 +73,7 @@ export interface RunView {
   stopPolicy?: StopPolicy;
 }
 
-/** A run of dev and opt stages (./core/series.ts), not of the loop. */
-export const isPipeline = (run: Pick<RunView, "saved">): boolean => (run.saved?.args as { pipeline?: unknown } | undefined)?.pipeline !== undefined;
+
 
 interface Info {
   id: unknown;
@@ -328,8 +327,7 @@ export class RunBoard {
 
   /** End a run started here once the steps under way have answered: nothing they did is lost. */
   end(runId: string): boolean {
-    // A pipeline has no steps to stop between.
-    const live = (this.runs.get(runId)?.saved?.args as { pipeline?: unknown } | undefined)?.pipeline === undefined ? this.live.get(runId) : undefined;
+    const live = this.live.get(runId);
     if (live?.end !== undefined) this.askedToEnd(runId, "asked to end after its steps");
     live?.end?.();
     return live?.end !== undefined;
@@ -353,10 +351,6 @@ export class RunBoard {
       this.cancel(runId, reason);
       return { stopped: true, status: "cancelled" };
     }
-    const run = this.runs.get(runId);
-    if (run !== undefined && isPipeline(run)) {
-      throw new Error("a pipeline run only supports immediate cancel");
-    }
     if (live.tell !== undefined) {
       if (policy === "after_steps") this.askedToEnd(runId, "asked to end after its steps");
       return { stopped: true, status: live.tell({ kind: "stop", policy }) };
@@ -370,7 +364,7 @@ export class RunBoard {
   /** Tell a run of the loop started here something; returns its answer, or throws with the reason. */
   tell(runId: string, message: Message): string {
     const live = this.live.get(runId);
-    if (live?.tell === undefined || isPipeline(this.runs.get(runId)!)) throw new Error(`run ${runId} is not a live run of the spur loop`);
+    if (live?.tell === undefined) throw new Error(`run ${runId} is not a live run of the spur loop`);
     return live.tell(message);
   }
 

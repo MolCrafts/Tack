@@ -70,7 +70,7 @@ describe("the swarm", () => {
 
   it("names the items that went to another stage, and none that is new", () => {
     const at = (slug: string, stage: string, x: number) => ({ item: mark(slug, "working", { stage }), x, y: 0 });
-    const flights = moved([at("a", "Queue", 1), at("b", "Queue", 2)], [at("a", "Research", 5), at("b", "Queue", 3), at("c", "Queue", 4)]);
+    const flights = moved([at("a", "Queue", 1), at("b", "Queue", 2)], [at("a", "Implement", 5), at("b", "Queue", 3), at("c", "Queue", 4)]);
     expect(flights.map(({ slug, from, to }) => [slug, from.x, to.x])).toEqual([["a", 1, 5]]);
   });
 });

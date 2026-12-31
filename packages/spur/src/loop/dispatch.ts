@@ -17,8 +17,8 @@ export interface Rounds {
   closeRound(look: boolean, last: boolean): Promise<void>;
 }
 
-export function dispatcher(run: Run, { researchTask, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
-  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, placed, resting, conflict, crowd, there, readAhead, inFlight, affordable, wait, wake } = run;
+export function dispatcher(run: Run, { writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
+  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, placed, resting, conflict, crowd, there, inFlight, affordable, wait, wake } = run;
   const { agents, ahead, mergeBatch, maxFailWaves, maxWaves, clusters, localOn } = settings;
 
   /** Bounded recovery watcher when all remote compute clusters are temporarily closed/unreachable. */
@@ -47,9 +47,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
   }
 
   /** Places no item holds. Merges, censuses and bookkeeping keep none: they go first when one frees. */
-  const open = () => places.size - plain(placed([...writing.values(), ...researching.values()]));
-  /** Whether another item may be read: those whose order or plan is with the lead will want a place again. */
-  const openToRead = () => open() > 0 && plain(researching.values()) < places.size;
+  const open = () => places.size - plain(placed(writing.values()));
 
   function dispatch(): void {
     if (state.failStreak >= maxFailWaves * Math.ceil(agents / 2)) state.halt ??= "fail_streak";
@@ -72,8 +70,7 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
     const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || Boolean(task.item.continue_branch);
     // Only what is held back is left, and nothing goes on that could wake the chief to let it go: it begins.
-    const queued = [...ready, ...pool];
-    if (state.holdNew && inFlight() === 0 && !busy.chief && queued.length > 0 && !queued.some(itemStarted)) {
+    if (state.holdNew && inFlight() === 0 && !busy.chief && pool.length > 0 && !pool.some(itemStarted)) {
       state.holdNew = false;
       log("nothing that was begun is left: new items begin again");
     }
@@ -88,22 +85,22 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
     const mergePressure = readyMerges + reconciling.size >= Math.max(mergeBatch * 2, 4);
     const redPressure = knownRed.size > 0;
     const remoteDown = !localOn && clusters.length > 0 && state.clusterLoad.size > 0 && clusters.every((name) => state.clusterLoad.get(name)?.open === false);
-    if (remoteDown && !state.remoteWait && inFlight() === 0 && (ready.length > 0 || pool.length > 0 || (state.dry === undefined && more()))) {
+    if (remoteDown && !state.remoteWait && inFlight() === 0 && (pool.length > 0 || (state.dry === undefined && more()))) {
       spawn(waitForRemote());
       return;
     }
     const freshCap = mergePressure || redPressure ? Math.max(1, Math.floor(places.size / 2)) : places.size;
     let short = false;
 
-    // Writing first: critical-path prerequisites unblocking parked items, then unfinished branches, then the area with the fewest at work, then the items that share the fewest files with those being written.
+    // First what parked items wait for, then unfinished branches, then the area with the fewest at work, then the items that share the fewest files with those being written.
     const doneNow = there();
     /** What the chief put first goes before what others wait for. */
     const depScore = (task: Task) => (state.first.includes(task.item.slug) ? 1000 : 0) + depsGraph.priority(task.item.slug, doneNow);
-    const byCrowd = ready
+    const byCrowd = pool
       .map((task) => ({ task, priority: depScore(task), order: crowd(task) }))
       .sort((a, b) => b.priority - a.priority || a.order - b.order)
       .map((entry) => entry.task);
-    const goesOn = (task: Task) => task.retry !== undefined || task.begun === true || depScore(task) > 0;
+    const goesOn = (task: Task) => itemStarted(task) || depScore(task) > 0;
     for (const task of [
       ...byCrowd.filter(goesOn),
       ...gates.evenly(
@@ -118,10 +115,10 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
         continue;
       }
       if (onlyStarted && !itemStarted(task)) continue;
-      if (remoteDown) continue;
+      if (remoteDown || (mergePressure && !itemStarted(task))) continue;
       const missingDeps = depsGraph.unresolved(slug, doneNow);
       if (missingDeps.length > 0) {
-        ready.splice(ready.indexOf(task), 1);
+        pool.splice(pool.indexOf(task), 1);
         parked.set(slug, { task, on: missingDeps });
         tell(slug, { state: "parked", note: `after ${missingDeps.join(", ")}` });
         continue;
@@ -142,46 +139,14 @@ export function dispatcher(run: Run, { researchTask, writeTask, undecided, decid
         break;
       }
       waits.delete(slug);
-      ready.splice(ready.indexOf(task), 1);
-      claims.set(slug, { touches: task.touches, rewrites: task.rewrites, changes: task.changes ?? [] });
+      pool.splice(pool.indexOf(task), 1);
+      claims.set(slug, { touches: task.touches, rewrites: task.rewrites });
       writing.set(slug, task);
       tell(slug, { state: "writing", attempt: (task.retry?.attempt ?? 0) + 1, note: undefined });
       log(`writing ${slug}${task.retry ? ` (attempt ${task.retry.attempt + 1})` : ""}: ${plain(writing.values())}/${places.size} places taken`);
       spawn(writeTask(task));
     }
 
-    // Research takes the places writing leaves, until `research_ahead` items are read and not written: code changes, and a plan gets old.
-    // Pause brand-new research under merge queue saturation or when all remote compute clusters are down.
-    if (!mergePressure && !remoteDown) {
-      const highPriority = pool.filter((one) => one.item.continue_branch || goesOn(one)).sort((a, b) => depScore(b) - depScore(a));
-      for (const task of [
-        ...highPriority,
-        ...gates.evenly(
-          pool.filter((one) => !(one.item.continue_branch || goesOn(one))),
-          [...writing.values(), ...ready, ...researching.values()],
-          state.shares,
-        ),
-      ]) {
-        if (onlyStarted && !itemStarted(task)) continue;
-        if (!isTooling(task) && !openToRead()) continue;
-        if (!isTooling(task) && !task.item.continue_branch && !goesOn(task) && readAhead()) continue;
-        const missingDeps = depsGraph.unresolved(task.item.slug, doneNow);
-        if (missingDeps.length > 0) {
-          pool.splice(pool.indexOf(task), 1);
-          parked.set(task.item.slug, { task, on: missingDeps });
-          tell(task.item.slug, { state: "parked", note: `after ${missingDeps.join(", ")}` });
-          continue;
-        }
-        if (redPressure && !goesOn(task) && !isTooling(task) && plain(writing.values()) + plain(researching.values()) >= freshCap) continue;
-        if (!affordable()) {
-          short = true;
-          break;
-        }
-        pool.splice(pool.indexOf(task), 1);
-        researching.set(task.item.slug, task);
-        spawn(researchTask(task));
-      }
-    }
     if (short && inFlight() === 0) {
       state.halt = "budget";
       return;

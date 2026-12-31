@@ -5,17 +5,23 @@
  * whether a number is within tolerance) is an agent's, returned through a
  * schema and then gated here.
  *
- * An item moves pool → ready → writing → merge queue → merged, or
- * to the ledger as blocked, or back to ready on its kept branch. What a run
- * knows is in ./run.ts; ./lifecycle.ts moves an item, and the rounds are
- * ./census.ts, ./merging.ts or ./delivering.ts, and ./closing.ts. `dispatch`
- * (./dispatch.ts) runs whenever something finished and fills every free
- * place: there are no waves.
+ * Five roles do the work, each one conversation that stays open: the census
+ * finds the needs and what depends on what, the lead of an area takes them on and
+ * says what is merged, a worker does one item from start to end, a reviewer checks
+ * it, and where a run has several areas a chief of staff sees to the whole. All
+ * else is done by program.
+ *
+ * An item moves pool → writing → its lead → merge queue → merged, or to the
+ * ledger as blocked, or back to the pool on its kept branch. What a run knows is
+ * in ./run.ts; ./lifecycle.ts moves an item, and the rounds are ./census.ts,
+ * ./merging.ts or ./delivering.ts, and ./closing.ts. `dispatch` (./dispatch.ts)
+ * runs whenever something finished and fills every free place: there are no
+ * waves.
  *
  * Where the run was given the project's commands (`merge`), finished branches
  * go into the target branch at once after a quick check, and the complete
  * suites follow there (./trunk.ts). What breaks them is taken out again and
- * goes back to its author.
+ * goes back to its worker.
  */
 import type { HostSteps } from "../core/engine.js";
 import { every } from "../pulse.js";
@@ -28,6 +34,7 @@ import { RENEW_MIN } from "./demand.js";
 import { dispatcher } from "./dispatch.js";
 import { monitorHealth } from "./health.js";
 import { lastly } from "./lastly.js";
+import { ledger } from "./ledger.js";
 import { lifecycle } from "./lifecycle.js";
 import { landings } from "./merged.js";
 import { merging } from "./merging.js";
@@ -51,6 +58,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
   const chief = chiefOf(run, items);
   const dispatch = dispatcher(run, items, { census: census(run, items), merging: merges, ...delivering(run, items, shared), ...closing(run, chief, last) });
   await carryOn(run, items, shared, merges);
+  ledger(run.settings.ledger, deps.cwd).ensure();
   steps.receive(items.receive);
   endWhenAsked(run, steps);
 
@@ -161,7 +169,7 @@ function pace({ deps, state, settings: { agents }, places, calls, journal, log, 
 }
 
 /** What the run says at its end. */
-function resultOf({ state, settings, ground, trunk, branch, usable, where, calls, rounds, pool, ready, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed, skipped }: Run) {
+function resultOf({ state, settings, ground, trunk, branch, usable, where, calls, rounds, pool, parked, depsGraph, mergeQueue, breakers, knownRed, untested, proposed, regressions, of, landed, skipped }: Run) {
   const { deliver, auditSample } = settings;
   const dependencies = depsGraph.snapshot();
   return {
@@ -189,11 +197,11 @@ function resultOf({ state, settings, ground, trunk, branch, usable, where, calls
     blocked: of("blocked").map(({ slug, wave, note }) => ({ slug, wave, why: note.why, branch: note.branch })),
     unfinished: [
       ...mergeQueue.map(({ task, done }) => ({ slug: done.slug, branch: done.branch ?? null, attempt: task.retry?.attempt ?? 0, why: `green, waits for its merge${state.refusal === undefined ? "" : `: ${state.refusal.why}`}` })),
-      ...[...ready, ...pool, ...[...parked.values()].map((entry) => entry.task)].map((task) => ({
+      ...[...pool, ...[...parked.values()].map((entry) => entry.task)].map((task) => ({
         slug: task.item.slug,
         branch: task.retry?.branch ?? null,
         attempt: task.retry?.attempt ?? 0,
-        why: task.retry?.why ?? (task.work === undefined ? "not started" : "researched, not started"),
+        why: task.retry?.why ?? "not started",
       })),
     ],
     /** Nobody began these: what they build on is not merged. The next census brings that in first. */

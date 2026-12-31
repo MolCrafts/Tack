@@ -26,20 +26,16 @@ describe("the GPUs of a run", () => {
     await expect(tool().execute({ args: { target: "x" } }, { agent, signal: new AbortController().signal })).rejects.toThrow(ASK_GPUS);
   });
 
-  it("requires Rein even when project review is off, persistence and a classic run for chief changes", async () => {
+  it("requires Rein, and persistence, for chief changes", async () => {
     const agent = { id: "s", session: { id: "s", header: { cwd: process.cwd() } } };
     const exec = { agent, signal: new AbortController().signal };
-    const args = { compute: { enabled: false }, review: false, chief_change: { checkout: process.cwd(), branch: "test", check: "true" } };
-    for (const review of [false, true]) {
-      await expect(tool(["codex"]).execute({ args: { ...args, review } }, exec)).rejects.toThrow(/chief_change requires Rein.*or omit chief_change$/);
-    }
-    await expect(tool(["codex"]).execute({ args: { compute: args.compute } }, exec)).rejects.toThrow("args.review false");
+    const args = { compute: { enabled: false }, chief_change: { checkout: process.cwd(), branch: "test", check: "true" } };
+    await expect(tool(["codex"]).execute({ args }, exec)).rejects.toThrow(/chief_change requires Rein.*or omit chief_change$/);
     await expect(tool().execute({ args }, exec)).rejects.toThrow("persistent journals");
-    await expect(tool().execute({ args: { ...args, pipeline: ["dev"] } }, exec)).rejects.toThrow("classic");
   });
 
   it("are a whole number, and not needed where no compute is used", () => {
-    expect([gpuBudget(undefined), gpuBudget({ compute: { enabled: false } }), gpuBudget({ pipeline: ["opt"] }), gpuBudget({ compute: { gpu_budget: 0 } })]).toEqual(["unasked", "not needed", "not needed", 0]);
+    expect([gpuBudget(undefined), gpuBudget({ compute: { enabled: false } }), gpuBudget({ compute: { gpu_budget: 0 } })]).toEqual(["unasked", "not needed", 0]);
     expect(() => gpuBudget({ compute: { gpu_budget: "four" } })).toThrow(/whole number/);
     expect(withGpus({ goal: "g", compute: { cpus: 8 } }, 4)).toEqual({ goal: "g", compute: { cpus: 8, gpu_budget: 4 } });
   });

@@ -15,7 +15,7 @@ import { type Call, callsOf } from "../profile.js";
 import type { Journal, Written } from "./journal.js";
 
 /** The steps that take advice, as `tack spur profile` names them. */
-export const ADVISED = ["research", "impl", "port", "simplify", "optimize", "repair", "review", "recheck", "verify", "lead"] as const;
+export const ADVISED = ["impl", "repair", "review", "lead"] as const;
 /** repairs: for each item; tokens (read and written) and minutes: for each agent of the step. */
 export const MEASURES = ["repairs", "tokens", "minutes"] as const;
 
@@ -197,7 +197,7 @@ export class Tuning {
   /** For the chief: what is set now. */
   now(): string {
     const { said, usualRounds } = this.deps;
-    const effort = said.effort ? "set by the person, not yours to change" : Object.entries(this.effort).map(([step, level]) => `${step} ${level}`).join(", ") || "all high";
+    const effort = said.effort ? "set by the person, not yours to change" : Object.entries(this.effort).map(([step, level]) => `${step} ${level}`).join(", ") || "as the lead of each item says";
     const rounds = said.rounds ? `${usualRounds}, set by the person, not yours to change` : Object.entries({ [ALL]: usualRounds, ...this.rounds }).map(([item, times]) => `${item} ${times}`).join(", ");
     return `effort: ${effort}; repair rounds before an item is skipped: ${rounds}`;
   }
@@ -269,7 +269,7 @@ export class Tuning {
     }
     // An item counts for the time in which it was looked at first; after the advice only when no repair can follow any more.
     const items = [...Map.groupBy(its.filter(({ item }) => item !== undefined), ({ item }) => item!)].filter(([slug, of]) => {
-      const looked = of.filter((call) => call.step === "review" || call.step === "verify").map(({ from }) => from);
+      const looked = of.filter((call) => call.step === "review").map(({ from }) => from);
       return looked.length > 0 && Math.min(...looked) >= (since ?? this.since) && (since === undefined || this.deps.ended(slug)) && (proven === undefined || proven(slug));
     });
     return mean(items, ([, of]) => repairsOf(of));

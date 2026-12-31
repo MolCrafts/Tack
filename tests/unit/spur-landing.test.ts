@@ -144,7 +144,7 @@ describe("a branch an earlier run verified", () => {
         },
         impl: (prompt) => ({ status: "green", summary: "", branch: "spur/moved", worktree_path: w.treeOf("moved"), prompt }),
       });
-      const run = merge ? await w.run({ verified, max_waves: 2 }) : await runSpur({ optimize_rounds: 0, max_waves: 2, agents: 4, backends: ["cpu"], target_branch: "dev", verified }, base, { repository: repository(w.dir) });
+      const run = merge ? await w.run({ verified, max_waves: 2 }) : await runSpur({ max_waves: 2, agents: 4, backends: ["cpu"], target_branch: "dev", verified }, base, { repository: repository(w.dir) });
       expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-moved"]);
       expect(run.calls.find((call) => call.label === "impl-moved")!.prompt).toContain("not at the verified commit");
       expect([...run.value.landed].sort()).toEqual(["kept", "moved"]);
@@ -193,7 +193,8 @@ describe("carried on around a merge", () => {
     await w.trunk.test(w.git("rev-parse", "dev"));
     // Every step has its answer, the merge is in the target branch, and nothing says so.
     journal.write({ e: "queued", item: item("b"), round: 1 });
-    for (const label of ["research", "impl", "review", "simplify", "verify"]) {
+    journal.write({ e: "answer", key: "b/0/claim", value: { id: "b/0/claim", decision: "go_on", text: "" } });
+    for (const label of ["impl", "review"]) {
       const answer = agents("", `${label}-b`) as object;
       journal.write({ e: "answer", key: `b/0/${label}-b`, value: label === "impl" ? { ...answer, branch: "spur/b", worktree_path: w.treeOf("b") } : answer });
     }
@@ -229,7 +230,7 @@ describe("carried on around a merge", () => {
     const green = w.git("rev-parse", "dev");
     await w.trunk.test(green);
     expect(result(await w.run()).suites).toEqual({ last_green: green, target: "red", unproven: ["a"] });
-    expect((await runSpur({ optimize_rounds: 0, max_waves: 1 }, happy())).value).toMatchObject({ suites: null });
+    expect((await runSpur({ max_waves: 1 }, happy())).value).toMatchObject({ suites: null });
   });
 
   it("goes on removing what an earlier part of the run could not remove", async () => {
@@ -241,7 +242,7 @@ describe("carried on around a merge", () => {
       sweep: async () => ({ removed: [], left: [] }),
       kept: async () => [],
     });
-    const args = { optimize_rounds: 0, max_waves: 1 };
+    const args = { max_waves: 1 };
     const first = Journal.open("one", { dir });
     await runSpur(args, happy(), { journal: first, finisher: finisher(true) });
     first.close();

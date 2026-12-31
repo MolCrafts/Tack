@@ -125,7 +125,7 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
       impl: async (prompt) => (await new Promise((next) => setTimeout(next, 20)), { status: "green", summary: "", worktree_path: "/w", branch: `spur/${gaps.find(({ slug }) => prompt.includes(slug))!.slug}` }),
       deliver: (prompt) => ({ status: "ok", summary: "", merged: gaps.map(({ slug }) => slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
     });
-    const args = { target: "A", oracle: "B", optimize_rounds: 0, agents: 4, max_waves: 2 };
+    const args = { target: "A", oracle: "B", agents: 4, max_waves: 2 };
     const both = await Promise.all(["ann", "bo"].map(async (login) => runSpur(args, answers(), { backlog: await hub.join(login, login) })));
     const landed = both.flatMap(({ value }) => value.landed);
     expect([...landed].sort()).toEqual(["gb", "irc", "pb", "rpmd"]);
@@ -140,9 +140,9 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
     for (const one of [item("pb"), item("pb-cuda", { kind: "backend", after: ["pb"] }), item("irc")]) await other.add(one);
     await other.claim(item("pb"));
     await other.show();
-    const run = await runSpur({ target: "A", oracle: "B", optimize_rounds: 0, agents: 1, research_ahead: 1, max_waves: 1 }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
+    const run = await runSpur({ target: "A", oracle: "B", agents: 1, research_ahead: 1, max_waves: 1 }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
     expect(run.value.landed).toEqual(["irc"]);
-    expect(run.labels.filter((label) => label.startsWith("research-"))).toEqual(["research-irc"]);
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-irc"]);
     // With nothing left to take, it takes the census for everybody.
     expect(run.calls.find(({ label }) => label.startsWith("census"))!.prompt).toContain("pb: PB (claimed)");
     expect(await states(other)).toEqual({ pb: "claimed", "pb-cuda": "open", irc: "merged" });
@@ -153,7 +153,7 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
     const other = await hub.join("bo", "m2");
     for (const one of [item("gw", { backends: ["cuda"] }), item("gw-next", { backends: ["cpu"], after: ["gw"] }), item("irc", { backends: ["cpu"] })]) await other.add(one);
     await other.show();
-    const run = await runSpur({ target: "A", oracle: "B", optimize_rounds: 0, agents: 4, max_waves: 1, backends: ["cpu"] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "cc", backends: ["cuda"] }], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
+    const run = await runSpur({ target: "A", oracle: "B", agents: 4, max_waves: 1, backends: ["cpu"] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "cc", backends: ["cuda"] }], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
     expect(run.value.landed).toEqual(["irc"]);
     expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-irc"]);
     expect(run.logs.join("\n")).toContain("1 waiting items are for backends this run does not have");
@@ -194,9 +194,9 @@ describe("at scale", () => {
     const areas = ["A", "B", "C"];
     const gaps = (area: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ ...ITEM, slug: `${area.toLowerCase()}-${from + i}`, title: `${area} ${from + i}` }));
     const part = new Map<string, number>();
-    const run = await runSpur({ target: "A", oracle: "B", optimize_rounds: 0, agents: 40, max_waves: 1, areas }, happy({
+    const run = await runSpur({ target: "A", oracle: "B", agents: 40, max_waves: 1, areas }, happy({
       census: (prompt) => {
-        const area = areas.find((one) => prompt.includes(`covers ${one} `))!;
+        const area = areas.find((one) => prompt.includes(`AREA: only ${one} `))!;
         const n = part.get(area) ?? 0;
         part.set(area, n + 1);
         // More than fits in one answer.

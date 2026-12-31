@@ -1,22 +1,21 @@
 /**
- * One item on its way: taken, researched, written and judged; then the merge
- * queue, another attempt on its kept branch, or blocked. Nothing
- * else says how an attempt ended. No person is asked anything: what an item
- * cannot settle by itself is decided by an agent that had no part in it.
+ * One item on its way: taken, written and reviewed, ruled on by its lead;
+ * then the merge queue, another attempt on its kept branch, or blocked.
+ * Nothing else says how an attempt ended. No person is asked anything: what an
+ * item cannot settle by itself its lead does.
  */
-import type { Worker } from "../core/engine.js";
 import { firstLine } from "./calls.js";
 import { FatalRunError } from "./errors.js";
 import { green } from "./gates.js";
 import { stepKey } from "./journal.js";
-import { type Parked, type Run, SILENT_ATTEMPTS, stateOf } from "./run.js";
-import { DECIDED, decided, type Decision, type Done, type Item, type Message, type Outcome, OWNER, type Retry, type Settled, type Stage, type Task, type Verify, type Work } from "./types.js";
+import { type Run, SILENT_ATTEMPTS, stateOf } from "./run.js";
+import { DECIDED, decided, type Done, type Item, type Message, type Outcome, OWNER, type Retry, type Ruling, type Settled, type Task, type Work } from "./types.js";
 
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, chiefTalk, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, resting, there, wake, spawn, demand, knownRed, tuning } = run;
-  const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, journal, repository, signal, log, item, pool, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, touchesOf, resting, there, wake, spawn, demand } = run;
+  const { agents, cpuFirst, newItems, maxItemAttempts, deliver } = settings;
 
   /**
    * Register prerequisite slugs in the dynamic dependency graph, check for cycles,
@@ -28,7 +27,6 @@ export function lifecycle(run: Run) {
     const all = depsGraph.prereqs(slug);
     if (added.length > 0) {
       task.item = { ...task.item, after: all };
-      if (task.work !== undefined) task.work = { ...task.work, item: task.item };
       journal.write({ e: "deps", slug, after: all });
       tell(slug, { after: all });
       log(`${slug}: dependencies recorded in graph → ${all.join(", ")}`);
@@ -48,7 +46,7 @@ export function lifecycle(run: Run) {
       cpuFirst && newItems && rest.kind === "capability" && !rest.continue_branch && others.length > 0 && (rest.backends ?? usableNames).includes("cpu") && !taken.has(`${slug}-${others.join("-")}`)
         ? { ...rest, slug: `${slug}-${others.join("-")}`, ...(area && { area }), kind: "backend", title: `${rest.title}: on ${others.join(" and ")}`, backends: others, closes: [], after: [slug] }
         : undefined;
-    const one: Task = next === undefined ? task : { ...task, item: { ...task.item, backends: ["cpu"] } };
+    const one: Task = { ...task, ...touchesOf(task.item), ...(next !== undefined && { item: { ...task.item, backends: ["cpu"] } }) };
     taken.add(slug);
     if (area) areaOf.set(slug, area);
     journal.write({ e: "queued", item: one.item, round: task.round });
@@ -79,7 +77,7 @@ export function lifecycle(run: Run) {
     journal.write({ e: "queued", item, round: wave });
     log(`${slug}: taken up again: it was given up before`);
     pool.unshift({ item, round: wave, touches: [], rewrites: [], retry, carried: true });
-    finish({ item, round: wave, touches: [], rewrites: [] }, { item, required: [], research: null }, "in_progress", { why: retry.why, branch, attempt: retry.attempt }, retry);
+    finish({ item, round: wave, touches: [], rewrites: [] }, { item, required: [] }, "in_progress", { why: retry.why, branch, attempt: retry.attempt }, retry);
     tell(slug, { state: "queued", note: undefined });
   }
 
@@ -152,61 +150,43 @@ export function lifecycle(run: Run) {
   /** Items set aside that go on only when it is decided how, each once. */
   const undecided = (): string[] => [...parked].flatMap(([slug, { on }]) => (!deciding.has(slug) && on.some((one) => one === OWNER || ended(one) !== undefined) ? [slug] : []));
 
-  /** Has an agent that had no part in the item decide what it waits for. Without an answer it stays set aside, for when the run is carried on. */
+  /** Its lead says how an item goes on that waits for a decision. Without an answer it stays set aside, for when the run is carried on. */
   async function decide(slug: string): Promise<void> {
     deciding.add(slug);
-    const { task, why, verified } = parked.get(slug)!;
+    const { task, why, on: before } = parked.get(slug)!;
     const { retry } = task;
-    const gone = parked.get(slug)!.on.flatMap((one) => ended(one) ?? []).map((entry) => `prerequisite ${entry.slug} ended as ${entry.outcome}${entry.note.why ? ` (${entry.note.why})` : ""}`);
+    const gone = before.flatMap((one) => ended(one) ?? []).map((entry) => `prerequisite ${entry.slug} ended as ${entry.outcome}${entry.note.why ? ` (${entry.note.why})` : ""}`);
     const question = why ?? (gone.length > 0 ? gone.join("; ") : (retry?.why ?? "how it is to go on"));
     tell(slug, { state: "parked", note: question, asks: true });
-    // An attempt that is left, or verified work that was cut off before this was decided.
-    const choices: Decision["decision"][] = [...(verified === undefined || ((retry?.attempt ?? 0) < maxItemAttempts && !skipped(verified.work)) ? (["go_on"] as const) : []), ...(verified ? (["accept"] as const) : []), "give_up"];
     const kept = retry?.branch ?? task.item.continue_branch;
-    const moved = kept === undefined ? undefined : await repository.changed(kept, branch);
-    let tried = 0;
-    const ask = (chief?: Worker) => calls.insist(() =>
-      office.decide({
-        chief: tried++ === 0 ? chief : undefined,
-        item: task.item,
-        question,
-        choices,
-        branch: kept,
-        ...(moved !== undefined && { moved }),
-        worktree: retry?.worktree,
-        evidence: verified?.done.evidence ?? [],
-        attempts: `Attempts so far: ${retry?.attempt ?? 0} of ${maxItemAttempts}.${retry === undefined || question.startsWith(retry.why) ? "" : ` The last one stopped at: ${retry.why}.`}`,
-      }),
-    );
-    // A fresh decision reader gets exactly the same evidence and choices.
-    const answer = await (state.chiefEditing ? ask() : chiefTalk.within(ask));
+    const moved = (kept === undefined ? undefined : await repository.changed(kept, branch)) ?? [];
+    const ruling = await leads.ask(task.item, {
+      kind: "stuck",
+      key: stepKey(slug, retry, `decide-${[...before].sort().join("+")}`),
+      text:
+        `${slug}: ${task.item.title}. It is set aside until it is decided: ${question}. ${kept === undefined ? "Nothing is written yet." : `Its branch: ${kept}.`}` +
+        `${moved.length > 0 ? ` Since that left ${branch}, ${moved.length} files changed there: ${moved.slice(0, 40).join(", ")}${moved.length > 40 ? ", …" : ""}. Look whether what it lacks is there by now.` : ""}` +
+        " It cannot be accepted. Where it waited for items that ended without a merge, go_on means without them: say what stands in for them.",
+    });
     const now = parked.get(slug);
     if (now === undefined) return void deciding.delete(slug);
-    if (answer === null) return log(`${slug}: nobody decided; it stays set aside: ${question}`);
+    if (ruling === null) return log(`${slug}: nobody decided; it stays set aside: ${question}`);
     deciding.delete(slug);
-    const { text } = answer;
-    const decision = choices.includes(answer.decision) ? answer.decision : "give_up";
-    log(`${slug}: decided, ${decision.replace("_", " ")}: ${text}`);
-    state.decided.push(`${slug}: ${decision.replace("_", " ")}: ${text}`);
+    const { decision, text } = ruling;
     tell(slug, { decision: text });
-    if (decision === "give_up") {
+    if (decision !== "go_on") {
       parked.delete(slug);
-      const work: Work = verified?.work ?? { item: task.item, required: [], research: null, ...(retry && { impl: { status: "blocked", summary: question, branch: retry.branch, worktree_path: retry.worktree } }) };
-      return finish(task, work, "blocked", { why: `${question} (given up: ${text})`, branch: retry?.branch ?? task.item.continue_branch ?? null });
+      const work: Work = { item: task.item, required: [], ...(retry && { impl: { status: "blocked", summary: question, branch: retry.branch, worktree_path: retry.worktree } }) };
+      return finish(task, work, "blocked", { why: `${question} (given up: ${text})`, branch: kept ?? null });
     }
     // What ended without a merge is waited for no longer.
     const without = [...new Set([...now.on, ...depsGraph.prereqs(slug)])].filter((one) => ended(one) !== undefined);
     journal.write({ e: "decided", slug, text, ...(without.length > 0 && { without }) });
-    if (decision === "accept" && verified !== undefined) {
-      parked.delete(slug);
-      return approve(verified.task, verified.work, { ...verified.done, decision: text });
-    }
     depsGraph.drop(slug, without);
     const item = { ...now.task.item, ...(retry === undefined && { decision: text }), ...(now.task.item.after && { after: now.task.item.after.filter((one) => !without.includes(one)) }) };
-    const next = retry && decided(retry, text);
     parked.set(slug, {
       // It was asked for, so it is also done when no census is left.
-      task: { ...now.task, item, carried: true, ...(next && { retry: next }), ...(now.task.work && { work: { ...now.task.work, item, ...(next && { retry: next }) } }) },
+      task: { ...now.task, item, carried: true, ...(retry && { retry: decided(retry, text) }) },
       on: now.on.filter((one) => one !== OWNER && !without.includes(one)),
     });
     const left = parked.get(slug)!.on;
@@ -225,7 +205,7 @@ export function lifecycle(run: Run) {
     // There may be room for something else now.
     state.settledSinceCensus += 1;
     for (const [other, { task: next, on }] of [...parked]) {
-      if (!on.includes(slug) || next.work !== undefined || next.begun) continue;
+      if (!on.includes(slug) || next.retry !== undefined || next.begun) continue;
       parked.delete(other);
       leave(next);
     }
@@ -240,82 +220,46 @@ export function lifecycle(run: Run) {
     log(`${slug}: parked ${when} until ${on.join(", ")}`);
   }
 
-  async function researchTask(task: Task): Promise<void> {
-    if (demand.shared && !(await demand.claim(task.item))) {
-      researching.delete(task.item.slug);
+  async function writeTask(task: Task): Promise<void> {
+    const { slug } = task.item;
+    if (demand.shared && task.retry === undefined && !(await demand.claim(task.item))) {
+      writing.delete(slug);
+      claims.delete(slug);
       return leave(task);
     }
-    const work = await item.research(task).catch((error: unknown): Work => {
-      signal.throwIfAborted();
-      if (error instanceof FatalRunError) return { item: task.item, required: [], research: null, crashed: firstLine(error) };
-      return { item: task.item, required: [], research: null, crashed: firstLine(error) };
-    });
-    researching.delete(task.item.slug);
-    if (state.halt === "fatal_env") {
-      pool.unshift(task);
-      return;
-    }
-    // What was decided once is not asked again: the item goes on without those that ended, and in the order it was given.
-    const settledBefore = decidedOnce(task);
-    const discovered = (work.research?.waits_for ?? []).filter((dep) => dep && dep !== task.item.slug && !(settledBefore && (dep === OWNER || ended(dep) !== undefined)));
-    if (discovered.length > 0) {
-      const asksOwner = discovered.includes(OWNER);
-      const { unresolved, cycles } = linkDeps(task, discovered, {
-        syncCard: true,
-        note: discovered.some((dep) => dep !== OWNER) ? `Depends on prerequisite(s): ${discovered.filter((dep) => dep !== OWNER).join(", ")}` : undefined,
-      });
-      const waitOn = [...unresolved, ...(asksOwner || (cycles.length > 0 && !settledBefore) ? [OWNER] : [])];
-      if (waitOn.length > 0) {
-        const why =
-          cycles.length > 0
-            ? `dependency cycle with ${cycles.join(", ")}: how to order them`
-            : `after ${waitOn.join(", ")}${work.research?.plan ? `: ${work.research.plan}` : ""}`;
-        const nextTask: Task = work.research?.status === "ok"
-          ? {
-              ...task,
-              work,
-              touches: [...new Set([...gates.claimOf(work.research.touches), ...gates.claimOf(work.research.rewrites)])],
-              rewrites: gates.claimOf(work.research.rewrites).filter((path) => isSplit(task) || !gates.claimOf(work.research!.changes).some((one) => one.startsWith(`${path}#`))),
-              changes: gates.claimOf(work.research.changes),
-            }
-          : { ...task, work: undefined };
-        return skip(nextTask, waitOn, why, "after Research");
-      }
-    }
-    if (work.research?.status !== "ok") return settle(task, work);
-    const [restructured, changes] = [gates.claimOf(work.research.rewrites), gates.claimOf(work.research.changes)];
-    // A plan that names what it changes in a file keeps others from that, not from the whole file; a split moves everything in it.
-    const rewrites = restructured.filter((path) => isSplit(task) || !changes.some((one) => one.startsWith(`${path}#`)));
-    ready.push({ ...task, work, touches: [...new Set([...gates.claimOf(work.research.touches), ...restructured])], rewrites, changes });
-  }
-
-  async function writeTask(task: Task): Promise<void> {
-    let work: Work = { ...task.work!, pass: { at: -1 } };
+    const required = ["cpu", ...(task.item.backends ?? usableNames).filter((name) => name !== "cpu" && usableNames.includes(name))];
+    const builds = depsGraph.prereqs(slug).flatMap((one) => settled.findLast((entry) => (entry.slug === one || entry.note.closes?.includes(one)) && entry.outcome === "merged")?.note.handover?.replace(/^/, `[${one}] `) ?? []).join("\n");
+    let work: Work = { item: task.item, required, pass: { at: -1 }, ...(builds !== "" && { builds }), ...(task.retry !== undefined && { retry: task.retry, ...(task.retry.handover !== undefined && { handover: task.retry.handover }) }) };
     try {
+      // How much an item needs depends on how hard it is: its lead says so, for all that begin at the same moment in one turn.
+      const claim = stepKey(slug, undefined, "claim");
+      const fresh = task.retry === undefined && task.item.continue_branch === undefined;
+      const order = fresh
+        ? await leads.ask(task.item, { kind: "claim", key: claim, pass: work.pass!, text: `${slug} (${task.item.kind}): ${JSON.stringify(task.item)}. Backends: ${required.join(", ")}.${builds === "" ? "" : ` The worker is told what it builds on: ${builds.replace(/\s+/g, " ")}`}` })
+        : (journal.answer(claim)?.value as Ruling | undefined);
+      if (fresh && order?.decision === "give_up" && !decidedOnce(task)) {
+        writing.delete(slug);
+        return finish(task, work, "blocked", { why: `its lead did not take it on: ${order.text}`, branch: null });
+      }
+      if (order) work.order = order;
       for (const step of item.write) {
         work = await step(work);
         await followDiff(task, work);
       }
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof FatalRunError) {
-        writing.delete(task.item.slug);
-        claims.delete(task.item.slug);
-        ready.unshift(task);
-        return;
-      }
-      work = { ...work, crashed: firstLine(error) };
+      if (!(error instanceof FatalRunError)) work = { ...work, crashed: firstLine(error) };
     }
-    writing.delete(task.item.slug);
+    writing.delete(slug);
     if (state.halt === "fatal_env") {
-      claims.delete(task.item.slug);
-      ready.unshift(task);
+      claims.delete(slug);
+      pool.unshift({ ...task, begun: true });
       return;
     }
     settle(task, work);
   }
 
-  /** The plan said which files an item edits; its branch says which it did. */
+  /** The census said which files an item edits; its branch says which it did. */
   async function followDiff(task: Task, work: Work): Promise<void> {
     const mine = claims.get(task.item.slug);
     if (mine === undefined || !work.impl?.branch) return;
@@ -325,116 +269,97 @@ export function lifecycle(run: Run) {
   }
 
   const rounded = ({ repairs = 0 }: Work) => (repairs > 0 ? ` (after ${repairs} repair round${repairs === 1 ? "" : "s"})` : "");
-  /** What a review still holds against a branch whose tests pass, or undefined. */
-  const objection = (work: Work): string | undefined => (work.unresolved === undefined ? undefined : `review: ${work.unresolved.map((problem) => `[${problem.kind}] ${problem.title} (${problem.where})`).join("; ")}${rounded(work)}`);
-
   /** Why an attempt is not green, or undefined. */
   function failure(work: Work): string | undefined {
-    const { research, impl, ports = [], verify, simplify, speed, earlier } = work;
-    const failedPort = ports.find((port) => !green(port.result));
+    const { impl, review, fault, open = [], speed } = work;
     if (work.crashed !== undefined) return `workflow error: ${work.crashed}`;
-    if (research === null && !earlier) return "research failed";
-    if (research !== null && research.status !== "ok") return `research blocked: ${research.plan}`;
-    if (!impl || impl.status !== "green") return `implement: ${impl?.summary ?? "failed"}`;
-    if (failedPort) return `port ${failedPort.backend}: ${failedPort.result?.summary ?? "failed"}`;
-    if (work.fault !== undefined) return `${work.fault}${rounded(work)}`;
-    const held = objection(work);
-    if (held !== undefined) return held;
-    // An item nobody holds to a speed has no such step.
-    if (simplify !== undefined && (!green(simplify) || gates.usedForbidden(simplify.test_commands))) return `simplify: ${simplify?.summary ?? "failed"}`;
-    if (!verify) return "verify: failed";
-    if (speed?.unfair) return `timing: ${speed.note}`;
-    if (!speed?.ok) return `speed gate: ${speed?.note ?? "untimed"}`;
-    return undefined;
+    if (!green(impl)) return `implement: ${impl?.summary ?? "failed"}`;
+    if (fault !== undefined) return `${fault}${rounded(work)}`;
+    if (!review) return "review: failed";
+    if (open.length > 0) return `review: ${open.map(({ kind, title, where, evidence }) => `[${kind}] ${title} (${where}): ${evidence}`).join("; ")}${rounded(work)}`;
+    return speed?.ok ? undefined : `timing: ${speed?.note ?? "untimed"}`;
   }
 
   /** The step that got no answer, when that is what ended the attempt; undefined when an answer did. */
-  function silentStep(work: Work): string | undefined {
-    const { crashed, research, impl, ports = [], verify, fault, simplify } = work;
-    if (crashed !== undefined) return crashed;
-    if (research === null) return "research";
-    if (impl === null && research.status === "ok") return "implement";
-    if (!green(impl)) return undefined;
-    const port = ports.find(({ result }) => !green(result));
-    if (port !== undefined) return port.result === null ? `port to ${port.backend}` : undefined;
-    if (verify === null) return "verify";
-    if (fault !== undefined || work.unresolved !== undefined) return undefined;
-    return simplify === null ? "simplify" : undefined;
-  }
+  const silentStep = ({ crashed, impl, review, fault }: Work): string | undefined => crashed ?? (impl === null ? "implement" : green(impl) && fault === undefined && review === null ? "review" : undefined);
 
-  /** Its code passed every check, and only its speed did not. */
-  const tooSlow = (work: Work): boolean => failure(work) !== undefined && !work.earlier && work.crashed === undefined && work.fault === undefined && work.unresolved === undefined && green(work.impl) && (work.simplify === undefined || green(work.simplify)) && Boolean(work.verify) && work.speed?.ok === false;
-
-  /** Its repair rounds are used up; with none at all, a fresh agent does what a repair would. The target branch is red until an item in knownRed is right, so that one goes on. */
-  const skipped = (work: Work): boolean => work.spent === true && tuning.roundsOf(work.item.slug) > 0 && !knownRed.has(work.item.slug);
-
-  /** Another attempt would end like this one and the last: how to go on is decided first. The last attempt an item may have ends it anyway. */
-  function stuck({ retry }: Task, work: Work, why: string): boolean {
-    if (retry === undefined || retry.attempt + 1 >= maxItemAttempts || !work.impl?.branch) return false;
-    if (tooSlow(work)) return retry.tune !== undefined && !(work.rounds ?? []).some((round) => round.kept);
-    return (work.impl.status !== "green" && work.impl.same_obstacle === true) || gates.sameReason(retry.why, why);
-  }
-
-  /** Judge what an item's steps returned: merge queue, a decision, another attempt on its kept branch, or blocked. */
+  /** Judge what an item's steps returned: to its lead for the merge, or for how it goes on; or it waits for something else. */
   function settle(task: Task, work: Work): void {
     const { slug } = task.item;
-    // Its author looked before it wrote: what the item builds on is not there. After a decision it is not asked again.
+    // Its worker looked before it wrote: what the item builds on is not there. After a decision it is not asked again.
     const lacks = work.impl?.status === "blocked" && !work.impl.branch && task.retry === undefined && !decidedOnce(task) ? (work.impl.waits_for ?? []).filter((one) => one !== OWNER && one !== slug && !there().has(one)) : [];
     if (lacks.length > 0) {
       const { unresolved, cycles } = linkDeps(task, lacks, { syncCard: true, note: `Depends on prerequisite(s): ${lacks.join(", ")}` });
       const on = [...unresolved, ...(cycles.length > 0 ? [OWNER] : [])];
       claims.delete(slug);
-      return skip({ ...task, work: { item: task.item, required: work.required, research: work.research } }, on, cycles.length > 0 ? `dependency cycle with ${cycles.join(", ")}: how to order them` : `after ${on.join(", ")}: ${work.impl!.summary}`, "before a line was written");
+      return skip(task, on, cycles.length > 0 ? `dependency cycle with ${cycles.join(", ")}: how to order them` : `after ${on.join(", ")}: ${work.impl!.summary}`, "before a line was written");
     }
     const why = failure(work);
-    if (why !== undefined) {
-      const on = waitsFor(task, work);
-      if (task.retry !== undefined && decidedOnce(task) && on.some((one) => one === OWNER || ended(one) !== undefined)) {
-        // To ask again after a decision is an attempt, or it would never end.
-        const attempt = task.retry.attempt + 1;
-        return attempt < maxItemAttempts ? park(task, work, why, on, { attempt }) : giveBack(task, work, why);
-      }
-      if (on.length > 0) return park(task, work, why, on);
-      const step = silentStep(work);
-      if (step !== undefined) return again(task, work, step);
-      // The speed asked for stays as it is: an item that was worked on for it as often as it may is given up.
-      if (tooSlow(work) && maxOptimizeRounds > 0 && (work.tuned ?? 0) >= maxOptimizeRounds) return giveBack(task, work, `${why}, after ${work.tuned} rounds of work on its speed`, true);
-      if (skipped(work)) return giveBack(task, work, `${why}. Its ${tuning.roundsOf(slug)} repair rounds are used up: skipped`, true);
-      if (stuck(task, work, why)) return park(task, work, `${why}. That stopped it twice in a row`, [OWNER], { attempt: (task.retry?.attempt ?? 0) + 1 });
-      return giveBack(task, work, why);
+    if (why === undefined) {
+      const done = doneOf(task, work);
+      log(`${slug}: green (${done.speed}${done.accuracy === "exact" ? "" : `; ${done.accuracy}`})`);
+      tell(slug, { state: "green", note: `its lead has the report; ${done.speed}`, ...judged(work) });
+      return void spawn(judge(task, work, done));
     }
-    const hold = gates.holdReason(task.item, work.verify!, gates.evidenceVerdict(work.required, work.verify!, work.evidence ?? []));
-    const done = doneOf(task, work);
-    log(`${slug}: green (${done.speed}${done.accuracy === "exact" ? "" : `; ${done.accuracy}`})`);
-    approving.set(slug, task);
-    tell(slug, { state: "green", note: `its lead has the reports; ${done.speed}`, ...judged(work) });
-    spawn(judge(task, work, done, hold));
+    const on = waitsFor(task, work);
+    // To ask again after a decision is an attempt, or it would never end.
+    if (on.length > 0 && !(task.retry !== undefined && decidedOnce(task) && on.some((one) => one === OWNER || ended(one) !== undefined))) return park(task, work, why, on);
+    const step = silentStep(work);
+    if (step !== undefined) return again(task, work, step);
+    if ((work.impl?.branch ?? task.retry?.branch ?? task.item.continue_branch) === undefined) {
+      claims.delete(slug);
+      if (!decidedOnce(task)) return skip(task, [OWNER], why, "before a line was written,");
+      return finish(task, work, "blocked", { why, branch: null });
+    }
+    spawn(rescue(task, work, why));
   }
 
-  /** Nothing goes into the target branch before the lead of its area said so. */
-  async function judge(task: Task, work: Work, done: Done, hold: string | undefined): Promise<void> {
+  /** The lead's word on a branch. Meanwhile the item holds no place; undefined when the environment broke and the item waits as it was. */
+  async function ruled(task: Task, work: Work, kind: "merge" | "stuck", text: string): Promise<Ruling | null | undefined> {
     const { slug } = task.item;
-    const refused = (work.refused ?? []).map(({ title, why }) => `"${title}" was found and not repaired: ${why}`);
-    const quick = settings.merge === undefined ? "" : " The project's quick check passed on that commit. It runs again on the merged result, and the complete suites after the merge.";
-    const since = work.checked === undefined || work.checked === work.verify!.head_sha ? "" : ` That report is of commit ${work.verify!.head_sha ?? "(not said)"}; what was repaired after it was looked at by whoever had found it, up to ${work.checked}.${quick}`;
-    const text =
-      `${slug}: ${task.item.title}. Acceptance: ${task.item.acceptance}. Branch ${done.branch}${done.worktree ? ` in ${done.worktree}` : ""}, against ${branch}. ` +
-      `The reviewer: ${work.reviewed ?? "no review in this attempt"}. The verifier: ${work.verify!.summary}.${since} Accuracy: ${done.accuracy}. Speed: ${done.speed}. Repair rounds: ${work.repairs ?? 0}. Evidence: ${done.evidence.join(", ") || "none"}. ` +
-      `HELD AGAINST IT: ${[...(hold === undefined ? [] : [hold]), ...refused].join("; ") || "nothing"}.`;
-    let ruling;
+    approving.set(slug, task);
     try {
-      ruling = await leads.ask(task.item, { kind: "merge", key: stepKey(slug, task.retry, `merge${task.merges ? `-${task.merges}` : ""}`), ...(work.pass && { pass: work.pass }), text });
+      return await leads.ask(task.item, { kind, key: stepKey(slug, task.retry, `${kind}${task.merges ? `-${task.merges}` : ""}`), ...(work.pass && { pass: work.pass }), text });
     } catch (error) {
       signal.throwIfAborted();
       if (!(error instanceof FatalRunError)) throw error;
+      pool.unshift({ ...task, begun: true });
+      return undefined;
+    } finally {
       approving.delete(slug);
-      return void ready.unshift(task);
+      wake();
     }
-    approving.delete(slug);
-    wake();
-    if (ruling?.decision === "accept") return approve(task, work, { ...done, ...((hold !== undefined || refused.length > 0) && { why: [hold, ...refused].filter(Boolean).join("; "), decision: ruling.text }) });
-    if (ruling?.decision === "go_on") return giveBack(task, { ...work, sentBack: true }, `its lead sent it back: ${ruling.text}`, false, false, true);
-    holdBack(task, work, done, [hold, ruling === null ? "nobody approved its merge" : `its lead could not settle it${ruling.text ? `: ${ruling.text}` : ""}`].filter(Boolean).join("; "));
+  }
+
+  /** What a lead has to know of a branch to rule on it. */
+  const about = (task: Task, work: Work): string => `${task.item.slug}: ${task.item.title}. Acceptance: ${task.item.acceptance}. Branch ${work.impl?.branch ?? task.retry?.branch}${work.impl?.worktree_path ? ` in ${work.impl.worktree_path}` : ""}, against ${branch}. Attempt ${(task.retry?.attempt ?? 0) + 1} of ${maxItemAttempts}${rounded(work)}. ${work.handover ? `What the worker left: ${work.handover.replace(/\s+/g, " ")} ` : ""}`;
+
+  /** Nothing goes into the target branch before the lead of its area said so. */
+  async function judge(task: Task, work: Work, done: Done): Promise<void> {
+    const review = work.review!;
+    const hold = gates.holdReason(task.item, work.required, review);
+    const ruling = await ruled(task, work, "merge", `${about(task, work)}The worker: ${work.impl!.summary}. The reviewer: ${review.summary}. Accuracy: ${done.accuracy}. Speed: ${done.speed}. Evidence: ${done.evidence.join(", ") || "none"}. HELD AGAINST IT: ${hold ?? "nothing"}.`);
+    if (ruling === undefined) return;
+    if (ruling?.decision === "accept") return approve(task, work, { ...done, ...(hold !== undefined && { why: hold, decision: ruling.text }) });
+    if (ruling?.decision === "go_on") return giveBack(task, work, `its lead sent it back: ${ruling.text}`, true);
+    if (ruling === null) return finish(task, work, "handed_over", { ...done, why: "it passed, and its lead gave no answer" });
+    finish(task, work, "blocked", { why: `its lead gave it up: ${ruling.text}`, branch: work.impl!.branch ?? null });
+  }
+
+  /** Worker and reviewer did not get it right in the rounds they have: its lead changes the design, takes it as it is, or gives it up. */
+  async function rescue(task: Task, work: Work, why: string): Promise<void> {
+    const { slug } = task.item;
+    const sound = work.review != null && work.fault === undefined && gates.reviewFault(work.required, work.review) === undefined;
+    const last = (task.retry?.attempt ?? 0) + 1 >= maxItemAttempts;
+    if (last && !sound) return giveBack(task, work, why);
+    tell(slug, { state: "writing", note: `its lead looks at it: ${why}` });
+    const same = task.retry !== undefined && gates.sameReason(task.retry.why, why) ? "The attempt before this one ended in the same way. " : "";
+    const ruling = await ruled(task, work, "stuck", `${about(task, work)}${same}WHAT IS WRONG STILL: ${why}. ${work.mended ? `The worker said last: ${work.mended}. ` : ""}${sound ? "Its tests pass and its accuracy holds, so it can be accepted." : "It cannot be accepted: a test, its accuracy or a check fails."}${last ? " It has no further attempt." : ""}`);
+    if (ruling === undefined) return;
+    if (ruling?.decision === "accept" && sound) return approve(task, work, { ...doneOf(task, work), why, decision: ruling.text });
+    if (ruling?.decision === "go_on" && !last) return giveBack(task, work, `${why}. ITS LEAD: ${ruling.text}`, true);
+    if (ruling === null) return giveBack(task, work, why);
+    finish(task, work, "blocked", { why: `${why} (given up: ${ruling.text})`, branch: work.impl?.branch ?? task.retry?.branch ?? null });
   }
 
   /** Verified, and nothing is held against it any more: it waits for its merge. */
@@ -450,50 +375,40 @@ export function lifecycle(run: Run) {
 
   /** What the merge step and the ledger are told about it. */
   function doneOf(task: Task, work: Work): Done {
-    const verifiedSha = work.checked && /^[0-9a-f]{7,40}$/i.test(work.checked) ? work.checked : work.verify?.head_sha;
+    const verifiedSha = work.checked;
     return {
       closes: task.item.closes ?? [],
       repairs: work.repairs,
-      evidence: (work.evidence ?? work.verify!.evidence ?? []).map((entry) => entry.path).filter(Boolean),
+      evidence: (work.review!.evidence ?? []).map((entry) => entry.path).filter(Boolean),
       slug: task.item.slug,
       kind: task.item.kind,
       branch: work.impl!.branch,
       worktree: work.impl!.worktree_path,
+      ...(work.handover && { handover: work.handover }),
       ...(verifiedSha && /^[0-9a-f]{7,40}$/i.test(verifiedSha) && { verified_commit: verifiedSha }),
       backends: work.required,
       speed: work.speed?.note ?? "not judged",
-      accuracy: gates.accuracyVerdict(work.required, work.verify!).note || "exact",
-      optimize: (work.rounds ?? []).map((round) => round.note),
+      accuracy: gates.accuracyVerdict(work.required, work.review!).note || "exact",
     };
-  }
-
-  /** Its tests pass, and something is held against it that they cannot settle. */
-  function holdBack(task: Task, work: Work, done: Done, why: string): void {
-    park(task, work, why, [OWNER], { attempt: (task.retry?.attempt ?? 0) + 1 }, { task, work, done });
   }
 
   /** What must be merged or decided before another attempt can change anything. */
   function waitsFor(task: Task, work: Work): string[] {
     if (!work.impl?.branch) return [];
     const merged = there();
-    const slow = work.speed?.ok === false ? (work.waits ?? []) : [];
-    const named = [work.impl, ...(work.ports ?? []).map((port) => port.result), work.verify].flatMap((step) => (green(step) ? [] : ((step as Stage | Verify | null)?.waits_for ?? []))).concat(slow);
+    const named = [work.impl, work.review].flatMap((step) => (step && !green(step) ? (step.waits_for ?? []) : []));
     return [...new Set(named)].filter((slug) => slug !== task.item.slug && !merged.has(slug));
   }
 
-  /** The item with what it needs to go on: its kept branch, and why it stopped. */
-  function onward(task: Task, work: Work, retry: Omit<Retry, "worktree">): Task & { retry: Retry } {
+  /** The item with what it needs to go on: its kept branch, why it stopped, and the conversations it goes on in. */
+  function onward(task: Task, work: Work, retry: Omit<Retry, "worktree" | "author" | "reviewer">): Task & { retry: Retry } {
     const worktree = work.impl?.worktree_path ?? task.retry?.worktree;
-    // Right and only too slow: the next attempt starts at Optimize, with the verification it has.
-    const tune = tooSlow(work) && maxOptimizeRounds > 0 ? { impl: work.impl!, verify: work.timed ?? work.verify!, speed: work.speed!, evidence: work.evidence, checked: work.checked, faults: work.faults } : undefined;
-    // Verified, and its lead asks for something more: its author does that, and nothing else is done again.
-    const amend = work.sentBack && !work.earlier && work.impl && work.verify ? { impl: work.impl, verify: work.timed ?? work.verify, speed: work.speed, evidence: work.evidence, checked: work.checked, faults: work.faults, author: work.author, reviewed: work.reviewed, refused: work.refused } : undefined;
-    const next: Retry = { ...retry, ...(work.tuned && { tuned: work.tuned }), ...(worktree !== undefined && { worktree }), ...(tune !== undefined && { tune }), ...(amend !== undefined && { amend }) };
-    return { ...task, retry: next, silent: 0, carried: next.reverted === true, merges: undefined, work: { item: task.item, retry: next, required: work.required, research: work.research } };
+    const { author = task.retry?.author, reviewer = task.retry?.reviewer } = work;
+    return { ...task, retry: { ...retry, ...(worktree !== undefined && { worktree }), ...(author !== undefined && { author }), ...(reviewer !== undefined && { reviewer }), ...(work.handover && { handover: work.handover }) }, silent: 0, carried: retry.reverted === true, merges: undefined };
   }
 
   /** Set an item aside until what it waits for is merged or decided. It was no attempt unless `again` says so, and it keeps no file from the item it waits for. */
-  function park(task: Task, work: Work, why: string, on: string[], again: Pick<Retry, "attempt" | "waited"> = { attempt: task.retry?.attempt ?? 0, waited: (task.retry?.waited ?? 0) + 1 }, verified?: Parked["verified"]): void {
+  function park(task: Task, work: Work, why: string, on: string[], again: Pick<Retry, "attempt" | "waited"> = { attempt: task.retry?.attempt ?? 0, waited: (task.retry?.waited ?? 0) + 1 }): void {
     const { slug } = task.item;
     const prereqs = on.filter((one) => one !== OWNER);
     const { unresolved, cycles } = prereqs.length > 0
@@ -503,7 +418,7 @@ export function lifecycle(run: Run) {
     const reason = cycles.length > 0 ? `${why} (dependency cycle with ${cycles.join(", ")})` : why;
     const kept = work.impl!.branch!;
     const next = onward(task, work, { branch: kept, why: reason, ...again });
-    parked.set(slug, { task: next, on: waitOn, ...(verified && { verified }) });
+    parked.set(slug, { task: next, on: waitOn });
     log(`${slug}: set aside until ${waitOn.join(", ")}: ${reason}`);
     finish(task, work, "in_progress", { why: reason, branch: kept, waits_for: waitOn }, next.retry, waitOn);
     claims.delete(slug);
@@ -523,8 +438,8 @@ export function lifecycle(run: Run) {
         continue;
       }
       parked.delete(slug);
-      if (task.work === undefined) pool.push(task);
-      else ready.unshift(task);
+      if (task.retry === undefined) pool.push(task);
+      else pool.unshift(task);
       tell(slug, { state: "queued", note: undefined, asks: false });
       log(`${slug}: goes on${on.length > 0 ? `, ${on.join(", ")} merged` : ""}`);
     }
@@ -533,19 +448,17 @@ export function lifecycle(run: Run) {
   /** A step got no answer. That costs the item no attempt: its finished steps are kept, and it goes on at this one. */
   function again(task: Task, work: Work, step: string): void {
     const silent = (task.silent ?? 0) + 1;
-    if (silent >= SILENT_ATTEMPTS && calls.silent < Math.max(agents, 4)) return giveBack(task, work, `no agent answered at ${step}, ${silent} times`, true);
+    if (silent >= SILENT_ATTEMPTS && calls.silent < Math.max(agents, 4)) return finish(task, work, "blocked", { why: `no agent answered at ${step}, ${silent} times`, branch: work.impl?.branch ?? task.retry?.branch ?? null });
     log(`${task.item.slug}: no answer at ${step}; it goes on there`);
     claims.delete(task.item.slug);
     tell(task.item.slug, { state: "queued", note: `no answer at ${step}` });
-    const next = { ...task, silent, begun: true };
-    if (work.research === null) pool.push(next);
-    else ready.push(next);
+    pool.push({ ...task, silent, begun: true });
   }
 
-  /** An item that did not make it: once more on its kept branch, or blocked. */
-  function giveBack(task: Task, work: Work, why: string, last = false, reverted = false, carried = reverted): void {
+  /** An item that did not make it: once more on its kept branch, or blocked. `carried`: also when no census is to come. `reverted`: its merge was taken out again. */
+  function giveBack(task: Task, work: Work, why: string, carried = false, reverted = false): void {
     const { slug } = task.item;
-    // Nothing of its research is here: it is read again and goes on from its branch.
+    // Nothing of its steps is here: it goes on from its branch like one that another run left.
     if (work.earlier && !carried) {
       log(`${slug}: worked on again: ${why}`);
       return take({ ...task, item: { ...task.item, continue_why: why } }, true);
@@ -553,19 +466,15 @@ export function lifecycle(run: Run) {
     // An item merged by an earlier part of the run knows its attempts only from the record.
     const attempt = (task.retry?.attempt ?? Math.max(0, ...settled.filter((entry) => entry.slug === slug).map((entry) => entry.note.attempt ?? 0))) + 1;
     const kept = work.impl?.branch ?? task.retry?.branch ?? task.item.continue_branch ?? null;
-    const researched = work.earlier === true || work.research?.status === "ok";
     // Work left on a kept branch is unfinished, not blocked: it goes on, up to max_item_attempts.
-    if (last || kept === null || !researched || attempt >= maxItemAttempts) {
-      const reason = kept !== null && researched && attempt > 1 ? `${why} (gave up after ${attempt} attempts)` : why;
-      // Its tests pass and only a review still objects: whether that holds it up is decided, after every attempt.
-      if (work.unresolved !== undefined && work.verify) return holdBack(task, work, doneOf(task, work), reason);
+    if (kept === null || attempt >= maxItemAttempts) {
+      const reason = kept !== null && attempt > 1 ? `${why} (gave up after ${attempt} attempts)` : why;
       log(`${slug}: ${reason}`);
       return finish(task, work, "blocked", { why: reason, branch: kept });
     }
     const next = { ...onward(task, work, { branch: kept, why, attempt, ...(reverted && { reverted }) }), carried };
-    log(`${slug}: ${resting(next) ? "left for the next run, no census is to come" : `continues next (attempt ${attempt}/${maxItemAttempts})`}: ${why}`);
-    if (work.earlier) pool.unshift({ ...next, work: undefined });
-    else ready.unshift(next);
+    log(`${slug}: ${resting(next) ? "left for the next run, no census is to come" : `continues next (attempt ${attempt + 1}/${maxItemAttempts})`}: ${why}`);
+    pool.unshift(next);
     finish(task, work, "in_progress", { why, branch: kept, attempt }, next.retry);
   }
 
@@ -582,15 +491,13 @@ export function lifecycle(run: Run) {
       note,
       fault: work.fault,
       repairs: work.repairs,
-      research: work.research?.status,
       implement: work.impl?.summary,
-      verify: work.verify?.summary,
-      rounds: work.rounds?.map((round) => round.note),
-      follow_ups: work.followUps ?? work.faults,
+      review: work.review?.summary,
+      follow_ups: work.review?.suggestions,
       worktree: work.impl?.worktree_path,
     };
     settled.push(entry);
-    tell(slug, { state: stateOf(entry), note: note.why ?? note.speed, asks: on?.includes(OWNER) ?? false, redo: retry && (retry.tune === undefined ? "failed" : "slow"), ...judged(work) });
+    tell(slug, { state: stateOf(entry), note: note.why ?? note.speed, asks: on?.includes(OWNER) ?? false, redo: retry && (work.speed?.ok === false && work.fault === undefined ? "slow" : "failed"), ...judged(work) });
     if (outcome === "in_progress") demand.settle(task.item, { state: "claimed", note: `taken up again: ${note.why ?? ""}` });
     else demand.settle(task.item, { state: outcome, note: [note.why ?? note.speed, note.branch && `branch ${note.branch}`].filter(Boolean).join("; "), ...(note.merge && { commit: note.merge }) });
     journal.write({ e: "settled", settled: entry, ...(retry !== undefined && { retry }), ...(on !== undefined && { on }) });
@@ -611,5 +518,5 @@ export function lifecycle(run: Run) {
     }
   }
 
-  return { take, receive, undecided, decide, researchTask, writeTask, settle, giveBack, finish, unpark };
+  return { take, receive, undecided, decide, writeTask, settle, giveBack, finish, unpark };
 }

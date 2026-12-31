@@ -48,14 +48,9 @@ it("tallies each item once at its latest wave, marks met and missed speeds, and 
   expect(tallies.map((t) => t.count)).toEqual([3, 2, 1]);
   expect(grouped(items).map((group) => [group.label, group.items.length])).toEqual([["At work", 2], ["Blocked", 1], ["Merged", 3]]);
   const row = items.find((r) => r.item.continued)!;
-  expect(row.trail.map((t) => t.status)).toEqual(["done", "done", "done", "skipped", "done", "running", "pending"]);
+  expect(row.trail.map((t) => t.status)).toEqual(["done", "running"]);
   expect(speeds(row.item).map((s) => s.met)).toEqual([true, false, undefined]);
-  expect(
-    items
-      .at(-1)
-      ?.trail.slice(5)
-      .map((s) => s.status),
-  ).toEqual(["failed", "pending"]);
+  expect(items.at(-1)?.trail.map((s) => s.status)).toEqual(["done", "failed"]);
 });
 
 it("places every item in the flow, queued ones too, at the scale of 500 agents and more", () => {

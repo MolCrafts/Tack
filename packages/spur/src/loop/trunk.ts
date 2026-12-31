@@ -54,7 +54,7 @@ export interface Trunk {
   undone(merge: string): Promise<string | undefined>;
   /** Undo this merge on top of the target branch, in the merge worktree; a refusal leaves nothing. */
   revert(merge: string): Promise<Refused | undefined>;
-  /** The quick check: of the merge worktree, or of an item's own. */
+  /** The quick check: of the merge worktree, or of an item's own. What passed it is not checked again unchanged. */
   check(worktree?: string): Promise<Ran>;
   /** Which one of these merges a failed check speaks of: most of the files and names in its errors are in no other. */
   suspect(output: string, merges: readonly string[]): Promise<string | undefined>;
@@ -107,6 +107,8 @@ const failed = (command: string, path: string): string => {
 
 export function trunk(cwd: string, commands: MergeCommands, names: { target: string; prefix: string; shared?: readonly string[]; sizes?: JobSizes }, signal: AbortSignal): Trunk {
   const { target, prefix, shared = [], sizes } = names;
+  /** The trees that passed the quick check, each with the tree it was compared with. */
+  const passed = new Set<string>();
   /** Commits of the target branch that this run put there. */
   const landed = new Set<string>();
   const git = (dir: string, ...args: string[]) =>
@@ -223,7 +225,13 @@ export function trunk(cwd: string, commands: MergeCommands, names: { target: str
     async check(worktree) {
       const dir = worktree ?? (await own("merge-queue"));
       const base = await must(dir, "merge-base", target, "HEAD");
-      return run("build", commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
+      // The same files against the same base were checked a moment ago, in the item's own worktree.
+      const clean = (await git(dir, "status", "--porcelain")).out.trim() === "";
+      const same = `${await must(dir, "rev-parse", "HEAD^{tree}")} ${await must(dir, "rev-parse", `${base}^{tree}`)}`;
+      if (clean && passed.has(same)) return { ok: true, output: "" };
+      const ran = await run("build", commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
+      if (ran.ok && clean) passed.add(same);
+      return ran;
     },
     async suspect(output, merges) {
       const votes = new Map<string, number>();

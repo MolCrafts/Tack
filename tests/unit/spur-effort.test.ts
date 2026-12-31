@@ -2,10 +2,11 @@
 import { expect, it } from "@rstest/core";
 import { effortFor, effortsOf } from "../../packages/spur/src/core/effort.ts";
 
-it("thinks hard about code and less about leading, unless told otherwise", () => {
+it("thinks no harder than usual code needs, unless told otherwise", () => {
   const usual = effortsOf(undefined);
-  expect(["Bootstrap", "Census", "Ledger"].map((phase) => effortFor(phase, usual))).toEqual(["medium", "medium", "medium"]);
-  expect(["Research", "Implement", "Port", "Review", "Simplify", "Optimize", "Verify", "Deliver", "Summary"].map((phase) => effortFor(phase, usual)).every((one) => one === "high")).toBe(true);
+  expect(["Census", "Chief", "Lead", "Implement", "Review", "Deliver"].map((phase) => effortFor(phase, usual)).every((one) => one === "medium")).toBe(true);
+  const hard = effortsOf({ effort: { code: "xhigh" } });
+  expect(["Census", "Chief", "Implement", "Review"].map((phase) => effortFor(phase, hard))).toEqual(["medium", "medium", "xhigh", "xhigh"]);
   expect(effortsOf({ effort: { code: "xhigh" } })).toEqual({ lead: "medium", code: "xhigh" });
   for (const effort of ["high", { code: "hard" }, { writer: "high" }]) expect(() => effortsOf({ effort })).toThrow(/effort is \{"lead"/);
 });

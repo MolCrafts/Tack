@@ -1,6 +1,4 @@
-import { runState } from "../../../scripts/plugin-viewers/state.ts";
 import {
-  Band,
   ContextBar,
   ContextMenu,
   EmptyState,
@@ -13,15 +11,13 @@ import {
   Section,
   Select,
   TextArea,
-  Trail,
 } from "../../../scripts/plugin-viewers/parts.jsx";
 import { CanvasRegion } from "../../../scripts/plugin-viewers/canvas.jsx";
 import { useSize } from "../../../scripts/plugin-viewers/mission.jsx";
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
-import { duration, query } from "../../../scripts/plugin-viewers/format.ts";
+import { query } from "../../../scripts/plugin-viewers/format.ts";
 import { badgeOf, board, buildSpurModel } from "./model.ts";
 import { Charts } from "./charts.jsx";
-import { Series } from "./series.jsx";
 import { AreaDetail, ChatReference, ItemDetail, ItemList, Logs, Reports, Sheet } from "./sheet.jsx";
 import { LastReport, LiveBar, Telemetry, TrunkRed } from "./strip.jsx";
 import { Swarm } from "./swarm.jsx";
@@ -48,8 +44,6 @@ function Start({ data, sessionId, close, select, refresh }) {
       const args = parsed;
       const goal = String(form.get("goal") || "").trim();
       if (goal) args.goal = goal;
-      const strategy = form.get("strategy");
-      if (strategy) args.pipeline = String(strategy).split(",");
       const agents = String(form.get("agents") || "").trim();
       if (agents) args.agents = Number(agents);
       const gpus = String(form.get("gpus") || "").trim();
@@ -79,15 +73,6 @@ function Start({ data, sessionId, close, select, refresh }) {
             <label>
               Goal
               <Field name="goal" placeholder="e.g. Parity with PySCF on CPU and CUDA" />
-            </label>
-            <label>
-              Pipeline
-              <Select name="strategy" defaultValue="">
-                <option value="">Classic Spur loop (census → land)</option>
-                <option value="opt">Optimize existing code</option>
-                <option value="dev">Develop a capability</option>
-                <option value="dev,opt">Develop, verify, then optimize</option>
-              </Select>
             </label>
             <div className="ad-form-row">
               <label>
@@ -128,8 +113,8 @@ function Start({ data, sessionId, close, select, refresh }) {
 }
 
 /** What each way of stopping does (../src/runs.ts). */
-const stopChoices = ({ series, ending, stopPolicy, stop }) => [
-  ...(series || ending || stopPolicy === "after_steps"
+const stopChoices = ({ ending, stopPolicy, stop }) => [
+  ...(ending || stopPolicy === "after_steps"
     ? []
     : [
         { label: "End After Current Steps", detail: "Agents finish what they are doing. Nothing new starts.", action: () => stop("stop", "after_steps") },
@@ -142,9 +127,7 @@ const stopChoices = ({ series, ending, stopPolicy, stop }) => [
       ]),
   {
     label: "Cancel Now",
-    detail: series
-      ? "Agents stop at once. A pipeline cannot be resumed."
-      : "Agents stop at once, and a step under way may have to be done again. Merged items stay, and you can resume.",
+    detail: "Agents stop at once, and a step under way may have to be done again. Merged items stay, and you can resume.",
     role: "destructive",
     action: () => stop("cancel"),
   },
@@ -167,24 +150,9 @@ function useOpener(root, open) {
   };
 }
 
-function PipelinePhases({ run, phases, onPick }) {
-  const at = Math.max(0, phases.findIndex((phase) => phase.phase === run.phase || phase.status === "running"));
-  return (
-    <Band progress={runState(run.status, phases)}>
-      <Trail steps={phases.map((phase) => phase.status)} names={phases.map((phase) => phase.phase)} onPick={(i) => onPick(phases[i].phase)} />
-      <div>
-        <div className="tv-strong tv-clip">{phases[at].phase}</div>
-        <div className="tv-meta tv-clip">
-          phase {at + 1} of {phases.length}
-        </div>
-      </div>
-    </Band>
-  );
-}
-
 export default function Spur({ sessionId, revision, full, chat, back, inputActions }) {
   const [chosen, select] = React.useState("");
-  /** What the inspector shows: "logs", "start" or a phase of a pipeline; else the item, else the stage. */
+  /** What the inspector shows: "logs", "start" or "reports"; else the item, else the stage. */
   const [focus, show] = React.useState("");
   const [stage, setStage] = React.useState("");
   const [slug, setSlug] = React.useState("");
@@ -214,19 +182,16 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   });
 
   const live = run?.status === "running";
-  const series = run?.saved?.args?.pipeline !== undefined;
-  const phases = run?.progress?.phases ?? [];
   const model = React.useMemo(
-    () => (run?.progress && !series ? buildSpurModel(run, board(run.progress, run.agents).items) : null),
-    [run, series],
+    () => (run?.progress ? buildSpurModel(run, board(run.progress, run.agents).items) : null),
+    [run],
   );
   const item = model?.items.find((one) => one.slug === slug);
-  const phase = phases.find((one) => one.phase === focus);
   const items = model?.stages.find((one) => one.name === stage)?.items;
   const area = model?.areas.find((one) => one.id === areaId);
   const only = React.useMemo(() => area && new Set(area.items.map((one) => one.slug)), [area]);
   const reports = focus === "reports" && model?.reports.length > 0;
-  const sheet = (focus === "start" && list.data) || ((focus === "logs" || phase) && run) || reports || item || items || area;
+  const sheet = (focus === "start" && list.data) || (focus === "logs" && run) || reports || item || items || area;
   const covered = Boolean(sheet) && width < COVERED * parseFloat(getComputedStyle(document.documentElement).fontSize);
   const open = useOpener(body, Boolean(sheet));
 
@@ -312,7 +277,6 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
             </span>
           )
         }
-        meta={series && [duration(run.startedAt, run.endedAt), run.saved.provider].filter(Boolean).join(" · ")}
       >
         {run && <IconButton icon="terminal" label="Logs" onClick={() => openPanel("logs")} />}
         {run?.resumable && (
@@ -320,7 +284,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
             <IconButton icon="play" label="Resume Run" disabled={busy} onClick={() => act({ action: "resume", run: run.id })} />
           </span>
         )}
-        {run?.cancellable && live && !series && (
+        {run?.cancellable && live && (
           <IconButton
             icon={run.paused ? "play" : "pause"}
             label={run.paused ? "Resume Paused Run" : "Pause Run"}
@@ -345,17 +309,14 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
         {current && list.data?.spur && <IconButton className="tv-icon ad-start" icon="plus" label="Start Run" onClick={() => openPanel("start")} />}
       </ContextBar>
       {stopAnchor && run && (
-        <ContextMenu anchor={stopAnchor} close={closeMenu} items={stopChoices({ series, ending: ending === run.id, stopPolicy: run.stopPolicy, stop })} />
+        <ContextMenu anchor={stopAnchor} close={closeMenu} items={stopChoices({ ending: ending === run.id, stopPolicy: run.stopPolicy, stop })} />
       )}
 
-      {series && phases.length > 0 && <PipelinePhases run={run} phases={phases} onPick={openPanel} />}
       {failure && <ErrorBar message={failure} />}
 
       <div className="tv-body" ref={body}>
         <CanvasRegion chat={chat} inert={covered}>
-          {series ? (
-            <Series run={run} pick={openPanel} />
-          ) : model?.items.length > 0 ? (
+          {model?.items.length > 0 ? (
             <div className="ad-page">
               <div className="ad-screen">
                 <Telemetry run={run} model={model} live={live} facet={facet} onFacet={setFacet} area={areaId} onArea={openArea} />
@@ -413,9 +374,9 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
 
         {focus === "start" && list.data ? (
           <Start data={list.data} sessionId={sessionId} close={closeSheet} select={select} refresh={list.refresh} />
-        ) : (focus === "logs" || phase) && run ? (
-          <Sheet title={phase?.phase ?? "Logs"} meta={phase ? run.phases.find((one) => one.title === phase.phase)?.detail : logsMeta(run)} close={closeSheet}>
-            <Logs run={run} phase={phase} onPhase={show} />
+        ) : focus === "logs" && run ? (
+          <Sheet title="Logs" meta={logsMeta(run)} close={closeSheet}>
+            <Logs run={run} />
           </Sheet>
         ) : reports ? (
           <Sheet title="Reports" close={closeSheet}>

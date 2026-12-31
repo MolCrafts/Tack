@@ -175,10 +175,10 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     const { task, work, done } = entry;
     const merge = await own.mergeOf(done.branch!);
     const undone = merge && (await own.undone(merge));
-    if (undone) return giveBack(task, work, takenOut("it was taken out of the target branch, and nothing was changed since", undone), false, true);
+    if (undone) return giveBack(task, work, takenOut("it was taken out of the target branch, and nothing was changed since", undone), true, true);
     // Its author, or who repaired it, committed nothing after the merge that is known to be wrong.
     const known = merge === undefined || settled.some((one) => one.slug === done.slug && one.outcome === "merged" && one.note.merge === merge);
-    if (known && (task.retry?.reverted || entry.mends)) return giveBack(task, work, "its merge broke the target branch, and nothing was changed since", false, true);
+    if (known && (task.retry?.reverted || entry.mends)) return giveBack(task, work, "its merge broke the target branch, and nothing was changed since", true, true);
     // Cut off between the merge and its record: it is in, and the suites have not seen it.
     const one = merge === undefined ? entry : { ...entry, done: { ...done, merge } };
     if (merge !== undefined && !(state.greenAt !== undefined && (await repository.contains(state.greenAt, merge)))) {
@@ -269,7 +269,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     tell(slug, { state: "writing", note: `verified again after a merge: ${answer.why}` });
     let checked: Work;
     try {
-      checked = await item.checkAgain({ ...work, pass: undefined, fault: undefined, unresolved: undefined }, times);
+      checked = await item.checkAgain({ ...work, pass: undefined, fault: undefined }, times);
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof FatalRunError) {
@@ -299,7 +299,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
       writing.delete(done.slug);
       wake();
     }
-    if (answer?.status !== "green") return giveBack(task, work, `it was merged and the complete suites failed on ${branch}: ${reason}. It is still in ${branch}: merge ${branch} into the branch and repair the fault there.${answer ? ` An agent tried: ${answer.summary}` : ""}`, false, true);
+    if (answer?.status !== "green") return giveBack(task, work, `it was merged and the complete suites failed on ${branch}: ${reason}. It is still in ${branch}: merge ${branch} into the branch and repair the fault there.${answer ? ` An agent tried: ${answer.summary}` : ""}`, true, true);
     const freshSha =
       answer.head_sha && /^[0-9a-f]{7,40}$/i.test(answer.head_sha)
         ? answer.head_sha
@@ -423,7 +423,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     untested.delete(done.slug);
     if (stuck === undefined) {
       log(`${done.slug}: taken out of ${branch} again: ${reason}`);
-      giveBack(task, work, takenOut(`it was merged and the complete suites failed on ${branch}: ${reason}`, (await own.undone(done.merge!)) ?? state.head), false, true);
+      giveBack(task, work, takenOut(`it was merged and the complete suites failed on ${branch}: ${reason}`, (await own.undone(done.merge!)) ?? state.head), true, true);
       return true;
     }
     // It stays red until this item is repaired: nobody has to find that out again.

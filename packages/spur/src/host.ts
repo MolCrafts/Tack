@@ -17,7 +17,7 @@ export interface WorkflowsConfig {
   resumeOnStart: boolean;
   /** Interrupt a worker agent that emits no activity for this many ms (0 disables; default 15 min). */
   stallTimeoutMs?: number;
-  /** false: the steps that only read (Research, Review, Decide) run without the provider's read-only sandbox, held by their instructions; for a machine that refuses it. Default: false where Tack works without a sandbox (DSH_PERMISSION_MODE, which `tack` sets where Codex's config.toml says `danger-full-access`), else true. Rein's GitHub bot is not Spur's and keeps its own. */
+  /** false: the agents that only read (the leads, the chief, Rein) run without the provider's read-only sandbox, held by their instructions; for a machine that refuses it. Default: false where Tack works without a sandbox (DSH_PERMISSION_MODE, which `tack` sets where Codex's config.toml says `danger-full-access`), else true. Rein's GitHub bot is not Spur's and keeps its own. */
   sandboxReaders?: boolean;
 }
 
@@ -56,11 +56,9 @@ export function providers(get: (name: string) => unknown): string[] {
 /** Rein's name on `ctx.subagents` (the row `subagent-rein` of @tack/rein). */
 export const REVIEWER = "rein";
 
-/** A run that has its work reviewed needs Rein mounted beside Spur: said at the start, and not hours later at the first review. */
-export function needRein(get: (name: string) => unknown, changing = false): void {
-  if (providers(get).includes(REVIEWER)) return;
-  if (changing) throw new Error("spur: chief_change requires Rein even when project review is off. Mount @tack/rein (row subagent-rein) or omit chief_change");
-  throw new Error("spur: Rein, who reviews the work, is not there: mount @tack/rein (its row subagent-rein), or run with args.review false");
+/** A chief that may change Spur itself needs Rein to approve each change: said at the start. */
+export function needRein(get: (name: string) => unknown): void {
+  if (!providers(get).includes(REVIEWER)) throw new Error("spur: chief_change requires Rein. Mount @tack/rein (row subagent-rein) or omit chief_change");
 }
 
 export interface Workflows {

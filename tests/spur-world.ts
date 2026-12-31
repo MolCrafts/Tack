@@ -40,17 +40,16 @@ export function world(files: Record<string, Record<string, string>>, answers: Re
     if (label.startsWith("impl-") && slug !== undefined) {
       if (!existsSync(treeOf(slug))) {
         mkdirSync(join(dir, ".tack", "wt"), { recursive: true });
-        git(dir, "worktree", "add", "-q", "-b", `spur/${slug}`, treeOf(slug), /from (\S+)\. /.exec(prompt)?.[1] ?? "dev");
+        git(dir, "worktree", "add", "-q", "-b", `spur/${slug}`, treeOf(slug), /git worktree add -b \S+ \S+ ([^\s,]+),/.exec(prompt)?.[1] ?? "dev");
         commit(slug, files[slug]!);
       }
       return { status: "green", summary: "", worktree_path: treeOf(slug), branch: `spur/${slug}` };
     }
-    if (label.startsWith("research-")) return { status: "ok", algorithm: "a", oracle_files: "f", plan: "p", touches: Object.keys(files[slug!]!) };
     return base(prompt, label);
   };
   const signal = new AbortController().signal;
   const its = trunk(dir, merge, { target: "dev", prefix: "spur/", shared }, signal);
-  const run = (args: object = {}, more: Parameters<typeof runSpur>[2] = {}) => runSpur({ optimize_rounds: 0, max_waves: 1, agents: 4, backends: ["cpu"], merge, target_branch: "dev", ...args }, reply, { repository: repository(dir), trunk: its, ...more });
+  const run = (args: object = {}, more: Parameters<typeof runSpur>[2] = {}) => runSpur({ max_waves: 1, agents: 4, backends: ["cpu"], merge, target_branch: "dev", ...args }, reply, { repository: repository(dir), trunk: its, ...more });
   const inDev = () => git(dir, "ls-tree", "--name-only", "dev").split("\n");
   return { dir, git: (...args: string[]) => git(dir, ...args), at: git, commit, treeOf, run, inDev, trunk: its };
 }

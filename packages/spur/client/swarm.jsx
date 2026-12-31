@@ -136,7 +136,7 @@ function Flow({ width, height, stages, sentBack, live, facet, only, selected, sc
   const flights = useFlights(dots, frame, scene);
   const size = markSize(frame.unit);
   const chosen = dots.find(({ item }) => item.slug === selected);
-  const [back, again] = ["Implement", "Verify"].map((name) => clusters.findIndex((cluster) => cluster.name === name));
+  const [back, again] = ["Implement", "Review"].map((name) => clusters.findIndex((cluster) => cluster.name === name));
 
   function nearest(event) {
     const box = event.currentTarget.getBoundingClientRect();

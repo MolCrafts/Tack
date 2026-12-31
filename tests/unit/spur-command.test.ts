@@ -100,15 +100,15 @@ describe("tack spur", () => {
   it("follows a run until it ends and exits by its status", async () => {
     const t = context();
     writeFileSync(join(t.home, "agent-auth.json"), JSON.stringify({ default: "http://w:1", origins: { "http://w:1": { cookie: "owner=yes" } } }));
-    const agent = { seq: 1, label: "bootstrap", phase: "Bootstrap", childId: "c", outcome: "running" as const, startedAt: "2026-12-12T20:00:01.000Z" };
+    const agent = { seq: 1, label: "census-w1", phase: "Census", childId: "c", outcome: "running" as const, startedAt: "2026-12-12T20:00:01.000Z" };
     const { fetch } = web([
-      { ...base, lines: [{ at: "2026-12-12T20:00:00.500Z", kind: "phase", text: "Bootstrap" }], agents: [agent] },
-      { ...base, status: "completed", value: { status: "done" }, lines: [{ at: "2026-12-12T20:00:00.500Z", kind: "phase", text: "Bootstrap" }], agents: [{ ...agent, outcome: "completed", endedAt: "2026-12-12T20:05:00.000Z" }] },
+      { ...base, lines: [{ at: "2026-12-12T20:00:00.500Z", kind: "phase", text: "Census" }], agents: [agent] },
+      { ...base, status: "completed", value: { status: "done" }, lines: [{ at: "2026-12-12T20:00:00.500Z", kind: "phase", text: "Census" }], agents: [{ ...agent, outcome: "completed", endedAt: "2026-12-12T20:05:00.000Z" }] },
     ]);
     expect(await run(["status", "run-1", "--follow"], t.ctx, { fetch, env: {}, cwd: t.home, sleep: async () => {}, startWeb: async () => "" })).toBe(0);
     const text = t.out.join("");
-    expect(text.match(/agent #1 bootstrap \[Bootstrap\] started/gu)).toHaveLength(1);
-    expect(text).toContain("20:05:00  agent #1 bootstrap [Bootstrap] completed");
+    expect(text.match(/agent #1 census-w1 \[Census\] started/gu)).toHaveLength(1);
+    expect(text).toContain("20:05:00  agent #1 census-w1 [Census] completed");
     expect(text).toContain('"status": "done"');
   });
 

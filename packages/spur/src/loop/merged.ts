@@ -17,7 +17,7 @@ export function landings(run: Run, { finish, giveBack }: Lifecycle) {
     for (const one of [done.slug, ...(done.closes ?? [])]) knownRed.delete(one);
     state.landedSinceCensus = true;
     state.emptyCensus = 0;
-    if (mends?.again !== undefined) giveBack(task, work, `its repair of ${branch} is merged and has not been reviewed: ${mends.again} Merge ${branch} into the branch, look at the repair as part of the item, and change only what is wrong.`, false, false, true);
+    if (mends?.again !== undefined) giveBack(task, work, `its repair of ${branch} is merged and has not been reviewed: ${mends.again} Merge ${branch} into the branch, look at the repair as part of the item, and change only what is wrong.`, true);
   }
 
   /** What an earlier run verified is that commit and no other: a branch that moved since is worked on again. */

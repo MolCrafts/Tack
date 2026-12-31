@@ -1,5 +1,7 @@
 /**
- * The chief of staff: one agent over the whole run. It hears of trouble by
+ * The chief of staff: one agent over a run of several areas. In a run of one
+ * area nobody has to see across anything: its lead is asked everything, and
+ * the report at the end is made here by program. The chief hears of trouble by
  * measures (./signals.ts), looks where the leads cannot see, across the
  * areas, and pulls the levers: which area gets how many places, what goes
  * first, whether new items begin, new items for the code itself (a refactor,
@@ -27,8 +29,10 @@ export type Chief = ReturnType<typeof chief>;
 const minutes = (ms: number) => ms / 60_000;
 
 export function chief(run: Run, { take }: Lifecycle) {
-  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, ready, researching, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake, tuning } = run;
+  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake, tuning } = run;
   const { maxWaves, tooling, chiefEvery } = settings;
+  /** Somebody has to see across the areas, or to try changes of Spur itself. */
+  const needed = () => settings.fields.length > 1 || settings.chiefChange !== undefined;
   const change = chiefChange(run);
   const used: number[] = [];
   const told = new Map<string, number>();
@@ -49,7 +53,7 @@ export function chief(run: Run, { take }: Lifecycle) {
     greenSince = green === 0 ? undefined : (greenSince ?? now);
     redSince = trunk !== undefined && state.passed === false ? (redSince ?? now) : undefined;
     const files: Record<string, number> = {};
-    for (const task of ready) {
+    for (const task of pool) {
       const path = waits.has(task.item.slug) ? run.conflict(task)?.path : undefined;
       if (path !== undefined) files[path] = (files[path] ?? 0) + 1;
     }
@@ -59,7 +63,7 @@ export function chief(run: Run, { take }: Lifecycle) {
       now,
       places: places.size,
       used: [...used],
-      waiting: pool.length + ready.length,
+      waiting: pool.length,
       green,
       greenFor: greenSince === undefined ? 0 : minutes(now - greenSince),
       leads: leads.waiting().map(({ area, matters, since }) => ({ area, matters, forMin: minutes(now - since) })),
@@ -83,12 +87,12 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** Before the first item is written: how hard its agents are to think and how often they may repair, for this project. Until it has answered, the usual holds. */
   async function open(): Promise<void> {
-    if (settings.said.effort || past.tuned !== undefined) return;
+    if (!needed() || settings.said.effort || past.tuned !== undefined) return;
     phase("Chief");
     const task =
-      "OPENING: the run begins, and the census is at work beside you. Look at the project for a few minutes, no longer: its size and languages, how its tests show that something is right, how long they take, and what the goal asks for. Then set two things. " +
-      "effort, how hard every agent that writes or checks code thinks: it is paid in time and tokens by each of them. medium for a project of usual application code (an API, a command line, files, records, a web page), where tests say quickly whether it is right; high where being right is hard to see from a passing test, or speed is asked for: numerical methods, parallel or GPU code, algorithms of its own; xhigh only for a single step that cannot be done otherwise. Name a step only where it needs another level than the rest. " +
-      `rounds, how often the code of an item may be repaired after its checks before the item is skipped and the next one is taken: now ${tuning.roundsOf(ALL)}. Leave that unless the project gives a reason. `;
+      "OPENING: the census is at work beside you. Look at the project for a few minutes: its size and languages, how its tests show that something is right, what the goal asks for. Then set " +
+      "effort, how hard those who write or check code think where the lead does not say it: medium for usual application code, high where a passing test does not show that it is right or speed is asked for, another level for one step only where it needs that; " +
+      `and rounds, how often the code of an item may be repaired before it is skipped: now ${tuning.roundsOf(ALL)}, and usually right. `;
     const answer = await chiefTalk.turn<Wanted & { why?: string }>(ground.law + STEP + ROLE + task, () => task, { phase: "Chief", schema: schemas.opening, readOnly: true });
     if (answer !== null) decide(adjust(answer), answer.why);
   }
@@ -113,7 +117,7 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** Once a minute: whether something is wrong that was not told, or a report is due. */
   function watch(): void {
-    if (state.paused || state.draining || state.halt !== undefined || state.chiefEditing) return;
+    if (!needed() || state.paused || state.draining || state.halt !== undefined || state.chiefEditing) return;
     judged();
     const now = Date.now();
     const signals = signalsOf(look());
@@ -130,12 +134,27 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** One look at the whole run; `report`: it also tells the person how things stand. */
   function round(signals: readonly Signal[], report: boolean, final = report): Promise<Item | undefined> {
+    if (!needed()) {
+      if (final && settled.length > state.reviewed) summary();
+      return Promise.resolve(undefined);
+    }
     // Closing may run during the edit. Leave this look for the next
     // round (or the final report), never wait behind it under withLedger.
     if (state.chiefEditing) return Promise.resolve(undefined);
     const turn = busy.chief ? last.then(() => once(signals, report, final)) : once(signals, report, final);
     last = turn.catch(() => undefined);
     return turn;
+  }
+
+  /** The report of a run without a chief: what became of every item, and what its lead said of it. */
+  function summary(): void {
+    const last = new Map(settled.map((entry) => [entry.slug, entry]));
+    const lines = (outcome: Settled["outcome"], said: string) => [...last.values()].filter((entry) => entry.outcome === outcome).map(({ slug, note, review }) => `- ${said} ${slug}: ${outcome === "merged" ? (review ?? note.speed ?? "") : (note.why ?? "no reason given")}`);
+    const text = [...lines("merged", "merged"), ...lines("blocked", "given up"), ...lines("handed_over", "not merged"), ...lines("in_progress", "unfinished"), ...against([...last.values()]).map((line) => `- held against ${line}`)].join("\n") || "Nothing was finished.";
+    state.reviewed = settled.length;
+    state.report = { at: new Date().toISOString(), text };
+    fact({ fact: "report", text });
+    log(`REPORT: ${text}`);
   }
 
   async function once(signals: readonly Signal[], report: boolean, final: boolean): Promise<Item | undefined> {
@@ -150,7 +169,7 @@ export function chief(run: Run, { take }: Lifecycle) {
       const resources = pareto.summary();
       const lines = settings.fields.map(({ id, name }) => `${id} (${name}), share ${state.shares.get(id) ?? 1}:\n${standing(id).map((line) => `  - ${line}`).join("\n") || "  - nothing"}`);
       const now =
-        `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. Find the cause in what follows and in the repository before you act: a signal is a symptom.\n` : ""}` +
+        `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. A signal is a symptom: find its cause before you act.\n` : ""}` +
         `${deps.measures?.() ? `NUMBERS: ${deps.measures()}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
         `WHERE THE TIME AND THE TOKENS WENT so far, by step (min, model and tools are minutes of the agents):\n${stepTable(profileOf(journal.written()))}\n` +
         `SET for the agents: ${tuning.now()}.\n` +
@@ -160,15 +179,16 @@ export function chief(run: Run, { take }: Lifecycle) {
         `${state.decided.length > 0 ? `YOU DECIDED, and no report has told it yet: ${state.decided.join(" | ")}\n` : ""}` +
         `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
         office.findings(look, proposed) +
-        "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others, and do not wait until another item is done with a function both change), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines; it hears them at its next turn, so they start nothing by themselves), advice (to every agent of one step that begins from now on: how to work, such as what to read first, what to leave unread, what to look for all at once), effort (how hard the agents of a step, or of all, think: medium for usual application code, high where being right is hard to see from a passing test, xhigh for a single step that cannot be done otherwise; lower it where the work is plain, raise it where repairs show that something was not thought through), rounds (how often the code of an item may be repaired before the item is skipped: raise it for one that is nearly right and that others wait for, lower it where repairs do not help). " +
-        "ADVICE needs a cause you found in what the agents did, not only a number: read what several of them did or were sent back for, and say in why what you expect. It is about the way of working only. Never let it say what counts as a problem, what may pass, which check may be left out, or anything about the acceptance, tolerances, speeds, permissions or the budget; a reviewer or verifier that finds less is no gain. One is on trial at a time: Tack compares the measure you name with the agents before it, and withdraws it when that is not clearly lower. " +
+        "LEVERS, only where they change something; all empty when things go well. shares: places among the areas. first: slugs that go before others. hold_new: only what was begun goes on. items: at most three that make the coming work cheaper (a refactor, a file to split), never a feature. areas: a part of an area gets a lead of its own, about ten agents each. " +
+        "words: to a lead, heard at its next turn. effort: medium for usual code, high where a passing test does not show that it is right, xhigh for a single step. rounds: more for an item that is nearly right and that others wait for, fewer where repairs do not help. " +
+        "advice: to every agent of one step from now on, how to work (what to read first or leave unread, what to look for at once), for a cause you found in what several of them did; say in why what you expect. Never what counts as a problem, what may pass or be left out, nor anything about acceptance, tolerances, speeds, permissions or budget. One is on trial at a time; Tack compares the measure you name and withdraws it when that is not clearly lower. " +
         (change
           ? `SPUR ITSELF: ${change.status()}. ${final ? "Final report only." : "If Spur itself causes a measured cost, name one change with step, measure, reason and expected effect. No concurrent advice. Only in a separate editing turn may you implement it yourself."} ` +
             "This is a steering turn in the project. No code edits here. "
-          : "What would have to change in Tack's own prompts or steps goes in your report as a proposal, for a person to decide. ") +
+          : "What would have to change in Tack itself goes in your report as a proposal. ") +
         (report
-          ? "REPORT: write in report, for the person who started this run and reads nothing else, in the language the goal is written in: what was merged and what it means for the goal, what limits the run now, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
-          : "Leave report empty: none is due. ");
+          ? "REPORT: for the person who started this run and reads nothing else, in the language of the goal: what was merged and what that means for the goal, what limits the run, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
+          : "No report is due. ");
       phase("Chief");
       const answer = await withLedger(() =>
         chiefTalk.turn<Steering>(
@@ -253,7 +273,7 @@ export function chief(run: Run, { take }: Lifecycle) {
     regressions.push(...(answer.regressions ?? []));
     const next = gates.durableItem(answer, sightings, [...proposed, ...landed()]);
     // One tooling item at a time, beside the work the goal asks for.
-    const durable = next !== undefined && tooling && ![...pool, ...ready, ...researching.values(), ...writing.values(), ...approving.values()].some(isTooling) ? next : undefined;
+    const durable = next !== undefined && tooling && ![...pool, ...writing.values(), ...approving.values()].some(isTooling) ? next : undefined;
     if (durable !== undefined) {
       proposed.push(durable.slug);
       if (open) take({ item: durable, round: rounds.census, touches: [], rewrites: [] }, true);
@@ -264,9 +284,9 @@ export function chief(run: Run, { take }: Lifecycle) {
   }
 
   const ROLE =
-    `You are the CHIEF OF STAFF of this run. Workers do the work, each area has a lead who gives it out, checks it and approves the merges into ${branch}; you see to it that the whole goes well: that nothing stands still, that places and machines go where they count, that the leads agree where areas meet, and that the code itself does not get in the way. ` +
-    "You decide everything the goal, the number of agents and the budget leave open, and ask nobody: the person who started the run hears of it in your reports. The leads know their items better than you; overrule one only for the sake of the whole, and say why. " +
-    "Look into the repository, the ledger and the worktrees as far as a decision rests on it. You change no code, commit nothing, move no branch and start no job; the only file you write is the ledger, and there only ## findings. PROJECT LAW stands: accuracy, tolerances and tests are not yours to loosen.\n\n";
+    `You are the CHIEF OF STAFF of this run. Workers do the items, reviewers check them, and a lead for each area approves the merges into ${branch}. You see to the whole: that nothing stands still, that places and machines go where they count, and that the leads agree where areas meet. ` +
+    "You decide what the goal, the number of agents and the budget leave open, and ask nobody. Overrule a lead only for the sake of the whole, and say why. " +
+    "Look into the repository, the ledger and the worktrees as far as a decision rests on it. Change no code, commit nothing, start no job; the only thing you write is ## findings of the ledger. Accuracy, tolerances and tests are not yours to loosen.\n\n";
 
   // What an earlier part of the run left in force.
   if (past.chief !== undefined) {

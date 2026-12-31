@@ -8,8 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { JUDICIOUS_NOTE, LOOP, RunBoard, workerPrompt } from "../../packages/spur/src/index.ts";
-import { mostCalls } from "../../packages/spur/src/core/config.ts";
+import { LOOP, RunBoard, workerPrompt } from "../../packages/spur/src/index.ts";
 import { AGENT_ORDER, type AgentOrder, TEARDOWN } from "../../packages/devkit/src/index.ts";
 import { SeriesEvents } from "../../packages/spur/src/core/engine.ts";
 import { Followers, launch, type WorkflowResult } from "../../packages/spur/src/launch.ts";
@@ -42,24 +41,18 @@ function bus() {
 }
 
 describe("a worker's prompt", () => {
-  it("says what a read-only or worktree step may do, and always ends with Judicious and the skill files it names", () => {
-    expect(workerPrompt({ prompt: "p1", worktree: true })).toMatch(/^p1\n\nISOLATION: /);
-    // Which branch, from where and in which directory is the step's to say, once.
-    expect(workerPrompt({ prompt: "p1", worktree: true }).slice(0, -JUDICIOUS_NOTE.length)).not.toMatch(/worktree add|HEAD|-b /);
-    expect(workerPrompt({ prompt: "p2", readOnly: true })).toBe(`READ-ONLY: inspect only. Do not edit, create or delete files, and do not commit.\n\np2${JUDICIOUS_NOTE}`);
-    expect(workerPrompt({ prompt: "p3" })).toBe(`p3${JUDICIOUS_NOTE}`);
-    // Every skill file the note names is shipped.
-    const files = [...JUDICIOUS_NOTE.matchAll(/^- \w+: (\/\S+SKILL\.md)$/gm)].map((m) => m[1]!);
-    expect(files).not.toEqual([]);
-    for (const path of files) expect(readFileSync(path, "utf8")).toMatch(/^---\nname: /);
+  it("says what a read-only or worktree step may touch, and nothing else", () => {
+    expect(workerPrompt({ prompt: "p1", worktree: true })).toBe("p1\n\nWork only in the worktree and on the branch named above, never in the main checkout.");
+    expect(workerPrompt({ prompt: "p2", readOnly: true })).toBe("READ-ONLY: change no file and commit nothing.\n\np2");
+    expect(workerPrompt({ prompt: "p3" })).toBe("p3");
   });
 });
 
 describe("Rein", () => {
   const host = (...names: string[]) => (service: string) => (service === "subagents" ? { list: () => names } : undefined);
 
-  it("has to be there where work is reviewed", () => {
-    expect(() => needRein(host("codex", "claude-code"))).toThrow(/mount @tack\/rein.*review false/);
+  it("has to be there where the chief may change Spur", () => {
+    expect(() => needRein(host("codex", "claude-code"))).toThrow(/chief_change requires Rein.*Mount @tack\/rein/);
     expect(() => needRein(host("codex", "rein"))).not.toThrow();
   });
 });
@@ -247,7 +240,7 @@ describe("Spur panel API", () => {
     const handler = api();
     const listed = await (await handler(new Request("http://h/api/tack/spur"))).json() as { spur: { name: string; phases: string[] }; provider: string; runs: unknown[] };
     expect(listed.spur.name).toBe("spur");
-    expect(listed.spur.phases[0]).toBe("Bootstrap");
+    expect(listed.spur.phases[0]).toBe("Census");
     expect(listed).toMatchObject({ provider: "codex", runs: [] });
     expect((await handler(new Request("http://h/api/tack/spur?run=nope"))).status).toBe(404);
   });
@@ -352,15 +345,15 @@ describe("recording runs in the session's workspace", () => {
     await Promise.resolve();
     const info = { id: run.runId, meta: META };
     t.events.emit("workflow/phase", info, "Census");
-    for (const agent of [{ seq: 7, phase: "Verify" }, { seq: 3, phase: "Research" }, { seq: 2 }]) {
+    for (const agent of [{ seq: 7, phase: "Review" }, { seq: 3, phase: "Implement" }, { seq: 2 }]) {
       t.events.emit("workflow/agent-start", info, { ...agent, label: "parallel", childId: String(agent.seq) });
     }
     t.events.emit("workflow/agent-end", info, { seq: 3, outcome: "completed" });
     const response = await spurRequest({ workflows: { board: t.board } as Workflows, config: { provider: "codex", maxResultChars: 1000, persist: false, resumeOnStart: false }, get: () => undefined }, new Request("http://h/api/tack/spur?run=" + run.runId));
     expect(await response.json()).toMatchObject({ run: { phase: "Census", journal: { execution: "e01", task_configs: [
       { task_id: "A" }, { task_id: "Census", status: "running" },
-      { task_id: "agent-7", config: { phase: "Verify" } },
-      { task_id: "agent-3", config: { phase: "Research" }, status: "completed" },
+      { task_id: "agent-7", config: { phase: "Review" } },
+      { task_id: "agent-3", config: { phase: "Implement" }, status: "completed" },
       { task_id: "agent-2", config: {} },
     ] } } });
     t.engine.started[0]!.settle({ value: null, stopReason: "completed", agentsStarted: 3 });
@@ -382,6 +375,9 @@ describe("recording runs in the session's workspace", () => {
     t.events.emit("workflow/phase", info, "Implement");
     t.events.emit("workflow/agent-start", info, { seq: 2, label: "impl-eri", phase: "Implement", item: "eri", childId: "2" });
     t.events.emit("workflow/agent-end", info, { seq: 2, outcome: "completed" });
+    // Its worker may have to repair it: only with its review is an item through this step.
+    t.events.emit("workflow/agent-start", info, { seq: 3, label: "review-eri", phase: "Review", item: "eri", childId: "3" });
+    t.events.emit("workflow/agent-end", info, { seq: 3, outcome: "completed" });
     t.events.emit("workflow/log", info, "an unrelated line");
     t.engine.started[0]!.settle({ value: null, stopReason: "completed", agentsStarted: 2 });
     await t.jobs.jobs[0]!.outcome;
@@ -432,8 +428,7 @@ describe("resumeOnStart", () => {
   });
 
   it("carries one run on from the panel once, with another number of agents, and refuses what cannot go on", async () => {
-    const publishing = { ...saved("s1"), args: { pipeline: ["dev"], deliver: "pr" } };
-    const stored = [run("cut", "running", saved("s1")), run("changed", "cancelled", saved("s1")), run("pr", "running", publishing), run("local", "running", { ...publishing, args: { pipeline: ["dev"], deliver: "local" } })];
+    const stored = [run("cut", "running", saved("s1")), run("changed", "cancelled", saved("s1"))];
     const board = new RunBoard(undefined, undefined, { load: () => structuredClone(stored), save: () => undefined });
     const started: Record<string, unknown>[] = [];
     const workflows = { board, run: (request: Record<string, unknown>) => {
@@ -455,11 +450,7 @@ describe("resumeOnStart", () => {
     expect(started.pop()!).toMatchObject({ args: { goal: "new", agents: 5 }, provider: "claude-code" });
     for (const wrong of [{ gpu_budget: -1 }, { gpu_budget: "2" }, { provider: "" }]) expect(await post({ action: "resume", run: "changed", ...wrong })).toMatchObject({ status: 400 });
     expect((await post({ action: "resume", run: "new-1" })).error).toMatch(/not started by spur/);
-    expect((await post({ action: "resume", run: "pr" })).error).toContain("it publishes: check its delivery first");
-    // A pipeline has no journal: it starts over.
-    expect(await post({ action: "resume", run: "local" })).toMatchObject({ status: 200 });
-    expect(started[1]).not.toHaveProperty("resume");
-    expect(started).toHaveLength(2);
+    expect(started).toHaveLength(1);
   });
 
   it("takes another provider and another GPU budget, and says nothing about GPUs when nobody named them", async () => {
@@ -529,7 +520,7 @@ describe("resumeOnStart", () => {
     open("r4", "r3").close();
     expect(await attempt("r4")).toEqual([0, expect.stringContaining("tack spur resume r4")]);
     const fifth = open("r5", "r4");
-    fifth.write({ e: "answer", key: "a/0/verify-a", value: 1 });
+    fifth.write({ e: "answer", key: "a/0/review-a", value: 1 });
     fifth.close();
     expect(await attempt("r5")).toEqual([1, ""]);
   });
@@ -545,7 +536,7 @@ describe("resumeOnStart", () => {
 });
 
 
-describe("Spur pipeline execution on DSH", () => {
+describe("the agents of a run on DSH", () => {
   it("projects distinct child IDs and one-based call numbers onto one run, preserving unrelated events", async () => {
     const native = bus();
     const series = new SeriesEvents(native as never);
@@ -563,8 +554,8 @@ describe("Spur pipeline execution on DSH", () => {
         native.emit("workflow/end", info, value);
         return { ...info, result: Promise.resolve(value), cancel() {}, async dispose() {} };
       },
-    }, async ({ decide }) => {
-      for (const phase of ["Discovery", "Research"]) await decide({ phase, prompt: "read", schema: {} });
+    }, async ({ call }) => {
+      for (const phase of ["Census", "Implement"]) await call({ label: phase, phase, prompt: "read", schema: {} });
       return "ok";
     });
     const run = engine.start({ parent: {} as never, meta: LOOP });
@@ -591,8 +582,8 @@ describe("Spur pipeline execution on DSH", () => {
       },
     }, async ({ call }) => {
       const step = { label: "x", prompt: "p", schema: {} };
-      await call({ ...step, phase: "Research", readOnly: true });
-      await call({ ...step, phase: "Review", by: "rein" });
+      await call({ ...step, phase: "Lead", readOnly: true });
+      await call({ ...step, phase: "Chief", by: "rein" });
       await call({ ...step, phase: "Implement" });
     });
     expect((await engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex" }).result).stopReason).toBe("completed");
@@ -628,7 +619,7 @@ describe("Spur pipeline execution on DSH", () => {
       await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "other" } });
       // Rein's step, and the conversation of another provider is not for it either.
       await call({ ...step, phase: "Review", by: "rein", resume: { child: "thread-3", engine: "codex" } });
-      await call({ ...step, phase: "Research", readOnly: true });
+      await call({ ...step, phase: "Lead", readOnly: true });
     });
     const run = engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex", args: { effort: { code: "xhigh" } } });
     expect((await run.result).stopReason).toBe("completed");
@@ -652,24 +643,21 @@ describe("Spur pipeline execution on DSH", () => {
     expect(readFileSync(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-workflow-ptc"), "utf8")).toContain("label: `${this.meta.name} child ${callId}`");
   });
 
-  it("has a budget of agent calls that its own attempts cannot use up, and names it when one is set lower", async () => {
-    const plan = { pipeline: ["dev", "opt"], review: true, publish: true } as never;
-    // Discovery and Research; three calls per attempt of both stages; the pull request; three rounds of review and the last look.
-    expect(mostCalls(plan, { attempts: 10 } as never)).toBe(2 + 2 * 10 * 3 + 1 + 3 * (10 * 3 + 1) + 1);
+  it("names its budget of agent calls when that is used up", async () => {
     const series = new SeriesEvents(bus() as never);
-    const engine = series.engine({ start: (request: { meta: object }) => ({ id: "c", meta: request.meta, result: Promise.resolve({ stopReason: "completed", value: 1, agentsStarted: 1 }), cancel: () => undefined, dispose: async () => undefined }) } as never, async ({ decide }) => {
-      for (;;) await decide({ phase: "Opt", prompt: "x", schema: {} });
+    const engine = series.engine({ start: (request: { meta: object }) => ({ id: "c", meta: request.meta, result: Promise.resolve({ stopReason: "completed", value: 1, agentsStarted: 1 }), cancel: () => undefined, dispose: async () => undefined }) } as never, async ({ call }) => {
+      for (;;) await call({ label: "x", phase: "Implement", prompt: "x", schema: {} });
     }, 48);
     expect(await engine.start({ parent: {} as never, meta: LOOP, maxTotalAgents: 2 }).result).toMatchObject({ stopReason: "error", agentsStarted: 2, error: expect.stringMatching(/2 agent calls.*maxTotalAgents/) });
   });
 
-  it("cancels the active DSH call and stops the series before the next step", async () => {
+  it("cancels the active DSH call and stops the run before the next step", async () => {
     const native = bus();
     const series = new SeriesEvents(native as never);
     const child = fakeEngine(native);
     const entered = Promise.withResolvers<void>();
-    const engine = series.engine(child as never, async ({ decide }) => {
-      const result = decide({ phase: "Opt", prompt: "draft", schema: {} });
+    const engine = series.engine(child as never, async ({ call }) => {
+      const result = call({ label: "x", phase: "Implement", prompt: "draft", schema: {} });
       entered.resolve();
       await result;
       throw new Error("should never reach delivery");

@@ -41,7 +41,7 @@ export function labRecorder(workspaces: () => readonly string[], warn: (message:
   return (run) => {
     const saved = run.saved;
     if (saved === undefined) return undefined;
-    const root = saved.labRoot ?? resolveWorkspaceRoot(saved.cwd, workspaces());
+    const root = resolveWorkspaceRoot(saved.cwd, workspaces());
     if (root === undefined) return undefined;
     // It refuses a directory whose index.md is the project's own: then nothing is to be hidden there either.
     const workspace = openWorkspace(root);
@@ -49,7 +49,7 @@ export function labRecorder(workspaces: () => readonly string[], warn: (message:
     const target = workspace
       .project("spur", { description: "Spur runs on DSH's workflow engine" })
       .experiment(run.name, { description: run.description })
-      .run(saved.labRoot ? { series: run.id } : {});
+      .run({});
     const execution: Execution = target.start({
       createdBy: AUTHOR,
       workflowName: run.name,

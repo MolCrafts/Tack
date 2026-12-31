@@ -64,7 +64,7 @@ export function board(progress: RunProgress, agents: RunAgent[]) {
       return {
         title,
         status,
-        elapsed: agent?.label ?? (item.continued && title === "Research" ? "Continued from an earlier run" : ""),
+        elapsed: agent?.label ?? (item.continued && title === "Implement" ? "Continued from an earlier run" : ""),
       };
     });
     const status = NAMES[state as keyof typeof NAMES] ?? (state === "green" || trail.some((s) => s.status === "running") ? "running" : "pending");
@@ -109,13 +109,8 @@ export const TONE_NAMES: Record<SwarmTone, string> = { working: "Working", waiti
 
 export const FLOW_STAGES = [
   "Queue",
-  "Research",
   "Implement",
-  "Port",
   "Review",
-  "Simplify",
-  "Optimize",
-  "Verify",
   "To merge",
   "Merged",
 ] as const;
@@ -160,15 +155,14 @@ export interface AreaView {
 }
 
 /** What a ruling is called: the matter, and what became of it. */
-const MATTERS: Record<RulingFact["kind"], string> = { order: "Order", plan: "Plan", question: "Question", report: "Findings", merge: "Merge" };
+const MATTERS: Record<RulingFact["kind"], string> = { claim: "Claim", question: "Question", stuck: "Stuck", merge: "Merge" };
 const RULED: Record<RulingFact["kind"], Record<string, string>> = {
-  order: { go_on: "given out", give_up: "given up" },
-  plan: { go_on: "approved", redo: "sent back", give_up: "given up" },
+  claim: { go_on: "taken on", give_up: "given up" },
   question: { go_on: "answered", give_up: "given up" },
-  report: { go_on: "read", give_up: "given up" },
+  stuck: { go_on: "goes on another way", accept: "accepted", give_up: "given up" },
   merge: { accept: "approved", go_on: "sent back", give_up: "refused" },
 };
-export const rulingName = ({ kind, decision }: Pick<RulingFact, "kind" | "decision">): string => `${MATTERS[kind]} ${RULED[kind][decision] ?? decision.replaceAll("_", " ")}`;
+export const rulingName = ({ kind, decision }: Pick<RulingFact, "kind" | "decision">): string => `${MATTERS[kind] ?? kind} ${RULED[kind]?.[decision] ?? decision.replaceAll("_", " ")}`;
 
 /** The areas of a run; one that has none is one area, once its lead has ruled. */
 function areasOf(facts: RunFacts | undefined, items: SwarmItem[]): AreaView[] {
@@ -229,7 +223,7 @@ function saidOf({ stage, tone, from }: SwarmItem): string {
   if (tone === "deciding") return "an agent decides how it goes on";
   if (tone === "blocked") return `blocked at ${stage}`;
   if (stage === "Queue") return "→ Queue";
-  const before = stage === "Merged" ? "To merge" : stage === "To merge" ? "Verify" : (from ?? "Queue");
+  const before = stage === "Merged" ? "To merge" : stage === "To merge" ? "Review" : (from ?? "Queue");
   return `${before} → ${stage}`;
 }
 

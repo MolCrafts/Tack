@@ -10,6 +10,7 @@ import type { HostSteps } from "../core/engine.js";
 import type { Fact, ItemState } from "../facts.js";
 import type { Backlog } from "../backlog/backlog.js";
 import { local } from "../backlog/local.js";
+import type { Devices } from "./backends.js";
 import { Briefs } from "./briefs.js";
 import { Calls } from "./calls.js";
 import { demand as demandOf } from "./demand.js";
@@ -53,6 +54,8 @@ export interface LoopDeps {
   traffic?(): Traffic | undefined;
   /** Optional periodic probe returning live queue depth & availability per compute cluster. */
   clusterLoad?(): Promise<Record<string, ClusterStatus> | undefined>;
+  /** What this machine can build and run; default: it is looked at (./backends.ts). */
+  devices?: Devices;
   /** A ceiling on agent calls set by the deployment, under the run's own. */
   maxCalls?: number;
   /** The run in numbers, in a few lines, for the chief. */
@@ -166,8 +169,6 @@ export interface Parked {
   on: string[];
   /** What there is to decide, where the task does not say it. */
   why?: string;
-  /** Its tests pass and something is held against it: it may be merged all the same. */
-  verified?: { task: Task; work: Work; done: Done };
 }
 
 export type Run = Extract<Awaited<ReturnType<typeof openRun>>, { state: State }>;
@@ -175,7 +176,7 @@ export type Run = Extract<Awaited<ReturnType<typeof openRun>>, { state: State }>
 export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const { signal, log, phase, fact } = steps;
   const { journal, repository, settings } = deps;
-  const { agents, maxWaves, newItems, areas, branchPrefix, verifiers, reviewOn, optimizeRounds } = settings;
+  const { agents, maxWaves, newItems, areas, branchPrefix } = settings;
   const maxCalls = Math.min(settings.maxAgents, deps.maxCalls ?? Infinity);
   const gates = gatesOf(settings);
   const past = journal.past();
@@ -262,12 +263,12 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   let ground;
   try {
-    ground = await setUp({ settings, schemas, ask: calls.step, phase, log });
+    ground = await setUp({ settings, repository, journal, log, ...(deps.devices && { devices: deps.devices }) });
   } catch (error) {
     if (error instanceof FatalRunError) return { stopped: { status: "fatal_env", fatal_error: error.message } };
     throw error;
   }
-  if (ground.stopped !== undefined) return ground;
+  if ("stopped" in ground) return ground;
   const { branch, usable, usableNames, where } = ground;
   fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
   if (places.size < agents) fact({ fact: "places", size: places.size });
@@ -279,7 +280,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const sizing = (slug: string, taskClass: ResourceClass, backend?: string): ParetoQuery => {
     const at = state.clusterOf.get(slug);
     // Those that begin in the same moment count too, though they have no job yet.
-    const soon = Math.min(places.size, writing.size + ready.length + pool.length);
+    const soon = Math.min(places.size, writing.size + pool.length);
     const here = [...writing.keys()].filter((one) => state.clusterOf.get(one) === at).length;
     return {
       slug,
@@ -309,7 +310,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const greenAt = await trunk?.green();
   const head = trunk !== undefined ? await trunk.head() : await repository.head(branch);
   const reuseSuite = head !== undefined && past.lastSuite?.commit === head && (past.lastSuite.ok || past.lastSuite.onlyKnown === true || past.lastSuite.reds >= 3);
-  const verifyFp = JSON.stringify([branch, usableNames, optimizeRounds, reviewOn, verifiers]);
+  const verifyFp = JSON.stringify([branch, usableNames]);
 
   const state: State = {
     merging: [],
@@ -357,12 +358,10 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   await look(state.clusterLoad, deps.clusterLoad);
   liveControl.state = state;
 
-  // Found by a census, not yet read; read, waiting for a place; and at work.
+  /** Waiting for a place, those that go on before those nobody has begun; and at work. */
   const pool: Task[] = [];
-  const ready: Task[] = [];
-  const researching = new Map<string, Task>();
   const writing = new Map<string, Task>();
-  /** Verified, and its lead has yet to say whether it is merged. */
+  /** Its lead has yet to say whether it is merged, or how it goes on. */
   const approving = new Map<string, Task>();
   const mergeQueue: Queued[] = [];
   /** Green, but an agent has to settle its merge first. */
@@ -378,7 +377,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   /** Slugs merged by another run on a shared backlog and already present on the target branch. */
   const remoteMerged = new Set<string>();
   /** The files of every item from its first edit until its branch is merged or given up. */
-  const claims = new Map<string, { touches: string[]; rewrites: string[]; changes: string[] }>();
+  const claims = new Map<string, { touches: string[]; rewrites: string[] }>();
   /** Merged, and not yet part of a commit that passed the complete suites. */
   const untested = new Map<string, Queued>();
   /** Conflicts per file, over the whole run. */
@@ -402,11 +401,16 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const tell = (slug: string, change: Omit<Extract<Fact, { fact: "item" }>, "fact" | "slug">) => fact({ fact: "item", slug, ...change });
   const told = (item: Item, round: number) => ({ ...(item.area && { area: item.area }), backends: item.backends ?? usableNames, round, ...(item.continue_branch && { continued: true }) });
   const isTooling = (task: Task) => task.item.kind === "tooling";
-  const isSplit = (task: Task) => task.item.slug.startsWith("split-");
-  /** Those that need a place: whoever waits for a word of the lead gave up its own. */
-  const placed = (tasks: Iterable<Task>) => [...tasks].filter((task) => !leads.waits(task.item.slug));
+  const isSplit = (item: Item) => item.slug.startsWith("split-");
+  /** The files an item edits, as far as the census knows: a file that is split belongs to nobody else meanwhile. */
+  const touchesOf = (item: Item): Pick<Task, "touches" | "rewrites"> => {
+    const touches = gates.claimOf([...(item.touches ?? []), ...(isSplit(item) && item.files ? [item.files] : [])]);
+    return { touches, rewrites: isSplit(item) ? touches : [] };
+  };
+  /** Those that need a place: whoever waits for a word of the lead gave up its own, and one just being taken on needs it in a moment. */
+  const placed = (tasks: Iterable<Task>) => [...tasks].filter(({ item: { slug } }) => !leads.waits(slug) || leads.waits(slug, "claim"));
   const plain = (tasks: Iterable<Task>) => [...tasks].filter((task) => !isTooling(task)).length;
-  const held = () => [...pool, ...ready, ...researching.values(), ...writing.values(), ...approving.values(), ...[...state.merging, ...mergeQueue, ...reconciling.values()].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)];
+  const held = () => [...pool, ...writing.values(), ...approving.values(), ...[...state.merging, ...mergeQueue, ...reconciling.values()].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)];
   /** Every gap the target branch no longer has. */
   const there = () => new Set([...of("merged").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]), ...remoteMerged]);
 
@@ -426,43 +430,36 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     const ended = settled.filter(({ slug, outcome }, i) => outcome !== "in_progress" && its(slug) && settled.findLastIndex((one) => one.slug === slug) === i);
     return [
       ...pool.filter(({ item: { slug } }) => its(slug)).map(line("waits to be begun")),
-      ...[...researching.values()].filter(({ item: { slug } }) => its(slug)).map(line("its order, theory or plan is being made")),
-      ...ready.filter(({ item: { slug } }) => its(slug)).map(line("planned, waits for a place")),
-      ...[...writing.values()].filter(({ item: { slug } }) => its(slug)).map(line("being written")),
-      ...[...approving.values()].filter(({ item: { slug } }) => its(slug)).map(line("verified, waits for your word on its merge")),
+      ...[...writing.values()].filter(({ item: { slug } }) => its(slug)).map(line("at work")),
+      ...[...approving.values()].filter(({ item: { slug } }) => its(slug)).map(line("waits for your word")),
       ...[...state.merging, ...mergeQueue, ...reconciling.values()].filter(({ task }) => its(task.item.slug)).map(({ task }) => line("approved, waits for its merge")(task)),
       ...[...parked].filter(([slug]) => its(slug)).map(([, { task, on }]) => line(`set aside until ${on.join(", ")}`)(task)),
       ...ended.slice(-20).map(({ slug, outcome, note }) => `${slug}: ${outcome}${outcome === "merged" ? "" : ` (${note.why ?? "no reason given"})`}`),
     ];
   };
 
-  /** Enough is read and not yet written: more would be out of date before anybody comes to it. */
-  const readAhead = () => plain([...ready.filter((task) => task.retry === undefined && !task.begun), ...[...researching.values()].filter(({ item: { slug } }) => leads.waits(slug, "plan"))]) >= settings.ahead;
-
   // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
   const conflict = (task: Task) => {
     // A branch that goes on has its edits already: waiting would spare no conflict.
     if (task.retry !== undefined || task.item.continue_branch) return undefined;
-    // Waiting for a function spares a conflict while others use the place. With nobody there to use it, or where the chief puts the item first, settling the conflict is quicker.
-    const last = state.first.includes(task.item.slug) || (pool.length === 0 ? !busy.census : readAhead());
     for (const [slug, other] of claims) {
-      const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches) ?? (last ? undefined : task.changes?.find((one) => other.changes.includes(one))));
+      const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches));
       if (path !== undefined) return { slug, path };
     }
     // A file that is to be split comes free for that only when nobody new starts on it.
-    const split = ready.find((one) => one !== task && !resting(one) && isSplit(one) && gates.overlap(task.touches, one.rewrites) !== undefined);
-    return split === undefined || isSplit(task) ? undefined : { slug: split.item.slug, path: gates.overlap(task.touches, split.rewrites)! };
+    const split = pool.find((one) => one !== task && !resting(one) && isSplit(one.item) && gates.overlap(task.touches, one.rewrites) !== undefined);
+    return split === undefined || isSplit(task.item) ? undefined : { slug: split.item.slug, path: gates.overlap(task.touches, split.rewrites)! };
   };
   /** How many items being written share a file with this one: the fewest go first. */
   const crowd = (task: Task) => [...claims].filter(([slug, other]) => slug !== task.item.slug && gates.overlap(task.touches, other.touches) !== undefined).length;
 
   /** Whether something is still to be done with it: then its branch and worktree stay. */
   const inHand = (slug: string) => held().some((task) => task.item.slug === slug);
-  const inFlight = () => researching.size + writing.size + approving.size;
+  const inFlight = () => writing.size + approving.size;
   const budgetLeft = () => maxCalls - calls.used;
   // What one item may still cost; a new one starts only when it and everything in flight can be paid for.
-  // Its lead takes about one turn an item: one turn answers for several.
-  const perItem = 7 + (reviewOn ? 1 : 0) + verifiers + optimizeRounds + usableNames.length;
+  // A worker, a reviewer, its lead twice and the merge; and two for each round of repair.
+  const perItem = 5 + 2 * settings.maxRepairRounds;
   const affordable = () => budgetLeft() - inFlight() * perItem >= perItem + 5;
 
   // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
@@ -478,22 +475,9 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     lead: leads.ask,
     missing: (slugs: readonly string[]) => slugs.filter((slug) => !there().has(slug)),
     worker: (key: string) => journal.worker(key),
-    handovers: (slug: string) => journal.handovers(slug),
     ...(trunk && { check: (worktree: string) => trunk.check(worktree) }),
     begun: (key: string) => journal.begun(key),
-    prepareStep: async (key: string, worktree: string | undefined) => {
-      if (worktree === undefined || journal.answer(key) !== undefined) return;
-      const recorded = journal.stepBase(key);
-      if (recorded !== undefined && journal.cutOff(key) && !journal.hasWorker(key)) {
-        const cleaned = await repository.resetWorktree?.(worktree, recorded);
-        if (cleaned) log(`${key}: reset dirty worktree to pre-step commit ${recorded.slice(0, 9)} before retry`);
-      } else if (recorded === undefined) {
-        const sha = await repository.worktreeHead?.(worktree);
-        if (sha !== undefined) journal.write({ e: "step_base", key, head: sha });
-      }
-    },
     base,
-    wouldConflict: (itemBranch: string) => repository.wouldConflict?.(branch, itemBranch) ?? Promise.resolve(undefined),
     clusterFor: (slug: string, taskClass: ResourceClass = "custom", backend?: string) =>
       settings.clusters.length > 1
         ? pareto.pickBestCluster(slug, taskClass, backend, settings.clusters, state.clusterLoad, state.clusterOf)
@@ -542,7 +526,6 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
       const area = slugs.includes(task.item.slug) ? id : task.item.area;
       if (area === undefined || area === task.item.area) continue;
       task.item = { ...task.item, area };
-      if (task.work !== undefined) task.work = { ...task.work, item: task.item };
       areaOf.set(task.item.slug, area);
       tell(task.item.slug, { area });
     }
@@ -569,9 +552,9 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
     ground, schemas, chiefTalk, tuning, addArea, standing, branch, usable, usableNames, where, verifyFp,
     gates, places, calls, office, briefs, leads, trunk, item, demand,
-    pool, ready, researching, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
+    pool, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
-    of, landed, tell, told, isTooling, isSplit, plain, placed, held, there, needed, skipped, readAhead, conflict, crowd, resting, inHand, inFlight, affordable,
+    of, landed, tell, told, isTooling, touchesOf, plain, placed, held, there, needed, skipped, conflict, crowd, resting, inHand, inFlight, affordable,
     running, spawn, withLedger, begin, next, wake,
   };
 }

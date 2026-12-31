@@ -12,13 +12,12 @@ export type Census = ReturnType<typeof census>;
 
 export function census(run: Run, items: Lifecycle) {
   const { take } = items;
-  const { state, settings, usableNames, gates, places, calls, journal, office, briefs, log, phase, fact, begin, busy, withLedger, pool, ready, researching, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, placed, isTooling, resting, conflict, there, needed, wake } = run;
+  const { state, settings, usableNames, gates, places, calls, journal, office, briefs, log, phase, fact, begin, busy, withLedger, pool, writing, parked, claims, settled, areaOf, taken, proposed, held, landed, plain, placed, isTooling, resting, conflict, there, needed, wake } = run;
   const { areas, ahead, tooling, stallWaves } = settings;
 
-  /** Items planned or being planned that could be written now. */
-  const startable = () => ready.filter((task) => !isTooling(task) && !resting(task) && conflict(task) === undefined).length;
-  const backlog = () => plain(pool) + plain(researching.values()) + startable();
-  /** Items the run could take on now: every place, and some researched ahead, less what it has. */
+  /** Items that could begin if there were a place. */
+  const backlog = () => pool.filter((task) => !isTooling(task) && !resting(task) && conflict(task) === undefined).length;
+  /** Items the run could take on now: every place, and some ahead, less what it has. */
   const room = () => places.size + ahead - plain(placed(writing.values())) - backlog();
 
   async function censusRound(): Promise<void> {

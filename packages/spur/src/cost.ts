@@ -43,7 +43,9 @@ function kindOf(agent: RunAgent, last: ReadonlyMap<string, RunAgent>): Spent {
   if ((outcome === "cancelled" || outcome === "failed") && last.get(threadOf(agent)) === agent) return "cut";
   if (item === undefined || !ITEM_STEPS.includes(phase ?? "")) return "first";
   if (redo !== undefined) return redo;
-  return /^(?:repair|recheck|retime|revert)-/.test(label) ? "repair" : "first";
+  // The same step after a word of the lead ends in -a1.
+  const step = label.replace(/-a\d+$/, "");
+  return step.startsWith("repair-") || (phase === "Review" && step !== `review-${item}`) ? "repair" : "first";
 }
 
 export function cost(chain: readonly RunView[], now: number = Date.now()): Cost {

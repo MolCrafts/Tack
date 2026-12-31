@@ -1,7 +1,7 @@
 /**
  * Dynamic directed acyclic dependency graph between Spur work items.
  * Edge `slug -> prereq` means `slug` depends on `prereq` (must wait until `prereq` is merged).
- * Supports incremental discovery (from Census, Research, Implement, Port, Verify, Optimize),
+ * Supports incremental discovery (from the census and the workers),
  * cycle rejection, transitive queries, and critical-path priority scoring.
  */
 import { OWNER } from "./types.js";

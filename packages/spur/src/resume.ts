@@ -1,16 +1,16 @@
 /**
- * Carrying a run on. A classic run left a journal (./loop/journal.ts): the new
+ * Carrying a run on. A run left a journal (./loop/journal.ts): the new
  * run starts with every step the old one finished, in the same session, with
  * the same args or new ones. Spur does it by itself for a run that Tack's
  * stop or an error cut off (`resumeOnStart`); `tack spur resume` does it for
- * any run that ended. Pipeline runs keep no journal and start over.
+ * any run that ended.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { isFatalMessage } from "./loop/errors.js";
 import { fruitless, hasJournal, markJournalResumed, readJournalMeta } from "./loop/journal.js";
-import { isPipeline, type RunBoard, type RunView } from "./runs.js";
+import type { RunBoard, RunView } from "./runs.js";
 
 type Started = ReturnType<Workflows["run"]>;
 type AgentOf = (sessionId: string) => Promise<Agent>;
@@ -20,8 +20,6 @@ function refusal(board: RunBoard, run: RunView): string | undefined {
   if (run.saved === undefined) return "it was not started by spur";
   if (run.status === "running") return "it is still going";
   if (run.resumedAs !== undefined && board.get(run.resumedAs) !== undefined) return `it was carried on as ${run.resumedAs}: name that one`;
-  // Replaying a pipeline that publishes could open another PR; it has a recovery of its own.
-  if (isPipeline(run) && (run.saved.args as { deliver?: unknown }).deliver === "pr") return "it publishes: check its delivery first";
   return undefined;
 }
 
@@ -62,7 +60,6 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
   const run = board.get(id);
   const meta = options.journals !== undefined && hasJournal(options.journals, id) ? readJournalMeta(options.journals, id) : undefined;
   let saved: NonNullable<RunView["saved"]>;
-  let pipeline: boolean;
   if (run !== undefined) {
     const refuse = () => {
       const why = refusal(board, run);
@@ -70,7 +67,6 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
     };
     refuse();
     saved = run.saved!;
-    pipeline = isPipeline(run);
   } else {
     if (meta === undefined) throw new Error(`run ${id} is not on the board`);
     if (meta.resumedAs !== undefined) throw new Error(`run ${id} cannot be carried on: it was carried on as ${meta.resumedAs}: name that one`);
@@ -80,9 +76,7 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
       cwd: meta.cwd ?? "",
       ...(meta.args !== undefined && { args: meta.args }),
     };
-    pipeline = (meta.args as { pipeline?: unknown } | undefined)?.pipeline !== undefined;
   }
-  if (pipeline && (change.agents !== undefined || change.gpus !== undefined)) throw new Error("a pipeline takes neither a number of agents nor of GPUs");
   const named = change.gpus ?? (change.args === undefined ? undefined : gpuBudget(change.args));
   const gpus = typeof named === "number" ? named : undefined;
   let sessionId = saved.sessionId;
@@ -115,9 +109,9 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
     kept.max_waves = Math.max(prevWaves, currentMax) + 3;
   }
   const args = gpus === undefined ? kept : withGpus(kept, gpus);
-  const started = workflows.run({ args, ...(!pipeline && { resume: id }), ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
+  const started = workflows.run({ args, resume: id, ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
   if (run !== undefined) board.resumedAs(id, started.runId);
-  if (!pipeline && options.journals !== undefined && hasJournal(options.journals, id)) {
+  if (options.journals !== undefined && hasJournal(options.journals, id)) {
     markJournalResumed(options.journals, id, started.runId);
   }
   return { ...started, sessionId };
@@ -138,8 +132,6 @@ export interface Resumer {
 export async function carryOn({ board, workflows, agentOf, journals, logger }: Resumer, id: string): Promise<void> {
   try {
     const run = board.get(id)!;
-    // Begun again it would redo hours of work, and nobody asked for that.
-    if (isPipeline(run)) throw new Error("a pipeline starts over; run it again yourself");
     if ((run.value as { status?: string } | undefined)?.status === "fatal_env" || isFatalMessage(run.error)) {
       throw new Error(`it stopped on a fatal environment error (${run.error ?? "fatal_env"}); fix the environment and run \`tack spur resume ${id}\``);
     }

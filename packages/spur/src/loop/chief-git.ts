@@ -158,12 +158,12 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
   async function verify(sha: string) {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw new Error("missing full commit id");
     const [head, name, parents, dirty, changes, identity, author] = await Promise.all([
-      repo.worktreeHead!(cwd), at("symbolic-ref", "HEAD"), at("show", "-s", "--format=%P", sha),
+      at("rev-parse", "HEAD"), at("symbolic-ref", "HEAD"), at("show", "-s", "--format=%P", sha),
       at("status", "--porcelain", "--untracked-files=all"), diff(base, sha),
       at("var", "GIT_COMMITTER_IDENT"), at("show", "-s", "--format=%an <%ae>%n%cn <%ce>", sha),
     ]);
     const who = identity.replace(/ \d+ [+-]\d+\s*$/, "");
-    if (head !== sha || name.trim() !== `refs/heads/${branch}` || parents.trim() !== base || dirty || author.trim() !== `${who}\n${who}`)
+    if (head.trim() !== sha || name.trim() !== `refs/heads/${branch}` || parents.trim() !== base || dirty || author.trim() !== `${who}\n${who}`)
       throw new Error("expected one clean child commit under the configured identity");
     if (inverse !== undefined) {
       if (!inverse || inverse !== changes) throw new Error("the revert is not the exact inverse");

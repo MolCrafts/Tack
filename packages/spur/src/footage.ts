@@ -9,13 +9,13 @@ import { AGENTS } from "./loop/settings.js";
 import type { RunView, WorkflowEvents } from "./runs.js";
 
 /** The steps as a reader follows an item through them; a phase that is none of them is its own step. */
-const STEP: Record<string, string> = { Bootstrap: "Setup", Verifier: "Setup", Port: "Implement", Deliver: "Merge", Finish: "Wrap up", Ledger: "Wrap up" };
+const STEP: Record<string, string> = { Deliver: "Merge", Finish: "Wrap up" };
 export const stepOf = (phase: string): string => STEP[phase] ?? phase;
 /** A run's steps in order, each once. */
 export const stepsOf = (phases: readonly { title: string }[]): string[] => [...new Set(phases.map((phase) => stepOf(phase.title)))];
 
 /** Where an item in this state goes next, and whether it ended. */
-function standing(state: ItemState, began: boolean): Pick<Activity, "step" | "outcome"> {
+function standing(state: ItemState): Pick<Activity, "step" | "outcome"> {
   switch (state) {
     case "merged":
       return { step: "Merge", outcome: "ok" };
@@ -28,14 +28,13 @@ function standing(state: ItemState, began: boolean): Pick<Activity, "step" | "ou
     case "writing":
       return { step: "Implement" };
     default:
-      return { step: began ? "Implement" : "Research" };
+      return { step: "Implement" };
   }
 }
 
 const OUTCOME = { completed: "ok", failed: "failed", cancelled: "cancelled", error: "failed" } as const;
 
 export function reportRuns(events: WorkflowEvents, runOf: (id: string) => RunView | undefined): void {
-  const began = new Set<string>();
   /** A run is known to belong to a session only after its start was announced: said again with its first agent. */
   const say = (info: { id: unknown; meta: { name: string; phases?: { title: string }[] } }): string => {
     const id = String(info.id);
@@ -60,7 +59,6 @@ export function reportRuns(events: WorkflowEvents, runOf: (id: string) => RunVie
     const id = String(agent.childId);
     members.set(`${run}/${agent.seq}`, id);
     const item = agent.item === undefined ? undefined : itemKey(run, agent.item);
-    if (item !== undefined) began.add(item);
     report({
       id,
       kind: "agent",
@@ -83,11 +81,10 @@ export function reportRuns(events: WorkflowEvents, runOf: (id: string) => RunVie
     const id = itemKey(run, fact.slug);
     const item = { id, kind: "item", name: fact.slug, run, parent: run } as const;
     if (fact.fact === "next") report({ ...item, step: stepOf(fact.phase) });
-    else if (fact.state !== undefined) report({ ...item, ...standing(fact.state, began.has(id)) });
+    else if (fact.state !== undefined) report({ ...item, ...standing(fact.state) });
   });
   events.on("workflow/end", (info, result) => {
     const run = String(info.id);
-    for (const key of began) if (key.startsWith(`${run}/`)) began.delete(key);
     report({ id: run, kind: "run", outcome: OUTCOME[result.stopReason] });
   });
 }

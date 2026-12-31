@@ -249,34 +249,22 @@ export function ItemDetail({ item, live }) {
 
 export const ChatReference = ({ slug, inputActions }) => inputActions && <Reference onClick={() => insertInChat(inputActions, slug + " ")} />;
 
-/** What the run said, newest first, the agents it started, and what it returned. With `phase`, only the agents of that phase of a pipeline. */
-export function Logs({ run, phase, onPhase }) {
-  const agents = (phase ? run.agents.filter((agent) => agent.phase === phase.phase) : run.agents).toReversed();
+/** What the run said, newest first, the agents it started, and what it returned. */
+export function Logs({ run }) {
+  const agents = run.agents.toReversed();
   return (
     <>
-      {phase && (
-        <Group label="Phases">
-          {run.progress.phases.map((one) => (
-            <button key={one.phase} type="button" className="ad-row" aria-current={one === phase || undefined} onClick={() => onPhase(one.phase)}>
-              <Step status={one.status} />
-              {one.phase}
-            </button>
-          ))}
-        </Group>
-      )}
-      {!phase && (
-        <Group label="What it said">
-          {run.lines.length === 0 && <div className="ad-row tv-meta">Nothing yet.</div>}
-          <Paged items={run.lines.map((line, i) => ({ ...line, i })).toReversed()}>
-            {(line) => (
-              <div key={line.i} className="ad-row ad-log">
-                <span className="tv-mono">{line.at && stamp(line.at)}</span>
-                <span>{line.text}</span>
-              </div>
-            )}
-          </Paged>
-        </Group>
-      )}
+      <Group label="What it said">
+        {run.lines.length === 0 && <div className="ad-row tv-meta">Nothing yet.</div>}
+        <Paged items={run.lines.map((line, i) => ({ ...line, i })).toReversed()}>
+          {(line) => (
+            <div key={line.i} className="ad-row ad-log">
+              <span className="tv-mono">{line.at && stamp(line.at)}</span>
+              <span>{line.text}</span>
+            </div>
+          )}
+        </Paged>
+      </Group>
       <Group label={`Agents (${agents.length})`}>
         {agents.length === 0 && <div className="ad-row tv-meta">None yet.</div>}
         <Paged items={agents}>

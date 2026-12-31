@@ -19,8 +19,6 @@ const late = (ms: number) => new Promise<void>((resolve) => void setTimeout(reso
 /** The end of a run waits for what is still to be written, as long as it gets less in this time. */
 export const FLUSH_MS = 5 * 60_000;
 
-export type Demand = ReturnType<typeof demand>;
-
 export function demand(backlog: Backlog, { log, wait }: { log(line: string): void; wait(ms: number): Promise<void> }) {
   /** What this run has there. */
   const held = new Map<string, Item>();
