@@ -210,7 +210,7 @@ describe("terminal-v1 submissions", () => {
 describe("records", () => {
   it("shows a settled claim as completed and an answer awaiting its verifier as running", () => {
     const task = taskWithPackage(temp("q-journal-"));
-    const base = { mode: "blind" as const, version: 1, batch: "b" };
+    const base = { id: "r", mode: "blind" as const, version: 1, batch: "b" };
     for (const [index, status] of ["claim", "pending_verifier"].entries()) {
       mkdirSync(blindRound(task, index + 1), { recursive: true });
       writeRound(blindRound(task, index + 1), { ...base, round: index + 1, status: status as RoundResult["status"], ...(status === "claim" && { reward: -1 }) });
@@ -221,14 +221,13 @@ describe("records", () => {
   });
 
   it("keeps the model account and private diagnostics out of reports", () => {
-    const round: RoundResult = { round: 1, mode: "blind", version: 1, batch: "b", status: "scored", reward: 1, account: "acct-7", reason: "private" };
-    expect(reportedRound(round)).toEqual({ round: 1, mode: "blind", version: 1, batch: "b", status: "scored", reward: 1 });
+    const round: RoundResult = { id: "r", round: 1, mode: "blind", version: 1, batch: "b", status: "scored", reward: 1, account: "acct-7", reason: "private" };
+    expect(reportedRound(round)).toEqual({ id: "r", round: 1, mode: "blind", version: 1, batch: "b", status: "scored", reward: 1 });
   });
 
   it("rejects a misspelled plan key", () => {
     expect(() => validationPlan({ max_blind_round: 1 }, "author-and-validate")).toThrow(/unknown keys: max_blind_round/);
     expect(() => validationPlan({ workflow: "research-loop-v2", analysis_threshold: 0.6, hint_enabled: false }, "author-and-validate")).not.toThrow();
-    expect(validationPlan({ max_author_reviews: 2 }, "author-and-validate")).not.toHaveProperty("max_author_reviews");
   });
 
   it("adjudicates a claim from the command line", async () => {

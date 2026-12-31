@@ -4,12 +4,11 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSy
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { checkRunContract } from "../flow/author.js";
 import { blindServiceReady } from "../flow/blind.js";
-import { dropCaches, publishedDigest, stagePackageDigest } from "../flow/digest.js";
+import { dropCaches, stagePackageDigest } from "../flow/digest.js";
 import { copySnapshot, fileSha256, listing, writeAtomic } from "../flow/files.js";
 import { canonicalSha256, fileText, Real } from "../flow/json.js";
 import { isObject, readyTask, type Obj } from "../flow/stage-inputs.js";
 import { evaluationPath } from "../flow/validation.js";
-import type { TaskforgeConfig } from "../shared/config.js";
 import { inside, readJson, writeJson } from "../shared/task.js";
 import { reportedRound, writeRound, type RoundPackage, type RoundResult } from "./index.js";
 import { serviceReady } from "./service.js";
@@ -24,7 +23,7 @@ export interface GradingHistory {
 }
 
 export function bindScales(task: string, pkg: RoundPackage, raw: unknown): Scale[] {
-  if (!pkg.protocol.plan?.repeats || !Array.isArray(raw) || !raw.length || raw.length > 4) throw new Error("scales require controls and 1 to 4 input snapshots");
+  if (!pkg.protocol.plan.repeats || !Array.isArray(raw) || !raw.length || raw.length > 4) throw new Error("scales require controls and 1 to 4 input snapshots");
   const inputs = join(pkg.frozen.root, "environment", "inputs");
   const target = join(task, "work", "scales", `v${pkg.frozen.version}`);
   const values: Scale[] = [];
@@ -67,7 +66,7 @@ export function repairRequest(value: unknown): Change {
     reason: String(value.reason), evidence_id: String(value.evidence_id) };
 }
 
-export function changePackage(config: TaskforgeConfig, task: string, pkg: RoundPackage, history: GradingHistory,
+export function changePackage(task: string, pkg: RoundPackage, history: GradingHistory,
   rounds: { dir: string; r: RoundResult }[], change: Change, runtime: { solver_harness: string; models: string[]; effort?: string | null }) {
   const { frozen } = pkg;
   const version = dirname(frozen.root);
@@ -144,7 +143,7 @@ export function changePackage(config: TaskforgeConfig, task: string, pkg: RoundP
     }
     writeJson(join(nextValidation, "lineage.json"), lineage);
     const record = manifest.current_package ?? manifest.initial_package;
-    if (!isObject(record) || record.sha256 !== frozen.digest || publishedDigest(frozen.root, frozen.digest) !== frozen.digest) throw new Error("package changed");
+    if (!isObject(record) || record.sha256 !== frozen.digest || stagePackageDigest(frozen.root) !== frozen.digest) throw new Error("package changed");
     manifest.current_package = { ...record, sha256, previous_sha256: frozen.digest };
     delete manifest.manifest_sha256;
     if (isObject(manifest.validation) && typeof manifest.validation.analysis_threshold === "number") manifest.validation.analysis_threshold = new Real(manifest.validation.analysis_threshold);
@@ -153,7 +152,7 @@ export function changePackage(config: TaskforgeConfig, task: string, pkg: RoundP
     renameSync(stage, version);
     if (existsSync(atif)) renameSync(atif, oldAtif);
     writeAtomic(manifestPath, fileText(manifest));
-    const receipt = serviceReady(config, task, { harness: runtime.solver_harness, model: runtime.models[0]!, effort: runtime.effort ?? null });
+    const receipt = serviceReady(task, { harness: runtime.solver_harness, model: runtime.models[0]!, effort: runtime.effort ?? undefined });
     blindServiceReady(task, String(receipt.receipt));
   } catch (error) {
     if (existsSync(archived)) {

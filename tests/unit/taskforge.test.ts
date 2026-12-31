@@ -9,11 +9,11 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClaudeCodeHarness, CodexHarness, Host, type ToolDefinition } from "../../packages/harness/src/index.js";
+import { Host, type ToolDefinition } from "../../packages/harness/src/index.js";
 import * as plugin from "../../packages/taskforge/src/index.js";
 import { parseConfig } from "../../packages/taskforge/src/shared/config.js";
 import { roundResult, roundsRoot, solverSpec, verifierSpec } from "../../packages/taskforge/src/solve/index.js";
-import { batchVerdict, platformFailure, readReward } from "../../packages/taskforge/src/grade/index.js";
+import { platformFailure, readReward } from "../../packages/taskforge/src/grade/index.js";
 import { authorPrepare, authorFinalize } from "../../packages/taskforge/src/flow/author.js";
 import { stagePackageDigest } from "../../packages/taskforge/src/flow/digest.js";
 import { itemRequest, itemTask, itemTaskId, launchMessage, type BatchItem } from "../../packages/taskforge/src/batch/runner.js";
@@ -28,12 +28,10 @@ import { passed } from "../../packages/taskforge/src/flow/validation.js";
 import { writeJson, readJson, sha256File } from "../../packages/taskforge/src/shared/task.js";
 import { freezePrepare, publishFreeze } from "../../packages/taskforge/src/flow/publish.js";
 import { watchOnce } from "../../packages/taskforge/src/watch.js";
-import { useCompute } from "../../packages/taskforge/src/shared/molq.js";
-import { ComputeService, loadConfig as computeConfig, MemoryTable, Molq, type ComputeJob } from "../../packages/compute/src/index.js";
 import { finalDelivery, imageBuildNote, openDecisions, taskStatus } from "../../packages/taskforge/src/author/tools.js";
 import { guidanceRoot } from "../../packages/taskforge/src/shared/guidance.js";
 import { accountKey, resolveAccount } from "../../packages/taskforge/src/shared/accounts.js";
-import { IMAGE, config, fakeMolq, headless, published, taskWithPackage, temp } from "../taskforge-fixtures.js";
+import { IMAGE, config, headless, plannedTask, published, taskWithPackage, temp } from "../taskforge-fixtures.js";
 
 describe("image builds", () => {
   it("tells the author what a Dockerfile must set to reach the network, from the config", () => {
@@ -145,7 +143,7 @@ describe("job specs", () => {
 });
 
 describe("grading rules", () => {
-  it("reads rewards, separates platform failures from scientific results, and routes batches", () => {
+  it("reads rewards, and separates platform failures from scientific results", () => {
     const dir = temp("q-grade-");
     mkdirSync(join(dir, "v"), { recursive: true });
     writeFileSync(join(dir, "v", "reward.txt"), "0.75\n");
@@ -167,33 +165,17 @@ describe("grading rules", () => {
     expect(platformFailure(run, { mode: "blind", termination: "time_limit" })).toBeUndefined();
     writeFileSync(join(run, "logs", "agent", "codex.jsonl"), '{"type":"turn.completed"}\n');
     expect(platformFailure(run, { mode: "blind" })).toBeUndefined();
-
-    const task = taskWithPackage(temp("q-route-"), 2);
-    const write = (round: number, value: Record<string, unknown>) => {
-      const roundDir = join(roundsRoot(task, 1, "blind"), `round-0${round}`);
-      mkdirSync(roundDir, { recursive: true });
-      writeFileSync(join(roundDir, "round.json"), JSON.stringify({ round, mode: "blind", version: 1, batch: "b1", ...value }));
-    };
-    write(1, { status: "scored", reward: 0.3 });
-    write(2, { status: "platform_failure", reason: "model" });
-    expect(batchVerdict(task, 1, "blind", "b1")).toMatchObject({ routing: "continue_blind", valid_rounds: 1, total_valid_rounds: 1 });
-    write(2, { status: "scored", reward: 0.5 });
-    expect(batchVerdict(task, 1, "blind", "b1")).toMatchObject({ routing: "blind_resisted", max: 0.5 });
-    write(2, { status: "scored", reward: 0.61 });
-    expect(batchVerdict(task, 1, "blind", "b1")!.routing).toBe("needs_analysis");
-    write(2, { status: "grading", reward: undefined });
-    expect(batchVerdict(task, 1, "blind", "b1")).toBeUndefined();
   });
 });
 
 describe("Stage04 execution service", () => {
   it("numbers scored rounds as scientific rounds, gives a platform failure the next number, and stops at an unsettled round", () => {
-    const base = { mode: "blind" as const, version: 1, batch: "b1", package_digest: "d" };
+    const base = { id: "r", mode: "blind" as const, version: 1, batch: "b1", package_digest: "d" };
     const results = stage04Results([
       { ...base, round: 1, status: "platform_failure", solver_run: "r1", reason: "no log" },
       { ...base, round: 2, status: "scored", reward: 0.4, termination: "finished", elapsed_sec: 42, solver_run: "r2" },
       { ...base, round: 3, status: "scored", reward: 0.2, termination: "time_limit", elapsed_sec: 640, solver_run: "r3" },
-      { ...base, round: 4, status: "grading_failed", solver_run: "r4" },
+      { ...base, round: 4, status: "grading", solver_run: "r4" },
       { ...base, round: 5, status: "scored", reward: 0.9, termination: "finished", elapsed_sec: 10, solver_run: "r5" },
     ], "tack-s", "d", 600);
     expect(results.map((item) => [item.index, item.result.round, item.result.status])).toEqual([[0, 1, "platform_failure"], [1, 1, "completed"], [2, 2, "completed"]]);
@@ -222,94 +204,45 @@ describe("plugin on the Tack host", () => {
     expect(openDecisions(task).map((item) => item.id)).toEqual(["d1"]);
   });
 
-  it("runs calibration and blind rounds through solver and verifier jobs to a verdict and one notice", async () => {
-    const dir = temp("q-chain-");
-    const task = taskWithPackage(dir, 2);
-    const cfg = config(dir, "unused");
-    // Every job goes through the compute service (as in tack web), here over a scripted molq.
-    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4") }, { TACK_HOME: join(dir, "home") });
-    const table = new MemoryTable<ComputeJob>();
-    const compute = new ComputeService({ config: () => computeSettings, molq: new Molq(() => computeSettings), table, logger: { warn: () => {} } });
-    const release = useCompute(compute, async (owner) => (owner.task === task ? "dsh-session-1" : undefined));
-    const host = new Host([new CodexHarness(), new ClaudeCodeHarness()]);
-    await host.plugin(plugin as never, { watch: false, settings: { ...cfg, solver: { ...cfg.solver } } });
-    const tools = new Map(host.tools().map((tool: ToolDefinition) => [tool.name, tool]));
-    const call = async (name: string, args: Record<string, unknown>) => (await tools.get(name)!.execute(args as never, { signal: new AbortController().signal, sessionId: "s1" })) as Record<string, unknown>;
-    await expect(call("taskforge_solve", { task_dir: task, action: "run", mode: "blind" })).rejects.toThrow(/ready the service/);
-    expect(await call("taskforge_solve", { task_dir: task, action: "ready" })).toMatchObject({ ready: true });
-    const started = await call("taskforge_solve", { task_dir: task, action: "run", mode: "blind" });
-    expect((started.rounds as unknown[]).length).toBe(2);
-    await expect(call("taskforge_solve", { task_dir: task, action: "run", mode: "blind" })).rejects.toThrow(/in progress/);
-    const notices: string[] = [];
-    for (let pass = 0; pass < 4 && notices.length === 0; pass++) {
-      await compute.poll();
-      // Two watchers at once (two batches in one process): the work and the notice still happen once.
-      const notify = (session: string, text: string) => {
-        expect(session).toBe("s1");
-        notices.push(text);
-        return true;
-      };
-      await Promise.all([watchOnce(cfg, notify, headless), watchOnce(cfg, notify, headless)]);
-    }
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain("Routing: blind_resisted");
-    const roundDir = join(roundsRoot(task, 1, "blind"), "round-01");
-    const round = JSON.parse(readFileSync(join(roundDir, "round.json"), "utf8"));
-    expect(round).toMatchObject({ status: "scored", reward: 0.4, termination: "finished", harness: "codex", model: "model-x" });
-    expect(existsSync(join(roundDir, "artifacts", "outputs", "answer.txt"))).toBe(true);
-    expect(existsSync(join(roundDir, "verification", round.verifier_run, "verifier", "reward.txt"))).toBe(true);
-    // The service wrote each scored round's Stage04 result for taskforge_blind record.
-    expect(JSON.parse(readFileSync(join(roundDir, "stage04-result.json"), "utf8"))).toMatchObject({ round: 1, status: "completed", score: 0.4 });
-    expect(taskStatus(cfg, task)).toMatchObject({ question_id: "q1", stage01: "ready", current_package: { revision: "artifacts/q1/v1", max_blind_rounds: 2 }, delivery: null });
-    // A second pass sends nothing new.
-    await watchOnce(cfg, () => {
-      throw new Error("no further notice expected");
-    }, headless);
-    // The compute ledger holds every job, in the item's session, submitted by taskforge.
-    const jobs = compute.list();
-    expect(jobs.length).toBe(4);
-    expect(jobs.every((job) => job.plugin === "taskforge" && job.sessionId === "dsh-session-1" && job.state === "completed" && job.cluster === "test-cluster")).toBe(true);
-    // What is finished is read once per process, not at every pass.
-    const finished = readdirSync(join(cfg.stateDir, "jobs"));
-    for (const name of finished) writeFileSync(join(cfg.stateDir, "jobs", name), "no longer JSON");
-    for (const name of readdirSync(join(cfg.stateDir, "notices"))) writeFileSync(join(cfg.stateDir, "notices", name), "no longer JSON");
-    expect(await watchOnce(cfg, () => true, headless)).toEqual({ refreshed: 0, settled: 0, delivered: 0, errors: [] });
-    release();
-  });
-
-  it("asks for a refused verifier again", async () => {
-    const dir = temp("q-held-");
-    const task = taskWithPackage(dir, 2);
-    const cfg = config(dir, "unused");
-    const settings = computeConfig({ molq: fakeMolq(dir, "0.4") }, { TACK_HOME: join(dir, "home") });
-    const molq = new Molq(() => settings);
-    let refuse = 1;
-    const submit = molq.submit.bind(molq);
-    molq.submit = async (cluster, root, spec, key) => {
-      if (String((spec.scheduling as { name: string }).name).startsWith("q-verify") && refuse-- > 0) return { ok: false, error: { kind: "UNAVAILABLE", message: "try later" } };
-      return submit(cluster, root, spec, key);
-    };
-    const compute = new ComputeService({ config: () => settings, molq, table: new MemoryTable<ComputeJob>(), logger: { warn: () => {} } });
-    const release = useCompute(compute, async () => "dsh-session-1");
-    const host = new Host([new CodexHarness(), new ClaudeCodeHarness()]);
-    await host.plugin(plugin as never, { watch: false, settings: { ...cfg, solver: { ...cfg.solver } } });
-    const solve = host.tools().find((tool: ToolDefinition) => tool.name === "taskforge_solve")!;
-    const call = async (args: Record<string, unknown>) => (await solve.execute({ task_dir: task, ...args } as never, { signal: new AbortController().signal, sessionId: "s1" })) as Record<string, unknown>;
-    await call({ action: "ready" });
-    expect(((await call({ action: "run", mode: "blind" })).rounds as unknown[]).length).toBe(2);
-    const notices: string[] = [];
-    const errors: string[] = [];
-    for (let pass = 0; pass < 100 && notices.length === 0; pass++) {
-      await compute.poll();
-      await new Promise((resolve) => setTimeout(resolve, 50)); // a freed place is given away on its own time
-      errors.push(...(await watchOnce(cfg, (_session, text) => notices.push(text) > 0, headless)).errors);
-    }
-    expect(errors).toEqual([expect.stringContaining("try later")]);
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain("Routing: blind_resisted");
-    const second = join(roundsRoot(task, 1, "blind"), "round-02");
-    expect(readFileSync(join(second, "verification", roundResult(second)!.verifier_run!, "verifier", "reward.txt"), "utf8")).toBe("0.4");
-    release();
+  it("runs rounds through solver and verifier jobs to a report and one notice", async () => {
+    const t = await plannedTask({ mode: "evaluation", models: ["model-x"], attempts_per_model: 2 }, ["0.4", "0.4"]);
+    const { task, cfg, compute } = t;
+    try {
+      await expect(t.call("taskforge_solve", { task_dir: taskWithPackage(temp("q-unready-")), action: "run" })).rejects.toThrow(/ready the service/);
+      expect((await t.run()).rounds).toHaveLength(2);
+      await expect(t.run()).rejects.toThrow(/in progress/);
+      const notices: string[] = [];
+      for (let pass = 0; pass < 4 && notices.length === 0; pass++) {
+        await compute.poll();
+        // Two watchers at once (two batches in one process): the work and the notice still happen once.
+        const notify = (session: string, text: string) => {
+          expect(session).toBe("s1");
+          notices.push(text);
+          return true;
+        };
+        await Promise.all([watchOnce(cfg, notify, headless), watchOnce(cfg, notify, headless)]);
+      }
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toContain("evaluation_complete");
+      const roundDir = join(roundsRoot(task, 1, "blind"), "round-01");
+      const round = roundResult(roundDir)!;
+      expect(round).toMatchObject({ status: "scored", reward: 0.4, termination: "finished", harness: "codex", model: "model-x" });
+      expect(existsSync(join(roundDir, "artifacts", "outputs", "answer.txt"))).toBe(true);
+      expect(existsSync(join(roundDir, "verification", round.verifier_run!, "verifier", "reward.txt"))).toBe(true);
+      expect(readJson(join(roundDir, "stage04-result.json"))).toMatchObject({ round: 1, status: "completed", score: 0.4 });
+      expect(taskStatus(cfg, task)).toMatchObject({ question_id: "q1", stage01: "ready", current_package: { revision: "artifacts/q1/v1", max_blind_rounds: 2 }, delivery: null });
+      // A second pass sends nothing new.
+      await watchOnce(cfg, () => {
+        throw new Error("no further notice expected");
+      }, headless);
+      // The compute ledger holds every job, in the item's session, submitted by taskforge.
+      const jobs = compute.list();
+      expect(jobs.length).toBe(4);
+      expect(jobs.every((job) => job.plugin === "taskforge" && job.sessionId === "dsh-session-1" && job.state === "completed" && job.cluster === "test-cluster")).toBe(true);
+      // What is finished is read once per process, not at every pass.
+      for (const kind of ["jobs", "notices"]) for (const name of readdirSync(join(cfg.stateDir, kind))) writeFileSync(join(cfg.stateDir, kind, name), "no longer JSON");
+      expect(await watchOnce(cfg, () => true, headless)).toEqual({ refreshed: 0, settled: 0, delivered: 0, errors: [] });
+    } finally { t.release(); }
   });
 
   it("stops its watcher when the plugin is unloaded", async () => {
@@ -474,8 +407,8 @@ describe("source citations", () => {
     expect(() => checkedSources(task,config)).toThrow(/materials changed/);
   });
 
-  it("keeps legacy and validate-only materials out of the extraction path", async () => {
-    const task = temp("q-cite-legacy-");
+  it("leaves tasks without extractable materials, and validate-only ones, out of the extraction path", async () => {
+    const task = temp("q-cite-none-");
     expect(checkedSources(task, {})).toEqual([]);
     expect(await indexSources(task,"validate-only")).toBeUndefined();
     expect(existsSync(join(task,"inputs/source-text"))).toBe(false);

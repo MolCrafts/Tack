@@ -70,7 +70,7 @@
 
 - 解题作业在 `/app` 下运行官方 agent CLI，输入是题面与 `environment/`；评分作业另起，运行 `tests/test.sh`，输入是封存的提交。两者互相看不到对方的私有内容。
 - 每个作业在 `<stateDir>/jobs/` 有一份记录，每条通知在 `<stateDir>/notices/` 有一份（`stateDir` 缺省为 `$TACK_HOME/question`）。
-- **轮次的身份是 `round.json` 的 `id`**，不是目录名：题包更换后目录名会重用。没有 `id` 的旧记录用题包摘要与提交时间对应。原轮次已经存档的作业不再改写任何轮次，只推动当前计划前进。
+- **轮次的身份是 `round.json` 的 `id`**，不是目录名：题包更换后目录名会重用。原轮次已经存档的作业不再改写任何轮次，只推动当前计划前进。
 - molq 的提交结果未知时，`@tack/compute` 返回没有 `ref` 的 `submitting` 作业。这算已接受：先以 `{run_id: <账本 id>}` 引用，真正的 `ref` 出现后换上。`failed` 且没有 `ref` 才是拒绝。
 - 账本里连续几次查不到的作业、以及账本报告 `lost` 的作业，都是终态。
 - 结算反复出错时有次数上限（`SETTLE_ATTEMPTS`），到达后轮次记为终态，并发一次通知。
@@ -79,7 +79,7 @@
 ### 2.4 评分的可信边界
 
 - 从解题作业取回的只有指定的输出（提交、agent 日志、`solver.json`、用时记录）。作业目录里的 `verification/`、`round.json` 或任何像成绩的文件都不进入轮次目录。
-- 每个评分作业写自己的 `verification/<运行编号>/`，成绩只从 `round.json` 的 `verifier_run` 指向的目录读取。旧轮次的 `verification/verifier/` 布局仍可读。
+- 每个评分作业写自己的 `verification/<运行编号>/`，成绩只从 `round.json` 的 `verifier_run` 指向的目录读取。
 - 评分作业没有运行（平台故障）与评分器有缺陷是两回事，见 `question-flow/09-validation-plans.md` §4。
 
 ## 3. DSH 只用插件系统
@@ -152,8 +152,8 @@ projects/taskforge/
 | `work/validation-archive/`、`work/scales/` | 换题包之前的存档与规模快照 |
 
 - 设计简报用 `Note`，不用 `Plan`：molab 的 Plan 只能追加，而简报会随 Stage02 重做而替换。
-- **锁**：锁文件写明持有者的进程、主机与令牌，跨进程互斥，同一进程内可重入。持有者已退出、超过 10 分钟，或是旧版本留下的空文件时，可以接管。
-- **题包摘要**：已发布的题包只有一种摘要（`src/flow/digest.ts` 的 `stagePackageDigest`，不计 `__pycache__` 与 `.pyc`），发布时去掉这些缓存。旧任务里包含缓存的摘要仍能通过核对。
+- **锁**：锁文件写明持有者的进程、主机与令牌，跨进程互斥，同一进程内可重入。持有者已退出（包括写名之前）或超过 10 分钟时，可以接管。
+- **题包摘要**：已发布的题包只有一种摘要（`src/flow/digest.ts` 的 `stagePackageDigest`，不计 `__pycache__` 与 `.pyc`），发布时去掉这些缓存。
 
 ### 5.1 保留期限
 

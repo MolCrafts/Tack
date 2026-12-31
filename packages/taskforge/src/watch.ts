@@ -4,16 +4,13 @@
  * disk, so a restarted host picks up where the last one stopped; a notice for
  * a session that is not open stays queued until it is.
  */
-import { existsSync } from "node:fs";
-import { join, relative } from "node:path";
-import { configuredPlan } from "./flow/validation.js";
+import { relative } from "node:path";
 import type { TaskforgeConfig } from "./shared/config.js";
 import { addNotice, allJobs, copyRun, markDelivered, pendingNotices, runDirectory, saveJob, unhandledJobs, type JobRecord, type Notice } from "./shared/jobs.js";
 import { jobFacts, jobStatus, MISSING } from "./shared/molq.js";
-import { readJson } from "./shared/task.js";
 import { boundRound, writeRound, type Headless } from "./solve/index.js";
 import { advanceValidation, resumeValidation, ValidationBusy } from "./solve/pipeline.js";
-import { finishBatch, settleSolver, settleVerifier } from "./grade/index.js";
+import { settleSolver, settleVerifier } from "./grade/index.js";
 
 /** An error that comes back at this many passes is final: the job is closed with it. */
 export const SETTLE_ATTEMPTS = 10;
@@ -78,19 +75,9 @@ function settleComputation(config: TaskforgeConfig, job: JobRecord): void {
   handled(config, job);
 }
 
-/** Whether the task's rounds follow a validation plan. Read from its configuration: the job's own round may be archived by now. */
-function isPlanned(task: string): boolean {
-  const config = readJson<Record<string, unknown>>(join(task, "inputs", "question-config.json"));
-  return config !== undefined && configuredPlan(config) !== undefined;
-}
-
-/** What a settled round leads to: the plan's next step, or the verdict of its batch. */
+/** What a settled round leads to: the plan's next step. */
 async function advance(config: TaskforgeConfig, job: JobRecord, headless: Headless): Promise<void> {
   const round = boundRound(job);
-  if (!isPlanned(job.task)) {
-    if (round !== undefined) finishBatch(config, job);
-    return;
-  }
   if (round?.status === "grading") return; // its verifier's own job goes on from there
   try {
     if (round === undefined) await resumeValidation(config, job.task, headless, job.sessionId, job.round!.batch);
@@ -103,12 +90,9 @@ async function advance(config: TaskforgeConfig, job: JobRecord, headless: Headle
 
 async function settle(config: TaskforgeConfig, job: JobRecord, headless: Headless): Promise<void> {
   if (job.kind === "compute") return settleComputation(config, job);
-  const { dir, id } = job.round!;
   const round = boundRound(job);
   if (job.kind === "solver") {
-    // A round.json that is missing altogether is written again; one that names another round is not this job's.
-    const lost = round === undefined && id === undefined && existsSync(dir) && !existsSync(join(dir, "round.json"));
-    if (lost || round?.status === "running") await settleSolver(config, job);
+    if (round?.status === "running") await settleSolver(config, job, round);
   } else if (round?.status === "grading" && round.verifier_run === job.runId) settleVerifier(job);
   await advance(config, job, headless);
   handled(config, job);
@@ -119,8 +103,7 @@ async function giveUp(config: TaskforgeConfig, job: JobRecord, error: unknown, h
   const reason = `could not be settled after ${SETTLE_ATTEMPTS} attempts: ${messageOf(error)}`;
   const round = job.round === undefined ? undefined : boundRound(job);
   const open = round !== undefined && (job.kind === "solver" ? round.status === "running" : round.status === "grading" && round.verifier_run === job.runId);
-  // With its verifier refused the submission is there, and only the grade is missing.
-  const status = job.kind === "verifier" || job.verifierRefused !== undefined ? "grading_failed" : "platform_failure";
+  const status = job.kind === "verifier" ? "grading_failed" : "platform_failure";
   if (open) writeRound(job.round!.dir, { ...round, status, reason: `the ${job.kind} job ${reason}` });
   try {
     if (!open) throw error;

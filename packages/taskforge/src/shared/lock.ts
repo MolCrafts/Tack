@@ -2,8 +2,7 @@
  * One writer at a time on a task's records, across processes: a tool of the
  * host and `tack taskforge` on the command line change the same journal by
  * reading and rewriting it. The lock is a file naming its holder. It is taken
- * over from a process that died, and from the empty file earlier versions left
- * there, which locked nothing. (The Plan lock of `@tack/lab` is private to it
+ * over from a process that died, also before it wrote its name. (The Plan lock of `@tack/lab` is private to it
  * and passes to the next writer after 30 seconds, holder or not.)
  */
 import { randomUUID } from "node:crypto";

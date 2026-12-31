@@ -13,7 +13,6 @@ import { accountProvider, type Account, type HeadlessLaunch, type HeadlessSpec }
 import { resolveAccount } from "../shared/accounts.js";
 import { envFile, type TaskforgeConfig } from "../shared/config.js";
 import { allJobs, submit, type JobRecord, type RoundRef } from "../shared/jobs.js";
-import { refuseStopped } from "../shared/stop.js";
 import { parseToml, readJson, writeJson, type Frozen } from "../shared/task.js";
 import { blindTask, type BlindTask } from "../flow/blind.js";
 import { TERMINAL } from "../flow/validation.js";
@@ -107,7 +106,7 @@ export interface SolverPlan {
 const ACCOUNT_KEY_ENV = "MODEL_API_KEY";
 
 /** Guest command only. The scheduler still owns the job, limits and staging.
- * Measure the same harness/control command that a legacy task would run.
+ * Measure the harness or control command itself.
  * timing.txt holds that command's own seconds and exit code: the environment
  * check before it and the output check after it are not solver time. A refused
  * output is graded as empty, and usage.json says why and what was there. */
@@ -350,6 +349,10 @@ export function roundsRoot(task: string, version: number, mode: "blind" | "oracl
   return join(serviceDir(task, version), mode);
 }
 
+export function roundDir(task: string, version: number, mode: "blind" | "oracle", index: number): string {
+  return join(roundsRoot(task, version, mode), `round-${String(index).padStart(2, "0")}`);
+}
+
 /** Round directories of a version and mode, in order. */
 export function roundDirs(task: string, version: number, mode: "blind" | "oracle"): string[] {
   const root = roundsRoot(task, version, mode);
@@ -358,8 +361,8 @@ export function roundDirs(task: string, version: number, mode: "blind" | "oracle
 }
 
 export interface RoundResult {
-  /** The round's own id, kept through regrades; jobs name it. Absent on rounds older than it. */
-  id?: string;
+  /** The round's own id, kept through regrades; jobs name it. */
+  id: string;
   round: number;
   mode: "blind" | "oracle";
   version: number;
@@ -389,9 +392,9 @@ export interface RoundResult {
   task_config_sha256?: string;
   submission_sha256?: string;
   previous_result_sha256?: string;
-  /** Planned: pending_verifier because the last verifier did not run, not because it waits its turn. */
+  /** pending_verifier because the last verifier did not run, not because it waits its turn. */
   verifier_unrun?: boolean;
-  /** Planned: verifiers started again on the same submission and tests. Each counts as a trial. */
+  /** Verifiers started again on the same submission and tests. Each counts as a trial. */
   verifier_retries?: number;
   control?: Control;
   verifier_case?: { name: string; min_score: number; max_score: number };
@@ -416,54 +419,12 @@ export function roundResult(dir: string): RoundResult | undefined {
 
 /**
  * The round a job belongs to, or undefined once another round took its place
- * (the path is used again after a change of scale or tests). Records without
- * an id are matched by their package and by the run the round names.
+ * (the path is used again after a change of scale or tests).
  */
 export function boundRound(job: JobRecord): RoundResult | undefined {
   const ref = job.round!;
   const round = roundResult(ref.dir);
-  if (round === undefined || ref.id !== round.id) return undefined;
-  if (ref.id !== undefined) return round;
-  const run = job.kind === "verifier" ? round.verifier_run : round.solver_run;
-  return round.package_digest === job.summary.package_digest && (run === undefined || run === job.runId) ? round : undefined;
-}
-
-/** Start `count` rounds (in parallel) of a frozen version. Platform failures do not use up round numbers. */
-export async function startRounds(
-  config: TaskforgeConfig,
-  request: { task: string; version: number; mode: "blind" | "oracle"; count?: number; harness?: string; model?: string; effort?: string; sessionId?: string },
-  headless: Headless,
-): Promise<Record<string, unknown>> {
-  const pkg = roundPackage(request.task, request.version);
-  if (pkg.protocol.plan) throw new Error("use the task's validation plan");
-  refuseStopped(request.task);
-  const frozen = pkg.frozen;
-  closeInterrupted(config, request.task, request.version);
-  const existing = roundDirs(request.task, request.version, request.mode).map((dir) => ({ dir, result: roundResult(dir) }));
-  if (existing.some((item) => item.result?.status === "claim")) throw new Error("impossibility claim requires separate adjudication");
-  const valid = existing.filter((item) => item.result !== undefined && item.result.status !== "platform_failure");
-  if (existing.some((item) => item.result === undefined || item.result.status === "running" || item.result.status === "grading")) {
-    throw new Error(`v${request.version} already has ${request.mode} rounds in progress; wait for their notice`);
-  }
-  const defaultCount = request.mode === "oracle" ? 1 : Math.max(0, pkg.rounds - valid.length);
-  const count = request.count ?? defaultCount;
-  if (!Number.isInteger(count) || count < 1 || count > 8) throw new Error(`count must be 1–8 (${valid.length} valid ${request.mode} rounds of v${request.version} so far; the task asks for ${pkg.rounds})`);
-  const solver = { harness: request.harness ?? config.solver.harness, model: request.model ?? config.solver.model, ...((request.effort ?? config.solver.effort) !== undefined && { effort: request.effort ?? config.solver.effort }) };
-  if (request.mode === "blind" && solver.model === "") throw new Error("no solver model configured");
-  const facts = packageFacts(frozen);
-  if (request.mode === "blind" && facts.agentTimeout !== pkg.timeout) {
-    throw new Error(`[agent].timeout_sec (${facts.agentTimeout}) differs from the task's blind time limit (${pkg.timeout}); fix the package in this version first`);
-  }
-  const batch = `b${Date.now().toString(36)}`;
-  const started: Record<string, unknown>[] = [];
-  let next = existing.length + 1;
-  for (let index = 0; index < count; index++, next++) {
-    started.push(await submitRound(config, request, frozen, headless, solver, batch, next));
-  }
-  return {
-    started: true, version: request.version, mode: request.mode, batch, rounds: started, solver,
-    next: "The rounds run on the cluster; each is graded in a separate verifier job. End your turn: this session gets one message when every round of this batch is graded. Do not poll.",
-  };
+  return round?.id === ref.id ? round : undefined;
 }
 
 export function writeRound(dir: string, result: RoundResult): void {
@@ -494,11 +455,11 @@ export function closeInterrupted(config: TaskforgeConfig, task: string, version:
 export async function submitRound(
   config: TaskforgeConfig, request: { task: string; version: number; mode: RoundRef["mode"]; sessionId?: string },
   frozen: Frozen, headless: Headless, solver: Solver, batch: string, index: number,
-  slot?: { attempt: number; task_config_sha256: string; core_seconds_reserved: number; timeout_sec: number; control?: Control },
+  slot: { attempt: number; task_config_sha256: string; core_seconds_reserved: number; timeout_sec: number; control?: Control },
 ) {
   const { task, version, mode, sessionId } = request;
-  const dir = join(roundsRoot(task, version, mode), `round-${String(index).padStart(2, "0")}`);
-  const plan = solverSpec(config, task, frozen, mode, headless, solver, slot?.control, slot?.timeout_sec);
+  const dir = roundDir(task, version, mode, index);
+  const plan = solverSpec(config, task, frozen, mode, headless, solver, slot.control, slot.timeout_sec);
   const id = randomUUID();
   const round: RoundRef = { id, version, mode, batch, index, dir };
   mkdirSync(dirname(dir), { recursive: true });

@@ -5,7 +5,7 @@
  *
  *   compute   — results are copied where the agent asked; one notice per group
  *   solver    — the round's outputs and agent logs are kept; its verifier job is submitted
- *   verifier  — the reward is read; when every round of a batch is graded, one notice
+ *   verifier  — the reward is read, and the validation plan goes on (solve/pipeline.ts)
  *
  * What a task needs later is in the task: a handled job and a delivered notice
  * are only read again to list a task's earlier computations, so old ones may
@@ -21,8 +21,8 @@ import { readJson, writeJson } from "./task.js";
 export type JobKind = "compute" | "solver" | "verifier";
 
 export interface RoundRef {
-  /** The round's own id: its directory name is used again once its package has changed. Absent on older records. */
-  id?: string;
+  /** The round's own id: its directory name is used again once its package has changed. */
+  id: string;
   version: number;
   /** `blind` (an agent solves) or `oracle` (the reference solution runs). */
   mode: "blind" | "oracle";
@@ -50,8 +50,6 @@ export interface JobRecord {
   facts?: JobFacts;
   settledAt?: string;
   handled?: boolean;
-  /** solver: how many times its verifier job was refused (part of the next request's key). */
-  verifierRefused?: number;
   /** How many times settling it failed (watch.ts gives up after a while). */
   settleAttempts?: number;
   /** How many passes in a row the compute ledger did not have it. */
@@ -188,9 +186,4 @@ export function openJobs(config: TaskforgeConfig, task: string): JobRecord[] {
 /** Whether a message about this task is still to come: a job the watcher has not settled, or a notice the session has not taken. */
 export function expectsNotice(config: TaskforgeConfig, task: string, sessionId: string | undefined): boolean {
   return unhandledJobs(config).some((job) => job.task === task) || pendingNotices(config).some((notice) => notice.sessionId === sessionId);
-}
-
-/** The jobs of one blind/oracle batch of a task. */
-export function batchJobsOf(config: TaskforgeConfig, task: string, batch: string): JobRecord[] {
-  return allJobs(config).filter((job) => job.task === task && job.round?.batch === batch);
 }

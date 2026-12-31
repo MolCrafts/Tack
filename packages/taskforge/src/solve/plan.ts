@@ -86,7 +86,7 @@ function boundRounds(task: string, version: number, pkg: RoundPackage): Settled[
 
 export function loadPlan(task: string, version: number): PlanState {
   const pkg = roundPackage(task, version);
-  const plan = pkg.protocol.plan!;
+  const plan = pkg.protocol.plan;
   const { frozen } = pkg;
   const { session, runtime } = boundRuntime(task, pkg);
   if (version > plan.max_versions) throw new Error("validation max_versions exhausted");

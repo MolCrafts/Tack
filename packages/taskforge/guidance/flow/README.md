@@ -98,7 +98,7 @@ flowchart TD
 
 新建优化题显式绑定 `skillbank/optimization-teacher/v9`。题型定义在 `common.md`，问题在 `questions/`，成品审核在 `review.md`；历史任务继续使用已冻结版本。
 
-逆合成题（给定目标、构造实现）可显式绑定 [inverse-synthesis-teacher/v2](skillbank/inverse-synthesis-teacher/v2/SKILL.md)，题型标识为 `inverse-synthesis`。新任务使用 v2 的构造/不可能性论证提交约定，论证仅收件并返回 -1，交后续专门评判；此约定仅限逆合成题，旧任务保留绑定版本。具体领域的核验依据需由材料支持。
+逆合成题（给定目标、构造实现）可显式绑定 [inverse-synthesis-teacher/v2](skillbank/inverse-synthesis-teacher/v2/SKILL.md)，题型标识为 `inverse-synthesis`。使用其构造/不可能性论证提交约定，论证仅收件并返回 -1，交后续专门评判；此约定仅限逆合成题。具体领域的核验依据需由材料支持。
 
 Agent 从原始材料重新建立研究问题，按题型 Skill 选择有用的起始问题，在调查前公布问题、调查后回答、复核后决定继续追问或结束；每步写入实时过程并更新进度页。关键判断应能指出来源、反例、设计影响和未决项；主控自行选择研究与复核方法，不以固定问答数量、特定 Reviewer 或统一实验路线作为交接条件。将有证据的判断综合成 QuestionDesignBrief.json 和 QuestionDesignBrief.md。Brief 同时说明预期题目的阅读样貌，让作者理解背景如何引出任务、条件与评价；不规定统一标题或章节数量。
 

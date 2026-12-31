@@ -2,7 +2,7 @@
  * by the watcher. A resumed run fills missing slots, never a scored slot. */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { checkRunContract } from "../flow/author.js";
 import { recordServiceResults } from "../flow/blind.js";
 import { fileSha256, listing } from "../flow/files.js";
@@ -14,7 +14,7 @@ import type { TaskforgeConfig } from "../shared/config.js";
 import { addNotice } from "../shared/jobs.js";
 import { refuseStopped, stopOf } from "../shared/stop.js";
 import { readJson, writeJson } from "../shared/task.js";
-import { closeInterrupted, flowRevision, roundPackage, roundsRoot, submitRound, writeRound, type Headless, type RoundResult } from "./index.js";
+import { closeInterrupted, flowRevision, roundDir, roundPackage, submitRound, writeRound, type Headless, type RoundResult } from "./index.js";
 import { isUnrun, lineagePath, loadPlan, nextStep, planReport, reservation, timeLimit, type PlanState, type Step } from "./plan.js";
 import { bindScales, changePackage, regradeTargets, repairRequest, type GradingHistory } from "./revision.js";
 import { writeStage04Results } from "./service.js";
@@ -55,7 +55,7 @@ export async function advanceValidation(config: TaskforgeConfig, task: string, v
       if (step.kind === "finish") return finish(run, state, step.routing, step.reason);
       if (step.kind !== "scale") return await start(run, state, step);
       writeJson(reportPath(run), planReport(state, "calibration_failed", step.reason));
-      changePackage(config, task, state.pkg, state.lineage, state.rounds, { kind: "scale", reason: step.reason, next: step.next }, state.runtime);
+      changePackage(task, state.pkg, state.lineage, state.rounds, { kind: "scale", reason: step.reason, next: step.next }, state.runtime);
     }
   } finally {
     advancing.delete(task);
@@ -78,7 +78,7 @@ export async function resumeValidation(config: TaskforgeConfig, task: string, he
 }
 
 /** What an explicit run or regrade settles before the plan takes its next step. */
-function prepareRun({ config, task, version }: Run, options: { repair?: unknown; scales?: unknown }): void {
+function prepareRun({ task, version }: Run, options: { repair?: unknown; scales?: unknown }): void {
   const state = loadPlan(task, version);
   const { pkg, rounds, lineage, facts, plan, used } = state;
   checkRunContract(task, pkg.frozen.root, pkg.config);
@@ -92,7 +92,7 @@ function prepareRun({ config, task, version }: Run, options: { repair?: unknown;
   const count = regradeTargets(rounds).size;
   if (!count) throw new Error("regrade requires settled submissions");
   if (used.trials + count > plan.max_trials || used.coreSeconds + count * Math.ceil(facts.cpus) * facts.verifierTimeout > plan.max_core_seconds) throw new Error("insufficient regrade budget");
-  changePackage(config, task, pkg, lineage, rounds, repairRequest(options.repair), state.runtime);
+  changePackage(task, pkg, lineage, rounds, repairRequest(options.repair), state.runtime);
 }
 
 const NEXT: Record<string, string> = {
@@ -143,14 +143,14 @@ async function start(run: Run, state: PlanState, step: Extract<Step, { kind: "re
   try {
     if (step.kind === "replay") {
       writeJson(reportPath(run), planReport(state, "running"));
-      return await regrade(config, task, version, step.round.mode, step.round.round, sessionId,
+      return await regrade(config, task, state.pkg.frozen, step.round,
         // After repaired tests only the verifiers run again; a verifier that did not run is part of the plan as it goes on.
-        step.round.previous_result_sha256 === undefined || batch.startsWith("regrade-") ? batch : `regrade-${batch}`, step.cost);
+        step.round.previous_result_sha256 === undefined || batch.startsWith("regrade-") ? batch : `regrade-${batch}`, sessionId, step.cost);
     }
     if (step.kind === "control" && step.control === "case") {
       const round = stageCase(run, state, step.attempt);
       writeJson(reportPath(run), planReport(loadPlan(task, version), "running"));
-      return await regrade(config, task, version, "oracle", round, sessionId, batch);
+      return await regrade(config, task, state.pkg.frozen, round, batch, sessionId);
     }
     const mode = step.kind === "control" ? "oracle" : "blind";
     const kind = step.kind === "control" ? step.control : "blind";
@@ -175,14 +175,13 @@ async function start(run: Run, state: PlanState, step: Extract<Step, { kind: "re
   return { started: true, batch, rounds: started, mode: state.plan.mode, next: "End this turn. Tack advances the plan and sends one terminal notice." };
 }
 
-/** A private verifier case needs no solver: its answer is staged as a finished submission. Returns its round number. */
-function stageCase({ task, version, batch }: Run, state: PlanState, attempt: number): number {
+/** A private verifier case needs no solver: its answer is staged as a finished submission. */
+function stageCase({ task, version, batch }: Run, state: PlanState, attempt: number): RoundResult {
   const { cases, controls, pkg, rounds } = state;
   const { answer, ...bounds } = cases[attempt - 1 - (controls.length - cases.length)]!;
   const index = rounds.filter(({ r }) => r.mode === "oracle").length + 1;
-  const root = roundsRoot(task, version, "oracle");
-  const dir = join(root, `round-${String(index).padStart(2, "0")}`);
-  mkdirSync(root, { recursive: true });
+  const dir = roundDir(task, version, "oracle", index);
+  mkdirSync(dirname(dir), { recursive: true });
   mkdirSync(dir);
   const artifacts = join(dir, "artifacts");
   const outputs = join(artifacts, "outputs");
@@ -190,11 +189,12 @@ function stageCase({ task, version, batch }: Run, state: PlanState, attempt: num
     mkdirSync(outputs, { recursive: true });
     for (const [name, content] of Object.entries(terminalFiles(answer))) writeFileSync(join(outputs, name), content, { flag: "wx" });
   } else writeJson(join(outputs, "submission.json"), answer);
-  writeRound(dir, {
+  const round: RoundResult = {
     id: randomUUID(), round: index, mode: "oracle", version, batch, attempt, control: "case", verifier_case: bounds,
     status: "pending_verifier", submitted: true, termination: "finished", elapsed_sec: 0, exit_code: 0,
     task_config_sha256: pkg.configSha256, package_digest: pkg.frozen.digest, core_seconds_reserved: reservation(state, "case"),
     submission_sha256: canonicalSha256(listing(artifacts)),
-  });
-  return index;
+  };
+  writeRound(dir, round);
+  return round;
 }

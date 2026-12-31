@@ -12,14 +12,13 @@
  */
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { directoryDigest, publishedDigest } from "./digest.js";
+import { directoryDigest, stagePackageDigest } from "./digest.js";
 import { FlowError, bySegments, fileSha256, writeAtomic } from "./files.js";
 import { canonicalSha256, fileText } from "./json.js";
 import { prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
 import { isObject, type Obj } from "./stage-inputs.js";
 import { guidanceRoot } from "../shared/guidance.js";
 import { withTaskLock } from "../shared/lock.js";
-import { ANALYSIS_THRESHOLD } from "./validation.js";
 
 const fail = (message: string): never => {
   throw new FlowError(message);
@@ -114,7 +113,7 @@ export function loadSource(taskDir: string, revision?: string): Source {
   if (!new RegExp(`^artifacts/${(questionId as string).replace(/[.]/g, "\\.")}/v[1-9]\\d*/problems$`).test(record.root)) fail(`package root is not a revision package: ${record.root}`);
   const packageRoot = join(task, record.root);
   if (!existsSync(packageRoot) || lstatSync(packageRoot).isSymbolicLink() || !statSync(packageRoot).isDirectory()) fail(`package is missing: ${record.root}`);
-  const packageSha256 = publishedDigest(packageRoot, record.sha256);
+  const packageSha256 = stagePackageDigest(packageRoot);
   if (packageSha256 !== record.sha256) fail("package changed after publication");
   const skill = join(task, "skillbank");
   if (!existsSync(skill) || lstatSync(skill).isSymbolicLink() || !statSync(skill).isDirectory() || !hasRegularFile(skill)) fail("the bound Skill snapshot is missing or empty");
@@ -122,16 +121,11 @@ export function loadSource(taskDir: string, revision?: string): Source {
   const decisionRel = `${revisionRoot}/trace/validation/decision.json`;
   const decision = readRegularJson(join(task, decisionRel));
   const service = readRegularJson(join(task, revisionRoot, "trace", "validation", "service", "session-ready.json"));
-  const validation = isObject(config.validation) ? config.validation : {};
-  if ((validation.workflow ?? "research-loop-v2") !== "research-loop-v2") fail("validation.workflow must be research-loop-v2");
-  const threshold = validation.analysis_threshold ?? ANALYSIS_THRESHOLD;
-  if (typeof threshold !== "number" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) fail("validation.analysis_threshold must be finite and within [0,1]");
-  if ((validation.hint_enabled ?? false) !== false) fail("research-loop-v2 requires hint_enabled=false");
   let route: string;
   if (decision.action === "needs_review" && decision.validation_fault === true) route = "validation_fault";
   else if (decision.action === "needs_analysis") route = "needs_analysis";
   else return fail("Stage 06 requires a needs_analysis decision or a needs_review validation fault");
-  if (route === "needs_analysis" && (typeof decision.score !== "number" || !(decision.score > (threshold as number) && decision.score <= 1))) fail("needs_analysis requires a score above the analysis threshold");
+  if (route === "needs_analysis" && (typeof decision.score !== "number" || !(decision.score > ((config.validation as Obj).analysis_threshold as number) && decision.score <= 1))) fail("needs_analysis requires a score above the analysis threshold");
   const configSha256 = canonicalSha256(config);
   if (decision.package_sha256 !== packageSha256) fail("decision is not bound to the current package");
   if (decision.task_config_sha256 !== configSha256) fail("decision is not bound to the current task config; keep the original basis");

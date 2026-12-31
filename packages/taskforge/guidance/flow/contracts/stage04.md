@@ -4,7 +4,7 @@ prepare读取当前题包、配置与Skill摘要。Agent启动并探测真实隔
 
 所有题型使用research-loop-v2，读取analysis_threshold，Hint关闭。用户已确认的本次任务阈值为0.6。task.toml的agent.timeout_sec是本轮时限，researcher.timeout_sec如设置必须一致。收据runtime须记录timeout_sec与limit_enforced=true，Agent保存实际落实时限的探测证据。
 
-completed结果包含mode=blind、round、execution_id、service_session_id、package_sha256、score、elapsed_sec、termination=finished/time_limit与solver_context=fresh。分数有限且处于[0,1]，耗时不超过锁定时限。platform_failure省略score，不消耗科学轮次。科学用尽时限与服务故障分别处理。
+Tack登记的completed结果包含mode=blind、round、execution_id、service_session_id、package_sha256、score、elapsed_sec、termination=finished/time_limit与solver_context=fresh。分数有限且处于[0,1]，耗时不超过锁定时限。platform_failure省略score，不消耗科学轮次。科学用尽时限与服务故障分别处理。
 
 | research-loop-v2条件 | 决策 | 后续 |
 |---|---|---|
@@ -19,5 +19,4 @@ completed结果包含mode=blind、round、execution_id、service_session_id、pa
 
 题型科学复核问题从context.question_skill入口读取，通用引用从generic_references读取。退役模块与旧路由已移除，历史证据不改写。
 
-每轮启动绑定独立完成闹钟；结束、正常超时或故障都通知原会话。核验并汇报后继续
-已有授权流程，合同见 [blind-alarm.md](blind-alarm.md)。通知不代替独立评分或科学复核。
+计划结束时，正常结束、超时或故障都有一条通知送回原会话。核验并汇报后继续已有授权流程。通知不代替独立评分或科学复核。

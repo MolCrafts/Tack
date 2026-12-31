@@ -111,16 +111,14 @@ of the plan intact.
   `budget_exhausted`. That route, `repair_execution` and `calibration_failed`
   accept `needs_review` with `validation_fault: true`, which leads to Stage06.
   A `validation` key Tack does not know is refused at Stage01.
-  Tasks created before validation plans retain the manual service.
 - Review the actual submissions and use `taskforge_blind decide` with the
   reported route. A complete evaluation uses `evaluation_complete`.
-  For planned `blind_resisted` and `evaluation_complete`, include a
+  For `blind_resisted` and `evaluation_complete`, include a
   `quality_review` object in the decision or review resolution. Supply
   nonempty `reviewer`, `science`, `feasibility`, `difficulty`, `analysis`
   and the `evidence_id` from the completion notice or terminal run result.
   Publication rechecks the evaluation file digest and requires at least
-  one finished, nonempty submission. Older reports lacking submission
-  evidence need fresh validation before a new publication.
+  one finished, nonempty submission.
   Run `taskforge_atif` before Stage08 publication. The delivery includes
   `evaluation.json` and `trajectories/model-NNN-name/attempt-NNN/` with
   validated ATIF, a result and the sealed submission for every scored slot. Only a finished, nonempty submission with full
@@ -171,8 +169,8 @@ An earlier duplicate failure never becomes an extra sample. A regrade reserves
 one trial and the verifier CPU budget per eligible submission up front, with
 no additional blind attempts. If an early stop disappears, inspect the
 `continue_blind` notice and explicitly run the plan for missing slots.
-Review the new evidence and re-export ATIF. Delivered revisions and older
-records missing artifact hashes are ineligible. Reviewers must check that a
+Review the new evidence and re-export ATIF. Delivered revisions are
+ineligible. Reviewers must check that a
 repair preserves the scientific target and the validity of past submissions.
 
 
@@ -181,7 +179,7 @@ repair preserves the scientific target and the validity of past submissions.
 Stage01 verifies the files of each bound skill snapshot on intake, resume
 and publication. A versioned bundle includes a MANIFEST.json with the task
 type, a unique bundle_id, a vN revision, the skill entrypoint and a SHA-256
-for each file. Legacy snapshots of individual guidance files remain valid.
+for each file. A guidance file may also be bound on its own.
 The internal delivery includes a copy under trace/skillbank.
 
 For a package collecting `outputs/submission.json`, put 2–8 private fixtures
@@ -339,7 +337,7 @@ Run `npx --no-install rstest run tests/unit/taskforge.test.ts -t "validates both
 
 ## Source citations
 
-Stage01 indexes UTF-8 Markdown, text files and PDFs for new authoring tasks, including files in material directories. PDF extraction requires Poppler's pdftotext with a 90-second limit per document. Empty or unreadable supported sources stop preparation. Supply a text transcription for scanned pages. Validate-only tasks, old workspaces without a citation index and tasks containing only other material formats keep their existing workflow.
+Stage01 indexes UTF-8 Markdown, text files and PDFs for new authoring tasks, including files in material directories. PDF extraction requires Poppler's pdftotext with a 90-second limit per document. Empty or unreadable supported sources stop preparation. Supply a text transcription for scanned pages. Validate-only tasks and tasks containing only other material formats keep their existing workflow.
 
 When citation_sources in the brief context is nonempty, QuestionDesignBrief.json needs a nonempty evidence array. Each entry names a source alias such as source-1.txt and gives a verbatim quote and a finding. The program derives locations separately, preserving the bytes covered by live review. It verifies the original material snapshot and extracted text at handoff and on delivery. A matching passage establishes provenance. Reviewers still decide whether it supports the claim.
 

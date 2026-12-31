@@ -4,7 +4,7 @@
  *   author — the flow's stage tools Stage01–03 and 06–08 with the live inquiry
  *            (flow/), computations, images, decisions, instructions, the answerer role
  *   solve  — the Stage04 execution service: blind and calibration rounds as jobs running official agent CLIs
- *   grade  — Stage04 records and routing (taskforge_blind), verifier jobs, verdicts, ATIF
+ *   grade  — Stage04 records and routing (taskforge_blind), verifier jobs, ATIF
  *
  * It is a cordis plugin using the Tack host's services: `tools`, `instructions`,
  * `roles` and `harness` (headless launches, notices to live sessions). Compute

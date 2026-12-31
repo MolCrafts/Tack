@@ -34,9 +34,9 @@ export function target(source: Source): { revision: string; root: string } {
   const current = basename(source.revisionRoot);
   if (!/^v[1-9]\d*$/.test(current)) fail(`current revision is not vN: ${current}`);
   const version = Number(current.slice(1)) + 1;
-  const plan = configuredPlan(source.config);
+  const { max_versions } = configuredPlan(source.config);
   // Before the revision is written: its rounds could never run.
-  if (plan && version > plan.max_versions) fail(`the validation plan allows ${plan.max_versions} versions; ask the user with taskforge_decide before going further`);
+  if (version > max_versions) fail(`the validation plan allows ${max_versions} versions; ask the user with taskforge_decide before going further`);
   const revision = `v${version}`;
   return { revision, root: `${dirname(source.revisionRoot)}/${revision}` };
 }

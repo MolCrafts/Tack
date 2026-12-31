@@ -20,7 +20,7 @@ export interface MolqReply {
 }
 
 /** The slice of the compute service taskforge uses. */
-export type ComputePort = Pick<ComputeService, "submit" | "get" | "byRef" | "cancel" | "logs" | "image">;
+export type ComputePort = Pick<ComputeService, "submit" | "byRef" | "cancel" | "logs" | "image">;
 
 /** Who a job belongs to: the flow task, and the DSH session that task is bound to. */
 export interface JobOwner {
@@ -66,7 +66,7 @@ function snapshotOf(job: ComputeJob): Record<string, unknown> {
 
 /** The ledger's job behind molq's ref, or behind its own id: all it has until molq confirms the submission. */
 function find(ref: Record<string, unknown>): ComputeJob | undefined {
-  return compute().byRef(ref) ?? (typeof ref.run_id === "string" ? compute().get(ref.run_id) : undefined);
+  return compute().byRef(ref);
 }
 
 /** The error kind of a job that is not in the ledger. */

@@ -41,16 +41,6 @@ export function stagePackageDigest(dir: string): string {
   return digestOf(dir, (rel) => !isCachePath(rel), "symlinks are not allowed in the initial package");
 }
 
-/**
- * What a published package is known by: `recorded`, while its files are those
- * it was published with, else their digest now. Stage07 used to count the
- * caches, so a digest it recorded holds as well.
- */
-export function publishedDigest(dir: string, recorded: unknown): string {
-  const digest = stagePackageDigest(dir);
-  return digest !== recorded && directoryDigest(dir) === recorded ? String(recorded) : digest;
-}
-
 /** Remove Python's caches from a package's own copy. */
 export function dropCaches(dir: string): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
