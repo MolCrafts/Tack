@@ -9,7 +9,7 @@
  * while more branches are combined. The last commit that passed them
  * is the branch `<prefix>green`: new work starts there, and only it may be published.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runProcess } from "@tack/devkit";
 import { joinAdditions } from "./additions.js";
@@ -117,6 +117,12 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
 
   /** A worktree for one step of an agent, on this commit; `cleared` takes it away. */
   const scratchAt = async (name: string, commit: string): Promise<string> => {
+    // Left by a step that was cut off: half a merge, files git does not know, a lock.
+    const path = join(scratch, name);
+    if (existsSync(path)) {
+      await cleared(path);
+      rmSync(path, { recursive: true, force: true });
+    }
     const dir = await own(name);
     await must(dir, "reset", "--hard", commit);
     return dir;
