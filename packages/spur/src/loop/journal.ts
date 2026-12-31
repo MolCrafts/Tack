@@ -42,7 +42,7 @@ export type Entry =
   /** A part of an area has a lead of its own from here on. */
   | ({ e: "area" } & NewArea)
   /** Verified: it waits for its merge. `targetHead`: where the target branch was, for a merge by an agent. */
-  | { e: "verified"; slug: string; fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }
+  | { e: "verified"; slug: string; fp: string; done: Done; targetHead?: string }
   /** The complete suites ran on this commit; when all passed, nothing is broken any more. `onlyKnown`: every failure was one of a `broken`. */
   | { e: "suite"; commit: string; ok: boolean; reds: number; onlyKnown?: boolean; minutes?: number }
   | { e: "queued"; item: Item; round: number }
@@ -65,7 +65,6 @@ export type Entry =
   /** How many agents work at once from here on. */
   | { e: "places"; size: number }
   /** These failures of the quick check stopped this item at its merge. */
-  | { e: "tripped"; slug: string; over: string[] }
   /** What the last stage still has to remove, all of it, each time that changes. */
   | { e: "owed"; items: Ended[] }
   /** An attempt at an item ended. With `retry` the item goes on; with `on`, not before those are merged. */
@@ -97,8 +96,6 @@ export interface Past {
   regressions: string[];
   /** Conflicts per file. */
   clashes: Record<string, number>;
-  /** The items each failure of the quick check stopped at their merge. */
-  tripped: Record<string, string[]>;
   /** The tests that fail on the target branch until these items are repaired. */
   broken: Record<string, { tests: string[]; why: string }>;
   verified: Record<string, Omit<Of<"verified">, "slug">>;
@@ -251,7 +248,7 @@ export class Journal {
   }
 
   past(): Past {
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0 };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0 };
     /** Every item, and those that are not finished. */
     const items: Record<string, Past["open"][number]> = {};
     const open = new Set<string>();
@@ -306,7 +303,6 @@ export class Journal {
       else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
       else if (entry.e === "owed") past.owed = entry.items;
       else if (entry.e === "places") past.places = entry.size;
-      else if (entry.e === "tripped") for (const one of entry.over) past.tripped[one] = [...(past.tripped[one] ?? []), entry.slug];
       else if (entry.e === "closed") ({ upto: past.closed, sightings: past.sightings, proposed: past.proposed, regressions: past.regressions } = entry);
     }
     past.taken = items;

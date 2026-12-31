@@ -9,9 +9,9 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
   const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, touchesOf, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
   /** Only its merge is left. */
-  const queue = (task: Task, done: Done, more: Pick<Queued, "settledTimes" | "unchecked"> = {}) => {
+  const queue = (task: Task, done: Done) => {
     const impl = { status: "green" as const, summary: "verified in an earlier run", branch: done.branch, worktree_path: done.worktree };
-    mergeQueue.push({ task: { ...task, begun: true }, work: { item: task.item, required: done.backends!, impl, earlier: true, handover: done.handover }, done, ...more });
+    mergeQueue.push({ task: { ...task, begun: true }, work: { item: task.item, required: done.backends!, impl, earlier: true, handover: done.handover }, done });
     taken.add(task.item.slug);
   };
   settled.push(...past.settled);
@@ -71,7 +71,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     const attempt = (retry?.attempt ?? 0) + 1;
     const cached = waitsOn.length === 0 ? past.verified[one.slug] : undefined;
     if (cached !== undefined && (await stands(cached))) {
-      queue(task, { ...cached.done, backends: cached.done.backends ?? one.backends ?? usableNames }, cached);
+      queue(task, { ...cached.done, backends: cached.done.backends ?? one.backends ?? usableNames });
       tell(one.slug, { state: "green", attempt, note: cached.done.speed });
       continue;
     }

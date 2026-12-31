@@ -173,6 +173,21 @@ describe("the panel", () => {
     expect(badgeOf({ status: "running" }, model, false).text).toBe("Running");
   });
 
+  it("shows what is on its way into the target branch as Merging, and what is done with it there", () => {
+    const model = build([
+      { slug: "a", state: "green" },
+      { slug: "b", state: "green", merge: "conflict", note: "an agent settles the conflict in list" },
+      { slug: "c", state: "green", merge: "ready", note: "combined with 2 others: next into dev" },
+      { slug: "d", state: "green", merge: "checking", note: "the check runs, then into dev" },
+    ]);
+    expect(model.items.map(({ slug, stage, tone, hint }) => [slug, stage, tone, hint])).toEqual([
+      ["a", "To merge", "waiting", ""],
+      ["b", "Merging", "working", "an agent settles the conflict in list"],
+      ["c", "Merging", "waiting", "combined with 2 others: next into dev"],
+      ["d", "Merging", "working", "the check runs, then into dev"],
+    ]);
+  });
+
   it("leaves an item at the step it stopped at, whether that is being decided, it broke or was canceled", () => {
     const call = (item: string, phase: string, outcome: string) => ({ seq: 1, item, phase, outcome, label: phase, startedAt: "2026-12-28T01:00:00Z" }) as never;
     const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green", "again"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };

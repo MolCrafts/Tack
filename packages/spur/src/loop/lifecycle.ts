@@ -276,7 +276,7 @@ export function lifecycle(run: Run) {
     const { slug } = task.item;
     approving.set(slug, task);
     try {
-      return await leads.ask(task.item, { kind, key: stepKey(slug, task.retry, `${kind}${task.merges ? `-${task.merges}` : ""}`), pass, text });
+      return await leads.ask(task.item, { kind, key: stepKey(slug, task.retry, kind), pass, text });
     } catch (error) {
       if (state.halt === "fatal_env") pool.unshift({ ...task, begun: true });
       throw error;
@@ -319,10 +319,8 @@ export function lifecycle(run: Run) {
   function approve(task: Task, work: Work, done: Done): void {
     const { slug } = task.item;
     tell(slug, { state: "green", note: done.speed, ...judged(work) });
-    // Settled and verified again: the count goes on, so that no item is settled for ever.
-    const settledTimes = task.merges;
-    journal.write({ e: "verified", slug, fp: verifyFp, done, settledTimes, targetHead: run.trunk === undefined ? state.head : undefined });
-    mergeQueue.push({ task, work, done, settledTimes });
+    journal.write({ e: "verified", slug, fp: verifyFp, done, targetHead: run.trunk === undefined ? state.head : undefined });
+    mergeQueue.push({ task, work, done });
   }
 
   const judged = ({ speed }: Work) => ({ ...(speed?.speeds && { speeds: speed.speeds }), ...(speed?.needs && { needs: speed.needs }) });
@@ -355,7 +353,7 @@ export function lifecycle(run: Run) {
   /** The item with what it needs to go on: its kept branch, why it stopped, and the conversations it goes on in. */
   function onward(task: Task, work: Work, retry: Retry, carried = false): Task & { retry: Retry } {
     const { worktree, author, reviewer } = task.retry ?? {};
-    return { ...task, retry: { ...retry, worktree: work.impl?.worktree_path ?? worktree, author: work.author ?? author, reviewer: work.reviewer ?? reviewer, handover: work.handover }, silent: 0, carried, merges: undefined };
+    return { ...task, retry: { ...retry, worktree: work.impl?.worktree_path ?? worktree, author: work.author ?? author, reviewer: work.reviewer ?? reviewer, handover: work.handover }, silent: 0, carried };
   }
 
   /** Sets an item with a branch aside until what it waits for is merged or decided. It was no attempt, and it keeps no file from the item it waits for. */
