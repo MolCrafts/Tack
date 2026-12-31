@@ -251,6 +251,19 @@ describe("what is GitHub's own", () => {
     expect(back).toEqual({ slug: "pb", kind: "capability", title: "PB for all, r < 5", acceptance: "within 1e-8", rationale: "see …/pb.py --> x", oracle_ref: "sander/pb.F90", closes: ["gb"], backends: ["cpu"] });
   });
 
+  it("keeps the words of a person however often what the item builds on changes", async () => {
+    const hub = fakeGitHub();
+    const a = await hub.join("ann", "m1");
+    hub.write("Dihedral restraints", "as in LAMMPS\n\nand fast");
+    const [{ item: one }] = (await a.list()) as unknown as [{ item: Item }];
+    for (const after of [["pb"], ["pb", "issue-1"]]) {
+      await a.update({ ...one, after });
+      await a.show();
+    }
+    expect(hub.issues[0]!.body).toMatch(/^as in LAMMPS\n\nand fast\n\n\*\*Depends on\*\*: pb, issue-1 \(#1\)\n\n<!-- autodev-item [^<>]* -->$/);
+    expect((await a.list())[0]!.item).toEqual({ ...one, after: ["pb", "issue-1"] });
+  });
+
   it("shows the items on a project board", async () => {
     const hub = fakeGitHub();
     const a = await hub.join("ann", "m1", { project: 7 });
@@ -266,7 +279,7 @@ describe("what is GitHub's own", () => {
   it("says at the start what is wrong with its settings", async () => {
     const hub = fakeGitHub();
     await expect(hub.join("guest", "m1")).rejects.toThrow("guest may not push there");
-    const place = { owner: "x", dir: "/nowhere", target: "dev", signal: new AbortController().signal };
+    const place = { owner: "x", dir: "/nowhere", target: "dev", objects: "/nowhere", project: "/nowhere", signal: new AbortController().signal };
     await expect(openBacklog("github", place)).rejects.toThrow('"repo":"owner/name"');
     expect(() => openBacklog("jira", place)).toThrow("there are local, github, plane");
     expect((await openBacklog(undefined, place)).name).toBe("local");
@@ -331,7 +344,7 @@ describe("what is Plane's own", () => {
       if (args[0] === "hash-object") return "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n";
       if (args[0] === "commit-tree") return "1111111111111111111111111111111111111111\n";
       return "";
-    }, "https://example.invalid/repo.git");
+    }, "https://example.invalid/repo.git", "/nowhere");
     await expect(leases.move("claims/x", () => ({ by: "m1", until: 100 }))).rejects.toThrow("transient git failure");
     expect(await leases.move("claims/x", () => ({ by: "m1", until: 100 }))).toBe(true);
   });

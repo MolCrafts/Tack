@@ -115,7 +115,7 @@ it("bears the project's name on what spur writes down for other runs, and is not
       return (await git(["show", "-s", "--format=%an <%ae>|%cn <%ce>", (await git(["commit-tree", tree], "lease")).trim()])).trim();
     };
     expect(await write(project(true))).toBe("Owner <owner@example.org>|Owner <owner@example.org>");
-    await expect(write(project(false))).rejects.toThrow("git knows no name to commit under");
+    await expect(write(project(false))).rejects.toThrow("Please tell me who you are");
   } finally {
     for (const name of Object.keys(process.env)) if (!(name in kept)) delete process.env[name];
     Object.assign(process.env, kept);

@@ -13,9 +13,11 @@ import type { Item } from "./types.js";
 /** Between two looks at the backlog, and between two tries to take the census. */
 const LOOK_MS = 20_000;
 const TURN_MS = 60_000;
+/** Looks at what another run has claimed and items here wait for, before a census is taken all the same. */
+const PATIENCE = 10;
 
 export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => number) {
-  const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, landed, there, needed, demand, repository, branch, usableNames, wake } = run;
+  const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, there, needed, demand, repository, branch, usableNames, wake } = run;
   const { areas, tooling, maxWaves, stallWaves } = settings;
   let looked = 0;
   let elsewhere = 0;
@@ -23,76 +25,58 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
   /** Whether this run has every backend the item must deliver: one for a card it lacks waits for a run that has it. */
   const fits = ({ backends = [] }: Item): boolean => backends.every((name) => name === "cpu" || usableNames.includes(name));
 
-  /** Items there that nobody has and this run could begin. */
-  async function waiting(entries: readonly Entry[]): Promise<Item[]> {
-    const all = new Map(entries.map((entry) => [entry.item.slug, entry]));
-    // Learn prerequisites and externally merged commits from the shared backlog so locally parked items wake up too.
-    let unblocked = false;
-    for (const { item, state: its, commit } of entries) {
-      if (item.after?.length) depsGraph.add(item.slug, item.after);
-      if (its === "merged" && commit !== undefined && !remoteMerged.has(item.slug) && (await repository.contains(branch, commit))) {
-        remoteMerged.add(item.slug);
-        for (const closed of item.closes ?? []) remoteMerged.add(closed);
-        unblocked = true;
-      }
-    }
-    if (unblocked) unpark();
-    const free = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug) && fits(item));
-    const here = there();
-    const out: Item[] = [];
-    for (const { item } of free) {
-      // What it builds on must be in this tree, or come with it.
-      const after: string[] = [];
-      for (const slug of item.after ?? []) {
-        const { state: its, commit } = all.get(slug) ?? {};
-        if (!here.has(slug) && !(its === "merged" && commit !== undefined && (await repository.contains(branch, commit)))) after.push(slug);
-      }
-      const comes = (slug: string): boolean => {
-        const other = all.get(slug);
-        return taken.has(slug) || (other?.state === "open" && fits(other.item));
-      };
-      if (after.every(comes)) out.push({ ...item, after });
-    }
-    // Runs that look at the same time go for different ones.
-    for (let i = out.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [out[i], out[j]] = [out[j]!, out[i]!];
-    }
-    return out;
-  }
-
-  const fill = (items: readonly Item[]): Item[] => {
-    const some = gates.evenly(items.filter(fits).map((item) => ({ item })), held()).slice(0, Math.max(room(), 1)).map(({ item }) => item);
-    for (const item of some) take({ item, round: rounds.census, touches: [], rewrites: [] });
+  /** Takes as many as there is room for; returns their slugs. */
+  function fill(items: readonly Item[]): string[] {
+    const some = gates.evenly(items.map((item) => ({ item })), held()).slice(0, Math.max(room(), 1));
+    for (const { item } of some) take({ item, round: rounds.census, touches: [], rewrites: [] });
     if (some.length > 0) wake();
-    return some;
-  };
-
-  /** Whether any locally parked item held by this run is waiting on a prerequisite currently claimed by another run. */
-  function waitsOnClaimed(entries: readonly Entry[]): boolean {
-    const all = new Map(entries.map((entry) => [entry.item.slug, entry]));
-    const here = there();
-    for (const { on } of parked.values()) {
-      if (on.some((slug) => !here.has(slug) && all.get(slug)?.state === "claimed")) return true;
-    }
-    return false;
+    return some.map(({ item }) => item.slug);
   }
 
-  /** Takes what waits there; returns how many that were. */
-  async function pull(): Promise<{ got: number; entries: Entry[]; waitingClaimed: boolean }> {
+  /** What builds on what, and what other runs have merged that is in this tree by now: items here may have waited for it. */
+  async function learn(entries: readonly Entry[]): Promise<void> {
+    const before = remoteMerged.size;
+    for (const { item, state: its, commit } of entries) {
+      depsGraph.add(item.slug, item.after ?? []);
+      if (its === "merged" && commit !== undefined && !remoteMerged.has(item.slug) && (await repository.contains(branch, commit))) for (const slug of [item.slug, ...(item.closes ?? [])]) remoteMerged.add(slug);
+    }
+    if (remoteMerged.size > before) unpark();
+  }
+
+  /** Whether an item set aside here waits for one that another run is at. */
+  function waitsOnClaimed(entries: readonly Entry[]): boolean {
+    const claimed = new Set(entries.filter((entry) => entry.state === "claimed").map(({ item }) => item.slug));
+    const here = there();
+    return [...parked.values()].some(({ on }) => on.some((slug) => claimed.has(slug) && !here.has(slug)));
+  }
+
+  /** Takes what waits there. */
+  async function pull(): Promise<{ got: number; entries: Entry[] }> {
     const entries = await demand.list();
-    const items = await waiting(entries);
-    const unfit = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug) && !fits(item)).length;
+    await learn(entries);
+    const open = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug)).map(({ item }) => item);
+    const free = open.filter(fits);
+    const unfit = open.length - free.length;
     if (unfit > 0 && unfit !== elsewhere) log(`backlog: ${unfit} waiting items are for backends this run does not have (it has ${usableNames.join(", ")}); they stay there`);
     elsewhere = unfit;
-    const some = fill(items);
-    state.lastFresh = some.length;
-    state.lastFull = items.length > some.length;
-    if (some.length > 0) {
+    // What an item builds on must be in this tree, or come with it.
+    const here = there();
+    const comes = new Set([...taken, ...free.map(({ slug }) => slug)]);
+    const items = free
+      .map((item) => ({ ...item, after: (item.after ?? []).filter((slug) => !here.has(slug)) }))
+      .filter(({ after }) => after.every((slug) => comes.has(slug)))
+      // Runs that look at the same time go for different ones.
+      .map((item) => ({ item, at: Math.random() }))
+      .sort((a, b) => a.at - b.at)
+      .map(({ item }) => item);
+    const got = fill(items);
+    state.lastFresh = got.length;
+    state.lastFull = items.length > got.length;
+    if (got.length > 0) {
       state.emptyCensus = 0;
-      log(`backlog: took ${some.length} of ${items.length} waiting items: ${some.map(({ slug }) => slug).join(", ")}`);
+      log(`backlog: took ${got.length} of ${items.length} waiting items: ${got.join(", ")}`);
     }
-    return { got: some.length, entries, waitingClaimed: waitsOnClaimed(entries) };
+    return { got: got.length, entries };
   }
 
   async function takeCensus(entries: readonly Entry[]): Promise<void> {
@@ -102,99 +86,93 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
     const others = entries.filter(({ item }) => !taken.has(item.slug));
     const known = new Set([
       ...settled.filter((entry) => entry.outcome !== "in_progress").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]),
-      ...held().flatMap((task) => [task.item.slug, ...(task.item.closes ?? [])]),
+      ...[...held(), ...others].flatMap(({ item }) => [item.slug, ...(item.closes ?? [])]),
       ...proposed,
-      ...others.flatMap(({ item }) => [item.slug, ...(item.closes ?? [])]),
     ]);
     let published = 0;
     let gaps = 0;
     let answered = false;
 
-    const cover = async (area: { id: string; name: string } | undefined): Promise<void> => {
-      const mine = <T extends { item: Item }>(all: readonly T[]) => all.filter(({ item }) => area === undefined || item.area === undefined || item.area === area.id);
+    async function cover(area?: { id: string; name: string }): Promise<void> {
+      const ours = (id: string | undefined) => area === undefined || id === undefined || id === area.id;
       for (let part = 1; ; part += 1) {
+        const name = [area?.id, part > 1 && part].filter(Boolean).join("-");
         const found = await calls.insist(() =>
           office.census({
             round,
             wanted: Infinity,
-            known: [...known].filter((slug) => area === undefined || (areaOf.get(slug) ?? area.id) === area.id),
-            mine: mine(held()),
+            known: [...known].filter((slug) => ours(areaOf.get(slug))),
+            mine: held().filter(({ item }) => ours(item.area)),
             needed: needed(known),
             taken: [...new Set([...claims.values()].flatMap((claim) => claim.rewrites))],
             level: "",
-            everything: { others: mine(others).map(({ item, state: its }) => `${item.slug}: ${item.title} (${its})`), name: [area?.id, part > 1 ? part : undefined].filter((one) => one !== undefined).join("-"), ...(area && { area }) },
+            everything: { others: others.filter(({ item }) => ours(item.area)).map(({ item, state: its }) => `${item.slug}: ${item.title} (${its})`), name, ...(area && { area }) },
           }),
         );
-        if (found === null) return log(`census w${round}${area ? ` ${area.id}` : ""}: no answer`);
+        const title = `census w${round}${name && ` ${name}`}`;
+        if (found === null) return log(`${title}: no answer`);
         answered = true;
-        for (const line of briefs.put(found.briefs?.map((brief) => (area === undefined ? brief : { ...brief, area: area.id })))) log(line);
+        for (const line of briefs.put(found.briefs?.map((brief) => ({ ...brief, ...(area && { area: area.id }) })))) log(line);
         const fresh = gates.groupByCause(found.items.filter((one) => !known.has(one.slug) && !taken.has(one.slug) && (tooling || one.kind !== "tooling")));
         for (const item of fresh) {
           if (area !== undefined) item.area = area.id;
-          for (const slug of [item.slug, ...(item.closes ?? [])]) known.add(slug);
           if (item.area) areaOf.set(item.slug, item.area);
+          for (const slug of [item.slug, ...(item.closes ?? [])]) known.add(slug);
           demand.offer(item);
         }
         published += fresh.length;
-        const left = fresh.filter(fits).length - (room() > 0 ? fill(fresh).length : 0);
         state.lastFresh += fresh.length;
-        state.lastFull ||= left > 0;
-        log(`census w${round}${area ? ` ${area.id}` : ""}: ${found.summary} (${fresh.length} items put on the backlog${found.gaps_remaining > 0 ? `, ${found.gaps_remaining} gaps still to be described` : ""})`);
+        const fit = fresh.filter(fits);
+        if (fit.length > (room() > 0 ? fill(fit).length : 0)) state.lastFull = true;
+        log(`${title}: ${found.summary} (${fresh.length} items put on the backlog${found.gaps_remaining > 0 ? `, ${found.gaps_remaining} gaps still to be described` : ""})`);
         if (found.gaps_remaining === 0 || fresh.length === 0) {
           gaps += found.gaps_remaining;
           return;
         }
       }
-    };
-    await Promise.all(areas.length === 0 ? [cover(undefined)] : areas.map(cover));
+    }
+    await Promise.all(areas.length === 0 ? [cover()] : areas.map(cover));
 
     state.lastGaps = published + gaps;
     journal.write({ e: "census", round, gaps: state.lastGaps });
     log(`census w${round}: ${published} items put on the backlog`);
+    state.emptyCensus = published > 0 ? 0 : state.emptyCensus + (answered ? 1 : 0);
     if (!answered) state.dry = "census_failed";
-    else if (published > 0) state.emptyCensus = 0;
-    else {
-      state.emptyCensus += 1;
-      if (gaps === 0 && !waitsOnClaimed(entries)) state.dry = "no_gaps";
-      else if (state.emptyCensus >= stallWaves && !waitsOnClaimed(entries)) state.dry = "census_stalled";
+    else if (published === 0 && !waitsOnClaimed(entries)) {
+      if (gaps === 0) state.dry = "no_gaps";
+      else if (state.emptyCensus >= stallWaves) state.dry = "census_stalled";
+    }
+  }
+
+  /** Looks at the backlog until there is something to take, or a census was taken. */
+  async function look(): Promise<void> {
+    const rest = looked + LOOK_MS - Date.now();
+    if (rest > 0) await wait(rest);
+    state.settledSinceCensus = 0;
+    state.landedSinceCensus = false;
+    for (let looks = 0, said = false; ; said = true) {
+      const { got, entries } = await pull();
+      if (got > 0) return;
+      if (waitsOnClaimed(entries) && looks < PATIENCE) {
+        looks += 1;
+        if (!said) log("backlog: parked items wait on prerequisites claimed by another run; polling until they merge");
+      } else if (rounds.census >= maxWaves) return;
+      else if (await demand.beginCensus()) {
+        // What another run's census put up meanwhile.
+        const now = await pull();
+        if (now.got === 0) await takeCensus(now.entries);
+        return demand.endCensus();
+      } else if (!said) log("census: another run takes one now; this one takes what that finds");
+      await wait(TURN_MS);
     }
   }
 
   async function sharedRound(): Promise<void> {
     busy.census = true;
     try {
-      const rest = looked + LOOK_MS - Date.now();
-      if (rest > 0) await wait(rest);
-      state.settledSinceCensus = 0;
-      state.landedSinceCensus = false;
-      let { got, waitingClaimed } = await pull();
-      let waitedPolls = 0;
-      for (let said = false; got === 0 && (rounds.census < maxWaves || (waitingClaimed && waitedPolls < 10)); said = true) {
-        if (waitingClaimed && waitedPolls < 10) {
-          waitedPolls += 1;
-          if (!said) log("backlog: parked items wait on prerequisites claimed by another run; polling until they merge");
-          await wait(TURN_MS);
-          ({ got, waitingClaimed } = await pull());
-          continue;
-        }
-        if (await demand.beginCensus()) {
-          // What another run's census put up meanwhile.
-          const now = await pull();
-          if (now.got === 0 && !now.waitingClaimed) await takeCensus(now.entries);
-          demand.endCensus();
-          if (now.waitingClaimed) {
-            waitingClaimed = true;
-            continue;
-          }
-          break;
-        }
-        if (!said) log("census: another run takes one now; this one takes what that finds");
-        await wait(TURN_MS);
-        ({ got, waitingClaimed } = await pull());
-      }
+      await look();
     } catch (error) {
-      if (error instanceof FatalRunError) return;
-      throw error;
+      if (!(error instanceof FatalRunError)) throw error;
     } finally {
       looked = Date.now();
       busy.census = false;

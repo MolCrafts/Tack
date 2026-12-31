@@ -83,7 +83,7 @@ export function fakePlane({ project = true, size = 2 } = {}) {
       crowdedMs: 1,
       now: () => clock.now,
     };
-    return plane({ url: "http://pm.test/", workspace: "will", project: "atv", repo: git.remote, ...options }, { owner, dir, target: "dev", signal: new AbortController().signal }, world);
+    return plane({ url: "http://pm.test/", workspace: "will", project: "atv", repo: git.remote, ...options }, { owner, dir, target: "dev", ...git.project, signal: new AbortController().signal }, world);
   };
 
   const COLUMNS: Record<string, string> = { Todo: "open", "In Progress": "claimed", Merged: "merged", Blocked: "blocked", "Needs a person": "handed_over", Done: "done" };

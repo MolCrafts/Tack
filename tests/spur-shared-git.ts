@@ -23,6 +23,8 @@ export function sharedGit() {
   const pushes = { count: 0 };
   return {
     remote,
+    /** The project whose name the leases bear. */
+    project: { project: own, objects: join(own, ".git", "objects") },
     pushes,
     place(down: { on: boolean }) {
       const dir = join(home, `place-${(places += 1)}`);

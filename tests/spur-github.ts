@@ -80,7 +80,7 @@ export function fakeGitHub() {
       pauseMs: 0,
       now: () => clock.now,
     };
-    return github({ repo: "o/r", ...options }, { owner, dir, target: "dev", signal: new AbortController().signal }, world);
+    return github({ repo: "o/r", ...options }, { owner, dir, target: "dev", ...git.project, signal: new AbortController().signal }, world);
   };
 
   const STATES = { claimed: "autodev:working", merged: "autodev:merged", blocked: "autodev:blocked", handed_over: "autodev:person" };
