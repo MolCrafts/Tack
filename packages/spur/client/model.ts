@@ -148,7 +148,7 @@ export function badgeOf({ status, interrupted, paused, stopPolicy }: Pick<RunVie
   return { tone: "accent", text: "Running" };
 }
 
-export function buildSpurModel(run: Parameters<typeof runProgress>[0] & { pace: Pick<Pace, "waiting"> }) {
+export function buildSpurModel(run: Parameters<typeof runProgress>[0] & Pick<RunView, "saved"> & { pace: Pick<Pace, "waiting"> }) {
   const live = run.status === "running";
   const { facts = noFacts() } = run;
   const areaNames = new Map(facts.areas.map(({ id, name }) => [id, name]));

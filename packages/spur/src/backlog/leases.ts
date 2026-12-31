@@ -161,7 +161,7 @@ export function ghEnv(): NodeJS.ProcessEnv {
 /** Git in the directory of the leases. What it commits bears the name git is configured with in `project`, as every commit of a run does; where none is, git refuses. */
 export function gitIn(dir: string, url: string, signal: AbortSignal, project: string): Git {
   const env = { ...ghEnv(), GIT_TERMINAL_PROMPT: "0" };
-  // The guard of @tack/devkit would ask `dir` for the name, which has none: the real git asks the project.
+  // `dir` has no name to commit under, so commits are made in the project, by the guarded git of @tack/devkit; the rest needs no guard.
   const git = process.env.TACK_GIT ?? "git";
   // A connection that says nothing any more is given up soon.
   const settings = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15"];
@@ -169,7 +169,7 @@ export function gitIn(dir: string, url: string, signal: AbortSignal, project: st
   if (url.startsWith("https://github.com/")) settings.push("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential");
   return (args, input) =>
     args[0] === "commit-tree"
-      ? command(git, ["-c", "user.useConfigOnly=true", ...args], { cwd: project, signal, env: { ...env, GIT_OBJECT_DIRECTORY: join(dir, "objects") }, input })
+      ? command("git", ["-c", "user.useConfigOnly=true", ...args], { cwd: project, signal, env: { ...env, GIT_OBJECT_DIRECTORY: join(dir, "objects") }, input })
       : command(git, [...settings, ...args], { cwd: dir, signal, env, input });
 }
 

@@ -150,15 +150,15 @@ describe("the panel", () => {
   it("calls what is verified To merge, and what is in the target branch Merged", () => {
     const item = (slug: string, state: ItemState) => ({ slug, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} });
     const facts = { ...noFacts(), items: { a: item("a", "green"), b: item("b", "merged") } };
-    const model = buildSpurModel({ status: "running", phases: [], lines: [], agents: [], facts, pace: { waiting: [] } });
+    const model = buildSpurModel({ status: "running", phases: [], agents: [], facts, pace: { waiting: [] } });
     expect(model.stages.filter(({ items }) => items.length > 0).map(({ name, items }) => [name, items.map(({ slug }) => slug)])).toEqual([["To merge", ["a"]], ["Merged", ["b"]]]);
     expect(model.counts.merged).toBe(1);
   });
 
-  const build = (items: Partial<ItemFact>[], more: Partial<RunFacts> = {}, run: { args?: { target_branch?: string }; waiting?: { why: string; items: { slug: string; since: string; for?: string }[] }[] } = {}) => {
+  const build = (items: Partial<ItemFact>[], more: Partial<RunFacts> = {}, run: { args?: { target_branch?: string }; waiting?: { why: string; items: { slug: string; since: string; for: string | undefined }[] }[] } = {}) => {
     const all = items.map((one) => ({ state: "queued", backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {}, ...one }) as ItemFact);
     const facts = { ...noFacts(), items: Object.fromEntries(all.map((one) => [one.slug, one])), ...more };
-    return buildSpurModel({ status: "running", phases: [], lines: [], agents: [], facts, saved: { provider: "codex", sessionId: "s", cwd: "/w", args: run.args }, pace: { waiting: run.waiting ?? [] } });
+    return buildSpurModel({ status: "running", phases: [], agents: [], facts, saved: { provider: "codex", sessionId: "s", cwd: "/w", args: run.args }, pace: { waiting: run.waiting ?? [] } });
   };
 
   it("shows what an agent decides about, and asks the reader nothing", () => {
@@ -177,7 +177,7 @@ describe("the panel", () => {
     const call = (item: string, phase: string, outcome: string) => ({ seq: 1, item, phase, outcome, label: phase, startedAt: "2026-12-28T01:00:00Z" }) as never;
     const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };
     const agents = [call("parked", "Implement", "completed"), call("parked", "Review", "completed"), call("parked", "Lead", "running"), call("blocked", "Implement", "completed"), call("blocked", "Review", "completed"), call("writing", "Implement", "cancelled"), call("green", "Review", "completed")];
-    const model = buildSpurModel({ status: "cancelled", agents, facts, phases: [], lines: [], pace: { waiting: [] } });
+    const model = buildSpurModel({ status: "cancelled", agents, facts, phases: [], pace: { waiting: [] } });
     expect(Object.fromEntries(model.items.map(({ slug, stage }) => [slug, stage]))).toEqual({ parked: "Review", blocked: "Review", writing: "Implement", green: "To merge" });
     const trail = (slug: string) => model.items.find((item) => item.slug === slug)?.trail.map(({ status }) => status);
     expect(trail("parked")).toEqual(["done", "pending"]);
@@ -198,7 +198,7 @@ describe("the panel", () => {
         { slug: "d", state: "queued" },
       ],
       {},
-      { waiting: [{ why: "A free agent", items: [{ slug: "b", since: "" }, { slug: "c", since: "" }] }, { why: "A file another item is changing", items: [{ slug: "d", since: "", for: "src/a.cpp" }] }] },
+      { waiting: [{ why: "A free agent", items: [{ slug: "b", since: "", for: undefined }, { slug: "c", since: "", for: undefined }] }, { why: "A file another item is changing", items: [{ slug: "d", since: "", for: "src/a.cpp" }] }] },
     );
     expect(items.map(({ hint }) => hint)).toEqual(["2.40×", "after c", "A free agent", "src/a.cpp is being changed"]);
     expect(items.map(({ wait }) => wait?.why)).toEqual([undefined, "c", "A free agent", "A file another item is changing"]);
