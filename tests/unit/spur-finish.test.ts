@@ -44,9 +44,10 @@ describe("the last stage of an item", () => {
     expect(r.git("worktree", "list").trim().split("\n")).toHaveLength(2);
   });
 
-  it("keeps uncommitted work of a merged item as a patch, and all that one has which is not merged", async () => {
+  it("keeps uncommitted work of a merged item as a patch, and the worktree of one that is not merged, without its builds", async () => {
     const r = repo(["mp2"], ["ccsd"]);
     for (const slug of ["mp2", "ccsd"]) writeFileSync(join(r.tree(slug), "note.txt"), "not committed\n");
+    writeFileSync(join(r.tree("ccsd"), "run.prof"), "x");
     writeFileSync(join(r.tree("mp2"), "huge.bin"), Buffer.alloc(2 * 1024 * 1024));
     const it = finisher(r.dir, molq, async () => NONE);
     const { left, done } = await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", branch: "spur/ccsd", stays: true }]));
@@ -57,7 +58,8 @@ describe("the last stage of an item", () => {
     expect(patch).not.toContain("huge.bin");
     expect(done.find((line) => line.startsWith("mp2: "))).toContain("huge.bin");
     expect(existsSync(join(r.tree("ccsd"), "note.txt"))).toBe(true);
-    expect(existsSync(join(r.tree("ccsd"), "build", "a.o"))).toBe(true);
+    // Git ignores both; no build makes the second one again.
+    expect(["build", "run.prof"].map((name) => existsSync(join(r.tree("ccsd"), name)))).toEqual([false, true]);
     expect(left).toEqual([]);
   });
 
@@ -243,7 +245,7 @@ describe("the last stage in the loop", () => {
     expect(prompt).toContain("Commit no logs, timings, host paths or job ids.");
   });
 
-  it("leaves nothing of a merged item in the repository, and all of one that failed", async () => {
+  it("leaves nothing of a merged item in the repository, and worktree and branch of one that failed", async () => {
     const w = world({ a: { a: "1" }, b: { b: "1" } }, { "impl-b": (tree) => (w.git("worktree", "add", "-q", "-b", "spur/b", tree, "dev"), { status: "red", summary: "no", branch: "spur/b" }) });
     const real = finisher(w.dir, molq, async () => NONE);
     const run = await w.run({ max_item_attempts: 1, max_repair_rounds: 0, compute: { enabled: false } }, { finisher: { ...real, place: async (_, slug) => w.treeOf(slug) } });

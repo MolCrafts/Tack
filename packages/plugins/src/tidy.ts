@@ -39,7 +39,7 @@ import { lstat, readdir, rename, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { projectRoot, resolveTackHome, WORK_ROOT } from "@tack/devkit";
+import { projectRoot, REMADE, resolveTackHome, WORK_ROOT } from "@tack/devkit";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -47,8 +47,6 @@ const DAY = 24 * HOUR;
 const WORK_LIMIT = 100 * 2 ** 30;
 /** Directories Tack makes in the system's temporary directory and removes itself, unless it is killed. */
 const OWN_TMP = /^(tack-(molq|patch|index)|molplot-chart)-\w+$/;
-/** Ignored files of a worktree that a build or a tool makes again. Anything else ignored may be somebody's only copy. */
-const REMADE = /^(node_modules|target|build([-_.].*)?|cmake-build-.*|_deps|dist|out|lib|bin|obj|coverage|CMakeFiles|CMakeCache\.txt|compile_commands\.json|__pycache__|\.?venv|\.(pytest|mypy|ruff|rslib|rspack)?_?cache|\.tox|\.turbo|\.next|\.eggs|.*\.egg-info|.*\.(pyc|o|a|so|dylib|mod|tsbuildinfo)|\.DS_Store)$/;
 
 export interface TidyRequest {
   home: string;
