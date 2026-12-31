@@ -389,9 +389,11 @@ export function lifecycle(run: Run) {
   async function judge(task: Task, work: Work, done: Done, hold: string | undefined): Promise<void> {
     const { slug } = task.item;
     const refused = (work.refused ?? []).map(({ title, why }) => `"${title}" was found and not repaired: ${why}`);
+    const quick = settings.merge === undefined ? "" : " The project's quick check passed on that commit. It runs again on the merged result, and the complete suites after the merge.";
+    const since = work.checked === undefined || work.checked === work.verify!.head_sha ? "" : ` That report is of commit ${work.verify!.head_sha ?? "(not said)"}; what was repaired after it was looked at by whoever had found it, up to ${work.checked}.${quick}`;
     const text =
       `${slug}: ${task.item.title}. Acceptance: ${task.item.acceptance}. Branch ${done.branch}${done.worktree ? ` in ${done.worktree}` : ""}, against ${branch}. ` +
-      `The reviewer: ${work.reviewed ?? "no review in this attempt"}. The verifier: ${work.verify!.summary}. Accuracy: ${done.accuracy}. Speed: ${done.speed}. Repair rounds: ${work.repairs ?? 0}. Evidence: ${done.evidence.join(", ") || "none"}. ` +
+      `The reviewer: ${work.reviewed ?? "no review in this attempt"}. The verifier: ${work.verify!.summary}.${since} Accuracy: ${done.accuracy}. Speed: ${done.speed}. Repair rounds: ${work.repairs ?? 0}. Evidence: ${done.evidence.join(", ") || "none"}. ` +
       `HELD AGAINST IT: ${[...(hold === undefined ? [] : [hold]), ...refused].join("; ") || "nothing"}.`;
     let ruling;
     try {

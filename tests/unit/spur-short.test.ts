@@ -158,7 +158,7 @@ describe("an item nobody holds to a speed", () => {
         }
         return { status: "green", summary: "" };
       },
-      "recheck-": () => good(),
+      "recheck-": (tree) => good({ head_sha: w.at(tree, "rev-parse", "HEAD") }),
     });
     const run = await w.run(PLAIN);
     expect(run.value.landed).toEqual(["a"]);
@@ -166,6 +166,10 @@ describe("an item nobody holds to a speed", () => {
     expect(verify).toContain('its author ran "pytest tests/test_a.py"');
     expect(verify).not.toContain("TESTS OF A STEP), and the one regression case");
     expect(steps(run.labels)).toEqual(["impl-a", "review-a", "verify-a", "repair-a-1", "repair-a-review-1-r1", "recheck-a-review-r1"]);
+    // Its lead hears that what came after the verification was checked, so that nobody sends the branch back for a second run of the tests.
+    const merge = run.calls.find((call) => call.label.startsWith("lead-") && call.prompt.includes("HELD AGAINST IT"))!.prompt;
+    expect(merge).toContain("what was repaired after it was looked at by whoever had found it");
+    expect(merge).toContain("The project's quick check passed on that commit");
   });
 });
 
