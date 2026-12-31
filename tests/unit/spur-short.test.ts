@@ -31,7 +31,7 @@ describe("an item nobody holds to a speed", () => {
     const told = (label: string) => both.calls.find((call) => call.label === label)!.prompt;
     const [from, to] = ["THIS IS THE ONE FULL READING", "Edit nothing in the repository."].map((mark) => told("review-df-mp2").indexOf(mark));
     expect(alone.prompt).toContain(told("review-df-mp2").slice(from, to));
-    for (const rule of ["PROBLEMS are what must be fixed", "WHAT ELSE IT TOUCHES", "THE SAME MISTAKE AGAIN", "Never suggest a wider tolerance", "Negative control", "Drive it as a user would", "gates_weakened", "You did not write this code"]) expect(alone.prompt).toContain(rule);
+    for (const rule of ["PROBLEMS are what must be fixed", "WHAT ELSE IT TOUCHES", "THE SAME MISTAKE AGAIN", "Never suggest a wider tolerance", "Negative control", "Drive it as a user would", "gates_weakened", "You did not write this code", "goes in problems, where it holds the merge up as well"]) expect(alone.prompt).toContain(rule);
   });
 
   it("is read and verified at the same moment where the run asks for more than one verifier", async () => {
@@ -130,6 +130,12 @@ describe("an item nobody holds to a speed", () => {
     const repairs = run.calls.filter((call) => call.label.startsWith("repair-"));
     expect(repairs.map((call) => call.opts.resume?.child)).toEqual(["impl-df-mp2", "impl-df-mp2", undefined]);
     expect(repairs[2]!.prompt).toContain("ATTACK THE PREMISE");
+    // Its tests pass: with its rounds used up, whether it is merged is decided, and "no" leaves it out.
+    expect(run.labels.filter((label) => label.startsWith("decide-"))).toEqual(["decide-df-mp2"]);
+    // A test that fails is no matter of opinion: nobody is asked.
+    const failing = await runSpur({ ...PLAIN, max_item_attempts: 1 }, happy({ verify: () => verdict({ status: "red", summary: "1 failed" }) }, [CLEAR]));
+    expect(failing.value.landed).toEqual([]);
+    expect(failing.labels.filter((label) => label.startsWith("decide-"))).toEqual([]);
   });
 
   it("does not merge what one of the two did not answer", async () => {
