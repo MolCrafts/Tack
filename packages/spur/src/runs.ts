@@ -61,6 +61,8 @@ export interface RunView {
   error?: string;
   /** It was cut off and nobody has carried it on or said why not (./resume.ts). */
   interrupted?: true;
+  /** Somebody asked for its end, in these words: cut off before it got there, it does not go on by itself. */
+  asked?: string;
   /** The run that carries this one on. */
   resumedAs?: string;
   /** The return value of a completed run started here. */
@@ -124,10 +126,10 @@ export class RunBoard {
     // Runs kept from an earlier process: one still running then was cut off when it died, unless it was explicitly paused by its owner.
     for (const run of store?.load() ?? []) {
       if (run.status === "running") {
-        if (run.paused === true) {
+        if (run.paused === true || run.asked !== undefined) {
           delete run.interrupted;
           run.status = "cancelled";
-          run.error ??= "paused when tack web stopped (resume explicitly when ready)";
+          run.error ??= run.asked ?? "paused when tack web stopped (resume explicitly when ready)";
         } else {
           run.interrupted = true;
           run.status = "error";
@@ -235,8 +237,17 @@ export class RunBoard {
   /** This run is about to end, or ended, without anyone having asked for it. */
   cutOff(id: string): void {
     const run = this.runs.get(id);
-    if (run === undefined) return;
+    if (run === undefined || run.asked !== undefined) return;
     run.interrupted = true;
+    this.flush();
+  }
+
+  /** Somebody asked for its end: on disk before anything else happens to it. */
+  askedToEnd(id: string, reason: string): void {
+    const run = this.runs.get(id);
+    if (run?.status !== "running") return;
+    run.asked ??= reason;
+    delete run.interrupted;
     this.flush();
   }
 
@@ -310,6 +321,7 @@ export class RunBoard {
   /** Cancel a run started here. */
   cancel(runId: string, reason = "cancelled by its owner (Spur panel or tack spur cancel)"): boolean {
     const live = this.live.get(runId);
+    if (live !== undefined) this.askedToEnd(runId, reason);
     live?.cancel(reason);
     return live !== undefined;
   }
@@ -318,6 +330,7 @@ export class RunBoard {
   end(runId: string): boolean {
     // A pipeline has no steps to stop between.
     const live = (this.runs.get(runId)?.saved?.args as { pipeline?: unknown } | undefined)?.pipeline === undefined ? this.live.get(runId) : undefined;
+    if (live?.end !== undefined) this.askedToEnd(runId, "asked to end after its steps");
     live?.end?.();
     return live?.end !== undefined;
   }
@@ -345,6 +358,7 @@ export class RunBoard {
       throw new Error("a pipeline run only supports immediate cancel");
     }
     if (live.tell !== undefined) {
+      if (policy === "after_steps") this.askedToEnd(runId, "asked to end after its steps");
       return { stopped: true, status: live.tell({ kind: "stop", policy }) };
     }
     if (policy === "after_steps" && this.end(runId)) {

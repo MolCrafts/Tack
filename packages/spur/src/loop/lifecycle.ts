@@ -69,11 +69,27 @@ export function lifecycle(run: Run) {
     if (next !== undefined) take({ ...task, item: next });
   }
 
+  /** An item that was given up is wanted all the same: it goes on from its kept branch, and what waits for it waits on. */
+  function revive(one: Item, { note, wave }: Settled): void {
+    const { slug } = one;
+    const branch = note.branch!;
+    const retry: Retry = { branch, why: `it was given up (${note.why ?? "no reason given"}), and a person asks for it all the same`, attempt: (note.attempt ?? Math.max(0, ...settled.filter((entry) => entry.slug === slug).map((entry) => entry.note.attempt ?? 0))) + 1 };
+    const item = { ...one, ...(areaOf.has(slug) && { area: areaOf.get(slug)! }) };
+    journal.write({ e: "queued", item, round: wave });
+    log(`${slug}: taken up again: it was given up before`);
+    pool.unshift({ item, round: wave, touches: [], rewrites: [], retry, carried: true });
+    finish({ item, round: wave, touches: [], rewrites: [] }, { item, required: [], research: null }, "in_progress", { why: retry.why, branch, attempt: retry.attempt }, retry);
+    tell(slug, { state: "queued", note: undefined });
+  }
+
   /** Handle live user directives (`add`, `stop`, `pause`, `unpause`) while a run is going. */
   function receive(message: Message): string {
     if (message.kind === "add") {
-      const known = message.items.filter(({ slug }) => taken.has(slug)).map(({ slug }) => slug);
-      for (const one of message.items) if (!known.includes(one.slug)) take({ item: one, round: rounds.census, touches: [], rewrites: [] }, true);
+      const once = message.items.filter(({ slug }) => !taken.has(slug));
+      const again = message.items.filter(({ slug }) => ended(slug)?.note.branch != null);
+      const known = message.items.filter((one) => !once.includes(one) && !again.includes(one)).map(({ slug }) => slug);
+      for (const one of once) take({ item: one, round: rounds.census, touches: [], rewrites: [] }, true);
+      for (const one of again) revive(one, ended(one.slug)!);
       wake();
       return `${message.items.length - known.length} items added${known.length > 0 ? `; the run has already: ${known.join(", ")}` : ""}`;
     }
@@ -127,7 +143,10 @@ export function lifecycle(run: Run) {
   }
 
   /** Ended without a merge: what waits for it would wait for ever. */
-  const ended = (slug: string) => settled.findLast((entry) => entry.slug === slug && ["blocked", "handed_over"].includes(entry.outcome) && !there().has(slug));
+  const ended = (slug: string) => {
+    const last = settled.findLast((entry) => entry.slug === slug);
+    return last !== undefined && ["blocked", "handed_over"].includes(last.outcome) && !there().has(slug) ? last : undefined;
+  };
   const decidedOnce = ({ item: { decision }, retry }: Task) => decision !== undefined || retry?.why.includes(DECIDED) === true;
   /** Items set aside that go on only when it is decided how, each once. */
   const undecided = (): string[] => [...parked].flatMap(([slug, { on }]) => (!deciding.has(slug) && on.some((one) => one === OWNER || ended(one) !== undefined) ? [slug] : []));

@@ -229,6 +229,7 @@ export function launch(deps: LaunchDeps, followers: Followers, request: LaunchRe
       return {
         cancel: (reason) => {
           if (reason !== undefined && TEARDOWN.includes(reason)) deps.board.cutOff(String(run!.id));
+          else deps.board.askedToEnd(String(run!.id), reason ?? "workflow job killed");
           run!.cancel(reason ?? "workflow job killed");
         },
         done: settled!.then((result) => {

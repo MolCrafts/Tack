@@ -92,7 +92,7 @@ Either way:
 - *A change of version* needs no wait: cancel, restart `tack web`, resume. Steps
   under way go on from what they left in their worktrees.
 - *More work* for a run that is going: `tack spur add <run> --args-file f.json`
-  with `{"items": [{"slug", "kind", "title", "acceptance"}]}`. A project takes
+  with `{"items": [{"slug", "kind", "title", "acceptance"}]}`. An item the run had given up goes on from its kept branch when it is added again. A project takes
   one run at a time, in whichever of its directories the session is. A second one in another
   worktree of the same repository needs its own `target_branch` and `branch_prefix`.
 - *A step that was cut off* goes on in the conversation of the agent that was at it, with

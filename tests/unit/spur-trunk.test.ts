@@ -559,6 +559,29 @@ describe("what keeps branches from meeting", () => {
     expect([...run.value.landed].sort()).toEqual(["df-mp2", "extra"]);
   });
 
+  it("takes an item up again that it had given up, on its kept branch, when a person asks for it", async () => {
+    let tell!: (message: Message) => string;
+    const journal = Journal.open("again");
+    const items = [ITEM, { ...ITEM, slug: "other" }, { ...ITEM, slug: "after", after: ["df-mp2"] }] as (typeof ITEM)[];
+    const verify = happy()("", "verify-df-mp2") as object;
+    const base = happy({
+      "verify-df-mp2": () => ({ ...verify, status: journal.written().some((entry) => entry.e === "settled" && entry.retry !== undefined) ? "green" : "red" }),
+      decide: () => ({ decision: "go_on", text: "it waits" }),
+      deliver: (prompt) => ({ status: "ok", summary: "", merged: items.map(({ slug }) => slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
+    }, items);
+    const run = await runSpur({ optimize_rounds: 0, max_waves: 1, agents: 3 }, async (prompt, label) => {
+      if (label === "impl-other") {
+        while (!journal.written().some((entry) => entry.e === "settled" && entry.settled.outcome === "blocked")) await new Promise((next) => setTimeout(next, 1));
+        expect(tell({ kind: "add", items: [ITEM as never] })).toBe("1 items added");
+      }
+      return base(prompt, label);
+    }, { receive: (listener) => (tell = listener), journal });
+    expect([...run.value.landed].sort()).toEqual(["after", "df-mp2", "other"]);
+    const again = run.calls.filter(({ label }) => label === "impl-df-mp2").at(-1)!.prompt;
+    expect(again).toContain("CONTINUE df-mp2 (capability), attempt 2: check out the existing branch spur/df-mp2");
+    expect(again).toContain("a person asks for it all the same");
+  });
+
   it("leaves the tooling of an earlier part of the run out when it takes none", async () => {
     const journal = Journal.open("tools");
     journal.write({ e: "queued", item: { ...ITEM, slug: "tool", kind: "tooling" }, round: 1 });

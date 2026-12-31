@@ -493,6 +493,16 @@ describe("resumeOnStart", () => {
     expect(t.board.get(ids[0]!)!.error).toContain("interrupted: tack web stopped");
     const next = new RunBoard(undefined, undefined, { load: () => structuredClone(kept), save: (runs) => void (kept = structuredClone(runs)) });
     expect(next.interrupted.map((one) => one.id)).toEqual(ids.slice(0, 2));
+    // Somebody asked for its end, and Tack stopped before it got there: it does not begin again by itself.
+    const asked = launch(t.deps, t.followers, { meta: META, provider: "codex", parent: t.parent as never, cwd: "/w" }).runId;
+    await Promise.resolve();
+    t.board.askedToEnd(asked, "cancelled by its owner");
+    const killed = new RunBoard(undefined, undefined, { load: () => structuredClone(kept), save: () => undefined });
+    expect(killed.get(asked)).toMatchObject({ status: "cancelled", error: "cancelled by its owner" });
+    expect(killed.interrupted.map((one) => one.id)).not.toContain(asked);
+    t.jobs.jobs.at(-1)!.hooks!.cancel(TEARDOWN[0]);
+    await t.jobs.jobs.at(-1)!.outcome;
+    expect(t.board.get(asked)!.status).toBe("cancelled");
     // Until each was carried on or refused; then never again.
     next.resumedAs(ids[0]!, "new-1");
     next.notResumed(ids[1]!, "no session");
