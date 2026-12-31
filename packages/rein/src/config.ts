@@ -140,15 +140,15 @@ function flag(raw: Record<string, unknown>, key: string, fallback: boolean): boo
   return value;
 }
 
-/** The bot's configuration; undefined while it is off. `misplaced` are settings at the top, where they stood before the bot was one entrance of two. */
-export function parseConfig(input: unknown, stateDir: string): { bot?: BotConfig; misplaced: string[] } {
+/** The bot's configuration; undefined while it is off. */
+export function parseConfig(input: unknown, stateDir: string): BotConfig | undefined {
   const top = (input ?? {}) as Record<string, unknown>;
   if (typeof top !== "object" || Array.isArray(top)) fail("expected an object");
-  // An empty list is what the package itself used to install.
-  const misplaced = Object.keys(top).filter((key) => key !== "bot" && !(Array.isArray(top[key]) && (top[key] as unknown[]).length === 0));
+  const strange = Object.keys(top).filter((key) => key !== "bot");
+  if (strange.length > 0) fail(`unknown keys: ${strange.join(", ")} (the GitHub bot's settings stand under bot)`);
   const raw = (top.bot ?? {}) as Record<string, unknown>;
   if (typeof raw !== "object" || Array.isArray(raw)) fail("bot must be a map, with enabled: true to switch it on");
-  if (!flag(raw, "enabled", false)) return { misplaced };
+  if (!flag(raw, "enabled", false)) return undefined;
   const unknown = Object.keys(raw).filter((key) => !["enabled", "stateDir", ...Object.keys(DEFAULTS)].includes(key));
   if (unknown.length > 0) fail(`bot has unknown keys: ${unknown.join(", ")}`);
   const repos = raw.repos ?? [];
@@ -160,7 +160,7 @@ export function parseConfig(input: unknown, stateDir: string): { bot?: BotConfig
   if (trigger.trim() === "") fail("trigger must not be empty");
   const botLogin = str(raw, "botLogin", DEFAULTS.botLogin);
   if (!/^[a-z0-9-]+\[bot\]$/i.test(botLogin)) fail("botLogin must be the GitHub App login <slug>[bot]");
-  const bot: BotConfig = {
+  return {
     stateDir: str(raw, "stateDir", stateDir),
     effort: str(raw, "effort", DEFAULTS.effort),
     repos: repos as string[],
@@ -180,5 +180,4 @@ export function parseConfig(input: unknown, stateDir: string): { bot?: BotConfig
     paused: flag(raw, "paused", DEFAULTS.paused),
     resumeOnStart: flag(raw, "resumeOnStart", DEFAULTS.resumeOnStart),
   };
-  return { bot, misplaced };
 }

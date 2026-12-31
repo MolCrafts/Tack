@@ -13,10 +13,10 @@ import { openJobs } from "../shared/jobs.js";
 import { buildImage, planImage, resolveImage } from "../shared/molq.js";
 import { appendJsonl, inside, readJson, readJsonl, requireTask, sha256File, writeJson } from "../shared/task.js";
 import { computeStatus, submitCompute, taskJobs, type ComputeRequest } from "./compute.js";
-import { exportTaskAtif, regrade } from "../grade/index.js";
-import { roundDirs, roundPackage, roundResult, startRounds, type Headless } from "../solve/index.js";
+import { exportTaskAtif } from "../grade/index.js";
+import { roundDirs, roundPackage, roundResult, type Headless } from "../solve/index.js";
 import { advanceValidation } from "../solve/pipeline.js";
-import { serviceReady, serviceSession } from "../solve/service.js";
+import { serviceReady } from "../solve/service.js";
 import { evaluationPath } from "../flow/validation.js";
 
 type Args = Record<string, unknown>;
@@ -171,49 +171,29 @@ export function solveTools(config: TaskforgeConfig, headless: Headless): ToolDef
   return [
     tool(
       "taskforge_solve",
-      "Stage04 execution service. ready writes a receipt; bind it using taskforge_blind service-ready. run without overrides starts or resumes the configured plan, including controls and fresh Tack solvers, each with a separate verifier. Calibration stops on the first score above threshold. Evaluation fills every model/attempt. End your turn after starting. Tack records the evidence and sends a terminal notice. status lists rounds. On a plan use regrade with repair to rescore sealed submissions. Optionally supply scales on the initial run. Manual count, oracle, and model overrides are legacy only.",
+      "Stage04 execution service. ready writes a receipt; bind it using taskforge_blind service-ready. run starts or resumes the configured plan, including controls and fresh Tack solvers, each with a separate verifier. Calibration stops on the first score above threshold. Evaluation fills every model/attempt. End your turn after starting. Tack records the evidence and sends a terminal notice. status lists rounds. Use regrade with repair to rescore sealed submissions. Optionally supply scales on the initial run.",
       {
         task_dir: taskArg,
         action: { type: "string", enum: ["ready", "run", "status", "regrade"] },
         version: int("The package version (default: the current one)."),
-        mode: { type: "string", enum: ["blind", "oracle"] },
-        count: int("run: rounds to start now."),
-        round: int("legacy regrade: the round number."),
         repair: { type: "object", additionalProperties: false, required: ["tests","reviewer","reason","evidence_id"],
           properties: { tests: str("New tests directory"), reviewer: str("Reviewer"), reason: str("Defect"), evidence_id: str("Current evaluation digest") } },
         scales: { type: "array", items: { type: "object", additionalProperties: false, required: ["scale","inputs"],
           properties: { scale: int("Increasing input scale"), inputs: str("Directory, first matches environment/inputs") } } },
-        harness: str("run: solver harness override (default from configuration)."),
-        model: str("run: solver model override (default from configuration)."),
       },
       ["task_dir", "action"],
       async (args, context) => {
         const task = taskOf(args);
-        const harness = typeof args.harness === "string" ? args.harness : config.solver.harness;
-        const model = typeof args.model === "string" ? args.model : config.solver.model;
-        if (args.action === "ready") {
-          return serviceReady(config, task, { harness, model });
-        }
+        if (args.action === "ready") return serviceReady(task, config.solver);
         const pkg = roundPackage(task, typeof args.version === "number" ? args.version : undefined);
         const version = pkg.frozen.version;
-        const mode = (args.mode as "blind" | "oracle" | undefined) ?? "blind";
         if (args.action === "status") {
           const path = evaluationPath(join(task, pkg.revision));
           return { version, evaluation: readJson(path), evidence_id: existsSync(path) ? sha256File(path) : undefined, rounds: (["oracle", "blind"] as const).flatMap((item) => roundDirs(task, version, item).map((dir) => ({ dir: relative(task, dir), ...roundResult(dir) }))) };
         }
-        if (pkg.protocol.plan) {
-          if ((args.action !== "run" && args.action !== "regrade") || args.round !== undefined || args.count !== undefined || args.harness !== undefined || args.model !== undefined || mode !== "blind") throw new Error("run the bound plan without overrides");
-          if ((args.action === "regrade") !== (args.repair !== undefined) || (args.action === "regrade" && args.scales !== undefined)) throw new Error("planned regrade requires repair only");
-          return advanceValidation(config, task, version, headless, context.sessionId, undefined, { repair: args.repair, scales: args.scales });
-        }
-        if (args.action === "regrade") {
-          if (typeof args.round !== "number") throw new Error("round is required");
-          return regrade(config, task, version, mode, args.round, context.sessionId);
-        }
-        if (mode === "blind" && serviceSession(task, version, pkg.frozen.digest) === undefined) {
-          throw new Error("ready the service for this package first (taskforge_solve action=ready, then taskforge_blind action=service-ready)");
-        }
-        return startRounds(config, { task, version, mode, ...(typeof args.count === "number" && { count: args.count }), ...(typeof args.harness === "string" && { harness: args.harness }), ...(typeof args.model === "string" && { model: args.model }), sessionId: context.sessionId }, headless);
+        if (args.action !== "run" && args.action !== "regrade") throw new Error(`unknown action ${String(args.action)}`);
+        if ((args.action === "regrade") !== (args.repair !== undefined) || (args.action === "regrade" && args.scales !== undefined)) throw new Error("regrade requires repair only");
+        return advanceValidation(config, task, version, headless, context.sessionId, undefined, { repair: args.repair, scales: args.scales });
       },
     ),
   ];

@@ -37,8 +37,8 @@ export interface Bound {
   session: Session;
   /** The native session was told nothing of the DSH conversation yet. */
   fresh: boolean;
-  /** What it was told; undefined when an older Tack bound it. */
-  known: Known | undefined;
+  /** What it was told. */
+  known: Known;
   /** A one-off request with no DSH session (closed after the step). */
   ephemeral: boolean;
   key?: string;
@@ -68,7 +68,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 const usable = (session: Session): boolean => session.status() !== "closed" && session.status() !== "failed";
 
-const boundTo = (key: string, { session, binding }: Live): Bound => ({ session, fresh: binding.known?.users === 0, known: binding.known, ephemeral: false, key });
+const boundTo = (key: string, { session, binding }: Live): Bound => ({ session, fresh: binding.known.users === 0, known: binding.known, ephemeral: false, key });
 
 function specOf({ engine: _engine, ...settings }: Settings, cwd: string, toolsUrl: string | undefined, ephemeral: boolean): SessionSpec {
   return { ...settings, cwd, ephemeral, ...(toolsUrl !== undefined && { toolsUrl }) };
@@ -158,7 +158,7 @@ export class HarnessSessions {
     const stored = live?.binding ?? this.bindings.get(key);
     if (live !== undefined) await this.drop(key, live);
     const { bridge, listeners } = await this.serveTools(key);
-    let opened: { native: Session; known: Known | undefined };
+    let opened: { native: Session; known: Known };
     try {
       opened = await this.engine(settings, specOf(settings, this.deps.cwd(key), bridge?.url, false), stored);
     } catch (error) {
@@ -167,7 +167,7 @@ export class HarnessSessions {
     }
     const { native, known } = opened;
     native.on(reportNative(key, request.engine));
-    const binding: Binding = { engine: request.engine, nativeId: native.id, ...(request.model !== undefined && { model: request.model }), ...(known !== undefined && { known }) };
+    const binding: Binding = { engine: request.engine, nativeId: native.id, ...(request.model !== undefined && { model: request.model }), known };
     const next: Live = { settings, binding, session: withBridgeEvents(native, listeners), ...(bridge !== undefined && { bridge }) };
     this.live.set(key, next);
     await this.save(key, binding);
@@ -187,7 +187,7 @@ export class HarnessSessions {
   }
 
   /** The stored native session resumed, or a new one when there is none for this engine or it is gone. */
-  private async engine(settings: Settings, spec: SessionSpec, stored: Binding | undefined): Promise<{ native: Session; known: Known | undefined }> {
+  private async engine(settings: Settings, spec: SessionSpec, stored: Binding | undefined): Promise<{ native: Session; known: Known }> {
     const harness = this.deps.harnesses[settings.engine];
     if (stored?.engine === settings.engine) {
       try {

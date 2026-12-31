@@ -14,22 +14,56 @@ export interface Tokens {
   output: number;
 }
 
+/** What the calls of one tool, or of one kind of command, came to. */
+export interface ToolUse {
+  calls: number;
+  failed: number;
+  ms: number;
+  /** Characters they printed; the engine may show the model fewer. */
+  chars: number;
+}
+
+/** Where the time and the tokens of one agent went, one that was cut off included: names, times and sizes, never contents. */
+export interface AgentProfile {
+  ms: number;
+  /** While at least one command or tool was running. The rest is the model: waiting for it, and its thinking and writing. */
+  toolMs: number;
+  /** Answers of the model. Each one reads the whole conversation so far. */
+  requests: number;
+  /** Requests that failed and were perhaps asked again. */
+  lost: number;
+  tokens: Tokens;
+  /** Tokens the first request read, and the most that one read: how large the conversation began and became. */
+  first: number;
+  peak: number;
+  tools: Record<string, ToolUse>;
+}
+
 export interface AgentEvent {
   type: "command" | "command_start" | "message" | "alive";
   text?: string;
 }
 
 export interface AgentOrder {
+  /** Only a host-selected worktree, for this turn (including thread resume). */
+  cwd?: string;
   /** Unsaid, or not offered by the model, the provider's own setting holds. */
   effort?: string;
   /** Go on in this conversation with these words. Where it does not open, the agent starts anew with its prompt. */
-  resume?: { conversation: string; say: string };
-  /** It reads and changes nothing, whatever the provider's row allows. */
-  readOnly?: true;
+  resume?: {
+    conversation: string;
+    say: string;
+    /** What it used until now was told by `spent` already, so that only what follows counts. Unsaid where it was cut off. */
+    counted?: true;
+  };
+  /** It reads and changes nothing, whatever the provider's row allows. `unsandboxed`: its instructions hold it to that, and the provider's sandbox for readers, also one the row asks for, is not used. */
+  readOnly?: true | "unsandboxed";
   /** The agent is at work: a command it ran, something it said, or only a sign of life. */
   heard?(event: AgentEvent): void;
   /** The conversation the agent is in; it can be resumed later. */
   started?(conversation: string): void;
   /** Once, at its end. */
   spent?(tokens: Tokens): void;
+  /** Once, at its end, however it ended. It counts what this agent used itself, nothing of the conversation it went on in. */
+  profiled?(profile: AgentProfile): void;
 }

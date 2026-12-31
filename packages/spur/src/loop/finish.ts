@@ -1,19 +1,22 @@
 /**
  * The last stage of an item: what it left on disk goes, by code and not by
- * asking an agent. When an item has ended, `finish` cancels its compute jobs
- * and removes its worktree (with every build in it), its branch once the target
- * branch holds it, and its work directories here and on the machines its jobs ran on.
+ * asking an agent. When an item has ended, `finish` cancels its compute jobs. When
+ * it is merged it removes its worktree (with every build in it) and its branch; one
+ * that is not keeps both without the builds. Its work directories go either way, here
+ * and on the machines its jobs ran on.
  *
- * Nothing unique is lost: a branch that is not merged stays, and what was never
- * committed is kept as `<evidence>/<slug>/leftover.patch`. What could not be
- * removed is returned, and the loop tries it again.
+ * Nothing unique is lost: what was never committed is kept as `<evidence>/<slug>/leftover.patch`. What could not be
+ * removed is returned, and the loop tries it again. Logs and evidence go by age (`tack tidy`).
  */
-import { exec, execFile } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
+import { exec } from "node:child_process";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
 import type { MolqClient } from "@tack/compute";
-import { WORK_ROOT } from "@tack/devkit";
+import { REMADE, WORK_ROOT } from "@tack/devkit";
+import { firstLine } from "./calls.js";
+import { git, must, type Tree, worktrees } from "./git.js";
 
 export interface Ended {
   slug: string;
@@ -21,9 +24,11 @@ export interface Ended {
   worktree?: string;
   /** The target branch has it: its own branch goes too. */
   merged?: boolean;
-  /** It may go on later: a worktree with uncommitted work stays. */
-  unfinished?: boolean;
-  /** Ephemeral scratch branch/worktree owned by the loop (merge-queue, suite): safe to drop even with unmerged trial commits. */
+  /** Not merged: its worktree stays, without its builds, for whoever looks at it or goes on with it, until `tack tidy` finds it old. */
+  stays?: boolean;
+  /** Merged, and the complete suites have not said yes yet: its branch and its work directories stay for a repair. */
+  proving?: boolean;
+  /** One of the run's own worktrees (merge-queue, suite): what is on trial there may go unmerged. */
   ephemeral?: boolean;
 }
 
@@ -48,22 +53,14 @@ export interface Finished {
   left: { slug: string; why: string }[];
 }
 
-export interface Finisher {
-  finish(request: Finish): Promise<Finished>;
-  /** Untracked and ignored paths of the checkout, to see at the end what the run added. */
-  untracked(): Promise<Set<string>>;
-  /** Removes new files since `before` whose name matches one of `patterns`, Python's caches and core dumps; returns the rest of what is new. */
-  sweep(before: ReadonlySet<string>, patterns: readonly string[]): Promise<{ removed: string[]; left: string[] }>;
-  /** Which of these branches and worktrees are still there. */
-  kept(items: readonly Pick<Ended, "slug" | "branch" | "worktree">[]): Promise<Finished["left"]>;
-}
-
-export type Shell = (command: string) => Promise<string>;
+export type Finisher = ReturnType<typeof finisher>;
 
 const SMALL = 1024 * 1024;
+/** An agent chose the slug: only a plain name goes into a path or a command. */
 const plain = (name: string) => /^\w[\w.-]*$/.test(name);
-const first = (error: unknown) => String((error as { stderr?: string }).stderr || (error as Error).message || error).trim().split("\n")[0]!;
+const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+const files = (listed: string) => listed.split("\0").filter(Boolean);
 
 /**
  * What such a machine runs: these items' directories go, and any that nothing changed in for two days. Only real directories
@@ -77,243 +74,191 @@ export const remoteScript = (root: string, slugs: readonly string[]): string =>
 /** A real directory of this user, not a link to one. */
 function mine(path: string): boolean {
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  return stat !== undefined && stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid());
+  return stat !== undefined && stat.isDirectory() && stat.uid === process.getuid?.();
 }
-
-/** Directories that a program writes and writes again: the only ones that go by their name. */
-const REMADE = new Set(["__pycache__"]);
 
 /** Whether this file is what a crashed program left, by its content: many a source file is called core. */
 function isCoreDump(path: string): boolean {
   if (!/^core(\.\d+)?$/.test(basename(path))) return false;
   const head = Buffer.alloc(20);
-  try {
-    const file = openSync(path, "r");
-    try {
-      if (readSync(file, head, 0, head.length, 0) < head.length) return false;
-    } finally {
-      closeSync(file);
-    }
-  } catch {
-    // Nobody can say what it is: it stays, and is named as left.
-    return false;
-  }
-  const magic = head.readUInt32BE(0);
-  // ELF: ET_CORE. Mach-O, of either word size and byte order: MH_CORE.
-  if (magic === 0x7f454c46) return (head[5] === 2 ? head.readUInt16BE(16) : head.readUInt16LE(16)) === 4;
-  if (magic === 0xcffaedfe || magic === 0xcefaedfe) return head.readUInt32LE(12) === 4;
-  return (magic === 0xfeedfacf || magic === 0xfeedface) && head.readUInt32BE(12) === 4;
+  const file = openSync(path, "r");
+  readSync(file, head);
+  closeSync(file);
+  // ELF of type ET_CORE, or Mach-O of type MH_CORE.
+  return (head.readUInt32BE(0) === 0x7f454c46 && head.readUInt16LE(16) === 4) || (head.readUInt32LE(0) === 0xfeedfacf && head.readUInt32LE(12) === 4);
 }
 
 /** The slug a job belongs to: the longest one its name starts with. */
 export function ownerOf(job: string, slugs: readonly string[]): string | undefined {
-  const name = job.replace(/^(tack-)?spur-/, "");
+  const name = job.replace(/^spur-/, "");
   return [...slugs].sort((a, b) => b.length - a.length).find((slug) => name === slug || name.startsWith(`${slug}-`));
 }
 
-const glob = (pattern: string) => new RegExp(`^${pattern.replace(/\/$/, "").replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`);
+const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`);
 
-interface Tree {
-  path: string;
-  branch?: string;
-  locked: boolean;
-}
+export type Shell = (command: string) => Promise<string>;
+const inShell: Shell = async (command) => (await promisify(exec)(command, { timeout: 60_000, maxBuffer: 16 * SMALL })).stdout;
 
-export function finisher(cwd: string, molq: MolqClient, shell: Shell = (command) => new Promise((resolve, reject) => void exec(command, { timeout: 60_000, maxBuffer: 16 * SMALL }, (error, out) => (error ? reject(error) : resolve(out))))): Finisher {
-  const git = (dir: string, ...args: string[]) =>
-    new Promise<string>((resolve, reject) => {
-      execFile("git", ["-C", dir, ...args], { timeout: 600_000, maxBuffer: 256 * SMALL }, (error, out, stderr) => (error ? reject(Object.assign(error, { stderr })) : resolve(out)));
-    });
-
-  /** The repository's worktrees; the first is the main checkout. */
-  async function trees(): Promise<Tree[]> {
-    const out = await git(cwd, "worktree", "list", "--porcelain", "-z");
-    return out
-      .split("\0\0")
-      .filter(Boolean)
-      .map((entry) => {
-        const lines = entry.split("\0");
-        const of = (key: string) => lines.find((line) => line === key || line.startsWith(`${key} `))?.slice(key.length + 1);
-        const branch = of("branch")?.replace(/^refs\/heads\//, "");
-        return { path: of("worktree") ?? "", ...(branch !== undefined && { branch }), locked: of("locked") !== undefined };
-      });
-  }
+export function finisher(cwd: string, { command: molq }: MolqClient, shell: Shell = inShell) {
+  const tack = join(cwd, ".tack");
+  const project = `--project-root ${quoted(tack)}`;
+  const asked = async <T>(command: string): Promise<T> => (JSON.parse(await shell(`${molq} ${command}`)) as { result: T }).result;
 
   /** Keeps what a worktree holds and no commit does: changes to tracked files, and new files up to 1 MiB. Says where, and which files were larger. */
-  async function saveLeftover(tree: string, slug: string, evidenceRoot: string): Promise<string | undefined> {
-    const all = (await git(tree, "ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter((file) => file !== "");
-    const fresh = all.filter((file) => lstatSync(join(tree, file)).size <= SMALL);
-    const large = all.filter((file) => !fresh.includes(file));
-    const lost = large.length > 0 ? `not kept, over 1 MiB: ${large.join(", ")}` : undefined;
-    await git(tree, "add", "-u");
-    for (let i = 0; i < fresh.length; i += 200) await git(tree, "add", "--", ...fresh.slice(i, i + 200));
-    const patch = await git(tree, "diff", "--cached", "--binary", "HEAD");
-    if (patch === "") return lost;
+  async function saveLeftover(tree: string, slug: string, evidenceRoot: string): Promise<string> {
+    const fresh = files(await must(tree, "ls-files", "--others", "--exclude-standard", "-z"));
+    const large = fresh.filter((file) => lstatSync(join(tree, file)).size > SMALL);
+    await must(tree, "add", "-A", "--", ".", ...large.map((file) => `:(exclude,literal)${file}`));
+    const patch = await must(tree, "diff", "--cached", "--binary", "HEAD");
     const file = join(evidenceRoot.replace("<repo>", cwd), slug, "leftover.patch");
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, patch);
-    return `uncommitted work kept in ${file}${lost === undefined ? "" : `; ${lost}`}`;
+    if (patch !== "") {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${patch}\n`);
+    }
+    return [...(patch === "" ? [] : [`uncommitted work kept in ${file}`]), ...(large.length > 0 ? [`not kept, over 1 MiB: ${large.join(", ")}`] : [])].join("; ");
   }
 
-  async function removeTree(item: Ended, request: Finish, all: readonly Tree[], done: string[]): Promise<void> {
-    const kept = new Set([real(cwd), real(all[0]?.path ?? cwd)]);
-    let matched = false;
-    for (const tree of all) {
-      const its = (item.branch != null && tree.branch === item.branch) || (item.worktree !== undefined && real(tree.path) === real(item.worktree));
-      if (!its || kept.has(real(tree.path)) || (tree.branch !== undefined && request.keep.includes(tree.branch))) continue;
-      matched = true;
-      if (tree.locked) throw new Error(`worktree ${tree.path} is locked`);
-      if (!item.ephemeral && existsSync(tree.path) && (await git(tree.path, "status", "--porcelain")) !== "") {
-        if (item.unfinished) throw new Error(`worktree ${tree.path} has uncommitted work and stays`);
-        const saved = await saveLeftover(tree.path, item.slug, request.evidenceRoot);
-        if (saved !== undefined) done.push(`${item.slug}: ${saved}`);
+  const isIts = ({ branch, worktree }: Pick<Ended, "branch" | "worktree">) => (tree: Tree) =>
+    real(tree.path) !== real(cwd) && ((branch != null && tree.branch === branch) || (worktree !== undefined && real(tree.path) === real(worktree)));
+
+  /** Only what git ignores and a build makes again: results an item wrote there stay. */
+  async function removeBuilds(tree: string, done: string[]): Promise<void> {
+    const ignored = files(await must(tree, "status", "--porcelain", "--ignored=matching", "-z")).filter((line) => line.startsWith("!! ")).map((line) => line.slice(3));
+    const builds = ignored.filter((path) => path.split("/").some((part) => REMADE.test(part)));
+    await Promise.all(builds.map((path) => rm(join(tree, path), { recursive: true, force: true })));
+    if (builds.length > 0) done.push(`builds in ${tree}`);
+  }
+
+  async function removeTrees(item: Ended, { keep, evidenceRoot }: Finish, [, ...linked]: readonly Tree[], done: string[]): Promise<void> {
+    for (const { path, branch, locked } of linked.filter(isIts(item))) {
+      if (item.stays) {
+        if (existsSync(path)) await removeBuilds(path, done);
+        continue;
       }
-      await git(cwd, "worktree", "remove", "--force", tree.path);
-      done.push(`worktree ${tree.path}`);
-    }
-    // Unregistered orphan worktree directory left behind by a crashed `git worktree add` inside `.tack/worktrees/`.
-    if (!matched && !item.unfinished) {
-      const wtRoot = real(join(cwd, ".tack", "worktrees"));
-      const candidates = new Set(
-        [item.worktree, plain(item.slug) ? join(cwd, ".tack", "worktrees", item.slug) : undefined]
-          .filter((p): p is string => p !== undefined && existsSync(p))
-          .map(real),
-      );
-      for (const resolved of candidates) {
-        if (kept.has(resolved) || !resolved.startsWith(`${wtRoot}/`) || all.some((tree) => real(tree.path) === resolved)) continue;
-        await rm(resolved, { recursive: true, force: true });
-        done.push(`orphan worktree ${resolved}`);
+      if (branch !== undefined && keep.includes(branch)) continue;
+      if (locked) throw new Error(`worktree ${path} is locked`);
+      if (!item.ephemeral && existsSync(path) && (await must(path, "status", "--porcelain")) !== "") {
+        done.push(`${item.slug}: ${await saveLeftover(path, item.slug, evidenceRoot)}`);
       }
+      await must(cwd, "worktree", "remove", "--force", path);
+      done.push(`worktree ${path}`);
     }
   }
 
   async function removeBranch({ branch, merged, ephemeral }: Ended, { target, keep }: Finish, done: string[]): Promise<void> {
-    if (!merged || !branch || branch.startsWith("-") || branch === target || keep.includes(branch)) return;
-    const known = await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
-    if (!known) return;
-    if (!ephemeral) {
-      const inside = await git(cwd, "merge-base", "--is-ancestor", branch, target).then(() => true, () => false);
-      if (!inside) throw new Error(`branch ${branch} stays: ${target} does not hold all of it`);
-    }
-    await git(cwd, "branch", "-D", branch);
+    if (!merged || !branch || branch === target || keep.includes(branch)) return;
+    const ref = `refs/heads/${branch}`;
+    if ((await git(cwd, "rev-parse", "--verify", "--quiet", ref)).code !== 0) return;
+    if (!ephemeral && (await git(cwd, "merge-base", "--is-ancestor", ref, target)).code !== 0) throw new Error(`branch ${branch} stays: ${target} does not hold all of it`);
+    await must(cwd, "branch", "-D", "--", branch);
     done.push(`branch ${branch}`);
   }
 
   async function cancelJobs({ items, others, clusters }: Finish, done: string[]): Promise<void> {
-    const slugs = items.map(({ slug }) => slug);
-    const project = `'${join(cwd, ".tack").replaceAll("'", "'\\''")}'`;
-    for (const cluster of new Set(clusters.filter(plain))) {
-      const { result } = JSON.parse(await shell(`${molq.command} job list ${cluster} --project-root ${project} --state running --state queued`)) as { result: { snapshots: { name?: string | null; ref: unknown }[] } };
-      for (const job of result.snapshots) {
-        const name = job.name ?? "";
-        const owner = ownerOf(name, [...slugs, ...others]);
+    const slugs = items.filter(({ proving }) => !proving).map(({ slug }) => slug);
+    for (const cluster of clusters) {
+      const { snapshots } = await asked<{ snapshots: { name: string | null; ref: unknown }[] }>(`job list ${cluster} ${project} --state running --state queued`);
+      for (const { name, ref } of snapshots) {
+        const owner = ownerOf(name ?? "", [...slugs, ...others]);
         if (owner === undefined || !slugs.includes(owner)) continue;
-        await shell(`${molq.command} job cancel --ref '${JSON.stringify(job.ref).replaceAll("'", "'\\''")}'`);
+        await shell(`${molq} job cancel --ref ${quoted(JSON.stringify(ref))}`);
         done.push(`job ${name}`);
       }
     }
   }
 
-  async function removeWork({ items, root, evidenceRoot, clusters }: Finish): Promise<void> {
-    const slugs = items.map(({ slug }) => slug).filter(plain);
-    // Clean trunk logs (`merge-check.log`, `suite-*.log`, `check-*.log`) and >30-day expired evidence at end-of-run (covers headless runs without `tack-tidy`).
-    if (items.some((one) => one.ephemeral === true)) {
-      const tmpDir = join(cwd, ".tack", "tmp");
-      if (existsSync(tmpDir)) {
-        const logs = readdirSync(tmpDir).filter((name) => /^(?:merge-check|suite-\d+|check-.+)\.log$/.test(name));
-        await Promise.all(logs.map((name) => rm(join(tmpDir, name), { force: true })));
-      }
-      const evDir = evidenceRoot.replace("<repo>", cwd);
-      if (existsSync(evDir) && mine(evDir)) {
-        const cutoff = Date.now() - 30 * 24 * 3_600_000;
-        const latestMtime = (path: string): number => {
-          const stat = lstatSync(path, { throwIfNoEntry: false });
-          if (stat === undefined || stat.isSymbolicLink()) return Number.POSITIVE_INFINITY;
-          let latest = stat.mtimeMs;
-          if (stat.isDirectory() && latest < cutoff) {
-            for (const child of readdirSync(path)) {
-              latest = Math.max(latest, latestMtime(join(path, child)));
-              if (latest >= cutoff) break;
-            }
-          }
-          return latest;
-        };
-        const stale = readdirSync(evDir).filter((name) => latestMtime(join(evDir, name)) < cutoff);
-        await Promise.all(stale.map((name) => rm(join(evDir, name), { recursive: true, force: true })));
-      }
-    }
-    if (slugs.length === 0 || !root.startsWith(`${WORK_ROOT}/`) || !plain(root.slice(WORK_ROOT.length + 1))) return;
+  async function removeWork({ items, root, clusters }: Finish): Promise<void> {
+    const slugs = items.filter(({ slug, ephemeral, proving }) => !ephemeral && !proving && plain(slug)).map(({ slug }) => slug);
+    if (slugs.length === 0) return;
     const builds = mine(WORK_ROOT) && mine(root) ? slugs.map((slug) => join(root, slug)).filter(mine) : [];
-    await Promise.all([...builds, ...slugs.map((slug) => join(cwd, ".tack", "tmp", slug))].map((path) => rm(path, { recursive: true, force: true })));
+    await Promise.all([...builds, ...slugs.map((slug) => join(tack, "tmp", slug))].map((path) => rm(path, { recursive: true, force: true })));
     try {
       rmdirSync(root);
     } catch {
       // Other items are still at work there.
     }
-    const remoteSlugs = items.filter((one) => !one.ephemeral).map(({ slug }) => slug).filter(plain);
-    if (remoteSlugs.length === 0) return;
-    const project = `'${join(cwd, ".tack").replaceAll("'", "'\\''")}'`;
-    for (const cluster of new Set(clusters.filter(plain))) {
+    for (const cluster of clusters) {
       // A machine molq closed took its disk along, and a job would open it again.
-      const { result } = JSON.parse(await shell(`${molq.command} cluster get ${cluster}`)) as { result: { machine?: { state: string } | null } };
-      if (result.machine != null && result.machine.state !== "open") continue;
-      await shell(`${molq.command} job submit ${cluster} --project-root ${project} --name spur-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, remoteSlugs)}'`);
+      const { machine } = await asked<{ machine?: { state: string } | null }>(`cluster get ${cluster}`);
+      if (machine != null && machine.state !== "open") continue;
+      await shell(`${molq} job submit ${cluster} ${project} --name spur-clear --cpus-per-task 1 --memory-bytes 1073741824 --time-limit-seconds 1800 -- bash -c '${remoteScript(root, slugs)}'`);
     }
   }
 
-  const untracked = async () => {
+  /** Untracked and ignored paths of the checkout, to see at the end what the run added. */
+  const untracked = async (): Promise<Set<string>> => {
     // "matching" names an ignored directory without walking it: .tack holds hundreds of thousands of files, and a run starts here.
-    const out = await git(cwd, "status", "--porcelain", "--ignored=matching", "-z").catch(() => "");
-    return new Set(out.split("\0").filter((line) => line.startsWith("?? ") || line.startsWith("!! ")).map((line) => line.slice(3)));
+    const { out } = await git(cwd, "status", "--porcelain", "--ignored=matching", "-z");
+    return new Set(files(out).filter((line) => /^(\?\?|!!) /.test(line)).map((line) => line.slice(3)));
   };
 
   return {
-    async finish(request) {
+    untracked,
+
+    /** The worktree of an item, <dir>/<slug> when it has none yet. A branch that does not exist yet begins at `base`. */
+    async place(dir: string, slug: string, branch: string, base: string): Promise<string> {
+      if (!plain(slug)) throw new Error(`${slug} is no name for a directory`);
+      const path = join(dir, slug);
+      const its = (await worktrees(cwd)).slice(1).find((tree) => (tree.branch === branch || tree.path === path) && existsSync(tree.path));
+      if (its !== undefined) return its.path;
+      const begun = (await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)).code === 0;
+      await git(cwd, "worktree", "prune");
+      await must(cwd, "worktree", "add", ...(begun ? [path, branch] : ["--no-track", "-b", branch, path, base]));
+      return path;
+    },
+
+    /** The item has to wait and has written nothing yet. */
+    async vacate(path: string, branch: string): Promise<void> {
+      await must(cwd, "worktree", "remove", "--force", path);
+      // Refused when there are commits on it after all: then it stays.
+      await git(cwd, "branch", "-d", "--", branch);
+    },
+
+    async finish(request: Finish): Promise<Finished> {
+      const { items } = request;
       const done: string[] = [];
       const left: Finished["left"] = [];
-      const all = (why: string) => left.push(...request.items.map(({ slug }) => ({ slug, why })));
-      if (request.items.length === 0) return { done, left };
+      /** molq may be away: then it is tried again with the next items. */
+      const leave = (what: string) => (error: unknown) => void left.push(...items.map(({ slug }) => ({ slug, why: `${what}: ${firstLine(error)}` })));
       // First the jobs: they read the worktrees.
-      await cancelJobs(request, done).catch((error: unknown) => all(`its jobs were not looked up: ${first(error)}`));
-      const known = await trees().catch((error: unknown) => {
-        all(`worktrees could not be listed: ${first(error)}`);
-        return undefined;
-      });
-      if (known !== undefined) {
-        for (const item of request.items) {
-          try {
-            await removeTree(item, request, known, done);
-            await removeBranch(item, request, done);
-          } catch (error) {
-            left.push({ slug: item.slug, why: first(error) });
-          }
+      await cancelJobs(request, done).catch(leave("its jobs were not looked up"));
+      const known = await worktrees(cwd);
+      for (const item of items) {
+        try {
+          await removeTrees(item, request, known, done);
+          await removeBranch(item, request, done);
+        } catch (error) {
+          left.push({ slug: item.slug, why: firstLine(error) });
         }
-        if (known.length > 0) await git(cwd, "worktree", "prune").catch(() => undefined);
       }
-      await removeWork(request).catch((error: unknown) => all(`its work directories: ${first(error)}`));
+      await git(cwd, "worktree", "prune");
+      await removeWork(request).catch(leave("its work directories"));
       return { done, left };
     },
-    untracked,
-    async kept(items) {
-      const known = await trees().catch(() => []);
-      const branches = new Set((await git(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads").catch(() => "")).split("\n"));
-      return items.flatMap(({ slug, branch, worktree }) => {
-        const tree = known.find((one) => (branch != null && one.branch === branch) || (worktree !== undefined && real(one.path) === real(worktree)));
-        const there = [...(branch != null && branches.has(branch) ? [`branch ${branch}`] : []), ...(tree !== undefined && real(tree.path) !== real(cwd) ? [`worktree ${tree.path}`] : [])];
-        return there.length > 0 ? [{ slug, why: `kept: ${there.join(" and ")}` }] : [];
+
+    /** Which of these branches and worktrees are still there. */
+    async kept(items: readonly Pick<Ended, "slug" | "branch" | "worktree">[]): Promise<Finished["left"]> {
+      const known = await worktrees(cwd);
+      const branches = (await git(cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads")).out.split("\n");
+      return items.flatMap((item) => {
+        const tree = known.find(isIts(item));
+        const there = [...(item.branch != null && branches.includes(item.branch) ? [`branch ${item.branch}`] : []), ...(tree !== undefined ? [`worktree ${tree.path}`] : [])];
+        return there.length > 0 ? [{ slug: item.slug, why: `kept: ${there.join(" and ")}` }] : [];
       });
     },
-    async sweep(before, patterns) {
-      const known = patterns.filter((pattern) => /^[\w.*?/-]+$/.test(pattern)).map(glob);
-      const fresh = [...(await untracked())].filter((path) => !before.has(path) && !isAbsolute(path) && !/^\.tack(\/|$)/.test(path));
-      const top = fresh.length > 0 ? (await git(cwd, "rev-parse", "--show-toplevel")).trim() : cwd;
+
+    /** Removes new files since `before` whose name matches one of `patterns`, Python's caches and core dumps; returns the rest of what is new. */
+    async sweep(before: ReadonlySet<string>, patterns: readonly string[]): Promise<{ removed: string[]; left: string[] }> {
+      const known = patterns.map(glob);
+      const fresh = [...(await untracked())].filter((path) => !before.has(path) && !path.startsWith(".tack/"));
       const removed = fresh.filter((path) => {
-        const [at, name] = [join(top, path), basename(path)];
-        const stat = lstatSync(at, { throwIfNoEntry: false });
-        if (stat?.isDirectory()) return REMADE.has(name);
-        return stat?.isFile() === true && (known.some((pattern) => pattern.test(name)) || isCoreDump(at));
+        // Somebody may be at work in the checkout: a file can be gone by now, or be another user's.
+        const stat = lstatSync(join(cwd, path), { throwIfNoEntry: false });
+        if (stat?.uid !== process.getuid!()) return false;
+        if (stat.isDirectory()) return basename(path) === "__pycache__";
+        return stat.isFile() && (known.some((pattern) => pattern.test(basename(path))) || isCoreDump(join(cwd, path)));
       });
-      await Promise.all(removed.map((path) => rm(join(top, path), { recursive: true, force: true })));
+      await Promise.all(removed.map((path) => rm(join(cwd, path), { recursive: true, force: true })));
       return { removed, left: fresh.filter((path) => !removed.includes(path)) };
     },
   };

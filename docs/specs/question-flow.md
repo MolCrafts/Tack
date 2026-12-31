@@ -8,7 +8,7 @@
 2. **只有软件架构可以有自己的设计**（见 §2）：插件与工具形态、harness、计算层、盲解执行服务、用户交互通道。架构上的不同不得改变任何阶段的语义、文件内容或判定结果。
 3. **规格以实际行为为准**：阶段规格里标注的"说明文字与实际行为不一致"之处，一律按实际行为实现，并在 §4 列出。
 4. **逐阶段隔离验证**：每个阶段单独运行，用固定输入与基准结果逐项对比（§5）；所有阶段对齐后再跑端到端。
-5. **不支持历史任务**：各阶段规格里标为"历史任务"或 legacy 的分支不实现：没有实时研究的任务、`inputs/skillbank-manifest.json`、`require_author_oracle`，以及 Stage08 补录 `resource.json`（`resource_addition_review`）。
+5. **不支持历史任务**：各阶段规格里标为"历史任务"或 legacy 的分支不实现：没有实时研究的任务、没有 `validation.mode` 的任务、`inputs/skillbank-manifest.json`、`require_author_oracle`，以及 Stage08 补录 `resource.json`（`resource_addition_review`）。
 
 ## 1. 阶段总览
 

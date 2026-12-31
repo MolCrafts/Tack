@@ -18,6 +18,10 @@
     "./binary": {
       "types": "./src/binary.ts",
       "default": "./lib/binary.js"
+    },
+    "./sandbox": {
+      "types": "./src/sandbox.ts",
+      "default": "./lib/sandbox.js"
     }
   },
   "files": [

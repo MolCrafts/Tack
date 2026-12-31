@@ -148,8 +148,8 @@ Tack is under active development and distributed under the
 | Plugin | What it does |
 | --- | --- |
 | [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
-| [Spur](docs/guide/spur.md) | Develops or optimizes from shared discovery. [Pipelines](docs/guide/spur-pipelines.md) verify evidence and request PR review. |
-| [Rein](docs/guide/rein.md) | Reads code: reviews what Spur writes and answers questions, on this machine. Its GitHub bot is off by default. |
+| [Spur](docs/guide/spur.md) | Develops a project by itself: a census finds the work, a lead hands each item to one worker, one reviewer checks it, and it is merged. |
+| [Rein](docs/guide/rein.md) | Reads code: reviews changes and answers questions, on this machine. Its GitHub bot is off by default. |
 | [Footage](docs/guide/footage.md) | Records every agent, tool call and command, and shows the whole swarm, every call, and one agent's story. |
 | [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |
 | [Taskforge](packages/taskforge/README.md) | Authors and evaluates research questions as Harbor tasks, with batch progress in the workbench. |

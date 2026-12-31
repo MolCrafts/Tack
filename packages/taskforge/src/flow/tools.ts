@@ -10,7 +10,7 @@ import { intakeFinalize, intakePrepare } from "./intake.js";
 import { reopenInquiry, researchAction, researchEvent, researchHelp, researchStatus } from "./research.js";
 import { briefFinalize, briefPrepare } from "./brief.js";
 import { authorFinalize, authorPrepare } from "./author.js";
-import { adjudicate, blindDecide, blindPrepare, blindRecord, blindResolveReview, blindServiceReady } from "./blind.js";
+import { adjudicate, blindDecide, blindPrepare, blindResolveReview, blindServiceReady } from "./blind.js";
 import { experienceFinalize, experienceInterviewReady, experiencePrepare } from "./experience.js";
 import { reconstructFinalize, reconstructInterviewReady, reconstructPrepare } from "./reconstruct.js";
 import { freezePrepare, publishFinalize, publishFreeze, publishPrepare } from "./publish.js";
@@ -100,13 +100,12 @@ export function authoringTools(): ToolDefinition[] {
 /** The grading part: Stage04 receipts, round results and routing decisions. */
 export function gradingTools(): ToolDefinition[] {
   return [
-    tool("taskforge_blind", "Stage04 blind validation records. Planned tasks auto-record results. For planned evaluation_complete and blind_resisted decisions or resolutions include quality_review with evidence_id from the completion notice, reviewer, science, feasibility, difficulty and analysis. `prepare` binds the published package and protocol; `service-ready` records the execution service's readiness receipt file; Legacy `record` stores one attempt's result file (completed round, or platform failure that uses no round); `decide` records the routing decision file for the latest completed round; `resolve-review` resolves a needs_review decision from a review file.", ["prepare", "service-ready", "record", "decide", "resolve-review", "adjudicate"],
-      { task_dir: TASK, receipt: str("service-ready: receipt file path."), result: str("record: result file path."), decision: str("decide: decision file path."), review: str("resolve-review or adjudicate: path to review JSON. For claims use reviewer, decision (upheld, dismissed or inconclusive), rationale, evidence_id from decide needs_review.") },
+    tool("taskforge_blind", "Stage04 blind validation records. Tack records the rounds of the plan itself. For evaluation_complete and blind_resisted decisions or resolutions include quality_review with evidence_id from the completion notice, reviewer, science, feasibility, difficulty and analysis. `prepare` binds the published package and protocol; `service-ready` records the execution service's readiness receipt file; `decide` records the routing decision file for the latest completed round; `resolve-review` resolves a needs_review decision from a review file.", ["prepare", "service-ready", "decide", "resolve-review", "adjudicate"],
+      { task_dir: TASK, receipt: str("service-ready: receipt file path."), decision: str("decide: decision file path."), review: str("resolve-review or adjudicate: path to review JSON. For claims use reviewer, decision (upheld, dismissed or inconclusive), rationale, evidence_id from decide needs_review.") },
       (action, args) => {
         const task = need(args, "task_dir");
         if (action === "prepare") return blindPrepare(task);
         if (action === "service-ready") return blindServiceReady(task, need(args, "receipt"));
-        if (action === "record") return blindRecord(task, need(args, "result"));
         if (action === "decide") return blindDecide(task, need(args, "decision"));
         if (action === "adjudicate") return adjudicate(task, need(args, "review"));
         return blindResolveReview(task, need(args, "review"));

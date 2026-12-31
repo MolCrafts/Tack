@@ -8,11 +8,12 @@
 import { join } from "node:path";
 import { checkCodex } from "@tack/codex/check";
 import { codexBinary } from "@tack/codex/binary";
+import { probeSandbox, unsandboxed } from "@tack/codex/sandbox";
 import { resolveTackHome } from "@tack/devkit";
 import { ClaudeCodeHarness, CodexHarness, type Permissions } from "@tack/harness";
 import { MainAdapter } from "./adapter.js";
 import { HarnessSessions, type Engine } from "./sessions.js";
-import { defaultLevel, levelOfMode, narrower, probeSandbox } from "./sandbox.js";
+import { defaultLevel, levelOfMode, narrower } from "./sandbox.js";
 import { dshTools, type ToolRuntime } from "./tools.js";
 
 export { MainAdapter, activityLine, runTurn, DEFAULT_MODEL } from "./adapter.js";
@@ -28,9 +29,10 @@ export interface Config {
   stateDir?: string;
   /**
    * The most the engines' own tools may do: workspace-write, full, read-only. A
-   * session whose DSH sandbox mode is narrower runs at that. Default:
-   * workspace-write, or full, with a warning, on a machine that refuses Codex's
-   * sandbox (a container without user namespaces).
+   * session whose DSH sandbox mode is narrower runs at that. Default: full where
+   * Codex's own config.toml says `danger-full-access` (or DSH_PERMISSION_MODE
+   * does); else workspace-write, or full, with a warning, on a machine that
+   * refuses Codex's sandbox (a container without user namespaces).
    */
   permissions?: Permissions;
   /** Claude Code CLI; default `claude` on PATH. Codex is the package-local release. */
@@ -84,7 +86,7 @@ export function apply(ctx: Ctx, config: Config = {}): void {
     else process.stderr.write(`${message}\n`);
   };
   let bound: Promise<Permissions> | undefined;
-  const rowLevel = (): Promise<Permissions> => (bound ??= config.permissions !== undefined ? Promise.resolve(config.permissions) : probeSandbox(codexBinary()).then((probe) => defaultLevel(probe, warn)));
+  const rowLevel = (): Promise<Permissions> => (bound ??= config.permissions !== undefined || unsandboxed() ? Promise.resolve(config.permissions ?? "full") : probeSandbox(codexBinary()).then((probe) => defaultLevel(probe, warn)));
   const sessions = new HarnessSessions({
     stateDir: config.stateDir ?? join(resolveTackHome(), "tack-main"),
     harnesses: {

@@ -18,6 +18,19 @@ terminals use the molq client, plugins the same through `@tack/compute`.
 `/tmp` or in `$TACK_HOME`, and every kind of it has a limit in age or number that
 `tack-tidy` keeps ([Usage](usage.md#disk)).
 
+**Commits bear the machine's name.** Whoever commits, the main agent, a
+subagent, a spur worker or Tack itself, does it under the `user.name` and
+`user.email` git is configured with for that repository. Every program Tack
+starts finds a `git` of Tack's first on its `PATH`: a name brought along by the
+call (`-c user.name=…`, `GIT_AUTHOR_NAME`) does not count, `--author` and writing
+a name into git's configuration are refused, and where none is set nothing is
+committed: the agent stops and asks for it, and a spur run does not start. You
+set it in a terminal of your own, `git config --global user.name "…"` and
+`git config --global user.email "…"`. Only repositories in the temporary
+directory without a remote elsewhere, which tests make, are left alone. An agent
+that calls the real git by its full path goes around this; its instructions
+forbid that.
+
 **Every task belongs to a session.** A compute job, a spur run, a
 rein task, a taskforge item or a research execution is a background job
 owned by one DSH session.

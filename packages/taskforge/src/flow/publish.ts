@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, linkSync, mkdtempSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { directoryDigest, dropCaches, isCachePath, publishedDigest, stagePackageDigest } from "./digest.js";
+import { directoryDigest, dropCaches, isCachePath, stagePackageDigest } from "./digest.js";
 import { FlowError, bySegments, fileSha256, listing, writeAtomic } from "./files.js";
 import { Real, canonicalSha256, fileText, sha256Hex } from "./json.js";
 import { requireInquiry, verifiedJournal } from "./research.js";
@@ -21,7 +21,7 @@ import { checkResourceJson } from "./author.js";
 import { now, readRegularJson } from "./experience.js";
 import { verifiedBriefCitations } from "./sources.js";
 import { isObject, readyTask, type Obj } from "./stage-inputs.js";
-import { ANALYSIS_THRESHOLD, configuredPlan, evaluationPath, requireQualityReview, requiredSamples, validSample } from "./validation.js";
+import { configuredPlan, evaluationPath, requireQualityReview, requiredSamples, validSample } from "./validation.js";
 import { guidanceRoot } from "../shared/guidance.js";
 
 const fail = (message: string): never => {
@@ -68,7 +68,7 @@ function loadPublishSource(taskDir: string): PublishSource {
   const sourceRoot = join(task, root);
   if (!existsSync(sourceRoot) || !statSync(sourceRoot).isDirectory()) fail(`source package is missing: ${root}`);
   refuseLinks(sourceRoot, "source package");
-  const sourceSha256 = publishedDigest(sourceRoot, (record as Obj).sha256);
+  const sourceSha256 = stagePackageDigest(sourceRoot);
   if (sourceSha256 !== (record as Obj).sha256) fail("source package changed after publication");
   return { task, manifest, config, questionId, taskId: config.task_id ?? manifest.task_id, sourceRel: root, sourceRoot, sourceSha256, revisionRoot: dirname(root) };
 }
@@ -87,27 +87,20 @@ function terminalValidation(source: PublishSource, mode: Mode): Obj {
     const review = [...run.events].reverse().find((event) => event.kind === "review")!;
     return { kind: "author-review-only", round: null, review: { decision: "accept", text: review.data.text }, research_process: receipt, validation_status: "not_performed" };
   }
-  const validation = isObject(source.config.validation) ? source.config.validation : {};
-  if ((validation.workflow ?? "research-loop-v2") !== "research-loop-v2") fail("validation.workflow must be research-loop-v2");
-  const threshold = validation.analysis_threshold ?? ANALYSIS_THRESHOLD;
-  if (typeof threshold !== "number" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) fail("validation.analysis_threshold must be finite and within [0,1]");
-  if ((validation.hint_enabled ?? false) !== false) fail("research-loop-v2 requires hint_enabled=false");
   const decisionRel = `${source.revisionRoot}/trace/validation/decision.json`;
   const decisionPath = join(source.task, decisionRel);
   if (!existsSync(decisionPath) || lstatSync(decisionPath).isSymbolicLink() || !lstatSync(decisionPath).isFile()) fail(`blind decision must be an existing regular file: ${decisionPath}`);
   const decision = readRegularJson(decisionPath);
   const plan = configuredPlan(source.config);
-  const expected = plan?.mode === "evaluation" ? "evaluation_complete" : "blind_resisted";
+  const expected = plan.mode === "evaluation" ? "evaluation_complete" : "blind_resisted";
   if (decision.action !== expected) fail(`publication requires a ${expected} decision`);
-  if (plan) {
-    const report = evaluationPath(join(source.task, source.revisionRoot));
-    const evaluation = readRegularJson(report);
-    const count = requiredSamples(plan);
-    if (decision.evaluation_sha256 !== fileSha256(report) || evaluation.completed !== count || decision.round !== count || evaluation.routing !== expected ||
-        evaluation.service_session_id !== decision.service_session_id || evaluation.package_sha256 !== source.sourceSha256 ||
-        evaluation.task_config_sha256 !== decision.task_config_sha256) fail("validation report is incomplete or changed after review");
-    requireQualityReview(decision.quality_review, evaluation, fileSha256(report));
-  }
+  const report = evaluationPath(join(source.task, source.revisionRoot));
+  const evaluation = readRegularJson(report);
+  const count = requiredSamples(plan);
+  if (decision.evaluation_sha256 !== fileSha256(report) || evaluation.completed !== count || decision.round !== count || evaluation.routing !== expected ||
+      evaluation.service_session_id !== decision.service_session_id || evaluation.package_sha256 !== source.sourceSha256 ||
+      evaluation.task_config_sha256 !== decision.task_config_sha256) fail("validation report is incomplete or changed after review");
+  requireQualityReview(decision.quality_review, evaluation, fileSha256(report));
   if (decision.package_sha256 !== source.sourceSha256) fail("blind decision is not bound to the source package");
   if (decision.task_config_sha256 !== canonicalSha256(source.config)) fail("task protocol changed after terminal validation; validate again");
   if (decision.question_id !== source.questionId || decision.task_id !== source.taskId) fail("blind decision belongs to another task or question");
@@ -141,7 +134,7 @@ function prepare(taskDir: string, outputDir: string, mode: Mode): Obj {
     source_revision: basename(source.revisionRoot),
     terminal_validation: terminal,
     delivery_path: delivery,
-    delivery_layout: mode === "publish" && configuredPlan(source.config) ? [...LAYOUT, "evaluation.json", "trajectories"] : LAYOUT,
+    delivery_layout: mode === "publish" ? [...LAYOUT, "evaluation.json", "trajectories"] : LAYOUT,
     interpretation_file: "problem/interpretation.md",
     required_interpretation_file: "interpretation.md",
     required_language_files: LANGUAGES,
@@ -280,7 +273,6 @@ function deliverEvaluation(source: PublishSource, staging: string): void {
  * reviewed allowlist so stale files in atif/ never enter a distribution. */
 export function packTrajectories(taskDir: string): Obj {
   const source = loadPublishSource(taskDir);
-  if (!configuredPlan(source.config)) return fail("pack requires a validation plan");
   terminalValidation(source, "publish");
   const root = join(source.task, "atif", basename(source.revisionRoot));
   const archive = join(root, "trajectories.zip");
@@ -311,7 +303,7 @@ function deliver(source: PublishSource, candidate: string, delivery: string): st
     dropCaches(join(staging, "problem"));
     copyChildren(join(source.task, "inputs", "materials"), join(staging, "source_materials"));
     const trace = join(source.task, source.revisionRoot, "trace");
-    if (configuredPlan(source.config) && (source.config.execution as Obj).mode !== "author-only") {
+    if ((source.config.execution as Obj).mode !== "author-only") {
       deliverEvaluation(source, staging);
       // Service workspaces include raw CLI logs and the compute backend's state.
       const service = join(trace, "validation", "service");
@@ -321,9 +313,7 @@ function deliver(source: PublishSource, candidate: string, delivery: string): st
         return true;
       } });
     } else copyChildren(trace, join(staging, "trace"));
-    if (isObject(source.config.skillbank)) {
-      copyChildren(join(source.task, "skillbank"), join(staging, "trace", "skillbank"));
-    }
+    copyChildren(join(source.task, "skillbank"), join(staging, "trace", "skillbank"));
     const citations = verifiedBriefCitations(source.task, source.manifest, source.config);
     if (citations) {
       writeAtomic(join(staging, "trace/citations.json"), fileText(citations));
@@ -379,7 +369,7 @@ function complete(taskDir: string, packageDir: string, outputDir: string, mode: 
     source_package: source.sourceRel,
     source_package_sha256: source.sourceSha256,
     delivery_path: delivery,
-    delivery_layout: mode === "publish" && configuredPlan(source.config) ? [...LAYOUT, "evaluation.json", "trajectories"] : LAYOUT,
+    delivery_layout: mode === "publish" ? [...LAYOUT, "evaluation.json", "trajectories"] : LAYOUT,
     interpretation_file: "problem/interpretation.md",
     delivery_sha256: deliverySha256,
     package_sha256: candidateSha256,

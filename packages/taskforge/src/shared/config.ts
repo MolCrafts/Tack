@@ -128,18 +128,8 @@ function accountRef(raw: unknown): AccountRef | undefined {
   };
 }
 
-/** Said once per process: the configuration is read again at every pass. */
-let warnedOfThreshold = false;
-
-function warnRetired(value: Raw): void {
-  if (value.blindThreshold === undefined || warnedOfThreshold) return;
-  warnedOfThreshold = true;
-  process.emitWarning("taskforge: blindThreshold in the configuration has no effect and can be removed; a task sets validation.analysis_threshold in its Stage01 request");
-}
-
 export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): TaskforgeConfig {
   const value = record(raw);
-  warnRetired(value);
   const solver = record(value.solver);
   const provider = record(solver.provider);
   const number = (input: unknown, fallback: number) => (typeof input === "number" && Number.isFinite(input) && input > 0 ? input : fallback);

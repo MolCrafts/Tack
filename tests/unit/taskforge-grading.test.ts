@@ -4,12 +4,10 @@
  * for another verifier instead of another solver.
  */
 import { describe, expect, it } from "@rstest/core";
-import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { exportTaskAtif } from "../../packages/taskforge/src/index.js";
 import { readJson, sha256File } from "../../packages/taskforge/src/shared/task.js";
 import { roundResult, roundsRoot, type RoundResult } from "../../packages/taskforge/src/solve/index.js";
-import { writeStage04Results } from "../../packages/taskforge/src/solve/service.js";
 import { plannedTask } from "../taskforge-fixtures.js";
 
 const blind = (task: string, index = 1) => join(roundsRoot(task, 1, "blind"), `round-0${index}`);
@@ -34,7 +32,7 @@ describe("what a grade is read from", () => {
     } finally { t.release(); }
   });
 
-  it("keeps each verifier's output in a directory of its own, and still reads rounds settled before that", async () => {
+  it("keeps each verifier's output in a directory of its own", async () => {
     const t = await plannedTask(evaluation, ["1"]);
     try {
       await t.run();
@@ -42,15 +40,7 @@ describe("what a grade is read from", () => {
       const dir = blind(t.task);
       const run = roundResult(dir)!.verifier_run!;
       expect(readFileSync(join(dir, "verification", run, "verifier", "reward.txt"), "utf8")).toBe("1");
-      const result = join(dir, "stage04-result.json");
-      expect(readJson<{ diagnostics: string }>(result)!.diagnostics).toMatch(new RegExp(`verification/${run}$`));
-      // The earlier layout: the output directly under verification/.
-      const own = join(dir, "verification", run);
-      for (const name of readdirSync(own)) renameSync(join(own, name), join(dir, "verification", name));
-      rmSync(own, { recursive: true });
-      writeStage04Results(t.task, 1);
-      expect(readJson<{ diagnostics: string }>(result)!.diagnostics).toMatch(/verification$/);
-      expect(await exportTaskAtif(t.cfg, t.task)).toMatchObject({ all_valid: true });
+      expect(readJson<{ diagnostics: string }>(join(dir, "stage04-result.json"))!.diagnostics).toMatch(new RegExp(`verification/${run}$`));
     } finally { t.release(); }
   });
 });

@@ -81,7 +81,7 @@ describe("Tack validation plans", () => {
     for (const overrides of [{ models: ["a", "a"] }, { concurrency: 17 }, { max_blind_rounds: 3 }, { attempts_per_model: 9 }, { max_trials: 5 }]) {
       expect(() => validationPlan({ mode: "evaluation", models: ["a"], ...overrides }, "author-and-validate")).toThrow();
     }
-    const r = { model: "a", mode: "blind" as const, batch: "x", version: 1, round: 1, elapsed_sec: 1, submitted: true, termination: "finished" };
+    const r = { id: "r", model: "a", mode: "blind" as const, batch: "x", version: 1, round: 1, elapsed_sec: 1, submitted: true, termination: "finished" };
     expect(modelMetrics("a", [
       { ...r, status: "scored", reward: 1 }, { ...r, status: "platform_failure" },
       { ...r, status: "scored", reward: 1, termination: "time_limit" },

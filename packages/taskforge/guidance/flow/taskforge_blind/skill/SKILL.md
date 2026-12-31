@@ -11,7 +11,7 @@ generic_references提供。题型专属评价问题留在题型指导中。
 
 ## Tack 自动执行
 
-若 context.protocol.plan 存在，按计划使用 taskforge_solve ready，登记 service-ready 后 run 一次，等待 Tack 发来的终态通知。下文的外部闹钟、手工提交与逐轮登记只用于没有计划的旧任务。自动执行仍须检查隔离、实际提交、评分记录和科学证据。
+按 context.protocol.plan 使用 taskforge_solve ready，登记 service-ready 后 run 一次，等待 Tack 发来的终态通知。轮次由 Tack 登记。仍须检查隔离、实际提交、评分记录和科学证据。
 
 - calibration 逐轮运行，有非空提交且正常结束的样本严格超过阈值时停止并转 needs_analysis，全部未超过转 blind_resisted。
 - evaluation 按模型和次数完成固定样本。不得因高分提前停止，复核全部样本后 decide evaluation_complete。
@@ -46,12 +46,7 @@ Researcher全新上下文只读题面与公开资源，评分器、作者答案�
 
 ## 完成通知与接续
 
-每轮实际启动时，按[完成闹钟合同](../../contracts/blind-alarm.md)绑定原会话并启动独立
-宿主监听器。确认监听进程和持久登记真实存在，才把本轮交给后台；运行服务须提供
-开始和终止收据。思考会话结束、运行器消失、提前完成时，哪个外部证据仍能触发通知。
-监听器在求解沙箱之外运行，截止检查与求解时限执行分别落实。
-
-收到结束事件，先核对事件与本轮绑定及处理记录，再封存提交、独立评价和科学复核。
+收到终态通知，先核对通知与本次计划的证据，再复核提交、独立评价和科学含义。
 向用户汇报结束原因、耗时、得分/关键指标、证据及下一步建议；评价未完成时说明状态。
 随后按已有授权继续当前流程，并记录完成确认。用户的新指令仍优先。
 
@@ -66,6 +61,6 @@ Researcher全新上下文只读题面与公开资源，评分器、作者答案�
 或默认题型。低分不能独立认证
 科研价值、正确性或目标可达性。科学审核正文及未验证范围由Agent保存。
 
-命令：prepare → service-ready --receipt → record --result → decide --decision，
+命令：prepare → service-ready --receipt → decide --decision，
 均使用taskforge_blind并指定任务目录。结果与决策合同见
 [stage04.md](../../contracts/stage04.md)。程序保存来源和信号，不认证科学判断。

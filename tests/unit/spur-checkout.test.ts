@@ -36,6 +36,8 @@ function repo() {
   mkdirSync(join(root, "src", "deep"), { recursive: true });
   const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "pipe" });
   git("init", "-q", "-b", "dev");
+  // The run commits under the name the checkout has.
+  for (const [key, value] of [["user.name", "t"], ["user.email", "t@t"]] as const) git("config", key, value);
   git("commit", "-q", "--allow-empty", "-m", "one");
   git("worktree", "add", "-q", "-b", "other", linked);
   return { root, linked, sub: join(root, "src", "deep") };
@@ -61,7 +63,7 @@ function plugin(home: string, config: object = {}) {
     inject: (names: string[], callback: (web: unknown) => void) => {
       if (names.join() === "connection") callback({ effect: (work: () => unknown) => void work(), connection: { fetch: { register: (route: { fetch: typeof handler }) => ((handler = route.fetch), () => undefined) } } });
     },
-    effect: () => undefined,
+    effect: (work: () => unknown) => void work(),
     logger: { warn: () => undefined, info: () => undefined },
     workflowEngine: { start: ({ args }: { args: { prompt: string } }) => {
       const ended = Promise.withResolvers<object>();
@@ -112,7 +114,7 @@ describe("the checkout of a run", () => {
     const t = plugin(scratch());
     const first = t.start(sub, LOCAL);
     const prompt = await t.next();
-    expect(prompt).toContain(`/tmp/tack-work/x-${checkoutOf(root).key}/<slug>/`);
+    expect(prompt).toContain("CENSUS round 1");
     expect([existsSync(join(root, ".tack", "spur")), existsSync(join(sub, ".tack"))]).toEqual([true, false]);
     await expect(t.start(root, LOCAL)).rejects.toThrow("is already at work in");
     await expect(t.start(linked, { ...LOCAL, target_branch: "dev" })).rejects.toThrow("is already at work in");
@@ -164,13 +166,5 @@ describe("how many agents a run starts with", () => {
     };
     expect(await most({})).toBe(6);
     expect(await most({ traffic: () => ({ served: 0, lost: 0 }) })).toBeLessThan(6);
-  });
-});
-
-describe("the journal of an old run", () => {
-  it("is still read", () => {
-    const journal = Journal.open("old");
-    journal.write({ e: "closed", upto: 0, sightings: {}, proposed: [], regressions: [] });
-    expect(journal.past().owed).toEqual([]);
   });
 });

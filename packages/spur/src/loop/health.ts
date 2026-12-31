@@ -1,97 +1,50 @@
-/**
- * Periodic runtime health probes for long-running Spur loops:
- * - H1: Disk space watchdog (proactive cleanup at soft limit, fatal halt at hard floor)
- * - H2: Target branch external drift & `<prefix>green` ancestry check
- * - L3: Remote compute cluster load/availability sampling
- */
+/** What a long run looks at every few minutes: room on the disks, whether somebody else moved the target branch, and the compute clusters. */
+import { existsSync, statfsSync } from "node:fs";
 import { WORK_ROOT } from "@tack/devkit";
-import { every } from "../pulse.js";
 import { FatalRunError } from "./errors.js";
 import type { Lastly } from "./lastly.js";
-import { freeBytes } from "./preflight.js";
 import type { Run } from "./run.js";
+import { look } from "./throttle.js";
 
-/** Default periodic health check interval in minutes. */
+/** Minutes between two checks. */
 export const HEALTH_MIN = 3;
-/** Trigger proactive cleanup when free disk space drops below 5 GiB. */
-export const SOFT_FREE_BYTES = 5 * 1024 ** 3;
-/** Halt cleanly before ENOSPC when free disk space drops below 1 GiB. */
-export const HARD_FREE_BYTES = 1 * 1024 ** 3;
+/** Below this, what ended items left is removed at once; below that, the run stops before the disk is full. */
+const SOFT_FREE = 5 * 1024 ** 3;
+const HARD_FREE = 1024 ** 3;
 
-export interface HealthOptions {
-  softFreeBytes?: number;
-  hardFreeBytes?: number;
-  freeBytesOf?: (dir: string) => number | undefined;
+export function freeBytes(dir: string): number {
+  const { bavail, bsize } = statfsSync(dir);
+  return bavail * bsize;
 }
+export const mib = (bytes: number): number => Math.round(bytes / 1024 ** 2);
 
-/** Run one deterministic health & drift check pass. */
-export async function runHealthCheck(run: Run, last: Lastly, options: HealthOptions = {}): Promise<void> {
-  const { state, deps, repository, trunk, branch, log, wake } = run;
+export async function runHealthCheck(run: Run, last: Lastly, free = freeBytes): Promise<void> {
+  const { state, deps, repository, trunk, branch, busy, log, fact, onFatal, wake } = run;
   if (state.halt === "fatal_env" || state.draining || state.paused) return;
 
-  const soft = options.softFreeBytes ?? SOFT_FREE_BYTES;
-  const hard = options.hardFreeBytes ?? HARD_FREE_BYTES;
-  const free = options.freeBytesOf ?? freeBytes;
-
-  // H1: Disk space check on both checkout volume and WORK_ROOT.
-  const dirs = [deps.cwd, WORK_ROOT].filter((d): d is string => d !== undefined);
-  let lowSoft = false;
-  for (const dir of dirs) {
-    const avail = free(dir);
-    if (avail === undefined) continue;
-    if (avail < hard) {
-      const mib = Math.round(avail / (1024 * 1024));
-      const msg = `low disk space on ${dir} (${mib} MiB free, hard floor ${Math.round(hard / (1024 * 1024))} MiB)`;
-      log(`health: ${msg}; halting run before ENOSPC`);
-      if (run.onFatal !== undefined) run.onFatal(new FatalRunError(msg));
-      else {
-        state.halt = "fatal_env";
-        state.fatalError ??= msg;
-        wake();
-      }
-      return;
-    }
-    if (avail < soft) lowSoft = true;
-  }
-  if (lowSoft) {
+  const disks = [deps.cwd, WORK_ROOT].filter(existsSync).map((dir) => ({ dir, room: free(dir) }));
+  const full = disks.find(({ room }) => room < HARD_FREE);
+  if (full !== undefined) return onFatal(new FatalRunError(`low disk space on ${full.dir} (${mib(full.room)} MiB free, hard floor ${mib(HARD_FREE)} MiB)`));
+  if (disks.some(({ room }) => room < SOFT_FREE)) {
     log("health: disk space below soft threshold; proactively cleaning ended worktrees and builds");
-    await last.finishItems("disk-low").catch(() => undefined);
+    await last.finishItems("disk-low");
   }
 
-  // H2: External target branch drift and `<prefix>green` ancestry validation (skipped while a merge round is actively landing).
-  if (!run.busy?.merge) {
-    const head = trunk !== undefined ? await trunk.head().catch(() => undefined) : await repository.head(branch).catch(() => undefined);
-    if (head !== undefined) {
-      if (state.head !== undefined && head !== state.head) {
-        log(`health: ${branch} moved externally (${state.head.slice(0, 9)} → ${head.slice(0, 9)})`);
-        state.head = head;
-        wake();
-      } else if (state.head === undefined) {
-        state.head = head;
-      }
-      if (state.greenAt !== undefined && (await repository.contains(head, state.greenAt).catch(() => undefined)) === false) {
-        log(`health: ${branch} diverged from green commit ${state.greenAt.slice(0, 9)}; new work branches from ${branch} until suites pass`);
-        state.greenAt = undefined;
-        wake();
-      }
+  // A merge under way moves it itself.
+  const head = busy.merge ? undefined : await (trunk ? trunk.head() : repository.head(branch));
+  if (head !== undefined) {
+    if (state.head !== undefined && head !== state.head) log(`health: ${branch} moved externally (${state.head.slice(0, 9)} → ${head.slice(0, 9)})`);
+    state.head = head;
+    if (state.greenAt !== undefined && (await repository.contains(head, state.greenAt)) === false) {
+      log(`health: ${branch} diverged from green commit ${state.greenAt.slice(0, 9)}; new work branches from ${branch} until suites pass`);
+      state.greenAt = undefined;
     }
   }
 
-  // L3: Refresh remote cluster queue depth & open state.
   if (deps.clusterLoad !== undefined) {
-    const snapshot = await deps.clusterLoad().catch(() => undefined);
-    if (snapshot !== undefined) {
-      const wasDown = state.clusterLoad.size > 0 && [...state.clusterLoad.values()].every((c) => !c.open);
-      state.clusterLoad.clear();
-      for (const [name, info] of Object.entries(snapshot)) state.clusterLoad.set(name, info);
-      const nowUp = [...state.clusterLoad.values()].some((c) => c.open);
-      if (wasDown && nowUp) wake();
-    }
+    await look(run);
+    const total = (key: "running" | "queued") => [...state.clusterLoad.values()].reduce((sum, info) => sum + info[key], 0);
+    fact({ fact: "jobs", running: total("running"), queued: total("queued") });
   }
-}
-
-/** Start periodic background health checks; returns a stop function. */
-export function monitorHealth(run: Run, last: Lastly): () => void {
-  const active = run.deps.cwd !== undefined || run.trunk !== undefined || run.deps.clusterLoad !== undefined;
-  return every(active ? HEALTH_MIN : 0, () => runHealthCheck(run, last));
+  wake();
 }

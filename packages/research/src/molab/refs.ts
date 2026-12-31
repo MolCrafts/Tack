@@ -30,9 +30,6 @@ export interface ParsedRef {
   execution?: string;
 }
 
-/** A ref as earlier versions of @tack/lab wrote it, with the project in front of the experiment, in the form molab reads. Documents on disk still have them. */
-export const canonicalRef = (ref: string): string => ref.replace(/^molab:project\/[^/]+\/(?=experiment\/)/, SCHEME);
-
 const PATTERNS: [RegExp, (match: RegExpMatchArray) => ParsedRef][] = [
   [pattern("project"), (m) => ({ project: m[1]! })],
   [pattern("experiment"), (m) => ({ experiment: m[1]! })],
@@ -43,7 +40,7 @@ const PATTERNS: [RegExp, (match: RegExpMatchArray) => ParsedRef][] = [
 /** Parse a project / experiment / run / execution ref; throws on anything else. */
 export function parseRef(ref: string): ParsedRef {
   for (const [shape, build] of PATTERNS) {
-    const match = canonicalRef(ref).match(shape);
+    const match = ref.match(shape);
     if (match !== null) return build(match);
   }
   throw new Error(

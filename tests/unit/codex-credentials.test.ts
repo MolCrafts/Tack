@@ -3,7 +3,8 @@ import { describe, expect, it } from "@rstest/core";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexCredentialEnv, providerEnvKey } from "../../packages/codex/src/credentials.js";
+import { codexCredentialEnv, codexUnsandboxed, providerEnvKey } from "../../packages/codex/src/credentials.js";
+import { followCodexConfig, unsandboxed } from "../../packages/codex/src/sandbox.js";
 
 const TOML = `model_provider = "proxy" # selected
 model = "gpt-6-sol"
@@ -32,5 +33,34 @@ describe("@tack/codex credentials", () => {
     expect(codexCredentialEnv({}, { ...host, CODEX_HOME: home })).toEqual({ PROXY_TOKEN: "p" });
     expect(codexCredentialEnv({ CODEX_HOME: home }, {})).toEqual({});
     expect(codexCredentialEnv({ CODEX_HOME: join(home, "missing") }, host)).toEqual({});
+  });
+});
+
+describe("a Codex configured to work without a sandbox", () => {
+  const told = (toml: string): NodeJS.ProcessEnv => {
+    const home = mkdtempSync(join(tmpdir(), "codex-home-"));
+    writeFileSync(join(home, "config.toml"), toml);
+    return { CODEX_HOME: home };
+  };
+  const FULL = 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n';
+
+  it("is one whose config.toml says so at the top, and asks for no approvals", () => {
+    expect(codexUnsandboxed(told(FULL + TOML))).toBe(true);
+    expect(codexUnsandboxed(told('sandbox_mode = "danger-full-access"\n'))).toBe(true);
+    expect(codexUnsandboxed(told('sandbox_mode = "danger-full-access"\napproval_policy = "on-request"\n'))).toBe(false);
+    for (const toml of ["", TOML, 'sandbox_mode = "workspace-write"\n', `[profiles.x]\n${FULL}`, `# ${FULL}`]) expect(codexUnsandboxed(told(toml)), toml).toBe(false);
+    expect(codexUnsandboxed({ CODEX_HOME: "/nonexistent" })).toBe(false);
+  });
+
+  it("gets no sandbox from Tack either, unless the person told Tack otherwise", () => {
+    const env = told(FULL);
+    followCodexConfig(env);
+    expect([env.DSH_PERMISSION_MODE, unsandboxed(env)]).toEqual(["danger-full-access", true]);
+    const own = { ...told(FULL), DSH_PERMISSION_MODE: "workspace-write" };
+    followCodexConfig(own);
+    expect([own.DSH_PERMISSION_MODE, unsandboxed(own)]).toEqual(["workspace-write", false]);
+    const none = told(TOML);
+    followCodexConfig(none);
+    expect(none.DSH_PERMISSION_MODE).toBeUndefined();
   });
 });

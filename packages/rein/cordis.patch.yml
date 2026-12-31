@@ -2,8 +2,9 @@
 #
 # It is a subagent of DSH: the row `subagent-rein` is Tack's Codex provider
 # under the name `rein`, with who it is as its instructions. Whoever needs a
-# reader asks that provider: Spur for the review of an item, a conversation
-# through `subagent_rein`. It needs no GitHub App and no key of its own.
+# reader asks that provider: Spur, before its chief changes Spur itself (items
+# are reviewed by Spur's own reviewer), a conversation through `subagent_rein`.
+# It needs no GitHub App and no key of its own.
 # Model, permission mode and the rest are the provider's settings (@tack/codex).
 #
 # The row `tack-rein` is the other entrance, the GitHub bot. It does nothing

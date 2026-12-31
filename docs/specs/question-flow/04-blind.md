@@ -1,6 +1,6 @@
 # Stage04 盲解：行为规格
 
-> 本文件描述手动任务。`validation.mode` 存在的计划任务由 Tack 自动提交、登记与路由，不同之处见 `09-validation-plans.md`：record 不可手工调用，没有外部闹钟，路由多出 `evaluation_complete`、`calibration_failed`、`repair_execution`、`budget_exhausted`。
+> 本文件记录上游的手动流程。Tack 只实现有 `validation.mode` 的计划任务：自动提交、登记与路由，以 `09-validation-plans.md` 为准：没有 record 命令，没有外部闹钟，路由多出 `evaluation_complete`、`calibration_failed`、`repair_execution`、`budget_exhausted`。
 
 
 术语约定：

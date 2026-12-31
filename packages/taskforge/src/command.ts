@@ -15,7 +15,7 @@ import { FlowError } from "./flow/files.js";
 import { intakeFinalize, intakePrepare } from "./flow/intake.js";
 import { briefFinalize, briefPrepare } from "./flow/brief.js";
 import { authorFinalize, authorPrepare } from "./flow/author.js";
-import { adjudicate, blindDecide, blindPrepare, blindRecord, blindResolveReview, blindServiceReady } from "./flow/blind.js";
+import { adjudicate, blindDecide, blindPrepare, blindResolveReview, blindServiceReady } from "./flow/blind.js";
 import { experienceFinalize, experienceInterviewReady, experiencePrepare } from "./flow/experience.js";
 import { reconstructFinalize, reconstructInterviewReady, reconstructPrepare } from "./flow/reconstruct.js";
 import { freezePrepare, packTrajectories, publishFinalize, publishFreeze, publishPrepare } from "./flow/publish.js";
@@ -186,7 +186,6 @@ async function dispatch(argv: string[], context: CommandContext): Promise<number
       else if (sub === "author" && action === "finalize") result = authorFinalize(option("--task-dir"), option("--package-dir"));
       else if (sub === "blind" && action === "prepare") result = blindPrepare(option("--task-dir"));
       else if (sub === "blind" && action === "service-ready") result = blindServiceReady(option("--task-dir"), option("--receipt"));
-      else if (sub === "blind" && action === "record") result = blindRecord(option("--task-dir"), option("--result"));
       else if (sub === "blind" && action === "decide") result = blindDecide(option("--task-dir"), option("--decision"));
       else if (sub === "blind" && action === "resolve-review") result = blindResolveReview(option("--task-dir"), option("--review"));
       else if (sub === "blind" && action === "adjudicate") result = adjudicate(option("--task-dir"), option("--review"));

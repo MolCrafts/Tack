@@ -8,6 +8,8 @@ import type { Readable, Writable } from "node:stream";
 import { type AgentOrder, commandOf, report } from "@tack/devkit";
 import { CodexConnection, turnErrorCode, type HooksListParams, type HooksListResponse, type JsonValue, type ThreadItem, type ThreadStartParams, type TurnError, type TurnOutcome, type TurnStartParams } from "@tack/harness/codex";
 
+import { Meter } from "./meter.js";
+
 export type { TurnOutcome } from "@tack/harness/codex";
 
 /** Unattended permission modes, each a fixed set of `thread/start` fields. */
@@ -85,6 +87,8 @@ export class CodexAppServer {
   private readonly connection: CodexConnection;
   private readonly declined: string[] = [];
   private readonly activity: Activity[] = [];
+  /** Where the time and the tokens go. */
+  readonly meter = new Meter();
   private threadId?: string;
   /** The model Codex actually runs, from `thread/start`. */
   model?: string;
@@ -102,11 +106,16 @@ export class CodexAppServer {
     this.connection = new CodexConnection(stdout, stdin, {
       activity: (method) => {
         if (method === "thread/tokenUsage/updated") requested?.(true);
-        else if (method === "error") requested?.(false);
+        else if (method === "error") {
+          requested?.(false);
+          this.meter.lost();
+        }
         heard?.({ type: "alive" });
       },
+      usage: (usage) => this.meter.usage(usage),
       declined: (what) => void this.declined.push(what),
       item: (event, item) => {
+        this.meter.item(event, item);
         this.reportItem(item, event === "completed");
         if (event === "started" && item.type === "commandExecution") {
           heard?.({ type: "command_start", text: item.command });

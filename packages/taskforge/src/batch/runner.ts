@@ -33,7 +33,6 @@ import { expectsNotice, openJobs } from "../shared/jobs.js";
 import { clearStop, stopTask } from "../shared/stop.js";
 import { appendJsonl, readJson, writeJson } from "../shared/task.js";
 import { intakePrepare } from "../flow/intake.js";
-import { ANALYSIS_THRESHOLD } from "../flow/validation.js";
 import { findWorkspaceRoot, type Execution, type Run, type TerminalStatus } from "@tack/lab";
 import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "./lab.js";
 
@@ -169,8 +168,8 @@ ${item.goal ?? "请从参考材料中提炼研究背景和目标判断，生成�
 如果执行范围为“只出题”，请忽略本节。
 - 盲解执行服务：taskforge_solve（Researcher harness ${String(researcher.harness ?? config.solver.harness)}，模型 ${String(researcher.model ?? config.solver.model)}${config.solver.effort ? `，推理强度 ${config.solver.effort}` : ""}）
 - 计划：${JSON.stringify(validation)}
-${validation.mode === "evaluation" ? "正式评测按模型跑满固定次数，复核后提交 evaluation_complete。" : `- 分析阈值：${String(validation.analysis_threshold ?? ANALYSIS_THRESHOLD)}（有效得分严格高于它进入原因分析）
-- 最大盲解轮数：${String(validation.max_blind_rounds ?? 3)}`}
+${validation.mode === "evaluation" ? "正式评测按模型跑满固定次数，复核后提交 evaluation_complete。" : `- 分析阈值：${String(validation.analysis_threshold)}（有效得分严格高于它进入原因分析）
+- 最大盲解轮数：${String(validation.max_blind_rounds)}`}
 
 【启动规则】
 1. 先检查材料、题型、执行范围、交付目录、验证配置和运行环境，用 taskforge_intake finalize 记录环境检查；不要直接写题。

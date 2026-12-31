@@ -1,31 +1,37 @@
 /**
- * A spur run's arguments, read once: the numbers that steer the loop, and
- * `law`, the rules every worker's prompt starts with.
+ * A spur run's arguments, read once: the numbers that steer the loop, and the
+ * rules an agent's prompt starts with: `law` for every one, `writing` for
+ * those who write code, `running` for those who run something.
  */
 import { buildSpec, type MolqClient } from "@tack/compute";
-import { WORK_ROOT } from "@tack/devkit";
+import { join } from "node:path";
+import { JUDICIOUS_ROOT, WORK_ROOT } from "@tack/devkit";
 import type { BacklogArg } from "../backlog/backlog.js";
 import type { Efforts } from "../core/effort.js";
 import type { Checkout } from "../checkout.js";
+import { type ChiefTarget, chiefTarget } from "./chief-git.js";
 import type { Item } from "./types.js";
 
 /** Agents at the same time when nobody says how many. */
 export const AGENTS = 16;
 
-/** Minutes between two reports a run gives of itself. */
-const REPORT_EVERY = 15;
-
 export interface Args {
   target?: string;
   goal?: string;
   oracle?: string;
+  /** "capability" or "perf": only gaps of that kind. */
   mode?: string;
   target_branch?: string;
-  /** Minutes between two reports the run writes to its log; 0 for none. */
+  /** Minutes between two reports the run writes to its log (15); 0 for none. */
   report_every?: number;
-  /** How many agents work at the same time. */
+  /** Minutes between two reports of the chief of staff to the person who started the run (120); 0: only at the end. */
+  chief_every?: number;
+  chief_change?: ChiefTarget;
+  /** How many agents work at the same time (16): the one number that sets the scale. */
   agents?: number;
+  /** Items kept waiting beyond those at work; below that the next census starts. */
   research_ahead?: number;
+  /** Branches one merge round takes together: one build and one test run for all of them. */
   merge_batch?: number;
   /**
    * How finished branches get into the target branch (./trunk.ts). `check` is the quick check, run in a worktree with
@@ -41,23 +47,28 @@ export interface Args {
   new_items?: boolean;
   /** How often branches may conflict in one file before splitting it becomes an item (6). */
   split_after?: number;
-  /** Census rounds; null for no limit: until no gap is left or no new item is found. */
+  /** Census rounds (3); null for no limit: until no gap is left or no new item is found. After the last one nothing is retried. */
   max_waves?: number | null;
   /** Branches an earlier run verified and did not merge. */
   verified?: Verified[];
+  /** Files many items must add a line to (build lists, registries): exempt from the one-writer rule, additions only. */
   shared_files?: string[];
+  /** The parts of the target that must all move forward: work is spread evenly over them. */
   areas?: (string | { id: string; name?: string })[];
+  /** Agent calls the whole run may make; no limit unless given. */
   max_agents?: number | null;
+  /** How much faster than the oracle each backend must run (1.2): one number, or one per backend with "default" for the others. */
   min_oracle_speedup?: number | Record<string, number>;
   max_item_attempts?: number;
+  /** Default: where the run names an oracle or a speed. */
   require_perf?: boolean;
+  /** What perf work must gain over the target branch (1.05). */
   min_speedup?: number;
+  /** What a GPU must gain over the CPU path (2 with the speed gate, else its time is only recorded). */
   gpu_min_speedup?: number;
-  optimize_rounds?: number;
-  max_optimize_rounds?: number;
-  min_round_gain?: number;
   stall_waves?: number;
   max_fail_waves?: number;
+  /** Backends named here are part of the goal; unsaid, those this machine can use. */
   backends?: string[];
   allow_build_only?: boolean;
   deliver?: string;
@@ -69,9 +80,11 @@ export interface Args {
     cluster?: string;
     /** Several clusters with one machine each: every item keeps to one of them, chosen by its slug, so its builds stay there. */
     clusters?: string[];
+    /** Compute goes through molq, CPU work included; false: this host builds and runs. */
     enabled?: boolean;
     /** GPUs in use at once, as the person who started the run said (../gpus.ts). */
     gpu_budget?: number;
+    /** A backend with a device on this host builds and runs here. */
     local?: boolean;
     gpus?: number;
     cpus?: number;
@@ -79,12 +92,13 @@ export interface Args {
     time_limit_seconds?: number;
   };
   intermediates?: string[];
-  verification?: { skill?: string; create?: boolean };
+  /** The repository's own skill that says how the target is launched, driven and checked. */
+  verification?: { skill?: string };
   evidence_root?: string;
-  verifiers?: number;
-  review?: boolean;
+  /** How often the code of an item is repaired and checked again before it is skipped (2). */
   max_repair_rounds?: number;
   audit_sample?: number;
+  /** Issues, PR reviews and documents the census reads besides the oracle. */
   feedback?: unknown;
   /** The machine that takes heavy commands as molq jobs, where work runs on this host at all. */
   build_slots?: { cluster: string; cpus?: number; memory_gib?: number; time_limit_seconds?: number; whole_machine?: boolean; shared_root?: string; max_cpus?: number };
@@ -116,256 +130,159 @@ export interface Verified {
 
 export type Settings = ReturnType<typeof readSettings>;
 
-export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" }, checkout: Pick<Checkout, "name" | "key"> = { name: "this-repository", key: "0" }) {
-  const target = a.target ?? "this repository";
-  const goal = a.goal ?? "close the largest capability, backend or performance gap against the oracle";
-  const oracle = a.oracle ?? "the reference implementation named in the project's docs";
-  const mode = a.mode === "capability" || a.mode === "perf" ? a.mode : "both";
-  const targetBranch = a.target_branch ?? "";
-  const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
-  const count = (name: "agents" | "research_ahead" | "merge_batch"): number | undefined => {
-    const value = a[name] ?? undefined;
-    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1)) throw new Error(`spur: ${name} must be a positive whole number, got ${JSON.stringify(value)}`);
+const lines = (...parts: unknown[]): string => parts.filter(Boolean).join("\n");
+const within = (value: number, low: number, high = Infinity): number => Math.min(Math.max(value, low), high);
+
+export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Checkout, "name" | "key">) {
+  const { merge, verified = [], shared_files: sharedFiles = [], forbidden_commands: forbidden = [], backends: namedBackends = [], min_oracle_speedup: speedup, build_slots: slots, compute: c = {} } = a;
+  const positive = (name: "agents" | "research_ahead" | "merge_batch", unsaid: number): number => {
+    const value = a[name] ?? unsaid;
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`spur: ${name} must be a positive whole number, got ${JSON.stringify(value)}`);
     return value;
   };
-  // How many agents work at the same time: the one number that sets the scale; unsaid, 16.
-  const agents = count("agents") ?? AGENTS;
-  // Items kept waiting beyond those at work: below that the next census starts, so that a free place always finds one.
-  const ahead = count("research_ahead") ?? Math.ceil(agents / 3);
-  // Branches one merge round takes together: one build and one test run for all of them.
-  const mergeBatch = count("merge_batch") ?? Math.max(8, Math.ceil(agents / 6));
-  const merge = a.merge;
-  if (merge !== undefined && (typeof merge.check !== "string" || merge.check === "" || !Array.isArray(merge.suites) || merge.suites.length === 0 || merge.suites.some((one) => typeof one !== "string" || one === ""))) throw new Error("spur: merge needs a check command and at least one command in suites");
-  // Conflicts in one file, after which splitting it becomes an item.
-  const splitAfter = Math.max(a.split_after ?? 6, 2);
-  // Census rounds. A round only refills the pool; after the last one the picked items finish and nothing is retried.
-  const maxWaves = a.max_waves === null ? Infinity : clamp(a.max_waves ?? 3, 1, 200);
-  // Files many items must add a line to (build lists, registries): exempt from the one-writer rule, additions only.
-  const sharedFiles = Array.isArray(a.shared_files) ? a.shared_files.map(String) : [];
-  // The parts of the target that must all move forward, e.g. [{ id: "H", name: "Hartree-Fock" }, ...]: work is spread evenly over them.
-  const areas = (Array.isArray(a.areas) ? a.areas : []).map((area) => (typeof area === "string" ? { id: area, name: area } : { id: String(area.id), name: String(area.name ?? area.id) }));
+  for (const [name, value] of Object.entries({ shared_files: sharedFiles, forbidden_commands: forbidden, backends: namedBackends, areas: a.areas ?? [], verified }))
+    if (!Array.isArray(value)) throw new Error(`spur: ${name} must be a list, got ${JSON.stringify(value)}`);
+  if (merge !== undefined && !(merge.check && Array.isArray(merge.suites) && merge.suites.length > 0 && merge.suites.every(Boolean))) throw new Error("spur: merge needs a check command and at least one command in suites");
+  const areas = (a.areas ?? []).map((area) => (typeof area === "string" ? { id: area, name: area } : { id: area.id, name: area.name ?? area.id }));
   if (areas.some(({ id }) => !/^[\w.-]+$/.test(id)) || new Set(areas.map(({ id }) => id)).size !== areas.length) throw new Error("spur: areas need distinct ids of letters, digits, dots or dashes");
-  const verified = Array.isArray(a.verified) ? a.verified : [];
-  for (const one of verified) if (!one?.slug || !/^[0-9a-f]{7,64}$/.test(one.commit ?? "")) throw new Error(`spur: verified needs a slug and the verified commit, got ${JSON.stringify(one)}`);
-  // Agent calls the whole run may make: no limit unless the caller sets one. The census rounds already bound the work, and a
-  // run that nears its limit takes fewer and fewer items.
-  const maxAgents = a.max_agents == null ? Infinity : Math.max(a.max_agents, 16);
-  // How much faster than the oracle each backend must run (t_oracle / t_backend): one number for
-  // every backend, or per backend, e.g. {"cpu": 1.2, "cuda": 3, "default": 1.2}. Default 1.2.
-  const speedArg = a.min_oracle_speedup;
-  const oracleSpeedup = (name: string): number => {
-    const speed = typeof speedArg === "number" ? speedArg : (speedArg?.[name] ?? speedArg?.default);
-    return typeof speed === "number" ? speed : 1.2;
-  };
-  const gpuTargets =
-    speedArg !== null && typeof speedArg === "object"
-      ? [
-          ...Object.entries(speedArg)
-            .filter(([k, v]) => k !== "cpu" && k !== "default" && typeof v === "number")
-            .map(([k, v]) => `${k} ${v}x`),
-          `others ${oracleSpeedup("")}x`,
-        ].join(", ")
-      : `${oracleSpeedup("")}x`;
-  const maxItemAttempts = Math.min(Math.max(a.max_item_attempts ?? 4, 1), 10);
-  const requirePerf = a.require_perf ?? true;
-  const minSpeedup = a.min_speedup ?? 1.05;
-  // Without the speed gate a GPU timing is recorded, not judged, unless the caller names a floor.
-  const gpuMinSpeedup = a.gpu_min_speedup ?? (requirePerf ? 2.0 : 0);
-  const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? 2, 0), 6);
-  const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 8, optimizeRounds), 12);
-  const minRoundGain = a.min_round_gain ?? 1.03;
-  const stallWaves = a.stall_waves ?? 2;
-  const maxFailWaves = a.max_fail_waves ?? 3;
-  const requestedBackends = Array.isArray(a.backends) && a.backends.length > 0 ? a.backends.map(String) : ["cpu", "cuda", "hip", "metal", "sycl"];
-  const allowBuildOnly = a.allow_build_only ?? true;
+  for (const one of verified) if (!one.slug || !/^[0-9a-f]{7,64}$/.test(one.commit)) throw new Error(`spur: verified needs a slug and the verified commit, got ${JSON.stringify(one)}`);
+
+  const agents = positive("agents", AGENTS);
+  const target = a.target ?? "this repository";
+  const targetSlug = target.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const referenced = a.oracle !== undefined;
+  const oracle = a.oracle ?? "the reference implementation named in the project's docs";
+  const goal = a.goal ?? (referenced ? "close the largest capability, backend or performance gap against the oracle" : "bring the project forward where that is worth most");
+  const requirePerf = a.require_perf ?? (referenced || speedup !== undefined);
   const deliver = a.deliver === "pr" ? "pr" : "merge";
-  const targetSlug = String(target)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-");
-  // What a run leaves on disk is in the project's .tack/, which git ignores: no branch or PR ever carries it.
-  const ledger = a.ledger ?? `<repo>/.tack/spur/ledgers/${targetSlug}.md`;
-  const forbidden = Array.isArray(a.forbidden_commands) ? a.forbidden_commands : [];
-  const branchPrefix = a.branch_prefix ?? "spur/";
-  // Compute: a backend with no device on this host runs as a molq job:
-  // the worker submits it with the molq client. The service behind it holds the
-  // scheduler's keys, so no worker does.
-  const c = a.compute ?? {};
+
   const remoteOn = c.enabled !== false;
-  // Tack's rule: compute goes through molq, CPU work
-  // included. Only `compute.local: true` lets a backend with a device on this
-  // host build and run here.
   const localOn = !remoteOn || c.local === true;
-  const compute = {
-    cluster: c.clusters?.[0] ?? c.cluster ?? molq.cluster ?? "",
-    gpus: c.gpus ?? 1,
-    cpus: c.cpus ?? 16,
-    memoryGib: c.memory_gib ?? 64,
-    timeLimit: c.time_limit_seconds ?? 7200,
-  };
-  const clusters = c.clusters?.length ? [...new Set(c.clusters)] : [compute.cluster].filter(Boolean);
-  const spread = clusters.length > 1;
-  const intermediates =
-    Array.isArray(a.intermediates) && a.intermediates.length > 0
-      ? a.intermediates
-      : ["perf.data*", "*.nsys-rep", "*.ncu-rep", "*.qdrep", "gmon.out", "callgrind.out.*", "massif.out.*", "*.prof"];
-
-  // Verification: the project-local skill that says how to launch, check, drive and clean up the
-  // target, with a feature map. `verification.skill` names it; else it is discovered or generated.
-  const verificationSkill = a.verification?.skill ?? "";
-  const createSkill = a.verification?.create !== false;
-  // Evidence outlives worktrees and run directories, so it lives beside the ledger, not in them.
-  const evidenceRoot = a.evidence_root ?? `<repo>/.tack/spur/evidence/${targetSlug}`;
-  const verifiers = Math.min(Math.max(a.verifiers ?? 1, 1), 3);
-  const reviewOn = a.review !== false;
-  // One round repairs a branch and has it checked again; a census gives every item its own number, up to this one.
-  const maxRepairRounds = Math.min(Math.max(a.max_repair_rounds ?? 3, 0), 5);
-  const auditSample = Math.max(a.audit_sample ?? 3, 0);
-  // The outer loop: issues, PR reviews and documents the census reads besides the oracle.
-  const feedback = a.feedback === undefined ? [] : [a.feedback].flat().map((f) => (typeof f === "string" ? f : JSON.stringify(f)));
-
-  const slots = a.build_slots;
-  // Everything a job leaves is in one place, which Tack cleans up.
-  const jobRoot = "<repo>/.tack";
-  /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts): of this checkout, and the same one when the run is carried on. */
+  const machines = c.clusters?.length ? [...new Set(c.clusters)] : [c.cluster ?? molq.cluster ?? ""].filter(Boolean);
+  const compute = { cluster: machines[0] ?? "", gpus: c.gpus ?? 1, cpus: c.cpus ?? 16, memoryGib: c.memory_gib ?? 64, timeLimit: c.time_limit_seconds ?? 7200 };
   const workName = (a.target ? targetSlug : checkout.name.replace(/[^\w.-]+/g, "-")).replace(/^[^a-zA-Z0-9]+/, "").slice(0, 60).replace(/[-.]+$/, "") || "run";
   const workRoot = `${WORK_ROOT}/${workName}-${checkout.key}`;
-  const following = `Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'.`;
-  const output = `its output with ${molq.command} job logs --ref '<ref>' [--stream stdout|stderr|gpu|watchdog] (.result.text)`;
 
-  let law = `TARGET: ${target}. GOAL: ${goal}. ORACLE: ${oracle}. `;
-  law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. ";
-  if (a.law) law += `PROJECT LAW: ${a.law} `;
-  if (requirePerf && mode !== "perf")
-    law += `ACCEPTANCE: correct is not enough. An item that adds a capability or a backend is delivered only if, on the same benchmark, threads and input, its CPU path runs at least ${oracleSpeedup("cpu")}x faster than ${oracle} (t_oracle / t_cpu), and every GPU backend that ran beats the CPU path and runs at least its own target faster than ${oracle} (${gpuTargets}). Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. The workflow judges speed after Verify and spends the Optimize rounds on closing any gap: no step's status depends on speed (Implement, Port, Verify, Optimize and Simplify alike): set status from build, tests and accuracy alone and report the timings in the summary; only the workflow's own speed gate judges speed. `;
-  // Speed is judged on a representative system; small correctness decks only prove accuracy.
-  const benchmarkRule = a.benchmark_rule ?? "a system of the size and shape real users run (not the small decks that pin correctness), exercising the item's feature";
-  // Also where speed decides nothing: the numbers are reported and read.
-  law += `BENCHMARK: every speed number comes from a representative benchmark: ${benchmarkRule}. Correctness decks may be tiny; speed decks may not. Give the system size with every number. No fast path, dispatch gate or tuning may apply only to the benchmark's size, shape or component count (e.g. "at most 128 plane waves", "exactly 5 components", "Γ only with one k-point"): every optimization must hold on the general path the feature runs on, or it is rejected. `;
-  law +=
-    "TIMING: a ratio is valid only between times taken in one job on one machine, in alternation, at least 3 runs each, with the same threads, input and convergence thresholds; say how loaded the machine was. SAME THREADS: many programs stay on one thread until an option of their own says otherwise, whatever the environment asks for. Switch the oracle's threading on, look how many threads really compute in each program (its own report, or its busy threads) and report them in threads and oracle_threads; times on different numbers are no comparison and do not pass. When the oracle cannot run where the device is, time the CPU path in both places and scale the device's time by the two CPU times. ";
-  if (a.gap_sources) law += `GAP SOURCES: ${a.gap_sources}. `;
-  if (a.build) law += `BUILD (scoped, never the whole tree): ${a.build}. `;
-  if (a.test) law += `TESTS (scoped to what you changed, plus the one regression case you own): ${a.test}. `;
-  if (a.backend_commands) law += `PER-BACKEND BUILD/TEST: ${JSON.stringify(a.backend_commands)}. `;
-  if (forbidden.length > 0) law += `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}. A green that ran one of these is rejected. `;
-  law +=
-    "Never commit run logs, Tack job ids, host paths, timing tables, speed verdicts or the spur ledger to the repository: evidence kept in the repo follows the project's own rules for where results, runners and benchmarks live (put timings and job ids in your summary instead). ";
-  law +=
-    "TESTS OF A STEP: run only the tests the change can reach: its own, and those of code that includes or calls what changed. The complete suite runs " + (merge ? "on the target branch after the merges, by Tack," : "once per merge round") + " and in no other step. ";
-  law +=
-    "GIT: an item is one branch in one worktree for its whole life. Never add a second worktree or a clone for a step; a scratch copy for a negative control or a baseline is the one exception, removed when the step ends. Bring the target branch in with git merge " + (merge ? "only when the step asks for it: Tack merges finished branches and says when one conflicts" : "at the start of an attempt and at no other time") + ". Never rebase, reset, stash, or switch the worktree to another branch or commit: that rewrites files, and everything compiles again. Commit before you build what a later step or job will use. ";
-  law += "ORACLE NUMBERS come from running the oracle offline (a pin script checked into the repo), never from this code's own output. ";
-  law +=
-    "The oracle fixes the observable and the tolerance, not the method. Start from its algorithm and cite its files and functions; design your own (a different, faster or new algorithm) whenever that beats it or the oracle has none. Document an algorithm of your own where the item's evidence lives: equations, cost, and why it computes the oracle's observable. ";
-  law += "Before a step that changed files reports green, run the project's own formatter and linter on them exactly as its merge gate does, and commit the result (never pass --no-verify to git commit or git push): a branch that fails there comes back from the merge queue. ";
-  law +=
-    "When a step cannot finish because another item must be merged first, or because of a decision that is not this step's to take, finish and commit all the rest, and return blocked with the reason in summary and waits_for naming it: the item is set aside without using up an attempt. No person is there to be asked: such a decision is taken by an agent that had no part in the item, so put in summary what there is to choose between and what speaks for each. ";
-  law +=
-    "DOCUMENTATION is part of the change, not a later step: a branch that adds or changes behaviour a user sees also updates what users read about it (guide pages, API docs and docstrings, examples, help text), where and in the language the project keeps them: what it does, how to call it, its limits and the backends it runs on, with an example that runs as written. A branch that changes nothing a user sees leaves the docs alone. ";
-  law += "Every backend computes the same observable as the CPU path, within the stated tolerance; the CPU path is the in-repo reference for the others. ";
-  law += `A GPU backend may use its own algorithm designed for the device (different decomposition, batching, fused kernels, data layout, a different but equivalent formulation) whenever that makes it faster; it must still reproduce the CPU path's results within the tolerance, and the CPU path decides what is right. Document such an algorithm next to the item's evidence.${gpuMinSpeedup > 0 ? ` Every GPU backend must run at least ${gpuMinSpeedup}x faster than the CPU path.` : " Time every GPU backend against the CPU path and report it; no speed is required."} `;
-  law += "Never push unless told to in this step, never force, never reset the target branch, never delete a branch that is not fully merged. ";
-  law +=
-`DISK: every build directory, environment (venv, node_modules) and scratch file of an item goes in ${workRoot}/<slug>/ and nowhere else, or in ${jobRoot}/tmp/<slug>/ when another machine must see it; never in the repository, beside it or in a home directory. Tack deletes both, the worktree and everything uncommitted in it the moment the item ends: what must stay is committed or is evidence. Keep them small: one build directory per configuration, named after the configuration and never after a step, commit or attempt. Every step of the item, verification too, builds on in it, and none cleans or removes it: a new directory compiles everything again; no debug info and no incremental state unless you are debugging (CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0; CMake: no -g). ` +
-    "FEW FILES: write what many cases or runs produce into ONE file, a line per case (JSON Lines, or an SQLite database when it is searched), never a file per case, per run or per poll. Evidence is what a reader needs to check a claim: the numbers in one JSON Lines file, the command, and the end of a failed log; no copies of sources, builds or inputs. The evidence of an item that ended days ago is one archive, <slug>.tar.gz: read a file of it with tar -xOf. Never delete sources, tests, specs, pins or .git. ";
-  if (remoteOn && !localOn) {
-    law +=
-      "NO LOCAL COMPUTE: never configure, build, test, run the oracle, benchmark or probe hardware on this host, for any backend, CPU included. Every such step is a molq job per REMOTE COMPUTE; on this host you only edit, use git, submit, wait and read results. ";
-  }
-  if (remoteOn) {
-    law +=
-      `REMOTE COMPUTE: ${molq.command} only submits jobs and fetches logs; Spur decides the Pareto-optimal resource allocation per task. When a step specifies SPUR RESOURCE BRAIN, use that exact cluster, cpus, memory_gib, gpus and time_limit_seconds instead of fixed defaults; otherwise start from the template below. ` +
-      `${localOn ? "a backend marked remote has no device on this host; run its" : "every backend is remote; run each"} build, tests, accuracy check and timings as molq jobs on ${spread ? "one of the clusters" : "the cluster"} ${clusters.join(", ") || "(molq has no default_cluster and the run names none: report blocked)"}. Submit with molq and in no other way: no wrapper, no script file, no job directory of your own. The script goes inside the spec: ` +
-      `${molq.command} job submit ${spread ? "<cluster>" : compute.cluster} --project-root ${jobRoot} --request-key spur-<slug>-<backend>-<step> --spec @- <<'EOF'\n${JSON.stringify(
-        buildSpec(
-          {
-            argv: ["bash", "-c", "<script>"],
-            cwd: "<worktree>",
-            ...(compute.gpus > 0 && { gpus: compute.gpus }),
-            cpus: compute.cpus,
-            memory_gib: compute.memoryGib,
-            time_limit_seconds: compute.timeLimit,
-            name: "spur-<slug>-<backend>-<step>",
-          },
-        ),
-      )}\nEOF\n(<repo> is the main checkout, never a worktree; build the JSON with jq, --arg script "$script", so the script is quoted right). ` +
-      `Leave accelerators out of a job that needs no device (builds, unit tests, CPU checks): it need not wait for one. The job starts in <worktree>, on the same storage and paths as this host: copy nothing. Build outside the sources, in ${workRoot}/<slug>/ on the machine's own disk. It usually stays from one job of the item to the next, so build incrementally; the machine may also have been replaced in between, so configure again whenever it is missing. That directory does not exist on this host: read it and run its binaries with further jobs. The machine has none of your shell's variables, and other jobs run on it too: use as many threads as the CPUs you asked for. Print results as JSON lines to stdout. ` +
-      (spread
-        ? slots
-          ? `<cluster> is the one with the fewest jobs at that moment: for c in ${clusters.join(" ")}; do echo "$c $(for s in queued running; do ${molq.command} job list $c --state $s; done | jq -s 'map(.result.snapshots | length) | add')"; done. The item's builds are on ${slots.cluster}, so each job may go to another one. `
-          : `<cluster> is the one SPUR RESOURCE BRAIN names (falling back to PROJECT LAW, or: c=(${clusters.join(" ")}); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % ${clusters.length}]}"). Every step of the item uses that one and no other: each is a machine of its own with its own queue, and the item's build directory is there. `
-        : "") +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Then read ${output}. Always inspect status timestamps, exit_code, failure_reason, memory/CPU logs, and GPU watchdog streams (--stream gpu, --stream watchdog when GPU used), and report them in resource_logs so Spur converges each task to its Pareto optimum. molq keeps it 3 days: copy what is evidence. The request key makes a resubmission after a crash find the same job. A job in state queued waits for its turn, on the cluster or under molq's budgets: wait for it, never submit it a second time or elsewhere. Never put a credential in a job. Quote the run_id and state in your summary. ` +
-      "This recipe replaces any machine, node, cluster, module setup or job script the project's own docs prescribe for a backend (a named GPU node, a site job template): those describe other environments. A backend bootstrap marked remote runs on the device its smoke job saw; target that device's architecture; never report a backend blocked because the docs name different hardware. ";
-  }
-  if (localOn && slots)
-    law +=
-      `HEAVY COMMANDS: many agents share this host, so every configure, build, test suite, oracle run and benchmark is a molq job on ANOTHER MACHINE, ${slots.cluster}, which queues them; submit with molq and in no other way (sizing cpus/memory/time per SPUR RESOURCE BRAIN when given, and reading job status/logs into resource_logs): ` +
-      `${molq.command} job submit ${slots.cluster} --project-root ${jobRoot} --name <slug>-<step> --cpus-per-task ${slots.cpus ?? 16} --memory-bytes ${(slots.memory_gib ?? 32) * 1024 ** 3} --time-limit-seconds ${slots.time_limit_seconds ?? 7200} -- bash -c 'cd <worktree> && <commands>'. ` +
-      `Keep .result.ref of the answer (one line of JSON). ${following} Read ${output}. ` +
-      `It has the same ${slots.shared_root ?? "repository"} storage and toolchains, but none of your shell's variables (set PATH and whatever else the command needs in it) and its own /tmp: a build directory under /tmp exists only there, so read it, run its binaries and remove it with further jobs. ${slots.whole_machine ? "Every command may use the WHOLE machine: nproc shows all its cores, --cpus-per-task only counts how many commands it takes at once. Others use it too, so time a benchmark against its counterpart in alternation (A B A B), never one after the other hours apart." : `Ask for the CPUs the command uses (never more than ${slots.max_cpus ?? 64}): they are yours alone and nproc says how many. Time a benchmark with as many as it has threads.`} No device there. `;
-  if (localOn)
-    law +=
-      "USE THE CORES: an idle core is lost time. Build with --parallel $(nproc), run test suites with all their workers, and run every step that does not need another's result AT THE SAME TIME (lint, unit tests, binding tests, docs, builds of different targets, each with a build directory and environment of its own), never one after another in a loop. When a command runs long at one core, look what it waits for: a lock, a serial compiler setting, one worker. Report it, with the cause, as a finding. ";
-  law += `PARALLEL WORK: other agents are changing this repository in their own worktrees right now, sometimes the same files, and every branch is merged with git. Change only the lines your item needs, put new code in files of its own where the layout allows, and never reorder, reformat or tidy code you did not have to change.${sharedFiles.length ? ` SHARED FILES (${sharedFiles.join(", ")}): only add the lines your item needs, next to related ones; never reorder, reformat or rewrite them, because others add to them too.` : ""} `;
-  law += "Report outcomes exactly: a step you could not run is blocked with the reason, never green; a backend you could only compile is reported as build-only. ";
+  const law = lines(
+    `TARGET: ${target}. GOAL: ${goal}.${referenced ? ` ORACLE: ${oracle}.` : ""} The repository's AGENTS.md and CLAUDE.md come first.`,
+    a.law && `PROJECT LAW: ${a.law}`,
+    a.build && `BUILD: ${a.build}`,
+    a.test && `TESTS: ${a.test}`,
+    a.backend_commands && `BY BACKEND: ${JSON.stringify(a.backend_commands)}`,
+    a.verification?.skill && `VERIFICATION SKILL: ${a.verification.skill} says how to launch, check, drive and clean up this target.`,
+    a.benchmark_rule && `BENCHMARK, where a speed is measured: ${a.benchmark_rule}`,
+    forbidden.length > 0 && `FORBIDDEN COMMANDS: ${forbidden.join(" | ")}`,
+    !localOn && "NO LOCAL COMPUTE: on this host only edit, use git, submit jobs and read results. Never build, test, time or probe here, for any backend.",
+  );
+  const writing = lines(
+    "SCOPE: only what the item asks; tidy nothing else.",
+    `REUSE: before you write a function, look for it in the file, the package, the workspace, the dependencies and the standard library, and call what fits directly. For a hard case: ${join(JUDICIOUS_ROOT, "skills")}/{reuse,critique,distill,perf}/SKILL.md.`,
+    "GIT: merge the target branch in when you need it; never rebase, reset, stash, push, skip hooks, delete a branch or change git's configuration. Where git has no name to commit under, return blocked.",
+    `OTHERS change this repository at the same time: a new parameter of a shared function gets a default.${sharedFiles.length ? ` In ${sharedFiles.join(", ")} only add your lines, next to related ones.` : ""}`,
+    referenced && "REFERENCE NUMBERS come from the oracle or published data, never from this code. The oracle fixes the result and the tolerance, not the method.",
+    "NOT YOURS, unless the item asks for it: pull requests, tags, versions, releases, and the agents' files (AGENTS.md, CLAUDE.md, .agents, .claude, .codex, .cursor).",
+  );
 
-  /** Backends named in the arguments are part of the goal. */
-  const namedBackends = Array.isArray(a.backends) ? a.backends.map(String) : [];
+  // Everything a job leaves is in the project's .tack/, which git ignores and Tack cleans up.
+  const jobRoot = "<repo>/.tack";
+  const after =
+    `Keep .result.ref. Wait: ${molq.command} job wait --ref '<ref>' --timeout <seconds> (exit 0: succeeded; when it only ran out of time, wait again). State and exit code: ${molq.command} job status --ref '<ref>'. Stop it when you give up: ${molq.command} job cancel --ref '<ref>'. ` +
+    `Read its output with ${molq.command} job logs --ref '<ref>' [--stream stdout|stderr|gpu|watchdog] (.result.text).`;
+  const remoteJobs = (): string => {
+    const name = "spur-<slug>-<backend>-<step>";
+    const spec = buildSpec({ argv: ["bash", "-c", "<script>"], cwd: "<worktree>", gpus: compute.gpus, time_limit_seconds: compute.timeLimit, name });
+    // Cores and memory are the coordinator's to say.
+    const sized = { ...spec, resources: { ...(spec.resources as object), cpus_per_task: "<cpus>", memory_bytes: "<memory_gib * 1024^3>" } };
+    const which = slots
+      ? `<cluster> is the one with the fewest jobs at that moment: for c in ${machines.join(" ")}; do echo "$c $(for s in queued running; do ${molq.command} job list $c --state $s; done | jq -s 'map(.result.snapshots | length) | add')"; done. The item's builds are on ${slots.cluster}. `
+      : `<cluster> is the one SPUR RESOURCE BRAIN names, for every step of the item: its build is there (else: c=(${machines.join(" ")}); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % ${machines.length}]}"). `;
+    return (
+      `REMOTE COMPUTE: ${localOn ? "a backend marked remote has no device here; its" : "every"} build, test and timing is a molq job on ${machines.join(" or ")}, submitted like this and in no other way:\n` +
+      `${molq.command} job submit ${machines.length > 1 ? "<cluster>" : compute.cluster} --project-root ${jobRoot} --request-key ${name} --spec @- <<'EOF'\n${JSON.stringify(sized)}\nEOF\n` +
+      `The numbers are those of SPUR RESOURCE BRAIN in your step. <repo> is the main checkout. Build the JSON with jq --arg script "$script", check the script with bash -n, and let its first lines check what it needs. No accelerators where no device is needed. ` +
+      "The job starts in the worktree, on the storage of this host, without your shell's variables; its /tmp is its own machine's. " +
+      `${machines.length > 1 ? which : ""}${after} A queued job waits for its turn: do not submit it again. This goes before any machine or job script the project's docs name.`
+    );
+  };
+  const running = lines(
+    "BUILD AND TEST ONLY WHAT CHANGES: its module's target and tests; the project's instructions or build files name them. Never all of it. Keep the build's options: others recompile all.",
+    `FILES: builds outside the worktree, environments and scratch go in ${workRoot}/<slug>/, where the next step finds them${remoteOn ? `; what another machine must see, in ${jobRoot}/tmp/<slug>/` : ""}. Commit no logs, timings, host paths or job ids.`,
+    "STUCK: what another item has to bring goes in waits_for; what you cannot settle in a few minutes goes in question, and your lead answers. Commit first. What you could not run is not green.",
+    remoteOn && compute.cluster && remoteJobs(),
+    localOn && slots &&
+      `HEAVY COMMANDS (configure, build, test suite, oracle, benchmark) are molq jobs on ${slots.cluster}, submitted like this and in no other way: ` +
+      `${molq.command} job submit ${slots.cluster} --project-root ${jobRoot} --name <slug>-<step> --cpus-per-task ${slots.cpus ?? 16} --memory-bytes ${(slots.memory_gib ?? 32) * 1024 ** 3} --time-limit-seconds ${slots.time_limit_seconds ?? 7200} -- bash -c 'cd <worktree> && <commands>'. ${after} ` +
+      `It has this ${slots.shared_root ?? "repository"} storage and its toolchains, none of your shell's variables, no device, and a /tmp of its own. ${slots.whole_machine ? "A command may use the WHOLE machine; others do too, so time by turns (A B A B)." : `Ask for the CPUs the command uses, at most ${slots.max_cpus ?? 64}: they are yours alone.`}`,
+    localOn && "Use the cores there are: build and test in parallel.",
+  );
+
   return {
     target,
     goal,
     oracle,
-    mode,
-    targetBranch,
+    /** The run names a reference implementation: results and speed are held to it. */
+    referenced,
+    mode: a.mode,
+    targetBranch: a.target_branch ?? "",
     agents,
-    reportEvery: a.report_every ?? REPORT_EVERY,
-    ahead,
-    mergeBatch,
+    reportEvery: a.report_every ?? 15,
+    ...(a.chief_change !== undefined && {
+      chiefChange: chiefTarget(a.chief_change), effort: a.effort,
+      // The person's constraints apart from the generated instructions, which the proposal itself can change.
+      workload: {
+        law: a.law, benchmarkRule: a.benchmark_rule, gaps: a.gap_sources, build: a.build, test: a.test, commands: a.backend_commands,
+        verification: a.verification?.skill, slots, gpuBudget: c.gpu_budget,
+      },
+    }),
+    chiefEvery: within(a.chief_every ?? 120, 0),
+    ahead: positive("research_ahead", Math.ceil(agents / 2)),
+    mergeBatch: positive("merge_batch", Math.max(8, Math.ceil(agents / 6))),
     merge: deliver === "merge" ? merge : undefined,
     cpuFirst: a.cpu_first === true,
     tooling: a.tooling !== false,
     newItems: a.new_items !== false,
-    splitAfter,
-    maxWaves,
+    splitAfter: within(a.split_after ?? 6, 2),
+    maxWaves: a.max_waves === null ? Infinity : within(a.max_waves ?? 3, 1, 200),
     verified,
     sharedFiles,
     areas,
-    maxAgents,
-    oracleSpeedup,
-    maxItemAttempts,
+    /** What has a lead and a brief of its own: each area, or the target as a whole. */
+    fields: areas.length > 0 ? areas : [{ id: targetSlug.replace(/^-+/, "") || "target", name: target }],
+    maxAgents: a.max_agents == null ? Infinity : within(a.max_agents, 16),
+    oracleSpeedup: (backend: string): number => (typeof speedup === "number" ? speedup : (speedup?.[backend] ?? speedup?.default ?? 1.2)),
+    maxItemAttempts: within(a.max_item_attempts ?? 3, 1, 10),
     requirePerf,
-    minSpeedup,
-    gpuMinSpeedup,
-    optimizeRounds,
-    maxOptimizeRounds,
-    minRoundGain,
-    stallWaves,
-    maxFailWaves,
-    requestedBackends,
-    allowBuildOnly,
+    minSpeedup: a.min_speedup ?? 1.05,
+    gpuMinSpeedup: a.gpu_min_speedup ?? (requirePerf ? 2 : 0),
+    stallWaves: a.stall_waves ?? 2,
+    maxFailWaves: a.max_fail_waves ?? 3,
+    namedBackends,
+    requestedBackends: namedBackends.length > 0 ? namedBackends : ["cpu", "cuda", "hip", "metal", "sycl"],
+    allowBuildOnly: a.allow_build_only ?? true,
     deliver,
-    ledger,
+    ledger: a.ledger ?? `${jobRoot}/spur/ledgers/${targetSlug}.md`,
     forbidden,
-    branchPrefix,
+    branchPrefix: a.branch_prefix ?? "spur/",
     remoteOn,
     localOn,
     compute,
-    intermediates,
-    verificationSkill,
-    createSkill,
-    evidenceRoot,
-    jobRoot,
+    intermediates: a.intermediates?.length ? a.intermediates : ["perf.data*", "*.nsys-rep", "*.ncu-rep", "*.qdrep", "gmon.out", "callgrind.out.*", "massif.out.*", "*.prof"],
+    /** Evidence outlives worktrees and run directories: it is beside the ledger. */
+    evidenceRoot: a.evidence_root ?? `${jobRoot}/spur/evidence/${targetSlug}`,
+    /** Every build directory and scratch file of an item is in <workRoot>/<slug>/ (./finish.ts): of this checkout, and the same one when the run is carried on. */
     workRoot,
+    /** The worktree of an item is <worktrees>/<slug>/, from its first step to its merge. */
+    worktrees: `${jobRoot}/spur/worktrees/${workName}`,
     /** Where jobs of this run may still be at work when their item ends. */
-    clusters: [...(remoteOn ? clusters : []), ...(localOn && slots ? [slots.cluster] : [])].filter(Boolean),
-    molq,
-    verifiers,
-    reviewOn,
-    maxRepairRounds,
-    auditSample,
-    feedback,
+    clusters: [...(remoteOn ? machines : []), ...(localOn && slots ? [slots.cluster] : [])],
+    maxRepairRounds: within(a.max_repair_rounds ?? 2, 0, 5),
+    /** What the person said holds; what is left open the chief of staff sets. */
+    said: { effort: a.effort?.code !== undefined, rounds: a.max_repair_rounds !== undefined },
+    auditSample: within(a.audit_sample ?? 3, 0),
+    feedback: a.feedback === undefined ? [] : [a.feedback].flat().map((one) => (typeof one === "string" ? one : JSON.stringify(one))),
+    gapSources: a.gap_sources,
     law,
-    namedBackends,
+    writing,
+    running,
   };
 }

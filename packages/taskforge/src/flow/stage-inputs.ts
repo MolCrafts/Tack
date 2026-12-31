@@ -49,8 +49,7 @@ export function readyTask(taskDir: string): ReadyTask {
   if (!isObject(manifest) || manifest.status !== "ready") fail("Stage 01 input manifest must have status=ready");
   const configPath = join(task, "inputs", "question-config.json");
   if (!regularFile(configPath)) fail(`question config must be an existing regular file: ${configPath}`);
-  const hashes = (manifest as Obj).file_sha256;
-  if (isObject(hashes) && hashes.question_config !== undefined && hashes.question_config !== fileSha256(configPath)) {
+  if (((manifest as Obj).file_sha256 as Obj).question_config !== fileSha256(configPath)) {
     throw new FlowError("question config changed after intake");
   }
   const config = readJsonFile(configPath);
@@ -60,9 +59,6 @@ export function readyTask(taskDir: string): ReadyTask {
   verifySkillbank(task, config as Obj);
   const questionId = (config as Obj).question_id ?? (manifest as Obj).question_id;
   if (typeof questionId !== "string" || !SAFE_ID.test(questionId)) fail("question_id is not a safe path component");
-  const skill = join(task, "skillbank");
-  if (!existsSync(skill) || lstatSync(skill).isSymbolicLink() || !lstatSync(skill).isDirectory()) fail("the Stage 01 Skill snapshot directory is missing");
-  if (!hasRegularFile(skill)) fail("the Stage 01 Skill snapshot is empty");
   return { task, manifest: manifest as Obj, config: config as Obj, questionType: (execution as Obj).question_type as string, questionId: questionId as string };
 }
 
@@ -74,16 +70,14 @@ export function briefFiles(task: string): { json: string; markdown: string } {
   return { json, markdown };
 }
 
-/** The digest of the task's skillbank snapshot, null without one. */
-export function skillDigest(task: string): string | null {
-  const manifest = join(task, "skillbank", "manifest.json");
-  return existsSync(manifest) ? fileSha256(manifest) : null;
+/** The digest of the task's skillbank snapshot. */
+export function skillDigest(task: string): string {
+  return fileSha256(join(task, "skillbank", "manifest.json"));
 }
 
 /** Verify every stored file, including versioned bundles, on resume and publication. */
 export function verifySkillbank(task: string, config: Obj): void {
   const binding = config.skillbank;
-  if (binding === undefined) return; // tasks predating Stage01 snapshots
   const path = join(task, "skillbank", "manifest.json");
   if (!isObject(binding) || !regularFile(path) || binding.sha256 !== fileSha256(path)) throw new FlowError("skillbank manifest changed");
   const manifest = readJsonFile(path);

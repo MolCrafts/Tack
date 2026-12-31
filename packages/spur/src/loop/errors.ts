@@ -1,20 +1,7 @@
-/**
- * Error classification for the spur loop: distinguish fatal environment failures
- * (stop immediately, no retries, no auto-resume) from transient outages (back off
- * and retry) and item-level defects.
- */
+/** What no other attempt would change: a login that expired, a full disk, a model the service does not offer. It stops the whole run. */
+export class FatalRunError extends Error {}
 
-export type ErrorKind = "fatal" | "transient" | "other";
-
-/** Thrown when an unrecoverable environment or configuration fault stops the whole run. */
-export class FatalRunError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "FatalRunError";
-  }
-}
-
-const FATAL_PATTERNS = [
+const FATAL = [
   /\busageLimitExceeded\b/i,
   /\busage limit reached\b/i,
   /\binsufficient_quota\b/i,
@@ -27,34 +14,8 @@ const FATAL_PATTERNS = [
   /\bENOSPC\b/,
   /\bno space left on device\b/i,
   /\bnot a git repository\b/i,
+  // An agent that may only read has read nothing there (@tack/codex): no fault of the item.
+  /\brefuses Codex's sandbox\b/i,
 ];
 
-const TRANSIENT_PATTERNS = [
-  /\b(?:408|429|502|503|504)\b/,
-  /\brate ?limit/i,
-  /\btoo many requests\b/i,
-  /\boverloaded\b/i,
-  /\bat capacity\b/i,
-  /\b(?:subagent limit reached|active child limit)\b/i,
-  /\bstream disconnected\b/i,
-  /\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|EPIPE)\b/,
-  /^stalled:/i,
-];
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** Whether a failure message indicates an unrecoverable environment condition. */
-export function isFatalMessage(text: string | undefined): boolean {
-  if (!text) return false;
-  return FATAL_PATTERNS.some((pattern) => pattern.test(text));
-}
-
-export function classifyError(error: unknown): ErrorKind {
-  if (error instanceof FatalRunError) return "fatal";
-  const text = errorText(error);
-  if (isFatalMessage(text)) return "fatal";
-  if (TRANSIENT_PATTERNS.some((pattern) => pattern.test(text))) return "transient";
-  return "other";
-}
+export const isFatalMessage = (text = ""): boolean => FATAL.some((pattern) => pattern.test(text));

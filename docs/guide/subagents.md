@@ -70,7 +70,14 @@ step. DSH's bridged tools work at every level, under DSH's policy.
 | `workspace-write` | its sandbox: writes in the workspace and temporary directories, no network | shell in Claude Code's sandbox, edits refused outside the workspace and temporary directories; network allowed |
 | `full` | no sandbox | no sandbox |
 
-Without `permissions` the row stands at `workspace-write`. A machine that refuses
+Where Codex's own `config.toml` says `sandbox_mode = "danger-full-access"` (and
+no `approval_policy` other than `never`), Tack works without a sandbox too: new
+sessions start at DSH's preset `danger-full-access`, the row stands at `full`, and
+Spur's reading steps go without one. `DSH_PERMISSION_MODE` in Tack's environment
+says otherwise for Tack alone, `permissions` for the main agent, the preset picker
+for one session; a session made before keeps the preset it has.
+
+Else, without `permissions`, the row stands at `workspace-write`. A machine that refuses
 Codex's sandbox (a container without user namespaces) runs at `full` instead, and
 the log says so; when the check itself fails, it stays at `workspace-write` and
 the log gives the reason. Claude Code needs its own sandbox for

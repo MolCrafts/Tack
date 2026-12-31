@@ -12,7 +12,9 @@ import type { Harness, HarnessEvent, Permissions, Session, SessionSpec, Turn } f
 import { MainAdapter } from "../../packages/main/src/adapter.ts";
 import { Bindings } from "../../packages/main/src/bindings.ts";
 import { CLAUDE_MODELS, apply } from "../../packages/main/src/index.ts";
-import { defaultLevel, narrower, probeSandbox } from "../../packages/main/src/sandbox.ts";
+import { needSandbox, probeSandbox } from "../../packages/codex/src/sandbox.ts";
+import { defaultLevel, narrower } from "../../packages/main/src/sandbox.ts";
+import { isFatalMessage } from "../../packages/spur/src/loop/errors.ts";
 import { HarnessSessions } from "../../packages/main/src/sessions.ts";
 
 const dirs: string[] = [];
@@ -137,14 +139,12 @@ describe("what a native session is told", () => {
     await sessions.close();
   });
 
-  it("goes on from the last answer when the conversation was rewritten, and with a binding of an older Tack", async () => {
-    const dir = temp();
-    writeFileSync(join(dir, "sessions.json"), JSON.stringify({ s1: { engine: "codex", nativeId: "old" } }));
+  it("goes on from the last answer when the conversation was rewritten", async () => {
     const fake = engine();
-    const { step, sessions } = main(dir, fake);
-    await step([user("a"), assistant("ok"), user("b")]);
-    await step([user("summary of a and b"), assistant("ok"), user("c")]);
-    expect(fake.sent).toEqual([{ id: "old", message: "b" }, { id: "old", message: "c" }]);
+    const { step, sessions } = main(temp(), fake);
+    await step([user("a")]);
+    await step([user("summary of a"), assistant("ok"), user("b")]);
+    expect(fake.sent.map(({ message }) => message)).toEqual(["a", "b"]);
     await sessions.close();
   });
 
@@ -156,30 +156,31 @@ describe("what a native session is told", () => {
 });
 
 describe("bindings", () => {
+  const KNOWN = { users: 1, digest: "d", instructions: "i" };
+
   it("keeps what another process wrote", async () => {
     const file = join(temp(), "sessions.json");
     const [a, b] = [new Bindings(file), new Bindings(file)];
-    await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 === 0 ? a : b).put(`s${i}`, { engine: "codex", nativeId: `n${i}` })));
+    await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 === 0 ? a : b).put(`s${i}`, { engine: "codex", nativeId: `n${i}`, known: KNOWN })));
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8")) as object)).toHaveLength(20);
     expect(a.get("s1")?.nativeId).toBe("n1");
     expect(readdirSync(join(file, ".."))).toEqual(["sessions.json"]);
   });
 
-  it("drops bindings unused for 60 days; one without a date starts counting now", async () => {
+  it("drops bindings unused for 60 days", async () => {
     const file = join(temp(), "sessions.json");
     const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-    writeFileSync(file, JSON.stringify({ old: { engine: "codex", nativeId: "1", usedAt: ago(61) }, recent: { engine: "codex", nativeId: "2", usedAt: ago(59) }, undated: { engine: "codex", nativeId: "3" } }));
-    await new Bindings(file).put("new", { engine: "codex", nativeId: "4" });
+    writeFileSync(file, JSON.stringify({ old: { engine: "codex", nativeId: "1", usedAt: ago(61) }, recent: { engine: "codex", nativeId: "2", usedAt: ago(59) } }));
+    await new Bindings(file).put("new", { engine: "codex", nativeId: "4", known: KNOWN });
     const left = JSON.parse(readFileSync(file, "utf8")) as Record<string, { usedAt: string }>;
-    expect(Object.keys(left)).toEqual(["recent", "undated", "new"]);
-    expect(Date.now() - Date.parse(left.undated!.usedAt)).toBeLessThan(60_000);
+    expect(Object.keys(left)).toEqual(["recent", "new"]);
   });
 
   it("breaks the lock of a process that died, and names a file it cannot read", async () => {
     const file = join(temp(), "sessions.json");
     writeFileSync(`${file}.lock`, "");
     utimesSync(`${file}.lock`, new Date(0), new Date(0));
-    await new Bindings(file).put("s", { engine: "codex", nativeId: "1" });
+    await new Bindings(file).put("s", { engine: "codex", nativeId: "1", known: KNOWN });
     expect(existsSync(`${file}.lock`)).toBe(false);
     writeFileSync(file, "{");
     expect(() => new Bindings(file).get("s")).toThrow(file);
@@ -244,10 +245,17 @@ describe("sandbox probe", () => {
   });
 
   it("tells a refused sandbox from a check that did not run", async () => {
-    const refused = codex('process.stderr.write("bwrap: No permissions to create a new namespace"); process.exit(1)');
-    expect((await probeSandbox(refused)).state).toBe("refused");
+    const refused = codex('process.stderr.write("WARNING: stale temp dirs\\nbwrap: No permissions to create a new namespace\\n"); process.exit(1)');
+    expect(await probeSandbox(refused)).toEqual({ state: "refused", reason: "bwrap: No permissions to create a new namespace" });
     expect(await probeSandbox(codex('process.stderr.write("error: unexpected argument"); process.exit(2)'))).toEqual({ state: "unknown", reason: "error: unexpected argument" });
     expect(await probeSandbox(codex("setInterval(() => {}, 1000)"), 300)).toEqual({ state: "unknown", reason: "no answer within 0.3 s" });
+  });
+
+  it("starts no agent that may only read where nothing it runs could start, and Spur stops for it instead of blocking items", async () => {
+    await expect(needSandbox(async () => ({ state: "unknown", reason: "no answer" }))).resolves.toBeUndefined();
+    const refused = await needSandbox(async () => ({ state: "refused", reason: "bwrap: no" })).catch((error: unknown) => error);
+    expect(String(refused)).toContain("bwrap: no");
+    expect(isFatalMessage(String(refused))).toBe(true);
   });
 
   it("gives up the sandbox only where the machine refuses it, and says why", () => {

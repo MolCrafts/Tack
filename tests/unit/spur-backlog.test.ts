@@ -1,5 +1,5 @@
 /** A backlog several runs share: who gets an item, what people see of it, and how the loop goes by it. */
-import { afterEach, describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { Backlog } from "../../packages/spur/src/backlog/backlog.ts";
 import { openBacklog } from "../../packages/spur/src/backlog/backlog.ts";
 import { LEASE_MS } from "../../packages/spur/src/backlog/leased.ts";
@@ -125,7 +125,7 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
       impl: async (prompt) => (await new Promise((next) => setTimeout(next, 20)), { status: "green", summary: "", worktree_path: "/w", branch: `spur/${gaps.find(({ slug }) => prompt.includes(slug))!.slug}` }),
       deliver: (prompt) => ({ status: "ok", summary: "", merged: gaps.map(({ slug }) => slug).filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }),
     });
-    const args = { target: "A", oracle: "B", optimize_rounds: 0, agents: 4, max_waves: 2 };
+    const args = { target: "A", oracle: "B", agents: 4, max_waves: 2 };
     const both = await Promise.all(["ann", "bo"].map(async (login) => runSpur(args, answers(), { backlog: await hub.join(login, login) })));
     const landed = both.flatMap(({ value }) => value.landed);
     expect([...landed].sort()).toEqual(["gb", "irc", "pb", "rpmd"]);
@@ -140,13 +140,52 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
     for (const one of [item("pb"), item("pb-cuda", { kind: "backend", after: ["pb"] }), item("irc")]) await other.add(one);
     await other.claim(item("pb"));
     await other.show();
-    const run = await runSpur({ target: "A", oracle: "B", optimize_rounds: 0, agents: 1, research_ahead: 1, max_waves: 1 }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
+    const run = await runSpur({ target: "A", oracle: "B", agents: 1, research_ahead: 1, max_waves: 1 }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
     expect(run.value.landed).toEqual(["irc"]);
-    expect(run.labels.filter((label) => label.startsWith("research-"))).toEqual(["research-irc"]);
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-irc"]);
     // With nothing left to take, it takes the census for everybody.
     expect(run.calls.find(({ label }) => label.startsWith("census"))!.prompt).toContain("pb: PB (claimed)");
     expect(await states(other)).toEqual({ pb: "claimed", "pb-cuda": "open", irc: "merged" });
   });
+
+  it("leaves an item for a backend this run lacks to a run that has it, with what builds on it, also when its own census finds it", async () => {
+    const hub = tracker();
+    const other = await hub.join("bo", "m2");
+    for (const one of [item("gw", { backends: ["cuda"] }), item("gw-next", { backends: ["cpu"], after: ["gw"] }), item("irc", { backends: ["cpu"] })]) await other.add(one);
+    await other.show();
+    const run = await runSpur({ target: "A", oracle: "B", agents: 4, max_waves: 1, backends: ["cpu"] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "cc", backends: ["cuda"] }], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
+    expect(run.value.landed).toEqual(["irc"]);
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-irc"]);
+    expect(run.logs.join("\n")).toContain("1 waiting items are for backends this run does not have");
+    expect(await states(other)).toEqual({ gw: "open", "gw-next": "open", irc: "merged", cc: "open" });
+  }, 60_000);
+});
+
+it("stops writing cards when the run is cancelled while the tracker is away", async () => {
+  let tries = 0;
+  const backlog = { name: "away", unshown: () => 1, add: async () => {}, show: async () => Promise.reject(new Error(`away ${(tries += 1)}`)) } as unknown as Backlog;
+  demand(backlog, { log: () => {}, wait: () => (tries < 50 ? Promise.reject(new Error("cancelled")) : new Promise(() => {})) }).offer(ITEM as Item);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(tries).toBe(1);
+});
+
+it("a run that is cancelled during its census ends", async () => {
+  const cancelled = () => Promise.reject(new Error("cancelled"));
+  const backlog = { unshown: () => 1, show: cancelled, add: async () => {}, endCensus: cancelled } as unknown as Backlog;
+  const here = demand(backlog, { log: () => {}, wait: cancelled });
+  // An endless wait would never let a timer run: it is cut off by its calls.
+  const all = Promise.all.bind(Promise);
+  let calls = 0;
+  const spy = rs.spyOn(Promise, "all").mockImplementation(((values: Iterable<unknown>) => {
+    if ((calls += 1) > 1000) throw new Error("waits for ever");
+    return all(values);
+  }) as typeof Promise.all);
+  here.offer(ITEM as Item);
+  await new Promise((next) => setTimeout(next, 10));
+  here.endCensus();
+  await new Promise((next) => setTimeout(next, 10));
+  spy.mockRestore();
+  expect(calls).toBeLessThan(10);
 });
 
 describe("at scale", () => {
@@ -155,9 +194,9 @@ describe("at scale", () => {
     const areas = ["A", "B", "C"];
     const gaps = (area: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ ...ITEM, slug: `${area.toLowerCase()}-${from + i}`, title: `${area} ${from + i}` }));
     const part = new Map<string, number>();
-    const run = await runSpur({ target: "A", oracle: "B", optimize_rounds: 0, agents: 40, max_waves: 1, areas }, happy({
+    const run = await runSpur({ target: "A", oracle: "B", agents: 40, max_waves: 1, areas }, happy({
       census: (prompt) => {
-        const area = areas.find((one) => prompt.includes(`covers ${one} `))!;
+        const area = areas.find((one) => prompt.includes(`AREA: only ${one} `))!;
         const n = part.get(area) ?? 0;
         part.set(area, n + 1);
         // More than fits in one answer.
@@ -212,6 +251,19 @@ describe("what is GitHub's own", () => {
     expect(back).toEqual({ slug: "pb", kind: "capability", title: "PB for all, r < 5", acceptance: "within 1e-8", rationale: "see …/pb.py --> x", oracle_ref: "sander/pb.F90", closes: ["gb"], backends: ["cpu"] });
   });
 
+  it("keeps the words of a person however often what the item builds on changes", async () => {
+    const hub = fakeGitHub();
+    const a = await hub.join("ann", "m1");
+    hub.write("Dihedral restraints", "as in LAMMPS\n\nand fast");
+    const [{ item: one }] = (await a.list()) as unknown as [{ item: Item }];
+    for (const after of [["pb"], ["pb", "issue-1"]]) {
+      await a.update({ ...one, after });
+      await a.show();
+    }
+    expect(hub.issues[0]!.body).toMatch(/^as in LAMMPS\n\nand fast\n\n\*\*Depends on\*\*: pb, issue-1 \(#1\)\n\n<!-- autodev-item [^<>]* -->$/);
+    expect((await a.list())[0]!.item).toEqual({ ...one, after: ["pb", "issue-1"] });
+  });
+
   it("shows the items on a project board", async () => {
     const hub = fakeGitHub();
     const a = await hub.join("ann", "m1", { project: 7 });
@@ -227,7 +279,7 @@ describe("what is GitHub's own", () => {
   it("says at the start what is wrong with its settings", async () => {
     const hub = fakeGitHub();
     await expect(hub.join("guest", "m1")).rejects.toThrow("guest may not push there");
-    const place = { owner: "x", dir: "/nowhere", target: "dev", signal: new AbortController().signal };
+    const place = { owner: "x", dir: "/nowhere", target: "dev", objects: "/nowhere", project: "/nowhere", signal: new AbortController().signal };
     await expect(openBacklog("github", place)).rejects.toThrow('"repo":"owner/name"');
     expect(() => openBacklog("jira", place)).toThrow("there are local, github, plane");
     expect((await openBacklog(undefined, place)).name).toBe("local");
@@ -292,7 +344,7 @@ describe("what is Plane's own", () => {
       if (args[0] === "hash-object") return "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n";
       if (args[0] === "commit-tree") return "1111111111111111111111111111111111111111\n";
       return "";
-    }, "https://example.invalid/repo.git");
+    }, "https://example.invalid/repo.git", "/nowhere");
     await expect(leases.move("claims/x", () => ({ by: "m1", until: 100 }))).rejects.toThrow("transient git failure");
     expect(await leases.move("claims/x", () => ({ by: "m1", until: 100 }))).toBe(true);
   });

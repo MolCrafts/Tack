@@ -21,7 +21,6 @@ import { withTaskLock } from "../shared/lock.js";
 
 export const PROTOCOL = "live-inquiry-v1";
 export const STAGES = ["brief", "author", "experience", "difficulty"] as const;
-const MODE = "native-turns-v1";
 const JOURNAL = "inputs/research-process/journal.json";
 const TURNS = "inputs/authoring-loop/execution/turns";
 const PAGE = "出题过程.html";
@@ -61,7 +60,6 @@ interface Run {
   basis: Obj;
   events: Event[];
   status: "open" | "complete";
-  execution_mode: string;
   execution?: Execution;
 }
 interface Execution {
@@ -160,8 +158,8 @@ export function prepareInquiry(task: string, stage: string, inputs: Obj): Obj {
     const journal = readJournal(task);
     const basis = basisOf(task, inputs);
     let run = latestRun(journal, stage);
-    if (run === undefined || canonicalSha256(run.basis) !== canonicalSha256(basis) || run.execution_mode !== MODE) {
-      run = { id: randomUUID(), stage, basis, events: [], status: "open", execution_mode: MODE };
+    if (run === undefined || canonicalSha256(run.basis) !== canonicalSha256(basis)) {
+      run = { id: randomUUID(), stage, basis, events: [], status: "open" };
       append(run, "started", { basis, history: HISTORY });
       journal.runs.push(run);
       writeJournal(task, journal);
@@ -271,7 +269,6 @@ export function researchAction(taskDir: string, action: string, args: unknown): 
     const run = latestRun(journal, stage as string);
     if (run === undefined) fail("prepare the stage before recording its inquiry");
     if (run!.status === "complete") fail("inquiry completed; explicitly reopen for a new investigation, never rewrite history");
-    if (run!.execution_mode !== MODE) fail("historical self-recorded inquiry is read-only; prepare a new real-turn inquiry");
     const result = ACTIONS[action]!(task, run!, args as Obj);
     writeJournal(task, journal);
     return result;
@@ -538,7 +535,6 @@ export function requireInquiry(task: string, stage: string, inputs: Obj | "recor
   const journal = readJournal(task);
   const run = latestRun(journal, stage);
   if (run === undefined || run.status !== "complete") fail(`${stage} requires live inquiry before handoff; Markdown is not evidence`);
-  if (run!.execution_mode !== MODE) fail("self-recorded historical inquiry cannot satisfy real-turn handoff; prepare and investigate again");
   const turns = run!.execution?.turns ?? [];
   for (const event of run!.events.filter((candidate) => candidate.kind === "answer")) {
     const matching = turns.filter((turn) => turn.turn_id === event.data.execution_turn);
@@ -559,9 +555,7 @@ export function requireInquiry(task: string, stage: string, inputs: Obj | "recor
   const delivered = finished.data.deliverables as Obj[];
   for (const path of deliverables) {
     const now = artifactOf(task, path);
-    // Earlier journals counted the caches of a directory.
-    const digests = now.kind === "directory" ? [now.sha256, directoryDigest(resolve(path))] : [now.sha256];
-    if (!delivered.some((item) => digests.includes(item.sha256) && item.kind === now.kind)) fail("deliverable changed after inquiry review; reopen and review the affected work");
+    if (!delivered.some((item) => item.sha256 === now.sha256 && item.kind === now.kind)) fail("deliverable changed after inquiry review; reopen and review the affected work");
   }
   return { protocol: PROTOCOL, stage, run_id: run!.id, journal: JOURNAL, head: run!.events.at(-1)!.sha256, finished_at: finished.at };
 }

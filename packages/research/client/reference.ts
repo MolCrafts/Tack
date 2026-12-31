@@ -5,7 +5,7 @@ type Node = { name: string } & (
 );
 
 /** The run a molab ref names, if it names one: `molab:experiment/<e>/run/<r>[/execution/<x>]`, also with the project in front, as Tack once wrote it. */
-export const runOfRef = (ref: string): string | undefined => /^molab:(?:project\/[^/]+\/)?experiment\/[^/]+\/run\/([^/]+)/.exec(ref)?.[1];
+export const runOfRef = (ref: string): string | undefined => /^molab:experiment\/[^/]+\/run\/([^/]+)/.exec(ref)?.[1];
 
 export function reference(node: Node) {
   return node.kind === "doc" ? node.id : `molab:experiment/${node.latest.experiment}/run/${node.latest.run}`;

@@ -17,18 +17,16 @@ export const TERMINAL = { python: "3.13", files: 32, bytes: 1024 * 1024, name: "
 /** The validation report of a revision directory (artifacts/<question_id>/vN). */
 export const evaluationPath = (revisionDir: string): string => join(revisionDir, "trace", "validation", "evaluation.json");
 
-/** A graded sample. Older records keep a refused grade as a score of -1. */
-export const validSample = (run: { status?: unknown; reward?: unknown }): boolean => run.status === "scored" && run.reward !== -1;
+/** A graded sample. */
+export const validSample = (run: { status?: unknown }): boolean => run.status === "scored";
 
 /** A round that ended without a sample because the platform or the grader failed. */
-export const failedRun = (run: { status?: unknown; reward?: unknown }): boolean =>
-  run.status === "platform_failure" || run.status === "grading_failed" || (run.reward === -1 && run.status !== "claim");
+export const failedRun = (run: { status?: unknown }): boolean => run.status === "platform_failure" || run.status === "grading_failed";
 
 /** Every key of a request's or a stored config's validation object. A misspelled limit must not fall back to its default. */
 const PLAN_KEYS = new Set([
   "mode", "workflow", "analysis_threshold", "hint_enabled", "models", "max_blind_rounds", "attempts_per_model", "concurrency",
   "baseline_timeout_sec", "reference_timeout_sec", "max_trials", "max_blind_trials", "max_core_seconds", "max_versions", "repeats",
-  "max_reviews", "max_author_reviews", // retired: still read from older requests, without effect
 ]);
 
 /** Stored in question-config.json, so restarting or changing host defaults cannot resize an evaluation. */
@@ -78,9 +76,8 @@ export function requiredSamples(plan: { models: string[] } & ({ mode: "evaluatio
 
 export type ValidationPlan = ReturnType<typeof validationPlan>;
 
-export function configuredPlan(config: Obj): ValidationPlan | undefined {
-  // Tasks already in progress before plans were introduced keep their original manual service.
-  if (!isObject(config.validation) || config.validation.mode === undefined) return undefined;
+/** The plan Stage01 stored in a task's configuration. */
+export function configuredPlan(config: Obj): ValidationPlan {
   return validationPlan(config.validation, (config.execution as Obj).mode);
 }
 
