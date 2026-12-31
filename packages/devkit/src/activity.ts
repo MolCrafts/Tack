@@ -53,6 +53,8 @@ export function follow(listener: (activity: Activity) => void): () => void {
   return () => void activities.unsubscribe(heard);
 }
 
+/** What a here-document feeds a command is text, not commands. */
+const HEREDOC = /(<<-?[ \t]*(['"]?)([\w.-]+)\2[^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\3(?=\n|$)/g;
 const SHELL = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+/;
 /** Words before the program a command is about, and commands that say nothing about it. */
 const PREFIX = new Set(["sudo", "env", "time", "nohup", "exec", "command", "then", "do", "else", "if", "while", "until", "!", "{", "("]);
@@ -111,7 +113,7 @@ function inner(line: string): string {
     const quote = text[0];
     if (quote === "'" || quote === '"') text = text.slice(1, text.lastIndexOf(quote) > 0 ? text.lastIndexOf(quote) : undefined);
   }
-  return text;
+  return text.replace(HEREDOC, "$1");
 }
 
 /** The program a segment runs and the words after it. */
@@ -144,12 +146,25 @@ const VERBS = new Set(["git", "npm", "pnpm", "yarn", "cargo", "go", "docker", "m
 const RUNNERS: Record<string, readonly string[]> = { uv: ["run"], npm: ["run", "exec"], pnpm: ["run", "exec"], poetry: ["run"], npx: [], uvx: [], python: ["-m"], python3: ["-m"], timeout: [] };
 /** Options of those that take the next word with them. */
 const VALUED = new Set(["-C", "-c", "--extra", "--with", "--group", "--package", "--project", "--directory", "--python", "-p", "--prefix", "-w", "--workspace", "--service", "-k", "-s"]);
+/** A shell with its line in quotes, after anything whose own quotes are closed. */
+const WRAPPED = /^(?:[^'"`]|"[^"]*"|'[^']*')*?(?:^|[\s/])(?:ba|z|da)?sh\s+-\w*c\s+(['"])/;
 const WORD = /^[a-z][\w:.-]{0,30}$/i;
+
+/** What a line runs in the end, where a script or a program of the project is given a shell line to run ("check.sh run bash -c '…'"). */
+function innermost(line: string): string {
+  let text = inner(line);
+  for (let found = WRAPPED.exec(text); found !== null; found = WRAPPED.exec(text)) {
+    const quoted = text.slice(found[0].length);
+    const end = quoted.lastIndexOf(found[1]!);
+    text = (end > 0 ? quoted.slice(0, end) : quoted).replaceAll("'\\''", "'").replace(HEREDOC, "$1");
+  }
+  return text;
+}
 
 /** The same for whoever looks for where time went: of a line with several programs the one that does the work, and what it was told to do ("uv run pytest", "npm run build", "molq job wait"). Never an argument beyond that. */
 export function detailOf(line: string): string {
   let found: { name: string; rest: readonly string[] } | undefined;
-  for (const words of segments(inner(line))) {
+  for (const words of segments(innermost(line))) {
     const one = programOf(words);
     if (one === undefined || SETUP.has(one.name)) continue;
     // Following a job is what a line waits in, whatever comes before it.
@@ -160,7 +175,7 @@ export function detailOf(line: string): string {
   const said = [found.name];
   let { name, rest } = found;
   for (let depth = 0; depth < 3; depth += 1) {
-    const lead = RUNNERS[name];
+    const lead = RUNNERS[name] ?? (name.endsWith(".sh") ? ["run"] : undefined);
     const words = rest.filter((word, at) => (!word.startsWith("-") || word === "-m") && !VALUED.has(rest[at - 1] ?? ""));
     if (lead !== undefined && (lead.length === 0 || lead.includes(words[0] ?? ""))) {
       const at = lead.length === 0 ? 0 : 1;

@@ -27,6 +27,13 @@ describe("the name of a command in a profile", () => {
       ["ref=$(molq job submit c4 --spec @-); molq job wait --ref \"$ref\" --timeout 600", "molq job wait"],
       ["python3 /tmp/private-name.py --password x", "python3"],
       ["cd /tmp", "cd"],
+      ["/w/env/check.sh quick", "check.sh quick"],
+      ["cd /w && /w/env/check.sh run bash -c 'sed -n 1,9p a.py; npm run build'", "npm run build"],
+      ["/w/env/check.sh run bash -c 'rg '\\''const secret'\\'' src'", "rg"],
+      ["bash -lc \"python3 - <<'PY'\nimport os\nnpm = 1\nPY\nls\"", "python3"],
+      ["export TMPDIR=\"/tmp/x y\"; /w/env/check.sh run bash -c 'cd /w; git diff dev'", "git diff"],
+      ["/w/env/check.sh run python -m pytest tests -q", "check.sh run python -m pytest"],
+      ["cat > a.ts <<EOF\nconst secret = 1;\nexport { secret };\nEOF", "cat"],
     ];
     for (const [line, name] of cases) expect([line, detailOf(line)]).toEqual([line, name]);
   });
