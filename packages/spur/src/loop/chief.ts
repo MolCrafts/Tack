@@ -130,6 +130,9 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** One look at the whole run; `report`: it also tells the person how things stand. */
   function round(signals: readonly Signal[], report: boolean, final = report): Promise<Item | undefined> {
+    // Closing may run during the edit. Leave this look for the next
+    // round (or the final report), never wait behind it under withLedger.
+    if (change?.editing()) return Promise.resolve(undefined);
     const turn = busy.chief ? last.then(() => once(signals, report, final)) : once(signals, report, final);
     last = turn.catch(() => undefined);
     return turn;

@@ -299,9 +299,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     parameters: {
       args: { type: "object", additionalProperties: true, properties: {
         chief_change: {
-          type: "object", additionalProperties: false, required: ["checkout", "branch", "check"],
+          type: "object", additionalProperties: false,
           description: "Classic only. Authorize the chief to edit Spur with tests, check, obtain Rein approval and advance an unoccupied local Tack branch. Never push.",
-          properties: { checkout: { type: "string" }, branch: { type: "string" }, check: { type: "string" } },
+          properties: { checkout: { type: "string", required: true }, branch: { type: "string", required: true }, check: { type: "string", required: true } },
         },
       }, description: "spur's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
       agents: { type: "integer", description: "How many agents work at the same time. Set it when the user names a number or a scale, to that number (\"about a hundred agents\": 100). Leave it out when they say nothing: the default is 16." },

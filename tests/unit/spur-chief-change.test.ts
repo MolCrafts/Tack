@@ -75,13 +75,26 @@ function fixture() {
     const runtime = { process: options.process ?? name, revision, started: Date.now() + round };
     const seen = new Map<string, AgentCall>();
     const abort = new AbortController();
+    if (fault === "cancel intent" || fault === "move candidate") {
+      const write = journal.write.bind(journal);
+      journal.write = (entry) => {
+        write(entry);
+        if (entry.e !== "chief_change" || entry.change.event !== "intent") return;
+        if (fault === "cancel intent") abort.abort(new Error("stop now"));
+        else {
+          const ref = local("for-each-ref", "--format=%(refname)", "refs/heads/tack-chief");
+          local("update-ref", ref, original, entry.change.sha!);
+        }
+      };
+    }
     const sequence: string[] = [];
     const reviewing = Promise.withResolvers<void>();
     const finished = Promise.withResolvers<void>();
     const base = happy();
     const answer = async (prompt: string, label: string) => {
       const call = seen.get(label)!;
-      if (label === "chief-1") return { summary: "change", findings: [], report: "", change: scope, items: worker ? [{ ...ITEM, slug: "other", title: "Other" }] : [] };
+      if (worker && label === "census-w2") return { summary: "", gaps_remaining: 1, items: [{ ...ITEM, slug: "other", title: "Other" }] };
+      if (label === "chief-1") return { summary: "change", findings: [], report: "", change: scope };
       if (label.startsWith("change-")) {
         const tree = call.cwd!;
         put(tree, source, "export const words = 'repeat';\n");
@@ -183,7 +196,13 @@ describe("chief local changes", () => {
     // Simulate loss of the outcome line after the atomic Git transaction.
     const path = join(w.dir, first.name + ".jsonl");
     writeFileSync(path, readFileSync(path, "utf8").split("\n").filter((line) => !line.includes('"event":"landed"')).join("\n"));
-    const later = w.local("commit-tree", "trial^{tree}", "-p", revision, "-m", "unrelated");
+    put(w.target.checkout, "other", "preserve this");
+    w.local("add", "other");
+    const expected = w.local("write-tree");
+    w.local("read-tree", "trial");
+    w.local("add", "other");
+    const later = w.local("commit-tree", w.local("write-tree"), "-p", revision, "-m", "unrelated");
+    w.local("read-tree", "live");
     w.local("update-ref", "refs/heads/trial", later, revision);
     const blocked = await w.run({ revision, fault: "weaker" });
     expect(blocked.events).toEqual(["landed", "active", "reverse", "reverting", "candidate", "checked", "reverse_failed"]);
@@ -194,12 +213,26 @@ describe("chief local changes", () => {
     expect(reversed.reviews).toHaveLength(1);
     expect(reversed.last).toMatchObject({ change: revision, undo: true, base: later, sha: w.head() });
     expect(w.local("rev-parse", "trial^")).toBe(later);
-    expect(w.local("rev-parse", "trial^{tree}")).toBe(w.local("rev-parse", "live^{tree}"));
+    expect(w.local("rev-parse", "trial^{tree}")).toBe(expected);
     expect((await w.run({ revision })).events).toEqual([]);
     const done = await w.run({ revision: w.head(), rows: [] });
     expect(done.events).toEqual(["reversed"]);
     expect(done.reviews).toHaveLength(0);
   });
+
+  for (const fault of ["cancel intent", "move candidate"]) {
+    it(`recovers an uncommitted intent without replaying it on ${fault}`, async () => {
+      const w = fixture();
+      if (fault === "cancel intent") await expect(w.run({ fault })).rejects.toThrow("stop now");
+      else expect((await w.run({ fault })).events.at(-1)).toBe("intent");
+      expect(w.head()).toBe(w.original);
+      const next = await w.run({ rows: [] });
+      expect(next.events).toEqual(["refused"]);
+      expect(next.last?.detail).toContain("interrupted");
+      expect(next.edits).toHaveLength(0);
+      expect(w.head()).toBe(w.original);
+    });
+  }
 
   for (const fault of ["scope", "no test", "two commits", "check", "missing", "wrong", "weaker", "malformed", "stale", "dirty", "moved", "cancel"]) {
     it(`does not land on ${fault}`, async () => {
@@ -225,6 +258,15 @@ describe("chief local changes", () => {
     const first = await claim(target, w.dir, signal);
     await expect(claim(target, w.dir, signal)).rejects.toThrow("another running process");
     await first.release();
+    // A dead local owner cannot strand the branch, even after a hard stop.
+    const ref = "refs/tack/chief/" + target.key;
+    const old = w.local("rev-parse", ref);
+    const owner = JSON.parse(w.local("cat-file", "blob", old));
+    put(w.dir, "stale", JSON.stringify({ ...owner, pid: 2147483647 }));
+    w.local("update-ref", ref, w.local("hash-object", "-w", join(w.dir, "stale")), old);
+    const reclaimed = await claim(target, w.dir, signal);
+    expect(reclaimed.previous?.pid).toBe(2147483647);
+    await reclaimed.release();
     expect((await w.run({ agents: 1 })).edits).toHaveLength(0);
     w.target.branch = "live";
     const result = await w.run();

@@ -31,6 +31,7 @@ export interface Change {
   before: Measured;
   after?: Measured;
   runtime: Runtime;
+  observedUnder?: Runtime;
   original: string;
   /** The first approved revision. Never replaced by a reversal candidate. */
   change?: string;
@@ -120,7 +121,10 @@ export function chiefChange(run: Run) {
     owner = await claim(target!, home, signal);
     const previous = owner.previous;
     const path = existsSync(pin) ? pin : previous?.last && journalPath(home, previous.last);
-    if (!path || !existsSync(path)) return;
+    if (!path || !existsSync(path)) {
+      if (previous?.landed) throw new Error("missing journal for the landed chief change");
+      return;
+    }
     // The pin names the latest writer. Its inherited history is a prefix,
     // never another set of samples. No scan of every project on this host.
     const entry = parse(readFileSync(path, "utf8")).findLast((e) => e.e === "chief_change" && e.change.key === key);
@@ -130,6 +134,7 @@ export function chiefChange(run: Run) {
     if (current.checkout !== checkout || current.project !== project || current.check !== check) throw new Error("pending change belongs to another checkout, project or check");
     const head = await repo.head(branch);
     if (!head) throw new Error("missing target branch");
+    if (previous?.landed && previous.trial !== current.id) throw new Error("chief receipt belongs to another trial");
     if (current.event === "intent" && current.sha && previous?.landed === current.sha) {
       next("landed", { landedAt: Date.parse(entry.at), detail: "recovered committed ref transaction" });
     } else if (["begun", "candidate", "checked", "approved", "intent", "reverting"].includes(current.event)) {
@@ -141,16 +146,17 @@ export function chiefChange(run: Run) {
     const inverse = current.undo && current.event === "landed";
     if (!(await matches(target!, head, runtime.revision, signal, inverse ? current.sha : current.change))) return;
     if (inverse) {
-      next("reversed", { runtime });
+      next("reversed", { observedUnder: runtime });
+      tried = true;
       return;
     }
     prior = current.after;
     active = true;
-    if (current.event === "landed") next("active", { detail: `running ${runtime.revision}` });
-    else next(current.event, { detail: `continued under ${runtime.revision}` });
+    if (current.event === "landed") next("active", { observedUnder: runtime, detail: `running ${runtime.revision}` });
+    else next(current.event, { observedUnder: runtime, detail: `continued under ${runtime.revision}` });
   }
 
-  async function attempt(request: Request, undo: boolean) {
+  async function attempt(request: Request, undo: boolean, baseline?: ReturnType<typeof cohort>) {
     ready();
     const base = await repo.head(branch);
     if (!base || !(await matches(target!, base, runtime.revision, signal, undo ? current?.change : undefined))) throw new Error("cannot match the loaded build to the target");
@@ -158,9 +164,8 @@ export function chiefChange(run: Run) {
       if (!current?.change || owner?.previous?.landed !== current.change) throw new Error("no ownership receipt for reversal");
       next("reverting", { undo, base, sha: undefined });
     } else {
-      const measured = cohort(request);
-      if (!measured || measured.before.n < ENOUGH[request.measure] || measured.before.value <= 0) throw new Error("too few comparable observations or advice on trial");
-      record({ id: randomUUID(), seq: 1, key, checkout, branch, check, project, event: "begun", request, ...measured, runtime, original: base, base, undo });
+      if (!baseline || cohort(request)?.conditions !== baseline.conditions) throw new Error("settings changed");
+      record({ id: randomUUID(), seq: 1, key, checkout, branch, check, project, event: "begun", request, ...baseline, runtime, original: base, base, undo });
     }
     const trial = current!;
     await withCandidate(target!, base, signal, async (tree) => {
@@ -175,7 +180,9 @@ export function chiefChange(run: Run) {
           "Make exactly one commit as the configured Git user with all hooks. No other worktree, ref change, delegation, job, remote operation, push, live build or restart. Tack checks and lands it. " + protectedRules;
         editing = true;
         try {
-          const answer = await chiefTalk.within((agent) => {
+          const answer = await chiefTalk.within((conversation) => {
+            // A twentieth steering turn rotates only at the next look.
+            const agent = conversation ?? journal.lastWorker("chief-");
             ready();
             if (!spare() || run.busy.chief) throw new Error("no spare chief turn");
             return calls.serve<{ sha: string }>(prompt, { label: `change-${trial.id}`, phase: "Implement", schema: editSchema, cwd, worktree: true, ...(agent && { resume: { ...agent, say: prompt } }) });
@@ -209,7 +216,7 @@ export function chiefChange(run: Run) {
       ready();
       if (cohort(request)?.conditions !== trial.conditions) throw new Error("settings changed");
       next("intent", { runtime });
-      await owner!.land(base, sha, ready);
+      await owner!.land(trial.id, base, sha, tree.branch, ready);
       next("landed", { landedAt: Date.now() });
       active = false;
     });
@@ -234,8 +241,11 @@ export function chiefChange(run: Run) {
         typeof request.effect !== "string" || !request.effect.trim() || (request.area && !settings.fields.some(({ id }) => id === request.area)) ||
         Object.keys(request).some((k) => !["reason", "effect", "step", "area", "measure"].includes(k))) return tell("Invalid Spur change");
     if (!spare()) return tell("Spur change deferred: no spare place or budget");
+    const normalized = { ...request, area: request.area || undefined };
+    const baseline = cohort(normalized);
+    if (!baseline || baseline.before.n < ENOUGH[request.measure] || baseline.before.value <= 0) return tell("Spur change deferred: too few comparable observations or advice on trial");
     tried = true;
-    launch(() => attempt({ ...request, area: request.area || undefined }, false));
+    launch(() => attempt(normalized, false, baseline));
   }
 
   /** Called after dispatch, so project work gets first choice of places. */
@@ -256,6 +266,7 @@ export function chiefChange(run: Run) {
       }
       if (improved(before, after)) {
         next("kept", { after });
+        tried = true;
         active = false;
         return;
       }
@@ -275,8 +286,12 @@ export function chiefChange(run: Run) {
     status: () => (current ? describe(current) : "no prior change") + (unavailable ? ` (unavailable: ${unavailable})` : ""),
     async close() {
       if (!owner) return;
-      if (pinned && current && terminal(current.event)) rmSync(pin, { force: true });
-      await owner.release(pinned ? name : undefined);
+      const resolved = current !== undefined && terminal(current.event);
+      try {
+        if (resolved) rmSync(pin, { force: true });
+      } finally {
+        await owner.release(pinned ? name : undefined, resolved);
+      }
     },
   };
 }

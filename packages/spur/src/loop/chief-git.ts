@@ -19,7 +19,7 @@ export interface ChiefTarget {
 
 export function chiefTarget(value: ChiefTarget) {
   const keys = ["branch", "check", "checkout"] as const;
-  if (!value || Object.keys(value).sort().join() !== keys.join() || keys.some((key) => typeof value[key] !== "string" || !value[key].trim() || value[key].includes("\0")))
+  if (!value || Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key) || typeof value[key] !== "string" || !value[key].trim() || value[key].includes("\0")))
     throw new Error("chief_change needs exactly checkout, branch and check");
   const { checkout, branch, check } = value;
   if (!isAbsolute(checkout) || branch.startsWith("-") || branch.startsWith("refs/") || branch === "HEAD") throw new Error("chief_change needs an absolute checkout and a local branch name");
@@ -29,7 +29,8 @@ export function chiefTarget(value: ChiefTarget) {
   git("check-ref-format", ref);
   const base = git("show-ref", "--verify", "--hash", ref);
   if (realpathSync(checkout) !== root || realpathSync(git("rev-parse", "--show-toplevel")) !== root ||
-      git("for-each-ref", "--format=%(symref)", ref) || JSON.parse(git("show", `${base}:packages/spur/package.json`)).name !== "@tack/spur")
+      git("for-each-ref", "--format=%(symref)", ref) || git("cat-file", "-t", `${base}:packages/spur/src`) !== "tree" ||
+      JSON.parse(git("show", `${base}:packages/spur/package.json`)).name !== "@tack/spur")
     throw new Error("chief_change needs the root of a Tack checkout and a direct local branch");
   const key = createHash("sha256").update(JSON.stringify([common, branch])).digest("hex");
   return { checkout: root, common, key, ref, branch, check };
@@ -49,6 +50,7 @@ interface Owner {
   token: string;
   last?: string;
   landed?: string;
+  trial?: string;
 }
 
 function birth(pid: number): string | undefined {
@@ -76,18 +78,20 @@ export async function claim(target: Target, home: string, signal: AbortSignal) {
   const { checkout: cwd, key, ref } = target;
   const lock = `refs/tack/chief/${key}`;
   let oid = (await git(cwd, signal, "for-each-ref", "--format=%(objectname)", lock)).trim();
-  const previous: Owner | undefined = oid ? JSON.parse(await git(cwd, signal, "cat-file", "blob", oid)) : undefined;
-  if (previous && (alive(previous) || previous.home !== home)) throw new Error("chief branch belongs to another running process or journal directory");
+  const stored: Owner | undefined = oid ? JSON.parse(await git(cwd, signal, "cat-file", "blob", oid)) : undefined;
+  if (stored && (alive(stored) || (stored.home !== home && (stored.pid || stored.landed)))) throw new Error("chief branch belongs to another running process or journal directory");
+  const previous = stored?.home === home ? stored : undefined;
   let owner: Owner = { ...previous, host: hostname(), home, pid: process.pid, birth: birth(process.pid), token: randomUUID() };
   // Cancellation before starting update-ref refuses the operation. Once it
   // starts, wait for the atomic result even on cancellation.
-  async function update(next: Owner, landing?: { base: string; sha: string; ready(): void }) {
+  async function update(next: Owner, landing?: { base: string; sha: string; branch: string; ready(): void }) {
     const hash = (await command("git", ["hash-object", "-w", "--stdin"], { cwd, input: JSON.stringify(next), signal: cleanup })).trim();
     const input = [oid ? `update ${lock} ${hash} ${oid}` : `create ${lock} ${hash}`];
     if (landing) {
       await available(target, landing.base, signal);
       landing.ready();
       signal.throwIfAborted();
+      input.push(`verify refs/heads/${landing.branch} ${landing.sha}`);
       input.push(`update ${ref} ${landing.sha} ${landing.base}`);
     }
     await command("git", ["update-ref", "--no-deref", "--stdin"], { cwd, input: input.join("\n") + "\n", signal: cleanup });
@@ -97,8 +101,8 @@ export async function claim(target: Target, home: string, signal: AbortSignal) {
   await update(owner);
   return {
     previous,
-    land: (base: string, sha: string, ready: () => void) => update({ ...owner, landed: sha }, { base, sha, ready }),
-    release: (last = owner.last) => update({ ...owner, pid: 0, last }),
+    land: (trial: string, base: string, sha: string, branch: string, ready: () => void) => update({ ...owner, trial, landed: sha }, { base, sha, branch, ready }),
+    release: (last = owner.last, resolved = false) => update({ ...owner, pid: 0, last, ...(resolved && { landed: undefined, trial: undefined }) }),
   };
 }
 
@@ -119,14 +123,15 @@ export async function matches(target: Target, base: string, revision: string | n
   if (!revision) return false;
   const { checkout } = target;
   if (required) {
-    const repo = repository(checkout);
-    if (!(await repo.contains(revision, required)) || !(await repo.contains(base, required))) return false;
+    // Use raw ancestry, just as for the diff. Local replacement objects
+    // must never make an unrelated build look like a descendant.
+    await Promise.all([revision, base].map((rev) => git(checkout, signal, "merge-base", "--is-ancestor", required, rev)));
   }
   const trees = await git(checkout, signal, "rev-parse", ...[base, revision, ...(required ? [required] : [])].map((rev) => `${rev}:packages/spur`));
   return new Set(trees.trim().split("\n")).size === 1;
 }
 
-export interface Candidate {
+interface Candidate {
   cwd: string;
   branch: string;
   verify(sha: string): Promise<void>;
@@ -142,7 +147,9 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
   if (problem) throw new Error(problem);
   const id = randomUUID();
   const branch = `tack-chief/${id}`;
-  const cwd = join(projectDir(checkout, "tmp"), `chief-${id}`);
+  const scratch = projectDir(checkout, "tmp");
+  if (realpathSync(scratch) !== scratch) throw new Error("refusing a linked scratch directory");
+  const cwd = join(scratch, `chief-${id}`);
   const at = (...args: string[]) => git(cwd, signal, ...args);
   const diff = (from: string, to: string) => at("diff", "--raw", "--no-abbrev", "--no-renames", "-z", from, to, "--");
   let inverse: string | undefined;
@@ -174,7 +181,9 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
     await available(target, base, signal);
   }
   try {
-    await git(checkout, signal, "worktree", "add", "-b", branch, cwd, base);
+    signal.throwIfAborted();
+    // Finish registration even if cancelled, so finally can remove it.
+    await git(checkout, cleanup, "worktree", "add", "-b", branch, cwd, base);
     await work({
       cwd, branch, verify,
       check: () => trunk(checkout, { check, suites: [] }, { target: base, prefix: "" }, signal).check(cwd),
