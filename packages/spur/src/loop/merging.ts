@@ -263,11 +263,10 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
     const { task, work, done } = entry;
     writing.set(done.slug, task);
     tell(done.slug, { state: "writing", note: `repairs ${branch}: ${reason}` });
-    const answer = await unlessFatal(item.mend(work, reason, tests, done.merge!)).finally(() => {
+    const answer = await item.mend(work, reason, tests, done.merge!).finally(() => {
       writing.delete(done.slug);
       wake();
     });
-    if (answer === undefined) return;
     if (answer?.status !== "green") return giveBack(task, work, `it was merged and the complete suites failed on ${branch}: ${reason}. It is still in ${branch}: merge ${branch} into the branch and repair the fault there.${answer ? ` An agent tried: ${answer.summary}` : ""}`, true, true);
     const nextDone = await asLeft(done, answer.head_sha);
     log(`${done.slug}: ${branch} is repaired, to be merged first: ${answer.why}`);
@@ -349,9 +348,8 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
     const kept = found?.failing.every((name) => fresh?.includes(name)) ? found : undefined;
     found = undefined;
     // With none of ours in there no agent can find who broke it, and looking would hold up the next test.
-    const answer = tested.length === 0 ? null : kept !== undefined ? kept.answer : await unlessFatal(office.culprits({ commit, green: state.greenAt, output: ran.output, failing: ran.failing ?? [], known, tree: await own.suiteTree(), merged: tested.map(({ done }) => ({ slug: done.slug, merge: done.merge!, branch: done.branch! })) }));
+    const answer = tested.length === 0 ? null : kept !== undefined ? kept.answer : await office.culprits({ commit, green: state.greenAt, output: ran.output, failing: ran.failing ?? [], known, tree: await own.suiteTree(), merged: tested.map(({ done }) => ({ slug: done.slug, merge: done.merge!, branch: done.branch! })) });
     // The search takes a while: a merge is not taken out for what somebody has repaired since.
-    if (answer === undefined) return;
     if (await repaired()) {
       if (answer !== null && fresh !== undefined) found = { failing: fresh, answer };
       return;

@@ -145,7 +145,7 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
   const { checkout, check } = target;
   await available(target, base, signal);
   const repo = repository(checkout);
-  const problem = await repo.preflight!(target.branch, false);
+  const problem = await repo.preflight(target.branch, false);
   if (problem) throw new Error(problem);
   const id = randomUUID();
   const branch = `tack-chief/${id}`;

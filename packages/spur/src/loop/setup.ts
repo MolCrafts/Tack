@@ -18,7 +18,7 @@ export async function setUp({ settings, repository, journal, cwd, devices = onTh
   const blocked = (summary: string) => ({ stopped: { status: "blocked", summary } });
   const free = freeBytes(cwd);
   if (free < MIN_FREE) return blocked(`preflight: low disk space on ${cwd} (${mib(free)} MiB free, need at least ${mib(MIN_FREE)} MiB)`);
-  const problem = await repository.preflight?.(targetBranch || undefined, settings.merge !== undefined);
+  const problem = await repository.preflight(targetBranch || undefined, settings.merge !== undefined);
   if (problem !== undefined) return blocked(`preflight: ${problem}`);
   const cluster = remoteOn && compute.cluster !== "";
   if (!localOn && !cluster) return blocked("nothing may be computed on this host, and molq has no default cluster and the run names none");

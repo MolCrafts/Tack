@@ -5,7 +5,6 @@
  * once, and every gap they find goes on the backlog, however many that are.
  */
 import type { Entry } from "../backlog/backlog.js";
-import { FatalRunError } from "./errors.js";
 import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 import type { Item } from "./types.js";
@@ -171,8 +170,6 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
     busy.census = true;
     try {
       await look();
-    } catch (error) {
-      if (!(error instanceof FatalRunError)) throw error;
     } finally {
       looked = Date.now();
       busy.census = false;

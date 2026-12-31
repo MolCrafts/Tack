@@ -23,7 +23,7 @@ export function lastly(run: Run) {
   async function finish(when: string, keep: readonly string[]): Promise<void> {
     const working = held().map((task) => task.item.slug);
     const items = [...owed.values()].filter((one) => one.unfinished || !working.includes(one.slug));
-    if (items.length === 0 || deps.finisher === undefined) return;
+    if (items.length === 0) return;
     phase("Finish");
     const others = working.filter((slug) => !items.some((one) => one.slug === slug));
     const { done, left } = await deps.finisher.finish({ items, others, keep, root: settings.workRoot, target: branch, evidenceRoot: settings.evidenceRoot, clusters: settings.clusters });
@@ -50,7 +50,6 @@ export function lastly(run: Run) {
     for (const { task, done } of verified) demand.settle(task.item, { state: "handed_over", note: `verified and not merged; branch ${done.branch ?? "unknown"}` });
     for (const task of held()) if (!verified.some((entry) => entry.task === task)) demand.release(task.item, `not finished: ${task.retry?.why ?? "the run ended before it"}`);
     await demand.close();
-    if (deps.finisher === undefined) return;
     for (const task of held()) if (!owed.has(task.item.slug)) owed.set(task.item.slug, { ...whereOf(task), unfinished: true });
     await finishOwn("run");
     const { removed, left } = await deps.finisher.sweep(before, settings.intermediates);
