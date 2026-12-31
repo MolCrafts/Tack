@@ -175,13 +175,15 @@ describe("the panel", () => {
 
   it("leaves an item at the step it stopped at, whether that is being decided, it broke or was canceled", () => {
     const call = (item: string, phase: string, outcome: string) => ({ seq: 1, item, phase, outcome, label: phase, startedAt: "2026-12-28T01:00:00Z" }) as never;
-    const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };
+    const facts = { ...noFacts(), items: Object.fromEntries((["parked", "blocked", "writing", "green", "again"] as const).map((state) => [state, { slug: state, state, backends: [], round: 1, since: "2026-12-28T00:00:00Z", attempt: 1, speeds: [], needs: {} } as ItemFact])) };
     const agents = [call("parked", "Implement", "completed"), call("parked", "Review", "completed"), call("parked", "Lead", "running"), call("blocked", "Implement", "completed"), call("blocked", "Review", "completed"), call("writing", "Implement", "cancelled"), call("green", "Review", "completed")];
     const model = buildSpurModel({ status: "cancelled", agents, facts, phases: [], pace: { waiting: [] } });
-    expect(Object.fromEntries(model.items.map(({ slug, stage }) => [slug, stage]))).toEqual({ parked: "Review", blocked: "Review", writing: "Implement", green: "To merge" });
+    expect(Object.fromEntries(model.items.map(({ slug, stage }) => [slug, stage]))).toEqual({ parked: "Review", blocked: "Review", writing: "Implement", green: "To merge", again: "Queue" });
     const trail = (slug: string) => model.items.find((item) => item.slug === slug)?.trail.map(({ status }) => status);
     expect(trail("parked")).toEqual(["done", "pending"]);
     expect(trail("blocked")?.at(-1)).toBe("failed");
+    // Set aside before its first step.
+    expect(trail("again")).toEqual(["pending", "pending"]);
   });
 
   it("counts the speed gates that are met among those measured, a speed without a target aside", () => {

@@ -68,8 +68,8 @@ function haltedAt(state: string, calls: readonly RunAgent[]): string | undefined
 }
 
 function trailOf({ state, through }: ItemProgress, calls: readonly RunAgent[], halted: string | undefined): Trail {
-  // Its progress counts an item that rests as through all steps; here it is through those before the one it stopped at.
-  const past = through.slice(0, halted === undefined ? undefined : ITEM_STEPS.indexOf(halted));
+  // Its progress counts an item that rests as through all steps; here it is through those before the one it stopped at, and through none before its first.
+  const past = HALTS.has(state) && !calls.some(isStep) ? [] : through.slice(0, halted === undefined ? undefined : ITEM_STEPS.indexOf(halted));
   return ITEM_STEPS.map((title) => {
     const last = calls.findLast(({ phase }) => phase === title);
     if (last?.outcome === "running") return { title, status: "running" };
