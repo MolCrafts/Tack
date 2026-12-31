@@ -137,4 +137,3 @@ export function happy(overrides: Record<string, (prompt: string) => unknown> = {
     return { status: "ok", summary: "" };
   };
 }
-

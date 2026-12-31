@@ -151,15 +151,13 @@ npm test                   # build, then every test (tests/unit)
 node scripts/runtime-closure.ts diff     # unreviewed / stale / forbidden runtime packages
 ```
 
-Every commit and merge runs lint and typecheck (`.githooks/`); never skip them with
-`--no-verify`.
+Every commit and merge runs hygiene, lint and typecheck (`.pre-commit-config.yaml`);
+never skip them with `--no-verify`.
 
-CI runs the checks of `.github/ci.toml` (build, lint, typecheck, the unit tests on
-that build, the Chromium gate) on GitHub for `master`: on a PR into it and on
-every push to it. A PR into `dev` from this repository runs nothing there, so the
-pre-push hook is its test; one from a fork runs `test`. Run a check here with
-`molci check test`, or all of them on GitHub for any branch with
-`gh workflow run test.yml --ref <branch>`. The scheme is described in
+A push runs every check of `.github/ci.toml`, to the end: lint, the unit tests and the
+Chromium gate, each on a fresh build. GitHub repeats them on Linux for a pull request
+into `master` or from a fork. Run one with `molci check test`; `molci` comes from
+`uv tool install "molcrafts-ci @ git+https://github.com/MolCrafts/molcrafts-ci@v1"`. The scheme is described in
 [molcrafts-ci](https://github.com/MolCrafts/molcrafts-ci/blob/dev/docs/ci.md). Lint config is
 `rslint.config.ts` (recommended JS/TS rules, `packages/*/lib/**` ignored);
 TypeScript is strict with `noUncheckedIndexedAccess` and

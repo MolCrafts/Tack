@@ -3,16 +3,18 @@
 DSH_TELEMETRY_DISABLED = "1"
 
 [tools]
-node = "22"
+node = "26"
 
-# The tests run on the build.
-[check.test]
-paths = ["packages/*", "bundles/*", "scripts/*", "tests/*", "package*.json", "tsconfig*.json", "*.config.ts"]
+# The hooks on every file: hygiene, lint and the types, which read the build.
+[check.lint]
 setup = "npm ci"
-run = ["npm run build", "npm run lint", "npm run typecheck", "npx rstest run"]
+run = ["npm run build", "uvx pre-commit run --all-files --show-diff-on-failure"]
+
+[check.test]
+setup = "npm ci"
+run = "npm test"
 
 # `tack web` in Chromium, with molab faked.
 [check.browser]
-stage = "master"
 setup = "npm ci && npx playwright install --with-deps chromium"
 run = ["npm run build", "npm run test:browser"]

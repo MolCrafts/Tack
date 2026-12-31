@@ -176,7 +176,7 @@ stdout JSON：{prepared: true, task_dir, context: agent-context 绝对路径, qu
 ### 4.3 finalize 研究/审核门
 11. （a）旧式访谈状态 inputs/authoring-loop/state.json 存在时：inputs 或 inputs/authoring-loop 是符号链接 → "linked state directory"；state.json 是符号链接 → "linked state file"；对每个已快照审核轮次，归档包 inputs/authoring-loop/round-N/package 的摘要（该模块自有算法：每个文件 相对路径→SHA-256 的映射，按键排序 JSON 序列化后再 SHA-256；空包或含符号链接拒绝）与记录不符 → "reviewed snapshot was modified"；归档 brief 副本缺失或摘要不符 → "archived review basis was modified"；若有原生执行存储，则逐轮核对执行凭据（细节属实时研究/原生证据规格）。此门**不**要求任何审核存在、不要求 accept、不限审核次数。
 12. （b）实时研究必需时，author 阶段门：规则同第 10 条，stage=author，依据输入为 {brief_json: Brief JSON 当前摘要, brief_markdown: Brief MD 当前摘要}，交付物为 package_dir。额外：package_dir 必须在 task_dir 之内，否则 "inquiry evidence and deliverables must be inside the task"；package_dir 的目录摘要（3.3 算法；旧记录按全部文件计算的摘要也接受）须与 author 运行 finished 事件中某个 kind=directory 的交付物摘要相等，否则 "deliverable changed after inquiry review; …"。
-   
+
 
 ### 4.4 题包结构
 13. （a）必需路径（按 2.4 列表顺序逐一检查，第一处失败即报）：路径为符号链接或不存在 → "initial package is missing required path: <相对路径>"；应为目录（environment、tests）却不是 → "initial package path must be a directory: <p>"；应为文件却不是普通文件 → "initial package required path is invalid: <p>"。
