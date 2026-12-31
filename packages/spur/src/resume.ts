@@ -9,31 +9,25 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { isFatalMessage } from "./loop/errors.js";
-import { fruitless, hasJournal, markJournalResumed, readJournalMeta } from "./loop/journal.js";
+import { fruitless, hasJournal, type JournalMeta, markJournalResumed, readJournalMeta } from "./loop/journal.js";
 import type { RunBoard, RunView } from "./runs.js";
 
 type Started = ReturnType<Workflows["run"]>;
 type AgentOf = (sessionId: string) => Promise<Agent>;
 
-/** Why this run cannot be carried on, or undefined. */
-function refusal(board: RunBoard, run: RunView): string | undefined {
-  if (run.saved === undefined) return "it was not started by spur";
-  if (run.status === "running") return "it is still going";
-  if (run.resumedAs !== undefined && board.get(run.resumedAs) !== undefined) return `it was carried on as ${run.resumedAs}: name that one`;
-  return undefined;
+/** Why this run cannot be carried on, or undefined; `run` where the board has it, `meta` where its journal is read. */
+function refusal(run: RunView | undefined, meta?: JournalMeta): string | undefined {
+  if (run !== undefined && run.saved === undefined) return "it was not started by spur";
+  if (run?.status === "running") return "it is still going";
+  const next = run?.resumedAs ?? meta?.resumedAs;
+  return next && `it was carried on as ${next}: name that one`;
 }
 
 /** Whether there is a journal to carry this run on from, and something left to do. */
-export function resumable(board: RunBoard, run: RunView, journals: string | undefined): boolean {
-  const value = run.value as { unfinished?: unknown[]; status?: string } | undefined;
-  const unfinished = value?.unfinished ?? [];
-  const resumableCompleted =
-    unfinished.length > 0 ||
-    (run.stopPolicy !== undefined && run.stopPolicy !== "immediate") ||
-    value?.status === "max_waves" ||
-    value?.status === "after_items" ||
-    value?.status === "after_queue";
-  return journals !== undefined && (run.status !== "completed" || resumableCompleted) && refusal(board, run) === undefined && hasJournal(journals, run.id);
+export function resumable(_board: RunBoard, run: RunView, journals: string | undefined): boolean {
+  const { unfinished = [], status } = (run.value ?? {}) as { unfinished?: unknown[]; status?: string };
+  const leftOver = run.status !== "completed" || unfinished.length > 0 || (run.stopPolicy ?? "immediate") !== "immediate" || status === "max_waves";
+  return leftOver && refusal(run) === undefined && journals !== undefined && hasJournal(journals, run.id);
 }
 
 /** What whoever carries a run on may change. New args take the place of all the old ones. */
@@ -43,77 +37,53 @@ export interface Change {
   /** GPUs in use at once; molq is told only when one is named here or in new args. */
   gpus?: number;
   provider?: string;
-  /** Additional census waves to allow on top of previous waves when continuing after `max_waves` / `after_queue`. */
+  /** Waves on top of those it had. */
   moreWaves?: number;
 }
 
 export interface ResumeOptions {
-  /** Directory containing `<run>.jsonl` files, enabling cross-version resume even if `board.json` was cleared. */
+  /** Where the journals are: with one, a run that the board has forgotten is carried on too. */
   journals?: string;
-  /** Default provider when falling back to a journal-only run without board metadata. */
+  /** For a journal that names no provider. */
   fallbackProvider?: string;
-  /** Opens a fresh session in saved `cwd` if the stored `sessionId` is invalid after an upgrade. */
+  /** Opens a session in the run's directory when its own is gone. */
   openFallback?(cwd: string): Promise<{ agent: Agent; sessionId: string }>;
 }
 
-export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}, options: ResumeOptions = {}): Promise<Started & { sessionId: string }> {
-  const run = board.get(id);
-  const meta = options.journals !== undefined && hasJournal(options.journals, id) ? readJournalMeta(options.journals, id) : undefined;
-  let saved: NonNullable<RunView["saved"]>;
-  if (run !== undefined) {
-    const refuse = () => {
-      const why = refusal(board, run);
-      if (why !== undefined) throw new Error(`run ${id} cannot be carried on: ${why}`);
-    };
-    refuse();
-    saved = run.saved!;
-  } else {
-    if (meta === undefined) throw new Error(`run ${id} is not on the board`);
-    if (meta.resumedAs !== undefined) throw new Error(`run ${id} cannot be carried on: it was carried on as ${meta.resumedAs}: name that one`);
-    saved = {
-      provider: meta.provider ?? options.fallbackProvider ?? "codex",
-      sessionId: meta.sessionId ?? "",
-      cwd: meta.cwd ?? "",
-      ...(meta.args !== undefined && { args: meta.args }),
-    };
-  }
-  const named = change.gpus ?? (change.args === undefined ? undefined : gpuBudget(change.args));
-  const gpus = typeof named === "number" ? named : undefined;
-  let sessionId = saved.sessionId;
-  let parent: Agent;
-  try {
-    if (!sessionId) throw new Error("journal has no sessionId");
-    parent = await agentOf(sessionId);
-  } catch (error) {
-    if (options.openFallback !== undefined && saved.cwd) {
-      const opened = await options.openFallback(saved.cwd);
-      parent = opened.agent;
-      sessionId = opened.sessionId;
-    } else {
-      throw error;
-    }
-  }
-  // Someone else may have carried it on while the session was being opened: two runs must never share its branches.
-  if (run !== undefined) {
-    const why = refusal(board, run);
+/** Waves of a run that named no number (./loop/settings.ts), and those it gets more when it had used them up. */
+const WAVES = 3;
+
+export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}, { journals, fallbackProvider, openFallback }: ResumeOptions = {}): Promise<Started & { sessionId: string }> {
+  const look = () => {
+    const run = board.get(id);
+    const meta = journals !== undefined && hasJournal(journals, id) ? readJournalMeta(journals, id) : undefined;
+    if (run === undefined && meta === undefined) throw new Error(`run ${id} is not on the board`);
+    const why = refusal(run, meta);
     if (why !== undefined) throw new Error(`run ${id} cannot be carried on: ${why}`);
-  }
-  const kept: Record<string, unknown> = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
-  const prevValue = run?.value as { status?: string; waves?: number } | undefined;
-  const prevWaves = typeof prevValue?.waves === "number" ? prevValue.waves : (meta?.waves ?? 0);
-  const prevStatus = prevValue?.status ?? (meta?.stopPolicy === "after_queue" ? "after_queue" : undefined);
-  const currentMax = typeof kept.max_waves === "number" ? kept.max_waves : kept.max_waves === null ? null : 3;
-  if (change.moreWaves !== undefined && change.moreWaves > 0 && currentMax !== null) {
-    kept.max_waves = Math.max(prevWaves, currentMax) + change.moreWaves;
-  } else if (change.args?.max_waves === undefined && currentMax !== null && (prevStatus === "max_waves" || prevStatus === "after_queue")) {
-    kept.max_waves = Math.max(prevWaves, currentMax) + 3;
-  }
-  const args = gpus === undefined ? kept : withGpus(kept, gpus);
-  const started = workflows.run({ args, resume: id, ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
-  if (run !== undefined) board.resumedAs(id, started.runId);
-  if (options.journals !== undefined && hasJournal(options.journals, id)) {
-    markJournalResumed(options.journals, id, started.runId);
-  }
+    return { run, meta };
+  };
+  const { run, meta } = look();
+  const saved = run?.saved ?? { provider: meta!.provider ?? fallbackProvider, sessionId: meta!.sessionId!, cwd: meta!.cwd!, args: meta!.args };
+  const { agent: parent, sessionId } = await agentOf(saved.sessionId).then(
+    (agent) => ({ agent, sessionId: saved.sessionId }),
+    (error: unknown) => {
+      if (openFallback === undefined) throw error;
+      return openFallback(saved.cwd);
+    },
+  );
+  // Someone else may have carried it on while the session was being opened: two runs must never share its branches.
+  look();
+  const args: Record<string, unknown> & { max_waves?: number | null } = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
+  const { waves = meta?.waves ?? 0, status = meta?.stopPolicy } = (run?.value ?? {}) as { waves?: number; status?: string };
+  const usedUp = change.args?.max_waves === undefined && (status === "max_waves" || status === "after_queue");
+  const more = change.moreWaves ?? (usedUp ? WAVES : 0);
+  const { max_waves: limit = WAVES } = args;
+  if (more > 0 && limit !== null) args.max_waves = Math.max(waves, limit) + more;
+  const named = change.gpus ?? (change.args && gpuBudget(change.args));
+  const gpus = typeof named === "number" ? named : undefined;
+  const started = workflows.run({ args: gpus === undefined ? args : withGpus(args, gpus), resume: id, ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
+  board.resumedAs(id, started.runId);
+  if (meta !== undefined) markJournalResumed(journals!, id, started.runId);
   return { ...started, sessionId };
 }
 
@@ -136,7 +106,7 @@ export async function carryOn({ board, workflows, agentOf, journals, logger }: R
       throw new Error(`it stopped on a fatal environment error (${run.error ?? "fatal_env"}); fix the environment and run \`tack spur resume ${id}\``);
     }
     if (journals !== undefined && hasJournal(journals, id) && fruitless(journals, id) >= FRUITLESS) throw new Error(`it finished no step in its last ${FRUITLESS} starts; carry it on with \`tack spur resume ${id}\``);
-    const started = await resumeRun(board, workflows, agentOf, id);
+    const started = await resumeRun(board, workflows, agentOf, id, {}, { journals });
     started.result.catch(() => undefined);
     logger.info(`tack-spur: resumed run ${id} as ${started.runId} in session ${started.sessionId}`);
   } catch (error) {

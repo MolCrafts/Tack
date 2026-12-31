@@ -95,7 +95,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
 }
 
 /** Git cannot say: the loop goes by what the agents report. */
-export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined, head: async () => undefined };
+export const NO_GIT: Repository = { contains: async () => undefined, changed: async () => undefined, current: async () => undefined, head: async () => undefined, preflight: async () => undefined };
 
 export const ITEM: Record<"slug" | "kind" | "title" | "acceptance" | "benchmark", string> & { area?: string; backends?: string[] } = { slug: "df-mp2", kind: "capability", title: "DF-MP2", acceptance: "E within 1e-8", benchmark: "water" };
 

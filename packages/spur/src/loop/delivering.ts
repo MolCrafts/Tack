@@ -1,42 +1,27 @@
 /** Merging by an agent: one round at a time takes all branches that are green by then, or opens their pull requests. */
 import { PATIENCE } from "./calls.js";
-import { FatalRunError } from "./errors.js";
 import type { Lifecycle } from "./lifecycle.js";
-import type { Landings } from "./merged.js";
+import { type Landings, unlessFatal } from "./merged.js";
 import { MERGE_TRIES, type Queued, type Run } from "./run.js";
 import type { Deliver } from "./types.js";
 
-export function delivering(run: Run, { giveBack }: Lifecycle, { holds, land, movedOn }: Landings) {
-  const { state, settings, branch, calls, office, log, phase, begin, busy, mergeQueue, wake } = run;
+export function delivering(run: Run, { giveBack }: Lifecycle, { round, holds, land, movedOn }: Landings) {
+  const { state, settings, branch, calls, office, log, mergeQueue } = run;
   const { mergeBatch, deliver } = settings;
 
-  async function mergeRound(): Promise<void> {
-    const round = begin("merge");
-    phase("Deliver");
-    const batch: Queued[] = [];
-    state.merging = mergeQueue.splice(0, state.mergesLost >= MERGE_TRIES ? 1 : mergeBatch);
-    try {
-      for (const entry of state.merging) {
+  function mergeRound(): Promise<void> {
+    const taken = mergeQueue.slice(0, state.mergesLost >= MERGE_TRIES ? 1 : mergeBatch);
+    return round(taken, async (number) => {
+      const batch: Queued[] = [];
+      for (const entry of taken) {
         // Cut off between the merge and its record: there is nothing left to do for this one.
-        if (entry.task.begun && (await holds(entry.done))) land(entry, round);
+        if (entry.task.begun && (await holds(entry.done))) land(entry, number);
         else if (!(await movedOn(entry))) batch.push(entry);
       }
       state.merging = batch;
       if (batch.length === 0) return;
-      if (state.draining || state.halt === "fatal_env") {
-        mergeQueue.unshift(...batch);
-        return;
-      }
-      let answer: Deliver | null;
-      try {
-        answer = await office.deliver({ round, greens: batch.map((entry) => entry.done) });
-      } catch (error) {
-        if (error instanceof FatalRunError) {
-          mergeQueue.unshift(...batch);
-          return;
-        }
-        throw error;
-      }
+      const answer = await unlessFatal(office.deliver({ round: number, greens: batch.map((entry) => entry.done) }));
+      if (answer === undefined) return void mergeQueue.unshift(...batch);
       if (answer?.prs?.length) log(`PRs: ${answer.prs.join(" ")}`);
       state.merging = [];
       state.mergesLost = answer === null ? state.mergesLost + 1 : 0;
@@ -51,24 +36,20 @@ export function delivering(run: Run, { giveBack }: Lifecycle, { holds, land, mov
         const { slug } = done;
         const reported = answer?.merged.includes(slug) ?? false;
         const inside = inTarget.get(slug);
-        if (inside ?? reported) land(entry, round);
+        if (inside ?? reported) land(entry, number);
         else if (lost) mergeQueue.push(entry);
         else if (reported && (entry.doubted ?? 0) + 1 < MERGE_TRIES) {
-          log(`deliver-w${round} calls ${slug} merged, but ${branch} does not hold ${done.branch}: it is merged again`);
+          log(`deliver-w${number} calls ${slug} merged, but ${branch} does not hold ${done.branch}: it is merged again`);
           mergeQueue.push({ ...entry, doubted: (entry.doubted ?? 0) + 1 });
         } else giveBack(task, work, `${deliver === "merge" ? "merge" : "PR"} failed: ${why(answer, slug)}`);
       }
       if (lost && state.mergesLost >= PATIENCE) state.halt ??= "no_answers";
       else if (lost && mergeQueue.length > 0) {
-        log(`deliver-w${round} gave no answer: what it left out goes back to the merge queue`);
+        log(`deliver-w${number} gave no answer: what it left out goes back to the merge queue`);
         await calls.rest(state.mergesLost);
       }
       if (breaks) state.mergesLost = 0;
-    } finally {
-      state.merging = [];
-      busy.merge = false;
-      wake();
-    }
+    });
   }
   const why = (answer: Deliver | null, slug: string) => (answer === null ? "the merge step died" : (answer.reasons?.find((reason) => reason.slug === slug)?.why ?? answer.summary));
 

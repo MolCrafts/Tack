@@ -108,9 +108,9 @@ describe("a run's journal", () => {
   it("is found by the name of any run it carries on, also when it names itself", () => {
     const dir = mkdtempSync(join(tmpdir(), "spur-profile-"));
     Journal.open("one", { dir }).close();
-    Journal.open("two", { dir, from: "one" }).close();
     markJournalResumed(dir, "one", "two");
-    markJournalResumed(dir, "two", "two");
+    // It starts with all that the first one says, its own name included.
+    Journal.open("two", { dir, from: "one" }).close();
     expect(["one", "two", "none"].map((run) => latest(dir, run))).toEqual(["two", "two", "none"]);
   });
 
@@ -120,7 +120,7 @@ describe("a run's journal", () => {
   it("says per step, item, command and job where time and tokens went", () => {
     const job = { at: at(9), slug: "a", phase: "Implement", taskClass: "build" as const, jobRef: "j1", requested: {} as never, queueS: 60, runS: 120, outcome: "failed" as never };
     const p = profileOf([
-      { at: at(0), e: "run", v: 1, run: "one" },
+      { at: at(0), e: "run", run: "one" },
       { at: at(0), e: "begin", key: "a/0/impl-a" },
       { at: at(9), e: "resource", sample: job },
       { at: at(9), e: "resource", sample: job },
@@ -141,11 +141,11 @@ describe("a run's journal", () => {
 
   it("has the times of agents that say nothing about their inside, and of none that a restart cut off", () => {
     const p = profileOf([
-      { at: at(0), e: "run", v: 1, run: "one" },
+      { at: at(0), e: "run", run: "one" },
       { at: at(1), e: "begin", key: "a/0/impl-a" },
       spent(6, "impl-a", 300_000, { profile: undefined }),
       { at: at(6), e: "begin", key: "a/0/review-a" },
-      { at: at(7), e: "run", v: 1, run: "two", from: "one" },
+      { at: at(7), e: "run", run: "two", from: "one" },
     ]);
     expect(p).toMatchObject({ untold: 1, going: [], steps: [{ name: "impl", minutes: 5, agents: 1 }], items: [{ name: "a" }] });
     expect(renderProfile(p)).toContain("only their times count");

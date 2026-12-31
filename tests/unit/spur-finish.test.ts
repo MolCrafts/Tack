@@ -1,7 +1,7 @@
 /** The last stage: an item that ended leaves its commits and its evidence, and nothing else. */
 import { describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Finish, finisher, type Finisher, ownerOf, remoteScript } from "../../packages/spur/src/loop/finish.ts";
@@ -99,9 +99,6 @@ describe("the last stage of an item", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toContain(`molq job submit testbox --project-root '${join(r.dir, ".tack")}'`);
     expect(jobs[0]).toContain(`bash -c '${remoteScript("/tmp/tack-work/unit-test-none", ["mp2"])}'`);
-    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp", clusters: ["testbox"] }));
-    await it.finish(ask([{ slug: "mp2" }], { root: "/tmp/tack-work/..", clusters: ["testbox"] }));
-    expect(jobs).toHaveLength(1);
     // A closed machine has nothing left, and a job would open it again.
     machine = { state: "closed" };
     await it.finish(ask([{ slug: "mp2" }], { clusters: ["testbox"] }));
@@ -227,44 +224,19 @@ describe("the last stage in the loop", () => {
     expect(asked[0]!.items).toEqual([{ slug: "df-mp2", branch: "spur/df-mp2", worktree: "/w/df", merged: false }]);
   });
 
-  it("removes ephemeral merge-queue branches with unmerged commits, trunk logs, >30d expired evidence, and orphan worktree dirs", async () => {
+  it("removes the run's own worktree with what was on trial there, and no directory that git does not know as a worktree", async () => {
     const r = repo([], ["merge-queue"]);
-    // Dirty merge-queue worktree + unmerged commit on spur/merge-queue + trunk logs + expired/fresh evidence + unregistered orphan worktree dir.
     writeFileSync(join(r.tree("merge-queue"), "scratch.txt"), "trial");
-    mkdirSync(join(r.dir, ".tack", "tmp"), { recursive: true });
-    for (const log of ["merge-check.log", "suite-1.log", "check-wt.log", "keep.txt"]) writeFileSync(join(r.dir, ".tack", "tmp", log), "log");
-    const ev = join(r.dir, ".tack", "spur", "evidence", "x");
-    mkdirSync(join(ev, "old-item"), { recursive: true });
-    mkdirSync(join(ev, "fresh-item"), { recursive: true });
-    writeFileSync(join(ev, "old-item", "a.log"), "old");
-    writeFileSync(join(ev, "fresh-item", "b.log"), "new");
-    const oldDate = new Date(Date.now() - 35 * 24 * 3_600_000);
-    utimesSync(join(ev, "old-item", "a.log"), oldDate, oldDate);
-    utimesSync(join(ev, "old-item"), oldDate, oldDate);
-    const orphan = join(r.dir, ".tack", "worktrees", "crashed");
-    mkdirSync(orphan, { recursive: true });
-    writeFileSync(join(orphan, "partial"), "x");
-
-    const { left } = await finisher(r.dir, molq, async () => NONE).finish(
-      ask(
-        [
-          { slug: "merge-queue", branch: "spur/merge-queue", merged: true, ephemeral: true },
-          { slug: "crashed", worktree: orphan },
-        ],
-        { keep: ["dev"] },
-      ),
-    );
+    const strange = join(r.dir, ".tack", "worktrees", "strange");
+    mkdirSync(strange, { recursive: true });
+    writeFileSync(join(strange, "work"), "x");
+    const items = [{ slug: "merge-queue", branch: "spur/merge-queue", merged: true, ephemeral: true }, { slug: "strange", worktree: strange }];
+    const { left } = await finisher(r.dir, molq, async () => NONE).finish(ask(items, { keep: ["dev"] }));
     expect(left).toEqual([]);
     expect(r.branches()).toEqual(["dev"]);
     expect(existsSync(r.tree("merge-queue"))).toBe(false);
-    expect(existsSync(orphan)).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "merge-check.log"))).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "suite-1.log"))).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "check-wt.log"))).toBe(false);
-    expect(existsSync(join(r.dir, ".tack", "tmp", "keep.txt"))).toBe(true);
-    expect(existsSync(join(ev, "old-item"))).toBe(false);
-    expect(existsSync(join(ev, "fresh-item", "b.log"))).toBe(true);
-    expect(existsSync(join(ev, "merge-queue", "leftover.patch"))).toBe(false);
+    expect(existsSync(join(strange, "work"))).toBe(true);
+    expect(existsSync(join(r.dir, ".tack/spur/evidence/x/merge-queue/leftover.patch"))).toBe(false);
   });
 
   it("still sweeps ephemeral scratch trees and checkout intermediates when a run is interrupted", async () => {

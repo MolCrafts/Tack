@@ -43,10 +43,12 @@ export interface Place {
   prefix: string;
 }
 
-export const placeOf = ({ root, common }: Checkout, args: { target_branch?: unknown; branch_prefix?: unknown } = {}): Place => {
-  const target = String(args.target_branch ?? "") || git(root, "symbolic-ref", "--short", "HEAD");
-  return { root, common, ...(target !== undefined && { target }), prefix: String(args.branch_prefix ?? "spur/") };
-};
+export const placeOf = ({ root, common }: Checkout, { target_branch, branch_prefix }: { target_branch?: unknown; branch_prefix?: unknown } = {}): Place => ({
+  root,
+  common,
+  target: String(target_branch ?? "") || git(root, "symbolic-ref", "--short", "HEAD"),
+  prefix: String(branch_prefix ?? "spur/"),
+});
 
 /** Two such runs would merge past each other or share worktrees: in one checkout always, in two of one repository when they have a branch in common. */
 export const clash = (a: Place, b: Place): boolean => a.root === b.root || (a.common === b.common && ((a.target !== undefined && a.target === b.target) || a.prefix === b.prefix));

@@ -480,7 +480,7 @@ describe("chief local changes", () => {
       call: async ({ label }) => label.startsWith("culprits-")
         ? { cause: "branches", summary: "bad", culprits: [{ slug: "c", why: "repair it" }] }
         : { branch: "dev" },
-    }, { settings: readSettings({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk, wait: async () => {}, cwd: tmpdir(), backlog: local, finisher: NOTHING_LEFT, measures: () => undefined });
+    }, { settings: readSettings({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: { ...NO_GIT, contains: async (commit, merge) => commit === merge }, journal, trunk: () => trunk, wait: async () => {}, cwd: tmpdir(), backlog: local, finisher: NOTHING_LEFT, measures: () => undefined });
     if ("stopped" in run) throw Error("setup failed");
     const items = lifecycle(run);
     const merges = merging(run, items, landings(run, items), lastly(run));

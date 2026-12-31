@@ -9,7 +9,7 @@
  * step that has an answer returns it at once, so the item is back where it was.
  * A step done anew makes the answers after it stale: they judged other code.
  */
-import { appendFileSync, closeSync, fsyncSync, linkSync, renameSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProfile } from "@tack/devkit";
 import type { Change } from "./chief-change.js";
@@ -19,14 +19,12 @@ import type { ResourceObservation } from "./pareto.js";
 import type { Tuned } from "./tuning.js";
 import { decided, type Done, type Item, OWNER, type Report, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
 
-export const JOURNAL_VERSION = 1;
-
 /** The rounds that serve the whole run. */
 export type Office = "census" | "merge" | "close" | "chief";
 
 export type Entry =
   | { e: "chief_change"; change: Change }
-  | { e: "run"; v: number; run: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string }
+  | { e: "run"; run: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string }
   | { e: "stop_policy"; policy: StopPolicy }
   | { e: "resumed_as"; run: string }
   | { e: "begin"; key: string }
@@ -43,9 +41,9 @@ export type Entry =
   | ({ e: "tuned" } & Tuned)
   /** A part of an area has a lead of its own from here on. */
   | ({ e: "area" } & NewArea)
-  /** Verified green item waiting in the merge queue, restorable directly on restart. */
+  /** Verified: it waits for its merge. `targetHead`: where the target branch was, for a merge by an agent. */
   | { e: "verified"; slug: string; fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }
-  /** Complete suites finished on this target commit. `onlyKnown` is true when every failure was already accounted for in `knownRed`. */
+  /** The complete suites ran on this commit; when all passed, nothing is broken any more. `onlyKnown`: every failure was one of a `broken`. */
   | { e: "suite"; commit: string; ok: boolean; reds: number; onlyKnown?: boolean; minutes?: number }
   | { e: "queued"; item: Item; round: number }
   | { e: "census"; round: number; gaps: number }
@@ -54,18 +52,16 @@ export type Entry =
   | { e: "left"; slug: string }
   /** What this item waited for was decided; `without`: prerequisites it goes on without. */
   | { e: "decided"; slug: string; text: string; without?: string[] }
-  /** Item was parked before any branch/retry existed (e.g. Research waits_for OWNER or cycle). */
+  /** It was set aside before it had a branch. */
   | { e: "parked"; slug: string; on: string[]; why: string }
-  /** Dynamic prerequisite edges discovered for `slug`. */
+  /** All that is known to come before it. */
   | { e: "deps"; slug: string; after: string[] }
-  /** Parsed job/log resource observation for Spur's Pareto allocator. */
+  /** What a job used (./pareto.ts). */
   | { e: "resource"; sample: ResourceObservation }
   /** A merge met conflicts in these files. */
   | { e: "clash"; files: string[] }
   /** A merge broke these tests on the target branch and could not be taken out of it. */
   | { e: "broken"; slug: string; tests: string[]; why: string }
-  /** The complete suites passed again. */
-  | { e: "mended" }
   /** How many agents work at once from here on. */
   | { e: "places"; size: number }
   /** These failures of the quick check stopped this item at its merge. */
@@ -79,6 +75,8 @@ export type Entry =
 
 export type Written = Entry & { at: string };
 
+type Of<E extends Entry["e"]> = Omit<Extract<Entry, { e: E }>, "e">;
+
 /** What an earlier part of the run left: read once, when it is carried on. */
 export interface Past {
   /** Items taken and not finished, those whose steps came furthest first. `written`: an agent has reported code for it. */
@@ -86,10 +84,9 @@ export interface Past {
   settled: Settled[];
   /** Every item the run ever took. */
   taken: Record<string, { item: Item; round: number }>;
-  chief?: Omit<Extract<Entry, { e: "chief" }>, "e">;
+  chief?: Of<"chief">;
   /** Areas the chief set up. */
   areas: NewArea[];
-  /** What the chief set for the agents. */
   tuned?: Tuned;
   /** How many of `settled` the ledger already has. */
   closed: number;
@@ -104,14 +101,11 @@ export interface Past {
   tripped: Record<string, string[]>;
   /** The tests that fail on the target branch until these items are repaired. */
   broken: Record<string, { tests: string[]; why: string }>;
-  /** Green items already verified and queued for merge before the run stopped. */
-  verified: Record<string, { fp: string; done: Done; settledTimes?: number; unchecked?: boolean; targetHead?: string }>;
-  /** Dynamic dependency edges (`slug -> prerequisite slugs`) persisted across restarts. */
+  verified: Record<string, Omit<Of<"verified">, "slug">>;
+  /** What comes before each item. */
   deps: Record<string, string[]>;
-  /** Historical resource observations persisted across restarts for Pareto allocation. */
   resources: ResourceObservation[];
-  /** Most recent complete suite result recorded in the journal. */
-  lastSuite?: { commit: string; ok: boolean; reds: number; onlyKnown?: boolean };
+  lastSuite?: Of<"suite">;
   /** How long the complete suites took when they passed first. */
   suiteMinutes?: number;
   /** How many agents worked at once at the end. */
@@ -120,21 +114,8 @@ export interface Past {
   owed: Ended[];
   /** Agent calls made. */
   calls: number;
-  /** Present when resuming from a journal written by a different `@tack/spur` version. */
+  /** Another version of spur wrote the last part. */
   versionUpgrade?: { from: string; to: string };
-}
-
-/** Portable metadata stored in the journal so runs can still resume if `board.json` was cleared across versions. */
-export interface JournalMeta {
-  args?: unknown;
-  appVersion?: string;
-  cwd?: string;
-  provider?: string;
-  sessionId?: string;
-  stopPolicy?: StopPolicy;
-  waves?: number;
-  startedAt?: string;
-  resumedAs?: string;
 }
 
 export interface NewArea {
@@ -148,20 +129,15 @@ export interface NewArea {
 export const stepKey = (slug: string, retry: Retry | undefined, label: string): string => `${slug}/${retry?.attempt ?? 0}${retry?.waited ? `w${retry.waited}` : ""}/${label}`;
 
 export function parse(text: string): Written[] {
-  const out: Written[] = [];
-  for (const line of text.split("\n")) {
-    if (line === "") continue;
+  return text.split("\n").flatMap((line) => {
+    if (line === "") return [];
     try {
-      out.push(JSON.parse(line) as Written);
+      return [JSON.parse(line) as Written];
     } catch {
       // The process died while writing this line: that step has no answer yet.
+      return [];
     }
-  }
-  const head = out[0];
-  if (head !== undefined && (head.e !== "run" || typeof head.v !== "number" || head.v < JOURNAL_VERSION)) {
-    throw new Error(`this spur journal is not of version ${JOURNAL_VERSION}`);
-  }
-  return out;
+  });
 }
 
 /** An answer and its place in the journal: a later one was given later. */
@@ -170,90 +146,66 @@ export interface Kept {
   at: number;
 }
 
+/** What a journal says of the part of the run that writes it. */
+type Origin = Omit<Of<"run">, "run">;
+
 export class Journal {
-  /** The last answer and the last begin of each step, with their place in the journal. */
+  /** The last answer, the last begin and the last agent of each step, with their place in the journal; the newest agent at the end. */
   private readonly answers = new Map<string, Kept>();
   private readonly started = new Map<string, number>();
-  /** Who worked on each step last, in an earlier part of the run. */
-  private readonly before = new Map<string, Worker>();
-  /** Who worked on each step last, the newest at the end; not those of another version of Tack. */
-  private readonly workers = new Map<string, Worker>();
+  private readonly workers = new Map<string, { worker: Worker; at: number }>();
+  /** Where this part of the run begins. */
+  private readonly from: number;
+
   private constructor(
     private readonly entries: Written[],
     private file: number | undefined,
-    readonly path?: string,
-    private readonly versionUpgrade?: { from: string; to: string },
+    readonly path: string | undefined,
+    private readonly versionUpgrade: Past["versionUpgrade"],
   ) {
-    entries.forEach((entry, at) => {
-      this.index(entry, at);
-      if (versionUpgrade === undefined) {
-        if (entry.e === "agent") this.before.set(entry.key, entry.worker);
-        else if (entry.e === "begin") this.before.delete(entry.key);
-      }
-    });
+    entries.forEach((entry, at) => this.index(entry, at));
+    this.from = entries.length;
+    // Another version may not go on in the conversations of this one.
     if (versionUpgrade !== undefined) this.workers.clear();
   }
 
   /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
-  static open(run: string, options: { dir?: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string } = {}): Journal {
-    const { dir, from, args, appVersion, cwd, provider, sessionId } = options;
+  static open(run: string, { dir, ...origin }: Origin & { dir?: string } = {}): Journal {
+    const { from, appVersion } = origin;
     if (from !== undefined && dir === undefined) throw new Error("spur keeps no journals here (persist is off): there is nothing to carry on");
-    const past = from === undefined ? [] : parse(readFileSync(journalPath(dir!, from), "utf8"));
-    let prevVersion: string | undefined;
-    for (let i = past.length - 1; i >= 0; i--) {
-      const entry = past[i];
-      if (entry?.e === "run" && entry.appVersion !== undefined) {
-        prevVersion = entry.appVersion;
-        break;
-      }
-    }
-    const versionUpgrade = appVersion !== undefined && prevVersion !== undefined && prevVersion !== appVersion ? { from: prevVersion, to: appVersion } : undefined;
+    const past = from === undefined ? [] : readJournal(dir!, from);
+    const before = past.findLast((entry) => entry.e === "run")?.appVersion;
+    const path = dir && journalPath(dir, run);
     let file: number | undefined;
-    if (dir !== undefined) {
-      const path = journalPath(dir, run);
+    if (path) {
       mkdirSync(dirname(path), { recursive: true });
-      prune(dir);
+      prune(dirname(path));
       file = openSync(path, "ax", 0o600);
-      if (past.length > 0) appendFileSync(file, `${past.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      appendFileSync(file, past.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
     }
-    const journal = new Journal(past, file, dir && journalPath(dir, run), versionUpgrade);
-    journal.write({
-      e: "run",
-      v: JOURNAL_VERSION,
-      run,
-      ...(from !== undefined && { from }),
-      ...(args !== undefined && { args }),
-      ...(appVersion !== undefined && { appVersion }),
-      ...(cwd !== undefined && { cwd }),
-      ...(provider !== undefined && { provider }),
-      ...(sessionId !== undefined && { sessionId }),
-    });
+    const journal = new Journal(past, file, path, before && appVersion && before !== appVersion ? { from: before, to: appVersion } : undefined);
+    journal.write({ e: "run", run, ...origin });
     return journal;
   }
 
   write(entry: Entry): void {
     const written: Written = { at: new Date().toISOString(), ...entry };
     this.index(entry, this.entries.push(written) - 1);
-    if (this.file !== undefined) {
-      appendFileSync(this.file, `${JSON.stringify(written)}\n`);
-      if (entry.e === "chief_change") fsyncSync(this.file);
-    }
+    if (this.file === undefined) return;
+    appendFileSync(this.file, `${JSON.stringify(written)}\n`);
+    if (entry.e === "chief_change") fsyncSync(this.file);
   }
 
   /** A hard link keeps exactly one journal per pending branch through both
    * prune and tidy. A new run takes it over only after syncing its first event. */
   pin(path: string): void {
-    if (!this.path || this.file === undefined) throw new Error("chief_change requires a durable journal");
     const next = path + ".next";
     rmSync(next, { force: true });
-    linkSync(this.path, next);
+    linkSync(this.path!, next);
     renameSync(next, path);
     const dir = openSync(dirname(path), "r");
-    try {
-      fsyncSync(dir);
-    } finally {
-      closeSync(dir);
-    }
+    fsyncSync(dir);
+    closeSync(dir);
   }
 
   /** All there is, that of the runs this one carries on included. */
@@ -272,13 +224,12 @@ export class Journal {
 
   /** The agent that took a step last. */
   worker(key: string): Worker | undefined {
-    return this.workers.get(key);
+    return this.workers.get(key)?.worker;
   }
 
   /** The agent that took a step with such a key last. */
   lastWorker(prefix: string): Worker | undefined {
-    const key = [...this.workers.keys()].findLast((one) => one.startsWith(prefix));
-    return key === undefined ? undefined : this.workers.get(key);
+    return [...this.workers].findLast(([key]) => key.startsWith(prefix))?.[1].worker;
   }
 
   /** What the leads ruled, oldest first. */
@@ -296,9 +247,8 @@ export class Journal {
 
   /** The agent the end of the last part of the run cut off on this step; only once, so that a conversation that is broken is not opened again and again. */
   cutOffWorker(key: string): Worker | undefined {
-    const worker = this.cutOff(key) ? this.before.get(key) : undefined;
-    this.before.delete(key);
-    return worker;
+    const last = this.workers.get(key);
+    return last !== undefined && last.at < this.from && last.at > this.started.get(key)! && this.cutOff(key) ? last.worker : undefined;
   }
 
   /** An agent was asked for this step, whether it answered or not. */
@@ -312,98 +262,70 @@ export class Journal {
   }
 
   past(): Past {
-    const items = new Map<string, Past["open"][number]>();
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, ...(this.versionUpgrade !== undefined && { versionUpgrade: this.versionUpgrade }) };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, versionUpgrade: this.versionUpgrade };
+    /** Every item, and those that are not finished. */
+    const items: Record<string, Past["open"][number]> = {};
+    const open = new Set<string>();
     for (const entry of this.entries) {
       if (entry.e === "queued") {
-        items.set(entry.item.slug, { item: entry.item, round: entry.round, steps: 0 });
-        past.taken[entry.item.slug] = { item: entry.item, round: entry.round };
-        delete past.verified[entry.item.slug];
-      } else if (entry.e === "verified") {
-        past.verified[entry.slug] = {
-          fp: entry.fp,
-          done: entry.done,
-          ...(entry.settledTimes !== undefined && { settledTimes: entry.settledTimes }),
-          ...(entry.unchecked !== undefined && { unchecked: entry.unchecked }),
-          ...(entry.targetHead !== undefined && { targetHead: entry.targetHead }),
-        };
-      } else if (entry.e === "suite") {
-        past.lastSuite = { commit: entry.commit, ok: entry.ok, reds: entry.reds, ...(entry.onlyKnown !== undefined && { onlyKnown: entry.onlyKnown }) };
-        if (entry.ok) past.suiteMinutes ??= entry.minutes;
+        const { slug } = entry.item;
+        items[slug] = { item: entry.item, round: entry.round, steps: 0 };
+        open.add(slug);
+        delete past.verified[slug];
+      } else if (entry.e === "verified") past.verified[entry.slug] = entry;
+      else if (entry.e === "suite") {
+        past.lastSuite = entry;
+        if (entry.ok) [past.suiteMinutes, past.broken] = [past.suiteMinutes ?? entry.minutes, {}];
       } else if (entry.e === "begin") past.calls += 1;
       else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
-      else if (entry.e === "chief") {
-        const { e: _, at: _at, ...chief } = entry;
-        past.chief = chief;
-      } else if (entry.e === "area") {
-        const { e: _, at: _at, ...area } = entry;
-        past.areas.push(area);
-        for (const slug of area.slugs)
-          for (const one of [items.get(slug), past.taken[slug]]) if (one !== undefined) one.item = { ...one.item, area: area.id };
-      } else if (entry.e === "tuned") past.tuned = { advice: entry.advice, effort: entry.effort, rounds: entry.rounds };
+      else if (entry.e === "chief") past.chief = entry;
+      else if (entry.e === "area") {
+        const { id, name, from, slugs } = entry;
+        past.areas.push({ id, name, from, slugs });
+        for (const slug of slugs) if (items[slug] !== undefined) items[slug].item = { ...items[slug].item, area: id };
+      } else if (entry.e === "tuned") past.tuned = entry;
       else if (entry.e === "round") past.rounds[entry.office] = entry.round;
       else if (entry.e === "settled") {
-        const { slug } = entry.settled;
-        past.settled.push(entry.settled);
+        const { settled, retry, on } = entry;
+        const { slug } = settled;
+        past.settled.push(settled);
         delete past.verified[slug];
-        if (entry.settled.outcome === "merged") for (const one of [slug, ...(entry.settled.note.closes ?? [])]) delete past.broken[one];
-        if (entry.retry === undefined) items.delete(slug);
-        else {
-          // A merged item that was taken out of the target branch again is open once more.
-          const open = items.get(slug) ?? (past.taken[slug] && { ...past.taken[slug], steps: 0 });
-          if (open !== undefined) {
-            items.set(slug, open);
-            open.retry = entry.retry;
-            open.on = entry.on;
-          }
-        }
+        if (settled.outcome === "merged") for (const one of [slug, ...(settled.note.closes ?? [])]) delete past.broken[one];
+        // A merged item that was taken out of the target branch again is open once more.
+        if (retry !== undefined) Object.assign(items[slug]!, { retry, on, why: undefined });
+        if (retry !== undefined) open.add(slug);
+        else open.delete(slug);
       } else if (entry.e === "left") {
-        items.delete(entry.slug);
+        open.delete(entry.slug);
         delete past.verified[entry.slug];
-      }
-      else if (entry.e === "parked") {
-        const open = items.get(entry.slug);
-        if (open !== undefined) [open.on, open.why] = [entry.on, entry.why];
-      } else if (entry.e === "decided") {
+      } else if (entry.e === "parked") Object.assign(items[entry.slug]!, { on: entry.on, why: entry.why });
+      else if (entry.e === "decided") {
         const { slug, text, without = [] } = entry;
-        const open = items.get(slug);
-        if (past.deps[slug] !== undefined) past.deps[slug] = past.deps[slug].filter((one) => !without.includes(one));
-        if (open !== undefined) {
-          if (open.retry !== undefined) open.retry = decided(open.retry, text);
-          else open.item = { ...open.item, decision: text };
-          open.item = { ...open.item, after: open.item.after?.filter((one) => !without.includes(one)) };
-          open.on = open.on?.filter((one) => one !== OWNER && !without.includes(one));
-          delete open.why;
-        }
+        const wanted = (one: string) => !without.includes(one);
+        const one = items[slug]!;
+        if (one.retry !== undefined) one.retry = decided(one.retry, text);
+        one.item = { ...one.item, after: one.item.after?.filter(wanted), ...(one.retry === undefined && { decision: text }) };
+        one.on = one.on?.filter((other) => other !== OWNER && wanted(other));
+        one.why = undefined;
+        past.deps[slug] = past.deps[slug]?.filter(wanted) ?? [];
       } else if (entry.e === "deps") {
-        past.deps[entry.slug] = [...new Set([...(past.deps[entry.slug] ?? []), ...entry.after])];
-        const open = items.get(entry.slug);
-        if (open !== undefined) open.item = { ...open.item, after: past.deps[entry.slug] };
-        if (past.taken[entry.slug] !== undefined) past.taken[entry.slug]!.item = { ...past.taken[entry.slug]!.item, after: past.deps[entry.slug] };
+        past.deps[entry.slug] = entry.after;
+        items[entry.slug]!.item = { ...items[entry.slug]!.item, after: entry.after };
       } else if (entry.e === "resource") past.resources.push(entry.sample);
       else if (entry.e === "clash") for (const file of entry.files) past.clashes[file] = (past.clashes[file] ?? 0) + 1;
       else if (entry.e === "broken") past.broken[entry.slug] = { tests: entry.tests, why: entry.why };
-      else if (entry.e === "mended") past.broken = {};
       else if (entry.e === "owed") past.owed = entry.items;
       else if (entry.e === "places") past.places = entry.size;
-      else if (entry.e === "tripped") for (const one of entry.over) past.tripped[one] = [...new Set([...(past.tripped[one] ?? []), entry.slug])];
-      else if (entry.e === "closed") {
-        past.closed = entry.upto;
-        past.sightings = entry.sightings;
-        past.proposed = entry.proposed;
-        past.regressions = entry.regressions;
-      }
+      else if (entry.e === "tripped") for (const one of entry.over) past.tripped[one] = [...(past.tripped[one] ?? []), entry.slug];
+      else if (entry.e === "closed") ({ upto: past.closed, sightings: past.sightings, proposed: past.proposed, regressions: past.regressions } = entry);
     }
-    for (const open of items.values()) {
-      const prefix = stepKey(open.item.slug, open.retry, "");
-      for (const key of this.answers.keys()) {
-        if (!key.startsWith(prefix)) continue;
-        open.steps += 1;
-        if (key.startsWith(`${prefix}impl-`)) open.written = true;
-      }
-    }
-    past.open = [...items.values()].sort((a, b) => b.steps - a.steps);
+    past.taken = items;
+    past.open = [...open].map((slug) => {
+      const prefix = stepKey(slug, items[slug]!.retry, "");
+      const steps = [...this.answers.keys()].filter((key) => key.startsWith(prefix));
+      return { ...items[slug]!, steps: steps.length, written: steps.some((key) => key.startsWith(`${prefix}impl-`)) };
+    }).sort((a, b) => b.steps - a.steps);
     return past;
   }
 
@@ -412,7 +334,7 @@ export class Journal {
     else if (entry.e === "begin") this.started.set(entry.key, at);
     else if (entry.e === "agent") {
       this.workers.delete(entry.key);
-      this.workers.set(entry.key, entry.worker);
+      this.workers.set(entry.key, { worker: entry.worker, at });
     }
   }
 }
@@ -422,77 +344,45 @@ export function journalPath(dir: string, run: string): string {
   return join(dir, `${run}.jsonl`);
 }
 
-export function hasJournal(dir: string, run: string): boolean {
-  try {
-    return statSync(journalPath(dir, run)).size > 0;
-  } catch {
-    return false;
-  }
-}
+export const hasJournal = (dir: string, run: string): boolean => (statSync(journalPath(dir, run), { throwIfNoEntry: false })?.size ?? 0) > 0;
 
 /** All that a run wrote, that of the runs it carries on included. */
-export function readJournal(dir: string, run: string): Written[] {
-  return parse(readFileSync(journalPath(dir, run), "utf8"));
-}
+export const readJournal = (dir: string, run: string): Written[] => parse(readFileSync(journalPath(dir, run), "utf8"));
 
 /** The run that carried this one on last, or itself. */
 export function latest(dir: string, run: string): string {
-  const seen = new Set([run]);
-  for (let id = run; ; ) {
-    const next = readJournalMeta(dir, id)?.resumedAs;
-    // A journal starts with all that the run before it wrote, so it may name itself.
-    if (next === undefined || seen.has(next) || !hasJournal(dir, next)) return id;
-    seen.add(next);
-    id = next;
-  }
+  const next = hasJournal(dir, run) ? readJournalMeta(dir, run).resumedAs : undefined;
+  return next !== undefined && hasJournal(dir, next) ? latest(dir, next) : run;
 }
 
-/** Read portable run metadata from a journal file even if `board.json` was cleared across versions. */
-export function readJournalMeta(dir: string, run: string): JournalMeta | undefined {
-  let entries: Written[];
-  try {
-    entries = parse(readFileSync(journalPath(dir, run), "utf8"));
-  } catch {
-    return undefined;
-  }
-  const meta: JournalMeta = {};
-  for (const entry of entries) {
-    if (entry.e === "run") {
-      meta.startedAt ??= entry.at;
-      if (entry.args !== undefined) meta.args = entry.args;
-      if (entry.appVersion !== undefined) meta.appVersion = entry.appVersion;
-      if (entry.cwd !== undefined) meta.cwd = entry.cwd;
-      if (entry.provider !== undefined) meta.provider = entry.provider;
-      if (entry.sessionId !== undefined) meta.sessionId = entry.sessionId;
-    } else if (entry.e === "stop_policy") {
-      meta.stopPolicy = entry.policy;
-    } else if (entry.e === "census") {
-      meta.waves = entry.round;
-    } else if (entry.e === "resumed_as") {
-      meta.resumedAs = entry.run;
-    }
-  }
-  return meta;
+export type JournalMeta = ReturnType<typeof readJournalMeta>;
+
+/** What a journal says of its run, for one that the board has forgotten. */
+export function readJournalMeta(dir: string, run: string) {
+  const entries = readJournal(dir, run);
+  // Before it stands what the runs it carries on wrote.
+  const own = entries.slice(entries.findLastIndex(({ e }) => e === "run"));
+  return {
+    ...own.find((entry) => entry.e === "run"),
+    startedAt: entries[0]?.at,
+    stopPolicy: own.findLast((entry) => entry.e === "stop_policy")?.policy,
+    waves: entries.findLast((entry) => entry.e === "census")?.round,
+    resumedAs: own.findLast((entry) => entry.e === "resumed_as")?.run,
+  };
 }
 
-/** Record on `<from>.jsonl` that `<to>` took over so boardless cross-version resumes never double-start the same journal. */
-export function markJournalResumed(dir: string, from: string, to: string): void {
-  const path = journalPath(dir, from);
-  if (!hasJournal(dir, from)) return;
-  appendFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), e: "resumed_as", run: to })}\n`);
-}
+/** Says in the journal of `from` that `to` took over, so that nobody carries it on twice, also where the board has forgotten it. */
+export const markJournalResumed = (dir: string, from: string, to: string): void =>
+  // Its last line may be half written.
+  appendFileSync(journalPath(dir, from), `\n${JSON.stringify({ at: new Date().toISOString(), e: "resumed_as", run: to })}\n`);
 
 /** How many times in a row the run was carried on, or begun, without one step being finished. */
 export function fruitless(dir: string, run: string): number {
-  let times = 0;
-  for (const entry of parse(readFileSync(journalPath(dir, run), "utf8"))) {
-    if (entry.e === "run") times += 1;
-    else if (entry.e === "answer") times = 0;
-  }
-  return times;
+  const entries = readJournal(dir, run);
+  return entries.slice(entries.findLastIndex(({ e }) => e === "answer") + 1).filter(({ e }) => e === "run").length;
 }
 
-/** Journals kept, newest first: as many as the board keeps runs. */
+/** Journals kept, the newest. */
 const KEEP = 50;
 
 function prune(dir: string): void {
@@ -500,5 +390,5 @@ function prune(dir: string): void {
     .filter((name) => name.endsWith(".jsonl"))
     .map((name) => ({ path: join(dir, name), at: statSync(join(dir, name)).mtimeMs }))
     .sort((a, b) => b.at - a.at);
-  for (const { path } of all.slice(KEEP)) rmSync(path);
+  for (const { path } of all.slice(KEEP)) rmSync(path, { force: true });
 }

@@ -45,7 +45,7 @@ function world(slugs: string[]) {
   const merged = new Set<string>();
   const merges: string[] = [];
   const own = (label: string) => slugs.find((slug) => label.split("-").includes(slug));
-  const git: Repository = { contains: async (_target, branch) => merged.has(branch), changed: async () => [], head: async () => undefined };
+  const git: Repository = { ...NO_GIT, contains: async (_target, branch) => merged.has(branch), changed: async () => [] };
   const base = happy({
     census: () => {
       const open = slugs.filter((slug) => !merged.has(`spur/${slug}`));
@@ -301,8 +301,6 @@ describe("carrying a run on", () => {
     expect(() => Journal.open("two", { dir, from: "one" })).toThrow(/ENOENT/);
     expect(() => Journal.open("two", { from: "one" })).toThrow(/persist is off/);
     expect(() => journalPath(dir, "../board")).toThrow(/not a run id/);
-    writeFileSync(journalPath(dir, "old"), '{"e":"run","v":0,"run":"old"}\n');
-    expect(() => Journal.open("two", { dir, from: "old" })).toThrow(/not of version 1/);
 
     const w = world(["a"]);
     const slow: Reply = (prompt, label) => (label.startsWith("review-") ? taking(80) : label.startsWith("lead-") ? ruling(({ kind }) => (kind === "stuck" ? { text: "another layout" } : undefined))(prompt) : w.reply(prompt, label));
