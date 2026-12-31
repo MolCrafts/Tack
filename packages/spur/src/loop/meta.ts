@@ -2,7 +2,6 @@
 export interface WorkflowMeta {
   name: string;
   description: string;
-  whenToUse?: string;
   phases?: { title: string; detail?: string }[];
 }
 
@@ -10,7 +9,6 @@ export const LOOP: WorkflowMeta = {
   name: "spur",
   description:
     "Autonomous development towards a goal: a census finds what is needed, a lead for each area takes the items on, one worker does each of them, a reviewer checks it, and it is merged or opened as a PR",
-  whenToUse: "Unattended development of a code base. Pass target and goal; with a reference implementation, oracle: then accuracy and speed are held to it. Backends default to cpu plus the GPUs of this machine.",
   phases: [
     { title: "Census", detail: "the needs: gaps against the goal and the reference, made into items with what each depends on" },
     { title: "Lead", detail: "one lead per area: takes items on and says how much each needs, answers questions, changes the design where an item is stuck, and says what is merged" },

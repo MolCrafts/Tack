@@ -82,6 +82,7 @@ describe("a run's journal", () => {
     const asked: string[] = [];
     const calls = new Calls({
       journal, places: new Places(1), log: () => {}, wait: async () => {}, signal: new AbortController().signal,
+      effort: () => undefined, queued: () => {}, first: () => false, onFatal: () => {},
       call: async (request) => {
         asked.push(request.label);
         request.profiled?.(profile);

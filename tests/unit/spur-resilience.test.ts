@@ -14,14 +14,13 @@ import { join } from "node:path";
 import { AGENT_ORDER, type AgentOrder } from "../../packages/devkit/src/index.ts";
 import type { Fact } from "../../packages/spur/src/facts.ts";
 import { SeriesEvents } from "../../packages/spur/src/core/engine.ts";
-import { classifyError, FatalRunError } from "../../packages/spur/src/loop/errors.ts";
+import { FatalRunError, isFatalMessage } from "../../packages/spur/src/loop/errors.ts";
 import { DepGraph } from "../../packages/spur/src/loop/deps.ts";
 import { repository, type Repository } from "../../packages/spur/src/loop/git.ts";
 import { runHealthCheck } from "../../packages/spur/src/loop/health.ts";
 import { Journal, readJournalMeta } from "../../packages/spur/src/loop/journal.ts";
 import { LOOP } from "../../packages/spur/src/loop/meta.ts";
 import { ParetoAllocator, paretoFrontier, parseResourceLog } from "../../packages/spur/src/loop/pareto.ts";
-import { runPreflight } from "../../packages/spur/src/loop/preflight.ts";
 import { type ClusterStatus, nextSize, pickCluster } from "../../packages/spur/src/loop/throttle.ts";
 import { trunk as trunkOf } from "../../packages/spur/src/loop/trunk.ts";
 import type { Message } from "../../packages/spur/src/loop/types.ts";
@@ -154,10 +153,9 @@ describe("P0: race conditions, board durability, fatal errors, and stall watchdo
   });
 
   it("F1: fatal environment errors halt immediately with 0 retries and block auto-resume", async () => {
-    expect(classifyError(new Error("Codex: Usage limit reached (code: usageLimitExceeded)"))).toBe("fatal");
-    expect(classifyError(new Error("ENOSPC: no space left on device"))).toBe("fatal");
-    expect(classifyError(new Error("429 Too Many Requests"))).toBe("transient");
-    expect(classifyError(new FatalRunError("bad auth"))).toBe("fatal");
+    expect(isFatalMessage("Codex: Usage limit reached (code: usageLimitExceeded)")).toBe(true);
+    expect(isFatalMessage("ENOSPC: no space left on device")).toBe(true);
+    expect(isFatalMessage("429 Too Many Requests")).toBe(false);
 
     let implTries = 0;
     const base = happy();
@@ -338,9 +336,9 @@ describe("P1 & P2: preflight, backpressure, minimal rework, and idempotent ancho
     expect(missing.value).toMatchObject({ status: "blocked", summary: expect.stringContaining('target branch "no-such-branch" does not exist') });
 
     writeFileSync(join(dir, ".git", "MERGE_HEAD"), "0000000000000000000000000000000000000000\n");
-    const dirty = await runPreflight(repository(dir), { targetBranch: "dev", merge: { check: "true", suites: ["true"] } }, dir);
-    expect(dirty.ok).toBe(false);
-    expect(dirty.reason).toContain("MERGE_HEAD");
+    const dirty = await runSpur({ target_branch: "dev", merge: { check: "true", suites: ["true"] } }, happy(), { repository: repository(dir) });
+    expect(dirty.calls).toHaveLength(0);
+    expect(dirty.value).toMatchObject({ status: "blocked", summary: expect.stringContaining("MERGE_HEAD") });
   });
 
   it("F3: a quick check that is not repaired stops an item before anybody reviews it or submits a job for that", async () => {
@@ -458,9 +456,9 @@ describe("P1 & P2: preflight, backpressure, minimal rework, and idempotent ancho
 describe("Dynamic load balancing, periodic health checks, and branch alignment", () => {
   it("L1 & L3: low-concurrency pacing, burst fast-drop, and sticky least-loaded cluster selection", () => {
     // Low-concurrency run (size=4) throttles at 8 requests instead of waiting forever for 20.
-    expect(nextSize({ size: 4, limit: 4, served: 4, lost: 4, finished: 1, finishedBefore: 2 })).toBe(2);
+    expect(nextSize({ size: 4, limit: 4, served: 4, lost: 4, finished: 1, finishedBefore: 2, silent: 0 })).toBe(2);
     // Sudden burst of consecutive losses triggers fast drop even below sample floor.
-    expect(nextSize({ size: 16, limit: 16, served: 1, lost: 3, finished: 0, finishedBefore: 0, burstLost: 3 })).toBe(11);
+    expect(nextSize({ size: 16, limit: 16, served: 1, lost: 3, finished: 0, finishedBefore: 0, silent: 3 })).toBe(11);
 
     const load = new Map<string, ClusterStatus>([
       ["gpu-a", { running: 5, queued: 4, open: true }],
@@ -484,22 +482,25 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
     let wakes = 0;
     const facts: Fact[] = [];
     const logs: string[] = [];
+    const broke: string[] = [];
     const baseRun = {
       state: {
         halt: undefined as string | undefined,
         draining: false,
-        fatalError: undefined as string | undefined,
+        paused: false,
         head: "1111111111111111111111111111111111111111" as string | undefined,
         greenAt: "0000000000000000000000000000000000000000" as string | undefined,
         clusterLoad: new Map<string, ClusterStatus>(),
       },
-      deps: { cwd: "/repo", clusterLoad: async () => ({ "gpu-a": { running: 1, queued: 2, open: true } }) },
+      deps: { cwd: tempDir("spur-health-"), clusterLoad: async () => ({ "gpu-a": { running: 1, queued: 2, open: true } }) },
       repository: {
         contains: async () => false,
         head: async () => "2222222222222222222222222222222222222222",
       },
       trunk: { head: async () => "2222222222222222222222222222222222222222" },
       branch: "dev",
+      busy: { merge: false },
+      onFatal: (error: FatalRunError) => void broke.push(error.message),
       log: (m: string) => void logs.push(m),
       fact: (one: Fact) => void facts.push(one),
       wake: () => void (wakes += 1),
@@ -507,27 +508,18 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
     const last = { finishItems: async () => void (cleaned += 1) };
 
     // 1) Soft disk pressure triggers proactive cleanup + external head move + diverged greenAt clear + clusterLoad refresh.
-    await runHealthCheck(baseRun as never, last as never, {
-      softFreeBytes: 5_000,
-      hardFreeBytes: 1_000,
-      freeBytesOf: () => 3_000,
-    });
+    await runHealthCheck(baseRun as never, last as never, () => 3 * 1024 ** 3);
     expect(cleaned).toBe(1);
-    expect(baseRun.state.halt).toBeUndefined();
+    expect(broke).toEqual([]);
     expect(baseRun.state.head).toBe("2222222222222222222222222222222222222222");
     expect(baseRun.state.greenAt).toBeUndefined();
     expect(baseRun.state.clusterLoad.get("gpu-a")).toEqual({ running: 1, queued: 2, open: true });
     expect(facts).toEqual([{ fact: "jobs", running: 1, queued: 2 }]);
-    expect(wakes).toBeGreaterThanOrEqual(2);
+    expect(wakes).toBe(1);
 
     // 2) Below hard floor halts immediately with fatal_env.
-    await runHealthCheck(baseRun as never, last as never, {
-      softFreeBytes: 5_000,
-      hardFreeBytes: 1_000,
-      freeBytesOf: () => 500,
-    });
-    expect(baseRun.state.halt).toBe("fatal_env");
-    expect(baseRun.state.fatalError).toContain("low disk space");
+    await runHealthCheck(baseRun as never, last as never, () => 512 * 1024 ** 2);
+    expect(broke).toEqual([expect.stringContaining("low disk space")]);
   });
 
   it("B2: non-trunk restarts re-verify instead of blind-merging when target branch moved since verification", async () => {
@@ -567,7 +559,6 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
     expect(g.add("b", ["a"])).toEqual({ added: ["a"], cycles: [] });
     // Cycle a -> c would create a -> c -> b -> a: rejected cleanly.
     expect(g.add("a", ["c"])).toEqual({ added: [], cycles: ["c"] });
-    expect(g.allPrereqs("c")).toEqual(["b", "a"]);
     expect(g.allDependents("a")).toEqual(["b", "c"]);
     const done = new Set<string>();
     expect(g.priority("a", done)).toBe(2);

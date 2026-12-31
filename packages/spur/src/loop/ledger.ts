@@ -4,12 +4,11 @@
  * program, when an item ended. An entry begins with the slug of its item.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { writeAtomic } from "@tack/lab";
-import type { Item, Settled, Suggestion } from "./types.js";
+import type { Item, Settled } from "./types.js";
 
-const SECTIONS = ["pending", "in_progress", "done", "blocked", "handed_over", "findings"] as const;
-type Section = (typeof SECTIONS)[number];
-const SECTION_OF = { merged: "done", handed_over: "handed_over", blocked: "blocked", in_progress: "in_progress" } as const;
+const SECTIONS = ["pending", "in_progress", "done", "blocked", "handed_over", "findings"];
 
 const EMPTY = `# Spur ledger\n\n${SECTIONS.map((name) => `## ${name}\n`).join("\n")}`;
 
@@ -17,15 +16,9 @@ const EMPTY = `# Spur ledger\n\n${SECTIONS.map((name) => `## ${name}\n`).join("\
 const slugOf = (line: string): string | undefined => /^(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?[*`_]*([\w.-]*\w)/.exec(line)?.[1];
 const short = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 600);
 
-export interface Booking {
-  ended: readonly Settled[];
-  /** A lasting fix against what recurs, proposed and not begun. */
-  proposed?: Item | undefined;
-  today: string;
-}
-
-/** The ledger after these items ended. */
-export function booked(text: string, { ended, proposed, today }: Booking): string {
+/** The ledger after these items ended; `proposed` is a lasting fix against what recurs that nobody began. */
+function booked(text: string, ended: readonly Settled[], proposed: Item | undefined): string {
+  const today = new Date().toISOString().slice(0, 10);
   const last = new Map(ended.map((entry) => [entry.slug, entry]));
   const gone = new Set([...last.values()].flatMap(({ slug, outcome, note }) => [slug, ...(outcome === "merged" ? (note.closes ?? []) : [])]));
   const out: string[] = [];
@@ -37,7 +30,7 @@ export function booked(text: string, { ended, proposed, today }: Booking): strin
     else if (line.trim() === "") dropping = false;
     if (!dropping) out.push(line);
   }
-  const add = (name: Section, lines: readonly string[]): void => {
+  const add = (name: string, lines: readonly string[]): void => {
     if (lines.length === 0) return;
     let at = out.findIndex((line) => line.trim() === `## ${name}`);
     if (at === -1) at = out.push("", `## ${name}`) - 1;
@@ -48,25 +41,18 @@ export function booked(text: string, { ended, proposed, today }: Booking): strin
   };
   for (const { slug, outcome, note } of last.values()) {
     const facts = [note.closes?.length && `closes ${note.closes.join(", ")}`, note.why, note.decision && `decided: ${note.decision}`, note.speed && `speed: ${note.speed}`, outcome !== "merged" && note.branch && `branch ${note.branch}`, note.waits_for?.length && `waits for ${note.waits_for.join(", ")}`, note.evidence?.length && `evidence: ${note.evidence.join(", ")}`];
-    add(SECTION_OF[outcome], [`- ${slug} (${today}): ${short(facts.filter(Boolean).join("; ") || outcome)}`]);
+    add(outcome === "merged" ? "done" : outcome, [`- ${slug} (${today}): ${short(facts.filter(Boolean).join("; ") || outcome)}`]);
   }
   const known = out.join("\n");
-  const left = [...last.values()].filter(({ outcome }) => outcome === "merged").flatMap(({ slug, follow_ups = [] }) => follow_ups.map((one: Suggestion) => ({ ...one, slug })));
+  const left = [...last.values()].filter(({ outcome }) => outcome === "merged").flatMap(({ slug, follow_ups = [] }) => follow_ups.map((one) => ({ ...one, slug })));
   add("pending", left.filter(({ title }) => !known.includes(title)).map(({ title, where, change, fault, slug }) => `- ${fault ? "" : "(review) "}${short(`${title} (${where}): ${change}`)} [seen at ${slug}]`));
   if (proposed !== undefined && !known.includes(proposed.slug)) add("pending", [`- ${proposed.slug}: ${short(`${proposed.title}: ${proposed.acceptance}`)}`]);
   return out.join("\n");
 }
 
-/** The ledger on disk; without a checkout (a test) there is none. */
-export function ledger(path: string, cwd: string | undefined) {
-  const file = cwd === undefined ? undefined : path.replace("<repo>", cwd);
-  return {
-    /** Creates it where there is none, for the census to read. */
-    ensure(): void {
-      if (file !== undefined && !existsSync(file)) writeAtomic(file, EMPTY);
-    },
-    book(booking: Booking): void {
-      if (file !== undefined) writeAtomic(file, booked(existsSync(file) ? readFileSync(file, "utf8") : EMPTY, booking));
-    },
-  };
+/** The ledger on disk, begun where there is none, for the census to read; returns how to write what ended into it. */
+export function ledger(path: string, cwd: string) {
+  const file = resolve(cwd, path.replace("<repo>", cwd));
+  if (!existsSync(file)) writeAtomic(file, EMPTY);
+  return (ended: readonly Settled[], proposed: Item | undefined): void => writeAtomic(file, booked(readFileSync(file, "utf8"), ended, proposed));
 }

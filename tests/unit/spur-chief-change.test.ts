@@ -15,7 +15,8 @@ import { openRun, type Queued } from "../../packages/spur/src/loop/run.ts";
 import type { Trunk } from "../../packages/spur/src/loop/trunk.ts";
 import { type Args, readSettings } from "../../packages/spur/src/loop/settings.ts";
 import { Tuning } from "../../packages/spur/src/loop/tuning.ts";
-import { happy, ITEM, mattersOf, NO_GIT, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, mattersOf, NO_GIT, NOTHING_LEFT, runSpur } from "../spur-loop.ts";
+import { local } from "../../packages/spur/src/backlog/local.ts";
 
 // Offline pin: the twenty answered repair spent records in event order.
 // Columns are input, output and elapsed ms. Tuning counts both token columns.
@@ -479,7 +480,7 @@ describe("chief local changes", () => {
       call: async ({ label }) => label.startsWith("culprits-")
         ? { cause: "branches", summary: "bad", culprits: [{ slug: "c", why: "repair it" }] }
         : { branch: "dev" },
-    }, { settings: readSettings({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk, wait: async () => {} });
+    }, { settings: readSettings({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk, wait: async () => {}, cwd: tmpdir(), backlog: local, finisher: NOTHING_LEFT, measures: () => undefined });
     if ("stopped" in run) throw Error("setup failed");
     const items = lifecycle(run);
     const merges = merging(run, items, landings(run, items), lastly(run));

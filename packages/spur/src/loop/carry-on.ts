@@ -8,6 +8,13 @@ import { type Done, type Item, OWNER, type Task } from "./types.js";
 export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { takenOut }: Landings, { mend }: Merging): Promise<void> {
   const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, touchesOf, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
+  /** Only its merge is left. */
+  const queue = (task: Task, done: Done, more: Pick<Queued, "settledTimes" | "unchecked"> = {}) => {
+    const impl = { status: "green" as const, summary: "verified in an earlier run", branch: done.branch, worktree_path: done.worktree };
+    mergeQueue.push({ task: { ...task, begun: true }, work: { item: task.item, required: done.backends!, impl, earlier: true, handover: done.handover }, done, ...more });
+    taken.add(task.item.slug);
+  };
+  if (past.versionUpgrade !== undefined) log(`carried on across @tack/spur ${past.versionUpgrade.from} → ${past.versionUpgrade.to}: dropped prior worker thread handles, continuing from kept branches and journal`);
   settled.push(...past.settled);
   state.booked = past.closed;
   if (rounds.census > 0) fact({ fact: "census", round: rounds.census });
@@ -28,76 +35,51 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
       kind: one.kind ?? "capability",
       acceptance: "as its ledger entry says",
       closes: one.closes ?? [],
-      ...(one.area && { area: String(one.area) }),
-      ...(one.backends && { backends: one.backends }),
+      area: one.area,
+      backends: one.backends,
       continue_branch: kept,
     };
-    const required = its.backends ?? usableNames;
-    taken.add(its.slug);
     if (its.area) areaOf.set(its.slug, its.area);
     if (!past.open.some((other) => other.item.slug === its.slug)) journal.write({ e: "queued", item: its, round: 0 });
     tell(its.slug, { ...told(its, 0), state: "green", note: one.note ?? "verified in an earlier run" });
-    mergeQueue.push({
-      task: { item: its, round: 0, touches: [], rewrites: [], begun: true },
-      work: { item: its, required, impl: { status: "green", summary: "verified in an earlier run", branch: kept, worktree_path: one.worktree }, earlier: true },
-      done: {
-        slug: its.slug,
-        kind: its.kind,
-        branch: kept,
-        worktree: one.worktree,
-        verified_commit: one.commit,
-        backends: required,
-        closes: its.closes ?? [],
-        repairs: 0,
-        evidence: [],
-        speed: one.note ?? "timed in an earlier run",
-        accuracy: "verified in an earlier run",
-      },
+    queue({ item: its, round: 0, touches: [], rewrites: [] }, {
+      slug: its.slug, kind: its.kind, branch: kept, worktree: one.worktree, verified_commit: one.commit, backends: its.backends ?? usableNames, closes: its.closes!, repairs: 0, evidence: [],
+      speed: one.note ?? "timed in an earlier run", accuracy: "verified in an earlier run",
     });
   }
   if (early.length > 0) log(`verified in an earlier run, to be merged first: ${early.map((one) => one.slug).join(", ")}`);
-  for (const { item: one, round, retry, on = [], why, steps: done, written } of past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug))) {
+  /** Whether what was verified is still what would be merged: its branch, and where an agent merges, the target branch too. */
+  const stands = async ({ fp, targetHead, done: { branch: its, verified_commit: commit } }: (typeof past.verified)[string]) => {
+    if (fp !== verifyFp || (trunk === undefined && targetHead !== undefined && targetHead !== state.head)) return false;
+    return !commit || !its || ((await repository.head(its)) ?? commit).startsWith(commit);
+  };
+  const waiting = past.open.filter((open) => !early.some(({ slug }) => slug === open.item.slug));
+  for (const { item: one, round, retry, on = [], why, steps: done, written } of waiting) {
     if (one.kind === "tooling" && !tooling) {
       log(`${one.slug}: left out: this run takes no tooling`);
       continue;
     }
-    const code = retry !== undefined || one.continue_branch !== undefined || written === true || (done > 0 && ((await repository.changed(branch, `${branchPrefix}${one.slug}`)) ?? []).length > 0);
+    const code = retry !== undefined || one.continue_branch !== undefined || written || (done > 0 && ((await repository.changed(branch, `${branchPrefix}${one.slug}`)) ?? []).length > 0);
     if (!newItems && !code) {
       log(`${one.slug}: left for later: nobody has begun it`);
       tell(one.slug, { ...told(one, round), state: "later", note: "nobody has begun it, and new_items is off" });
       continue;
     }
-    const task: Task = { item: one, round, ...touchesOf(one), carried: true, ...(retry !== undefined && { retry }), ...(code && { begun: true }) };
-    const graphDeps = [...new Set([...(one.after ?? []), ...on.filter((dep) => dep !== OWNER)])];
-    if (graphDeps.length > 0) depsGraph.add(one.slug, graphDeps);
-    const waitsOn = [...new Set([...on, ...depsGraph.prereqs(one.slug)])];
+    const task: Task = { item: one, round, ...touchesOf(one), carried: true, retry, begun: code };
+    depsGraph.add(one.slug, [...(one.after ?? []), ...on]);
+    const after = depsGraph.prereqs(one.slug);
+    const waitsOn = [...new Set([...on, ...after])];
+    const attempt = (retry?.attempt ?? 0) + 1;
     const cached = waitsOn.length === 0 ? past.verified[one.slug] : undefined;
-    // In non-trunk (agent-merge) mode, if target branch moved since verification, fall back to replay/re-verify instead of blind merge.
-    const targetAligned = trunk !== undefined || cached?.targetHead === undefined || state.head === undefined || state.head === cached.targetHead;
-    const stillAtHead = targetAligned && cached !== undefined && cached.fp === verifyFp && (cached.done.verified_commit === undefined || !cached.done.branch || ((await repository.head(cached.done.branch)) ?? cached.done.verified_commit).startsWith(cached.done.verified_commit));
-    if (stillAtHead && cached !== undefined) {
-      const required = cached.done.backends ?? one.backends ?? usableNames;
-      mergeQueue.push({
-        task: { ...task, begun: true },
-        work: {
-          item: one,
-          required,
-          impl: { status: "green", summary: "verified before restart", branch: cached.done.branch, worktree_path: cached.done.worktree },
-          earlier: true,
-          ...(cached.done.handover !== undefined && { handover: cached.done.handover }),
-        },
-        done: cached.done,
-        ...(cached.settledTimes !== undefined && { settledTimes: cached.settledTimes }),
-        ...(cached.unchecked !== undefined && { unchecked: cached.unchecked }),
-      });
-      tell(one.slug, { state: "green", attempt: (retry?.attempt ?? 0) + 1, note: cached.done.speed });
-      taken.add(one.slug);
+    if (cached !== undefined && (await stands(cached))) {
+      queue(task, { ...cached.done, backends: cached.done.backends ?? one.backends ?? usableNames }, cached);
+      tell(one.slug, { state: "green", attempt, note: cached.done.speed });
       continue;
     }
-    if (waitsOn.length > 0) parked.set(one.slug, { task, on: waitsOn, ...(why !== undefined && { why }) });
+    const waits = waitsOn.length > 0;
+    if (waits) parked.set(one.slug, { task, on: waitsOn, why });
     else pool.push(task);
-    const allDeps = depsGraph.prereqs(one.slug);
-    tell(one.slug, { state: waitsOn.length > 0 ? "parked" : "queued", attempt: (retry?.attempt ?? 0) + 1, note: why ?? retry?.why ?? (waitsOn.length > 0 ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), ...(allDeps.length > 0 && { after: allDeps }), ...(retry !== undefined && { redo: "failed" }) });
+    tell(one.slug, { state: waits ? "parked" : "queued", attempt, note: why ?? retry?.why ?? (waits ? `after ${waitsOn.join(", ")}` : undefined), asks: waitsOn.includes(OWNER), after, ...(retry && { redo: "failed" }) });
     taken.add(one.slug);
   }
   for (const { slug } of settled) taken.add(slug);
@@ -126,7 +108,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     const there = new Map((await demand.list()).map((entry) => [entry.item.slug, entry.state]));
     for (const { slug, outcome, note } of ended) {
       const its = past.taken[slug]?.item;
-      if (its !== undefined && outcome !== "in_progress" && ["open", "claimed"].includes(there.get(slug) ?? "")) demand.settle(its, { state: outcome, note: note.why ?? note.speed, ...(note.merge && { commit: note.merge }) });
+      if (its !== undefined && outcome !== "in_progress" && ["open", "claimed"].includes(there.get(slug) ?? "")) demand.settle(its, { state: outcome, note: note.why ?? note.speed, commit: note.merge });
     }
   };
   if (demand.shared && ended.length > 0) spawn(catchUp());

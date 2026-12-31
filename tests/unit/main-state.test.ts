@@ -14,7 +14,7 @@ import { Bindings } from "../../packages/main/src/bindings.ts";
 import { CLAUDE_MODELS, apply } from "../../packages/main/src/index.ts";
 import { needSandbox, probeSandbox } from "../../packages/codex/src/sandbox.ts";
 import { defaultLevel, narrower } from "../../packages/main/src/sandbox.ts";
-import { classifyError } from "../../packages/spur/src/loop/errors.ts";
+import { isFatalMessage } from "../../packages/spur/src/loop/errors.ts";
 import { HarnessSessions } from "../../packages/main/src/sessions.ts";
 
 const dirs: string[] = [];
@@ -256,7 +256,7 @@ describe("sandbox probe", () => {
     await expect(needSandbox(async () => ({ state: "unknown", reason: "no answer" }))).resolves.toBeUndefined();
     const refused = await needSandbox(async () => ({ state: "refused", reason: "bwrap: no" })).catch((error: unknown) => error);
     expect(String(refused)).toContain("bwrap: no");
-    expect(classifyError(refused)).toBe("fatal");
+    expect(isFatalMessage(String(refused))).toBe(true);
   });
 
   it("gives up the sandbox only where the machine refuses it, and says why", () => {

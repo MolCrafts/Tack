@@ -8,6 +8,11 @@ import type { Task } from "./types.js";
 
 /** Items that ended, before the bookkeeping goes over them while others are at work. */
 const CLOSE_AT = 4;
+/** How often the clusters are looked at while none takes a job, and for how long at most. */
+const REMOTE_POLL = 30_000;
+const REMOTE_PATIENCE = 30 * 60_000;
+/** Its work goes on: it is no new item. */
+const begun = ({ retry, begun: before, item }: Task): boolean => retry !== undefined || before === true || Boolean(item.continue_branch);
 
 export interface Rounds {
   census: Census;
@@ -17,31 +22,27 @@ export interface Rounds {
   closeRound(look: boolean, last: boolean): Promise<void>;
 }
 
-export function dispatcher(run: Run, { writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
-  const { state, deps, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, placed, resting, conflict, crowd, there, inFlight, affordable, wait, wake } = run;
+export function dispatcher(run: Run, { setAside, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
+  const { state, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, placed, resting, conflict, crowd, there, inFlight, affordable, wait, wake } = run;
   const { agents, ahead, mergeBatch, maxFailWaves, maxWaves, clusters, localOn } = settings;
 
-  /** Bounded recovery watcher when all remote compute clusters are temporarily closed/unreachable. */
+  let remoteWait = false;
+  const remoteDown = () => !localOn && clusters.length > 0 && clusters.every((name) => state.clusterLoad.get(name)?.open === false);
+  /** All clusters are closed or out of reach: looks again for a while before the run stops for it. */
   async function waitForRemote(): Promise<void> {
-    state.remoteWait = true;
+    remoteWait = true;
     log(`remote compute clusters (${clusters.join(", ")}) are unavailable: waiting for recovery before halting`);
     try {
-      const POLL_MS = 30_000;
-      const MAX_WAIT_MS = 30 * 60_000;
-      for (let waited = 0; waited < MAX_WAIT_MS; waited += POLL_MS) {
+      for (let waited = 0; waited < REMOTE_PATIENCE; waited += REMOTE_POLL) {
+        await wait(REMOTE_POLL);
         if (state.halt !== undefined || state.draining) return;
-        await wait(POLL_MS);
-        if ((await look(state.clusterLoad, deps.clusterLoad)) && clusters.some((name) => state.clusterLoad.get(name)?.open !== false)) {
-          log("remote compute cluster recovered: resuming dispatch");
-          return;
-        }
+        await look(run);
+        if (!remoteDown()) return log("remote compute cluster recovered: resuming dispatch");
       }
-      if (state.halt === undefined && !state.draining) {
-        state.halt = "remote_down";
-        log(`remote compute clusters (${clusters.join(", ")}) stayed unavailable for 30 min: halting run`);
-      }
+      state.halt = "remote_down";
+      log(`remote compute clusters (${clusters.join(", ")}) stayed unavailable for 30 min: halting run`);
     } finally {
-      state.remoteWait = false;
+      remoteWait = false;
       wake();
     }
   }
@@ -53,74 +54,55 @@ export function dispatcher(run: Run, { writeTask, undecided, decide }: Lifecycle
     if (state.failStreak >= maxFailWaves * Math.ceil(agents / 2)) state.halt ??= "fail_streak";
     // Agents die one after another whatever they work on: stop here, everything kept, instead of burning through the items.
     if (calls.silent >= Math.max(agents, 4) * 3) state.halt ??= "no_answers";
-    if (state.halt === "fatal_env") return;
-    if (state.paused) return;
+    if (state.halt === "fatal_env" || state.paused || state.draining) return;
     if (trunk !== undefined) {
-      if (!busy.merge && state.refusal?.due !== false && !state.gaveUp && !state.draining && (mergeable().length > 0 || breakers.length > 0)) spawn(gatherRound(trunk));
+      if (!busy.merge && state.refusal?.due !== false && !state.gaveUp && (mergeable().length > 0 || breakers.length > 0)) spawn(gatherRound(trunk));
       // Known to be red until those are out: testing it again would only find them again.
-      if (!state.testing && !state.draining && breakers.length === 0 && state.head !== state.tested) {
+      if (!state.testing && breakers.length === 0 && state.head !== state.tested) {
         state.testing = true;
         spawn(suiteRound(trunk));
       }
-    } else if (!busy.merge && !state.draining && mergeQueue.length > 0 && state.halt !== "no_answers") spawn(mergeRound());
-    const readyMerges = trunk !== undefined ? mergeable().length : mergeQueue.length;
-    const quiet = inFlight() === 0 && !busy.merge && reconciling.size === 0 && (state.gaveUp || (readyMerges === 0 && breakers.length === 0));
-    if (!busy.close && !state.draining && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound(quiet, quiet && (state.dry !== undefined || !more())));
-    // Stop dispatching new work when halted, gracefully draining, or under merge-refusal backpressure.
-    if (state.halt !== undefined || state.draining || state.paused || state.refusal?.due === false) return;
-    const itemStarted = (task: Task) => task.retry !== undefined || task.begun === true || Boolean(task.item.continue_branch);
+    } else if (!busy.merge && mergeQueue.length > 0 && state.halt !== "no_answers") spawn(mergeRound());
+    const ready = trunk !== undefined ? mergeable().length : mergeQueue.length;
+    const quiet = inFlight() === 0 && !busy.merge && reconciling.size === 0 && (state.gaveUp || (ready === 0 && breakers.length === 0));
+    if (!busy.close && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound(quiet, quiet && (state.dry !== undefined || !more())));
+    if (state.halt !== undefined || state.refusal?.due === false) return;
     // Only what is held back is left, and nothing goes on that could wake the chief to let it go: it begins.
-    if (state.holdNew && inFlight() === 0 && !busy.chief && pool.length > 0 && !pool.some(itemStarted)) {
+    if (state.holdNew && inFlight() === 0 && !busy.chief && pool.length > 0 && !pool.some(begun)) {
       state.holdNew = false;
       log("nothing that was begun is left: new items begin again");
     }
     const onlyStarted = state.stopPolicy === "after_items" || state.holdNew;
     // What cannot go on by itself is decided by an agent; nobody else is asked.
     for (const slug of undecided()) {
-      if (onlyStarted && !itemStarted(parked.get(slug)!.task)) continue;
+      if (onlyStarted && !begun(parked.get(slug)!.task)) continue;
       if (!affordable()) break;
       spawn(decide(slug));
     }
-    // Dynamic downstream backpressure: throttle brand-new work when mergeable queue is saturated, trunk is red, or all remote clusters are down.
-    const mergePressure = readyMerges + reconciling.size >= Math.max(mergeBatch * 2, 4);
-    const redPressure = knownRed.size > 0;
-    const remoteDown = !localOn && clusters.length > 0 && state.clusterLoad.size > 0 && clusters.every((name) => state.clusterLoad.get(name)?.open === false);
-    if (remoteDown && !state.remoteWait && inFlight() === 0 && (pool.length > 0 || (state.dry === undefined && more()))) {
-      spawn(waitForRemote());
-      return;
-    }
-    const freshCap = mergePressure || redPressure ? Math.max(1, Math.floor(places.size / 2)) : places.size;
+    // New items wait while finished ones pile up before the merge, go on at half the places while the target branch is red, and not at all without a machine.
+    const piled = ready + reconciling.size >= Math.max(mergeBatch * 2, 4);
+    const down = remoteDown();
+    if (down && !remoteWait && inFlight() === 0 && (pool.length > 0 || (state.dry === undefined && more()))) return spawn(waitForRemote());
+    const freshCap = knownRed.size > 0 ? Math.max(1, Math.floor(places.size / 2)) : places.size;
     let short = false;
 
     // First what parked items wait for, then unfinished branches, then the area with the fewest at work, then the items that share the fewest files with those being written.
     const doneNow = there();
-    /** What the chief put first goes before what others wait for. */
-    const depScore = (task: Task) => (state.first.includes(task.item.slug) ? 1000 : 0) + depsGraph.priority(task.item.slug, doneNow);
-    const byCrowd = pool
-      .map((task) => ({ task, priority: depScore(task), order: crowd(task) }))
-      .sort((a, b) => b.priority - a.priority || a.order - b.order)
-      .map((entry) => entry.task);
-    const goesOn = (task: Task) => itemStarted(task) || depScore(task) > 0;
-    for (const task of [
-      ...byCrowd.filter(goesOn),
-      ...gates.evenly(
-        byCrowd.filter((one) => !goesOn(one)),
-        writing.values(),
-        state.shares,
-      ),
-    ]) {
+    // What the chief put first goes before what others wait for.
+    const score = new Map(pool.map((task) => [task, (state.first.includes(task.item.slug) ? 1000 : 0) + depsGraph.priority(task.item.slug, doneNow)]));
+    const byCrowd = pool.toSorted((a, b) => score.get(b)! - score.get(a)! || crowd(a) - crowd(b));
+    const goesOn = (task: Task) => begun(task) || score.get(task)! > 0;
+    for (const task of [...byCrowd.filter(goesOn), ...gates.evenly(byCrowd.filter((one) => !goesOn(one)), writing.values(), state.shares)]) {
       const { slug } = task.item;
       if (resting(task)) {
         claims.delete(slug);
         continue;
       }
-      if (onlyStarted && !itemStarted(task)) continue;
-      if (remoteDown || (mergePressure && !itemStarted(task))) continue;
+      if (down || ((onlyStarted || piled) && !begun(task))) continue;
       const missingDeps = depsGraph.unresolved(slug, doneNow);
       if (missingDeps.length > 0) {
         pool.splice(pool.indexOf(task), 1);
-        parked.set(slug, { task, on: missingDeps });
-        tell(slug, { state: "parked", note: `after ${missingDeps.join(", ")}` });
+        setAside(task, missingDeps);
         continue;
       }
       if (isTooling(task) ? [...writing.values()].some(isTooling) : open() <= 0) continue;
@@ -156,7 +138,7 @@ export function dispatcher(run: Run, { writeTask, undecided, decide }: Lifecycle
     const idle = quiet && inFlight() === 0 && settled.length === state.booked && !busy.close;
     const low = backlog() < ahead || (state.lastFull && room() >= Math.ceil(agents / 4));
     const changed = rounds.census === 0 || state.lastFull || (state.lastFresh > 0 && state.settledSinceCensus > 0) || state.landedSinceCensus || idle;
-    if (state.dry === undefined && !busy.census && !mergePressure && !remoteDown && more() && low && changed) {
+    if (state.dry === undefined && !busy.census && !piled && !down && more() && low && changed) {
       if (!affordable()) {
         if (inFlight() === 0) state.halt = "budget";
         return;

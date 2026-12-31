@@ -1,7 +1,11 @@
 /** The spur loop as the plugin runs it, with stubbed agents that answer by label. */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { FLUSH_MS } from "../packages/spur/src/loop/demand.ts";
 import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
 import type { Backlog } from "../packages/spur/src/backlog/backlog.ts";
+import { local } from "../packages/spur/src/backlog/local.ts";
 import type { AgentCall } from "../packages/spur/src/core/engine.ts";
 import { apply, noFacts } from "../packages/spur/src/facts.ts";
 import type { Repository } from "../packages/spur/src/loop/git.ts";
@@ -28,13 +32,22 @@ export interface Value {
   agents_used: number;
 }
 
+/** Finds nothing on disk that an item left. */
+export const NOTHING_LEFT: Finisher = {
+  finish: async () => ({ done: [], left: [] }),
+  untracked: async () => new Set(),
+  sweep: async () => ({ removed: [], left: [] }),
+  kept: async () => [],
+};
+
 /** The effort is said unless a test leaves it open: then the chief looks at the project first. */
-export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, clusterLoad, runtime, onCall, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher = NOTHING_LEFT, trunk, receive, traffic, clusterLoad, runtime, onCall, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
   const facts = noFacts();
   let clock = Date.UTC(2026, 11, 25);
+  const own = cwd === undefined ? mkdtempSync(join(tmpdir(), "spur-loop-")) : undefined;
   const value = await runLoop(
     {
       runId: "test",
@@ -58,15 +71,16 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
     {
       settings: readSettings({ effort: { code: "high" }, ...args }, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
-      ...(runtime && { runtime }),
-      ...(cwd !== undefined && { cwd }),
+      runtime,
+      cwd: cwd ?? own!,
       repository,
       devices,
-      ...(backlog && { backlog }),
-      ...(finisher && { finisher }),
+      backlog: backlog ?? local,
+      finisher,
+      measures: () => undefined,
       ...(trunk && { trunk: () => trunk }),
-      ...(traffic && { traffic }),
-      ...(clusterLoad && { clusterLoad }),
+      traffic,
+      clusterLoad,
       wait: async (ms, until) => {
         // How long an ending run waits for its steps, which ends when they are done; no test waits for the clock.
         if (until !== signal && !impatient) return new Promise((_, stop) => until.addEventListener("abort", () => stop(new Error("not needed any more")), { once: true }));
@@ -76,7 +90,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
         signal.throwIfAborted();
       },
     },
-  );
+  ).finally(() => own !== undefined && rmSync(own, { recursive: true, force: true }));
   return { value: value as Value, calls, logs, pauses, facts, labels: calls.map((c) => c.label) };
 }
 

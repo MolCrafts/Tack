@@ -685,7 +685,7 @@ describe("what keeps branches from meeting", () => {
 
 describe("how many agents work at once", () => {
   it("follows the service: fewer when many requests are lost and no more gets done, up to the given number again after", () => {
-    const at = { size: 64, limit: 64, served: 200, lost: 0, finished: 10, finishedBefore: 10 };
+    const at = { size: 64, limit: 64, served: 200, lost: 0, finished: 10, finishedBefore: 10, silent: 0 };
     expect(nextSize(at)).toBe(64);
     expect(nextSize({ ...at, lost: 100 })).toBe(42);
     expect(nextSize({ ...at, lost: 60 })).toBe(49);
@@ -718,9 +718,9 @@ describe("how many agents work at once", () => {
   it("gives the next free place to what repairs the target branch", async () => {
     const places = new Places(1);
     const order: string[] = [];
-    const calls = new Calls({ call: async ({ label }) => (order.push(label), {}), places, journal: Journal.open("first"), log: () => undefined, wait: async () => undefined, signal: new AbortController().signal, first: (slug) => slug === "repair" });
+    const calls = new Calls({ call: async ({ label }) => (order.push(label), {}), places, journal: Journal.open("first"), log: () => undefined, wait: async () => undefined, signal: new AbortController().signal, first: (slug) => slug === "repair", effort: () => undefined, queued: () => undefined, onFatal: () => undefined });
     await places.take(0);
-    const all = [["a", "Review"], ["repair", "Implement"]].map(([item, phase]) => calls.step("", { label: item!, item, phase: phase!, schema: {} }));
+    const all = [["a", "Review"], ["repair", "Implement"]].map(([item, phase]) => calls.step("", { label: item!, item, phase: phase!, schema: {} }, item!));
     places.give();
     await Promise.all(all);
     expect(order).toEqual(["repair", "a"]);

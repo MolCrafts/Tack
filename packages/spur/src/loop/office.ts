@@ -5,13 +5,13 @@
  */
 import { STEP } from "../core/prompt.js";
 import type { Briefs } from "./briefs.js";
-import type { Ask } from "./calls.js";
+import type { Calls } from "./calls.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
 import type { Census, Culprits, Deliver, Done, Needed, Task } from "./types.js";
 
-export function office({ settings, schemas, ground, serve, briefs }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Ask; briefs: Briefs }) {
+export function office({ settings, schemas, ground, serve, briefs }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Calls["serve"]; briefs: Briefs }) {
   const { oracle, mode, areas, deliver, ledger, branchPrefix, feedback } = settings;
   const { branch, usableNames, runnable } = ground;
   const law = ground.law + STEP;

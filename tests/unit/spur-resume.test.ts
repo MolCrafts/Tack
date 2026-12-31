@@ -526,7 +526,7 @@ describe("carrying a run on after its last census", () => {
     const part = async (args: Args, on: string, cuda: boolean) => {
       const journal = Journal.open(`s${n + 1}`, { dir, ...(n > 0 && { from: `s${n}` }) });
       n += 1;
-      const ground = await setUp({ settings: readSettings({ compute: { enabled: false }, ...args }), repository: { ...NO_GIT, current: async () => on }, journal, devices: async (name) => ({ device: name === "cpu" || cuda, toolchain: name === "cpu" || cuda }), log: () => undefined });
+      const ground = await setUp({ settings: readSettings({ compute: { enabled: false }, ...args }), cwd: dir, repository: { ...NO_GIT, current: async () => on }, journal, devices: async (name) => ({ device: name === "cpu" || cuda, toolchain: name === "cpu" || cuda }), log: () => undefined });
       journal.close();
       return "stopped" in ground ? ground.stopped : { branch: ground.branch, usable: ground.usableNames };
     };
