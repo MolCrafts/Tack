@@ -35,6 +35,7 @@ describe("tack-tidy", () => {
       put(tmp, "tack-molq-ab12CD/spec.json", 2), put(home, "spur/journals/old.jsonl", 8), put(home, "spur/load/gpu.jsonl", 8),
     ];
     const stay = [
+      put(home, "spur/journals/.chief-" + "a".repeat(64), 8),
       put(project, `${jobs}/fresh/results.json`, 6), put(project, `${jobs}/running/stdout`, 4), put(project, ".tack/spur/ledgers/t.md", 400),
       put(project, ".tack/spur/evidence/t/new/a.txt", 1), put(project, "src/main.c", 400), put(tmp, "tack-work/run/new/x", 1),
       put(tmp, "tack-verify-build/x", 400), put(tmp, "somebody/x", 400), put(home, "compute.json", 400), put(home, "spur/journals/new.jsonl", 3),

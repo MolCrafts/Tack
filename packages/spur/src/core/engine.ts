@@ -60,6 +60,8 @@ export interface AgentCall {
   by?: "rein";
   /** It works in a git worktree of its own. */
   worktree?: boolean;
+  /** An existing worktree allocated by the host, never an answer from an agent. */
+  cwd?: string;
   /** Go on in this agent's conversation, where it still opens, with these words; unsaid, it was cut off on this very step by a stop of Tack. */
   resume?: Worker & { say?: string };
   /** Hears which agent took the step, where its conversation can be gone on with. */
@@ -178,6 +180,7 @@ export class SeriesEvents {
             seq,
             ...(step.item !== undefined && { item: step.item }),
             order: {
+              ...(step.cwd !== undefined && { cwd: step.cwd }),
               effort: step.effort ?? effortFor(step.phase, efforts),
               ...((step.readOnly === true || step.by === "rein") && { readOnly: this.sandboxReaders || ("unsandboxed" as const) }),
               // Another provider cannot open the conversation.

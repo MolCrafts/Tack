@@ -356,6 +356,7 @@ export interface Steering extends Retro {
   first?: string[];
   hold_new?: boolean;
   advice?: NewAdvice;
+  change?: Omit<NewAdvice, "text"> & { reason: string; effect: string };
   drop_advice?: number[];
   effort?: Wanted["effort"];
   rounds?: Wanted["rounds"];

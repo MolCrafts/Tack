@@ -27,7 +27,7 @@ export interface NewAdvice {
   measure: (typeof MEASURES)[number];
 }
 
-interface Measured {
+export interface Measured {
   value: number;
   /** Items or agents it was measured over. */
   n: number;
@@ -64,9 +64,10 @@ const MOST_ROUNDS = 5;
 const LONGEST = 400;
 const MOST = 3;
 /** Fewer say nothing, before the advice or after it. */
-const ENOUGH = { repairs: 3, tokens: 5, minutes: 5 };
+export const ENOUGH = { repairs: 3, tokens: 5, minutes: 5 };
 /** So few agents show only a large change. */
 const CLEAR = 0.2;
+export const improved = (before: Measured, after: Measured): boolean => after.value <= before.value * (1 - CLEAR);
 
 const amount = ({ value, n }: Measured, measure: Advice["measure"]): string =>
   measure === "repairs" ? `${value.toFixed(1)} repairs for each of ${n} items` : measure === "tokens" ? `${Math.round(value / 1000)}k tokens for each of ${n} agents` : `${value.toFixed(1)} minutes for each of ${n} agents`;
@@ -92,6 +93,8 @@ export class Tuning {
   private rounds: Record<string, number>;
   /** Since when the agents work under the same settings: only those can be compared. */
   private since = 0;
+  /** Journal position, so a call already under way can never cross a change. */
+  private boundary: number;
   /** Why the last one was not taken, for the chief's next look. */
   private refusal: string | undefined;
 
@@ -99,6 +102,7 @@ export class Tuning {
     private readonly deps: TuningDeps,
     past?: Tuned,
   ) {
+    this.boundary = deps.journal.written().findLastIndex(({ e }) => e === "run") + 1;
     this.list = [...(past?.advice ?? [])];
     this.effort = { ...past?.effort };
     this.rounds = { ...past?.rounds };
@@ -135,6 +139,7 @@ export class Tuning {
       }
     }
     // Also when nothing changed: that it was looked at is known when the run is carried on.
+    if (done.length) this.boundary = this.deps.journal.written().length;
     this.save(this.list);
     return { done, refused };
   }
@@ -177,7 +182,7 @@ export class Tuning {
     if (one === undefined) return undefined;
     const after = this.measure(one, Date.parse(one.at));
     if (after.n < ENOUGH[one.measure]) return undefined;
-    return this.change(one, { after, state: after.value <= one.before.value * (1 - CLEAR) ? "kept" : "withdrawn" });
+    return this.change(one, { after, state: improved(one.before, after) ? "kept" : "withdrawn" });
   }
 
   /** For the chief: what is set now. */
@@ -205,9 +210,39 @@ export class Tuning {
     return this.inForce().length >= MOST ? `${MOST} are in force: take one back first` : undefined;
   }
 
+  /** The local change is compared across processes. Only pairs actually
+   * begun and answered in this run under the current settings count. */
+  cohort(scope: Pick<Advice, "step" | "area" | "measure">) {
+    if (this.list.some(({ state }) => state === "trial")) return undefined;
+    const entries = this.deps.journal.written();
+    const open = new Set<string>();
+    const incomplete = new Set<string>();
+    const spent = entries.filter((entry, i) => {
+      if (entry.e === "begin" && i >= this.boundary) open.add(entry.key);
+      if (entry.e === "refused") open.delete(entry.key);
+      if (entry.e !== "spent") return false;
+      if (open.delete(entry.key) && entry.answered && Number.isFinite(entry.ms) && entry.ms >= 0) {
+        if (scope.measure !== "tokens") return true;
+        const tokens = entry.profile?.tokens;
+        return tokens !== undefined && tokens.input >= 0 && tokens.output >= 0 && Number.isFinite(tokens.input + tokens.output);
+      }
+      if (entry.item) incomplete.add(entry.item);
+      return false;
+    });
+    const calls = callsOf(spent).done.filter(({ item }) => scope.measure !== "repairs" || (item !== undefined && !incomplete.has(item)));
+    const sample = this.measure(scope, 0, calls);
+    const conditions = {
+      effort: this.deps.said.effort ? {} : this.effort,
+      rounds: this.deps.said.rounds ? {} : this.rounds,
+      usual: this.deps.usualRounds,
+      advice: this.inForce().map(({ step, area, text }) => [step, area, text]),
+    };
+    return { sample, conditions };
+  }
+
   /** Without `since`, over all so far that worked under the settings of now; with it, over what began after it. */
-  private measure({ step, area, measure }: Pick<Advice, "step" | "area" | "measure">, since?: number): Measured {
-    const its = callsOf(this.deps.journal.written()).done.filter(({ item, label }) => area === undefined || (item === undefined ? label.startsWith(`lead-${area}-`) : this.deps.areaOf(item) === area));
+  private measure({ step, area, measure }: Pick<Advice, "step" | "area" | "measure">, since?: number, calls = callsOf(this.deps.journal.written()).done): Measured {
+    const its = calls.filter(({ item, label }) => area === undefined || (item === undefined ? label.startsWith(`lead-${area}-`) : this.deps.areaOf(item) === area));
     if (measure !== "repairs") {
       const of = its.filter((call) => call.step === step && call.from >= (since ?? this.since) && (measure === "minutes" || call.profile !== undefined));
       return mean(of, (call) => (measure === "minutes" ? call.ms / 60_000 : call.profile!.tokens.input + call.profile!.tokens.output));
@@ -227,6 +262,7 @@ export class Tuning {
   }
 
   private save(list: Advice[]): void {
+    if (list !== this.list) this.boundary = this.deps.journal.written().length;
     this.list = list;
     this.deps.journal.write({ e: "tuned", advice: list, effort: this.effort, rounds: this.rounds });
   }

@@ -6,6 +6,7 @@ import type { AgentCall } from "../packages/spur/src/core/engine.ts";
 import { apply, noFacts } from "../packages/spur/src/facts.ts";
 import type { Repository } from "../packages/spur/src/loop/git.ts";
 import { Journal } from "../packages/spur/src/loop/journal.ts";
+import type { LoopDeps } from "../packages/spur/src/loop/run.ts";
 import { runLoop } from "../packages/spur/src/loop/loop.ts";
 import { type Args, readSettings } from "../packages/spur/src/loop/settings.ts";
 import type { Finisher } from "../packages/spur/src/loop/finish.ts";
@@ -28,7 +29,7 @@ export interface Value {
 }
 
 /** The effort is said unless a test leaves it open: then the chief looks at the project first. */
-export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, clusterLoad, impatient = false }: { conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, clusterLoad, runtime, onCall, impatient = false }: { runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -51,6 +52,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
         if (conversations) request.started?.({ child: request.resume?.child ?? request.label, engine: request.by ?? "" });
         // The engine refuses a schema outside its subset, and the item is lost.
         assertObjectJsonSchema(request.schema);
+        onCall?.(request);
         return reply(request.prompt, request.label);
       },
     },
@@ -58,6 +60,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
       // Most tests are about the steps of the long way, or do not care; spur-short.test.ts has the way that is taken by default.
       settings: readSettings({ speed_beside: false, effort: { code: "high" }, ...args }, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
+      ...(runtime && { runtime }),
       ...(cwd !== undefined && { cwd }),
       repository,
       ...(backlog && { backlog }),

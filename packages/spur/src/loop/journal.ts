@@ -9,9 +9,10 @@
  * step that has an answer returns it at once, so the item is back where it was.
  * A step done anew makes the answers after it stale: they judged other code.
  */
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, fsyncSync, linkSync, renameSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProfile } from "@tack/devkit";
+import type { Change } from "./chief-change.js";
 import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import type { Handed, Handover } from "./handover.js";
@@ -25,6 +26,7 @@ export const JOURNAL_VERSION = 1;
 export type Office = "census" | "merge" | "close" | "chief";
 
 export type Entry =
+  | { e: "chief_change"; change: Change }
   | { e: "run"; v: number; run: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string }
   | { e: "stop_policy"; policy: StopPolicy }
   | { e: "resumed_as"; run: string }
@@ -148,7 +150,7 @@ export interface NewArea {
 /** The key of one step of one attempt at an item. */
 export const stepKey = (slug: string, retry: Retry | undefined, label: string): string => `${slug}/${retry?.attempt ?? 0}${retry?.waited ? `w${retry.waited}` : ""}/${label}`;
 
-function parse(text: string): Written[] {
+export function parse(text: string): Written[] {
   const out: Written[] = [];
   for (const line of text.split("\n")) {
     if (line === "") continue;
@@ -185,6 +187,7 @@ export class Journal {
   private constructor(
     private readonly entries: Written[],
     private file: number | undefined,
+    readonly path?: string,
     private readonly versionUpgrade?: { from: string; to: string },
   ) {
     entries.forEach((entry, at) => {
@@ -219,7 +222,7 @@ export class Journal {
       file = openSync(path, "ax", 0o600);
       if (past.length > 0) appendFileSync(file, `${past.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
     }
-    const journal = new Journal(past, file, versionUpgrade);
+    const journal = new Journal(past, file, dir && journalPath(dir, run), versionUpgrade);
     journal.write({
       e: "run",
       v: JOURNAL_VERSION,
@@ -237,7 +240,26 @@ export class Journal {
   write(entry: Entry): void {
     const written: Written = { at: new Date().toISOString(), ...entry };
     this.index(entry, this.entries.push(written) - 1);
-    if (this.file !== undefined) appendFileSync(this.file, `${JSON.stringify(written)}\n`);
+    if (this.file !== undefined) {
+      appendFileSync(this.file, `${JSON.stringify(written)}\n`);
+      if (entry.e === "chief_change") fsyncSync(this.file);
+    }
+  }
+
+  /** A hard link keeps exactly one journal per pending branch through both
+   * prune and tidy. A new run takes it over only after syncing its first event. */
+  pin(path: string): void {
+    if (!this.path || this.file === undefined) throw new Error("chief_change requires a durable journal");
+    const next = path + ".next";
+    rmSync(next, { force: true });
+    linkSync(this.path, next);
+    renameSync(next, path);
+    const dir = openSync(dirname(path), "r");
+    try {
+      fsyncSync(dir);
+    } finally {
+      closeSync(dir);
+    }
   }
 
   /** All there is, that of the runs this one carries on included. */

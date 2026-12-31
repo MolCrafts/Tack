@@ -148,7 +148,7 @@ what Tack cannot read, a link, and another user's directory stay.
 | `projects/taskforge/work/<batch>/<item>/<task>/`: `work/validation-archive/`, `work/scales/`, `atif/vN/trajectories.zip` ([Taskforge](../../packages/taskforge/README.md)) | 30 days after the task's delivery; a task not delivered keeps them, and the rest of a task always stays |
 | `/tmp/tack-work/<target>-<checkout key>/<slug>/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |
 | Tack's own temporary directories in `/tmp` | 1 day |
-| `$TACK_HOME/spur/journals/`, `load/` | 7 days |
+| `$TACK_HOME/spur/journals/`, `load/` | 7 days. One hard link per pending [chief change](spur.md#chief-change) keeps its latest journal until resolved |
 | `$TACK_HOME/question/jobs/`, `notices/` | 90 days, once the job is settled or the notice delivered, and its task is delivered or gone |
 | `$TACK_HOME/tack-main/sessions.json` | one entry per session; the main harness drops entries unused for 60 days itself |
 | `$TACK_HOME/footage.db` ([Footage](footage.md)) | 7 days, and 50 MB in all; a session, run or agent stays while a kept call belongs to it |

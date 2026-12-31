@@ -624,7 +624,7 @@ describe("Spur pipeline execution on DSH", () => {
     }, async ({ call }) => {
       const step = { label: "x", prompt: "p", schema: {}, started: (worker: unknown) => heard.push(worker) };
       await call({ ...step, phase: "Census" });
-      await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "codex" } });
+      await call({ ...step, phase: "Implement", cwd: "/owned", resume: { child: "thread-3", engine: "codex" } });
       await call({ ...step, phase: "Implement", resume: { child: "thread-3", engine: "other" } });
       // Rein's step, and the conversation of another provider is not for it either.
       await call({ ...step, phase: "Review", by: "rein", resume: { child: "thread-3", engine: "codex" } });
@@ -632,6 +632,7 @@ describe("Spur pipeline execution on DSH", () => {
     });
     const run = engine.start({ parent: {} as never, meta: LOOP, subagentProvider: "codex", args: { effort: { code: "xhigh" } } });
     expect((await run.result).stopReason).toBe("completed");
+    expect(orders.map((order) => order?.cwd)).toEqual([undefined, "/owned", undefined, undefined, undefined]);
     expect(orders.map((order) => [order?.effort, order?.resume?.conversation, order?.readOnly])).toEqual([
       ["medium", undefined, undefined],
       ["xhigh", "thread-3", undefined],

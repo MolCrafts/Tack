@@ -180,6 +180,7 @@ export class Calls {
         this.used -= 1;
         begun = false;
         journal.write({ e: "refused", key });
+        if (call.cwd !== undefined) return null; // A chief change only uses spare capacity.
       } finally {
         places.give();
         if (begun) {

@@ -37,6 +37,8 @@ import { type Done, type Item, type Needed, type Outcome, OWNER, type PauseMode,
 export interface LoopDeps {
   /** The run's arguments, read (./settings.ts). */
   settings: Settings;
+  /** Runtime provenance, supplied by the plugin when local changes are enabled. */
+  runtime?: { revision: string | null; process: string; started: number };
   journal: Journal;
   /** Checkout directory for deterministic preflight checks (optional in stubbed unit tests). */
   cwd?: string;
@@ -182,7 +184,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     for (const list of new Set([areas, settings.fields])) list.push({ id, name });
   };
   for (const area of past.areas) enlist(area);
-  const schemas = schemasOf(areas);
+  const schemas = schemasOf(areas, settings.chiefChange !== undefined);
   const pareto = new ParetoAllocator(past.resources, {
     ...(deps.cwd !== undefined && { logPath: join(deps.cwd, ".tack", "spur", "resources.jsonl") }),
     onRecord: (sample: ResourceObservation) => journal.write({ e: "resource", sample }),
@@ -526,7 +528,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const addArea = ({ id, name, from, slugs }: NewArea): void => {
     enlist({ id, name });
     // The answers may name it from now on.
-    Object.assign(schemas, schemasOf(areas));
+    Object.assign(schemas, schemasOf(areas, settings.chiefChange !== undefined));
     briefs.add({ id, name }, from);
     for (const task of held()) {
       const area = slugs.includes(task.item.slug) ? id : task.item.area;
