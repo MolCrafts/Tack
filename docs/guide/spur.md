@@ -341,7 +341,9 @@ once. Both programs run by turns, and two pairs are enough when both lie clearly
 
 **Builds and git.** An item keeps one branch, one worktree and one build directory
 per configuration from its first step to its merge, so each step compiles only what
-changed since the last. Steps do not rebase, stash or switch branches: that rewrites
+changed since the last. A `check` script must not point several worktrees at one cargo
+target directory: cargo takes the build of another worktree for fresh and tests that
+code. What can be shared is a compiler cache such as `sccache`. Steps do not rebase, stash or switch branches: that rewrites
 files, and the build starts over. Times that are compared come from one job on one
 machine, in alternation, with the same threads and convergence.
 
