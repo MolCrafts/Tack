@@ -285,10 +285,10 @@ export function itemSteps(deps: StepsDeps) {
   };
 
   /** Independent verifiers, one after another in the same worktree; the first fault ends the round. */
-  const verified = async (s: Work, suffix: string, repaired: readonly Problem[], { beside = false, again }: { beside?: boolean; again?: Worker } = {}): Promise<{ verify: Verify | null; fault?: string; by?: Worker }> => {
+  const verified = async (s: Work, suffix: string, repaired: readonly Problem[], { beside = false, alone = false, again }: { beside?: boolean; alone?: boolean; again?: Worker } = {}): Promise<{ verify: Verify | null; fault?: string; by?: Worker }> => {
     const label = `verify-${s.item.slug}`;
     // Run on this very commit by the author, and by Tack where the project has a quick check: a third time shows nothing new.
-    const ran = beside && check !== undefined ? s.impl?.test_commands : undefined;
+    const ran = (beside || alone) && check !== undefined ? s.impl?.test_commands : undefined;
     const verifyOnce = (suffix: string, again?: Worker) => {
       const step =
         `VERIFY ${s.item.slug} in worktree ${s.impl!.worktree_path} (branch ${s.impl!.branch}); cd there for every command. You did not write this code: judge what it does, not what its author says. Backends: ${s.required.join(", ")} (devices: ${runnable.join(", ") || "cpu only"}). ${scopeOf(s.item)}` +
@@ -303,7 +303,7 @@ export function itemSteps(deps: StepsDeps) {
         "5) Negative control: in a scratch copy, never in this worktree, break the change on purpose and show the check fails (negative_control). " +
         "6) Compare the diff with the target branch: name in gates_weakened any existing assertion, tolerance, pin, benchmark or map requirement it loosened that neither the acceptance nor PROJECT LAW asks for (one they ask for goes in the summary, with the words that ask for it), and in irreversible any effect a git revert would not undo. " +
         (repaired.length > 0 ? `7) These problems were found before and are said to be repaired: ${JSON.stringify(repaired)}. Return in problems each one that is still there, under the same title. ` : "") +
-        (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) ${beside ? "Another agent reads the diff: leave that to it, and return in problems what running the software shows." : `Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it.`} ${PROBLEMS}` : "") +
+        (reviewOn ? `${repaired.length > 0 ? "8" : "7"}) ${beside ? "Another agent reads the diff: leave that to it, and return in problems what running the software shows." : alone ? `Nobody but you checks this branch: read the diff against ${branch} and the code around it before you run anything, and form your own view of how it should be built first. ${wholeReading}` : `Read what changed since ${s.checked ?? "the review"} (git log and git diff there), documentation included: nobody but its author has seen it.`} ${PROBLEMS}` : "") +
         remoteNote +
         clusterNote(s.item.slug, "verify", s.required.find((n) => n !== "cpu") ?? "cpu") +
         ` A backend that ran nowhere: built=true, ran=false. Fix nothing in this step. status describes the head of this branch: a commit named in the acceptance or the ledger that later commits replaced is only a baseline, and its failures never make the head red. status=green only if every test that ran passed and accuracy held; slow timings never make it red (the workflow judges speed). ${plain(s) ? "" : "This is the last step before the merge: its timings, on every backend that runs and the oracle, decide the speed gate. "}Put every command in test_commands and the commit in head_sha. Keep the item's build directories for the next step.`;
@@ -328,6 +328,19 @@ export function itemSteps(deps: StepsDeps) {
     return { verify: seen.find((one) => !evidenceVerdict(s.required, one, one.evidence).ok) ?? seen[0]!, by };
   };
 
+  /** The one full reading of a branch, whoever does it. */
+  const wholeReading =
+    "THIS IS THE ONE FULL READING the branch gets: a later look covers only a repair, and what you miss now costs another repair and another timing. So take the time it needs, and name everything in this one answer. First write down for yourself the rules the project has for each kind of file in the diff (code, tests, benchmarks, documentation); then go through the diff and all the code it runs once for each of them. " +
+    PROBLEMS +
+    "Read the documentation as part of the diff: does it say what the software does now, is every new or changed behaviour in it, do its examples run as written? " +
+    "Look for what its tests do not try. The acceptance gives examples of a rule, not the whole of it: put the rule into one sentence, follow the data it is about through every function this diff touches, from the public entry point to the result, and ask of each value used there what happens when it breaks the rule in a way no test tries (of a wrong type, changed without a word by a conversion or cast, missing, null, out of range, very large, very deep, together with another option). Try the likeliest ones. " +
+    "WHAT ELSE IT TOUCHES: look for every command, export, comparison and page that handles the kind of thing this branch adds or changes and that the diff leaves alone; run those a user would reach for next. One that now leaves the new part out or tells something untrue is a problem of this branch. " +
+    "THE SAME MISTAKE AGAIN: name the mistake this branch repairs, and look for it once more in the functions it touches: a place where it is still made is a problem of this branch, also where the item does not name it. " +
+    "SUGGESTIONS are everything else that would make it better; they hold nothing up. " +
+    "ARCHITECTURE: is the code in the right layer, does it reuse what the repository has, is one rule written twice (across backends, bindings, styles), is an interface wider or a file more tangled than needed, will the next feature of this family fit without a copy? " +
+    `PERFORMANCE: algorithm and complexity, data layout, allocation, vectorisation and threading, host-device transfers; judge them by reading, a timing is not yours to take. Say where the cost grows faster with size than it does in ${oracle}: the benchmark is as small as it can be and does not show that. A benchmark larger than its question needs (SIZE) is a suggestion for this branch. ` +
+    "Suggest only what a maintainer would accept: at most 6, the most valuable first, each with the place, the problem, the concrete change and what it gains. None is a good answer when the code is right. Never suggest a wider tolerance, a dropped check or a public API removal. Edit nothing in the repository. Report the commit you read in head_sha.";
+
   /** A second pair of eyes: what must be fixed holds the merge up, what could be better goes to Optimize, Simplify and the ledger. */
   const reviewed = async (s: Work, beside = false): Promise<Review> => {
     const r = await run<Review>(
@@ -336,15 +349,7 @@ export function itemSteps(deps: StepsDeps) {
         itemOf(s.item) +
         factsOf(s.item) +
         `REVIEW ${s.item.slug} (${s.item.kind}): ${s.item.title}. Worktree ${s.impl!.worktree_path}; read the diff of ${s.impl!.branch} against ${branch} and the code around it; cd there for every command. You wrote none of this and start without its author's plan or reasons: form your own view of how it should be built first, then compare. It builds and its own tests pass; accuracy, speed and the public entry points are verified in full ${beside ? "by another agent at this moment" : "after this"}, so do not repeat its tests and do not look for style. ${scopeOf(s.item)}` +
-        "THIS IS THE ONE FULL READING the branch gets: a later look covers only a repair, and what you miss now costs another repair and another timing. So take the time it needs, and name everything in this one answer. First write down for yourself the rules the project has for each kind of file in the diff (code, tests, benchmarks, documentation); then go through the diff and all the code it runs once for each of them. " +
-        PROBLEMS +
-        "Read the documentation as part of the diff: does it say what the software does now, is every new or changed behaviour in it, do its examples run as written? " +
-        "Look for what its tests do not try. The acceptance gives examples of a rule, not the whole of it: put the rule into one sentence, follow the data it is about through every function this diff touches, from the public entry point to the result, and ask of each value used there what happens when it breaks the rule in a way no test tries (of a wrong type, changed without a word by a conversion or cast, missing, null, out of range, very large, very deep, together with another option). Try the likeliest ones. " +
-        "THE SAME MISTAKE AGAIN: name the mistake this branch repairs, and look for it once more in the functions it touches: a place where it is still made is a problem of this branch, also where the item does not name it. " +
-        "SUGGESTIONS are everything else that would make it better; they hold nothing up. " +
-        "ARCHITECTURE: is the code in the right layer, does it reuse what the repository has, is one rule written twice (across backends, bindings, styles), is an interface wider or a file more tangled than needed, will the next feature of this family fit without a copy? " +
-        `PERFORMANCE: algorithm and complexity, data layout, allocation, vectorisation and threading, host-device transfers; judge them by reading, a timing is not yours to take. Say where the cost grows faster with size than it does in ${oracle}: the benchmark is as small as it can be and does not show that. A benchmark larger than its question needs (SIZE) is a suggestion for this branch. ` +
-        "Suggest only what a maintainer would accept: at most 6, the most valuable first, each with the place, the problem, the concrete change and what it gains. None is a good answer when the code is right. Never suggest a wider tolerance, a dropped check or a public API removal. Edit nothing in the repository. Report the commit you read in head_sha." +
+        wholeReading +
         remoteNote,
       { label: `review-${s.item.slug}`, phase: "Review", schema: schemas.review, by: "rein" },
     );
@@ -504,16 +509,19 @@ export function itemSteps(deps: StepsDeps) {
   };
 
   /**
-   * The short way of an item, behind its code: one agent reads it while another one runs it. Its author repairs what they
-   * found, and each of the two looks again at its own findings. A timing takes far longer than a reading and says something
+   * The short way of an item, behind its code: one agent that did not write it reads and runs it. Its author repairs what
+   * was found, and the same agent looks again at its findings. Where a run asks for more verifiers, or an item is held to a
+   * speed, one agent reads it and others run it, and each looks at its own. A timing takes far longer than a reading and says something
    * only about the code it ran: an item held to a speed is run once its reader has nothing more against the code.
    */
   const bothChecked = async (s: Work): Promise<Work> => {
     const reads = `review-${s.item.slug}`;
     const byTurns = !plain(s);
     const objects = (problems: readonly Problem[] | undefined): boolean => blocking(problems).open.some(inTime);
-    const reading = async (its: Work) => (reviewOn ? reviewed(its, !byTurns) : undefined);
-    const running = (its: Work) => verified(its, "", [], { beside: true });
+    // Begun with a reader of its own by an earlier version, it ends with that.
+    const alone = plain(s) && reviewOn && verifiers === 1 && !begun(keyOf(s, reads));
+    const reading = async (its: Work) => (reviewOn && !alone ? reviewed(its, !byTurns) : undefined);
+    const running = (its: Work) => verified(its, "", [], alone ? { alone } : { beside: true });
     let review: Review | undefined;
     let ran: Awaited<ReturnType<typeof verified>> | undefined;
     if (byTurns) {
@@ -521,7 +529,7 @@ export function itemSteps(deps: StepsDeps) {
       if (!objects(review?.problems)) ran = await running(s);
     } else [review, ran] = await atOnce(s, reading, running);
     let verifier = ran?.by;
-    let work: Work = { ...s, ...(ran !== undefined && { verify: ran.verify, fault: ran.fault }), reviewed: review?.summary, suggestions: review?.suggestions.slice(0, 6) ?? [], checked: ran?.verify?.head_sha ?? review?.head_sha ?? s.impl!.head_sha };
+    let work: Work = { ...s, ...(ran !== undefined && { verify: ran.verify, fault: ran.fault }), reviewed: alone ? "the verifier read the whole branch, too" : review?.summary, suggestions: (review ?? ran?.verify)?.suggestions?.slice(0, 6) ?? [], checked: ran?.verify?.head_sha ?? review?.head_sha ?? s.impl!.head_sha };
     let [read, seen] = [sift(work, "review", review?.problems), sift(work, "verification", reviewOn ? ran?.verify?.problems : [])];
     /** What the verifier has still to run, all of it or what was repaired since, and which of its findings that is about. */
     let owed: { whole: boolean; found: readonly Problem[] } | undefined = ran === undefined ? { whole: true, found: [] } : undefined;
@@ -567,7 +575,7 @@ export function itemSteps(deps: StepsDeps) {
       const outdated = owed !== undefined || (!plain(s) && rule.open.some(inTime));
       const readAgain = async (now: Work) => (toRead.length === 0 ? undefined : rechecked(now, suffix, toRead, undefined, false, { finder: worker(keyOf(s, reads)), mark: "-review", by: "rein" }));
       const runAgain = async (now: Work): Promise<{ again?: Recheck; anew?: Awaited<ReturnType<typeof verified>> }> => {
-        if (whole) return { anew: await verified(now, suffix, toRun, { again: verifier, beside: verifier === undefined }) };
+        if (whole) return { anew: await verified(now, suffix, toRun, { again: verifier, ...(alone ? { alone: verifier === undefined } : { beside: verifier === undefined }) }) };
         if (toRun.length === 0 && !outdated) return {};
         const again = await rechecked(now, suffix, toRun.length > 0 ? toRun : rule.open, undefined, outdated || toRun.some(inCode), { finder: verifier, mark: "-verify" });
         return again.full_check ? { anew: await verified(now, suffix, toRun) } : { again };

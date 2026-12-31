@@ -487,7 +487,7 @@ describe("spur workflow", () => {
     expect(run.value.proposed).toEqual(["fix-stale-build-dir"]);
     const labels = run.labels.filter((l) => l.endsWith("fix-stale-build-dir") || l.startsWith("census") || l.startsWith("port-fix"));
     // Through the same gates, with no timing rounds; never proposed twice.
-    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "review-fix-stale-build-dir", "verify-fix-stale-build-dir"]);
+    expect(labels).toEqual(["census-w1", "census-w2", "research-fix-stale-build-dir", "impl-fix-stale-build-dir", "verify-fix-stale-build-dir"]);
     expect(run.calls.find((c) => c.label === "impl-fix-stale-build-dir")!.prompt).toContain("loosen no test, tolerance, pin, benchmark or gate");
     expect(run.value.landed).toEqual(["fix-stale-build-dir"]);
 

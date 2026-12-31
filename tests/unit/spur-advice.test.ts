@@ -137,7 +137,7 @@ describe("in a run", () => {
     const journal = Journal.open("r");
     journal.write({ e: "tuned", advice: [{ ...list[0]!, step: "repair" }], effort: {}, rounds: {} });
     const problem = { title: "p", kind: "bug", where: "src/a.py:10", evidence: "$ a\nnan", expected: "E", pre_existing: false };
-    const run = await runSpur({ ...ARGS, require_perf: false }, happy({ review: () => ({ summary: "", problems: [problem], suggestions: [] }), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false }) }), { journal, conversations: true });
+    const run = await runSpur({ ...ARGS, require_perf: false }, happy({ verify: () => ({ status: "green", summary: "", test_commands: "pytest", backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true }], problems: [problem] }), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false }) }), { journal, conversations: true });
     expect(run.calls.find(({ label }) => label.startsWith("repair-"))!.opts.resume!.say).toContain(READ.text);
   });
 
@@ -158,7 +158,7 @@ describe("in a run", () => {
   it("skips an item whose code is not right after two rounds, whatever each was for, and takes no second attempt", async () => {
     let n = 0;
     const next = () => ({ title: `p${++n}`, kind: "bug", where: "src/a.py:10", evidence: "$ a\nnan", expected: "E", pre_existing: false });
-    const run = await runSpur({ ...ARGS, require_perf: false }, happy({ review: () => ({ summary: "", problems: [next()], suggestions: [] }), recheck: () => ({ status: "red", summary: "", problems: [next()], full_check: false }) }), { conversations: true });
+    const run = await runSpur({ ...ARGS, require_perf: false }, happy({ verify: () => ({ status: "green", summary: "", test_commands: "pytest", backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true }], problems: [next()] }), recheck: () => ({ status: "red", summary: "", problems: [next()], full_check: false }) }), { conversations: true });
     expect(run.labels.filter((label) => label.startsWith("repair-"))).toHaveLength(2);
     expect(run.labels.filter((label) => label.startsWith("impl-"))).toHaveLength(1);
     expect(run.value.landed).toEqual([]);

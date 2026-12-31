@@ -85,7 +85,7 @@ export function schemas(areas: readonly { id: string; name: string }[], change =
       benchmark: { type: "string", description: "what is timed against the oracle: the kind of system, the smallest size that answers the question (SIZE in BENCHMARK) with why it is large enough, and the command" },
       continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
       continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
-      theory: { type: "boolean", description: "false when what to change is clear from this item and the code (a rule to enforce, a wrong bound, a missing check): the worker who writes then begins at once, so acceptance, rationale and files must say all it needs. true when an algorithm has to be understood, derived or designed first" },
+      theory: { type: "boolean", description: "false when what to change is clear from this item and the code (a rule to enforce, a wrong bound, a missing check): the worker who writes then begins at once, so acceptance, rationale and files must say all it needs. A schema, an interface, a format or another choice of design is settled by whoever writes, and needs none. true only when a numerical method or an algorithm has to be understood, derived or designed first" },
       touches: { type: "array", items: { type: "string" }, description: "with theory=false: the existing files this item edits, as repository-relative paths; [] otherwise" },
       after: { type: "array", items: { type: "string" }, description: "slugs of the items that bring what this one builds on and the tree does not have; it is not begun before they are merged. [] when you looked and all of it is there" },
     },
@@ -248,6 +248,22 @@ export function schemas(areas: readonly { id: string; name: string }[], change =
       resource_logs: resourceLogsSchema,
     },
   };
+  const suggestionsSchema = {
+    type: "array",
+    items: {
+      type: "object",
+      required: ["title", "area", "when", "where", "problem", "change", "benefit"],
+      properties: {
+        title: { type: "string" },
+        area: { type: "string", enum: ["architecture", "performance"] },
+        when: { type: "string", enum: ["now", "later"], description: "now: inside this branch's own diff, small, and it needs no other file's design changed; later: larger than this item, an item of its own" },
+        where: { type: "string", description: "file:line of the code it is about" },
+        problem: { type: "string", description: "what is wrong today, from the code or a measurement" },
+        change: { type: "string", description: "what to do instead, concretely enough for another worker" },
+        benefit: { type: "string", description: "what it gains: for speed the measurement or cost argument behind it" },
+      },
+    },
+  };
   const verifySchema = {
     type: "object",
     required: ["status", "summary", "test_commands", "backends", "oracle_threads"],
@@ -271,6 +287,7 @@ export function schemas(areas: readonly { id: string; name: string }[], change =
       waits_for: waitsForSchema,
       backends: { type: "array", items: backendResultSchema },
       problems: problemsSchema,
+      suggestions: suggestionsSchema,
       perf_exempt: { type: "boolean" },
       perf_exempt_reason: { type: "string" },
       resource_logs: resourceLogsSchema,
@@ -283,22 +300,7 @@ export function schemas(areas: readonly { id: string; name: string }[], change =
       summary: { type: "string", description: "the judgement in one or two sentences" },
       head_sha: { type: "string", description: "the commit read" },
       problems: problemsSchema,
-      suggestions: {
-        type: "array",
-        items: {
-          type: "object",
-          required: ["title", "area", "when", "where", "problem", "change", "benefit"],
-          properties: {
-            title: { type: "string" },
-            area: { type: "string", enum: ["architecture", "performance"] },
-            when: { type: "string", enum: ["now", "later"], description: "now: inside this branch's own diff, small, and it needs no other file's design changed; later: larger than this item, an item of its own" },
-            where: { type: "string", description: "file:line of the code it is about" },
-            problem: { type: "string", description: "what is wrong today, from the code or a measurement" },
-            change: { type: "string", description: "what to do instead, concretely enough for another worker" },
-            benefit: { type: "string", description: "what it gains: for speed the measurement or cost argument behind it" },
-          },
-        },
-      },
+      suggestions: suggestionsSchema,
     },
   };
   const recheckSchema = {

@@ -149,7 +149,8 @@ and a free place takes the next one at once (see
    against the CPU path.
    Where `merge` is set, Tack then runs the project's quick check in the worktree
    itself; what it finds is repaired before anybody reads the code.
-7. **Review**, by [Rein](rein.md): a local call to the subagent `rein`, a fresh
+7. **Review**, for an item held to a speed or with several `verifiers` (any other item is read by its one
+   verifier, in step 10), by [Rein](rein.md): a local call to the subagent `rein`, a fresh
    agent that reads and does not write. It gets the task and the diff,
    documentation included, not the author's plan. Problems it can
    show hold the merge up (see [Repair rounds](#repair-rounds)).
@@ -197,12 +198,13 @@ and a free place takes the next one at once (see
     commit run logs, job ids or timing tables; those go in their summaries.
 
 <a id="short-way"></a>
-**The short way.** An item goes from its author straight to two agents at once: Rein reads the code while a verifier
-runs it, breaks it on purpose and drives the public entry point. They find different things, so neither replaces the
-other. When both find nothing the item is finished. Otherwise the lead gets both reports at once, the author repairs in
-its own conversation, the project's quick check runs again, and whoever found a problem looks at it again. Suggestions
-cause no round of their own: the author gets them with a repair, else they go to the ledger. The verifier does not run
-again what the author and the quick check ran on the same commit.
+**The short way.** Few agents: one builds the item from start to end, one that did not write it checks it, and the lead
+approves the merge. The one who checks reads the whole diff and what it touches, runs the software, breaks it on purpose and drives the public
+entry point. When it finds nothing the item is finished. Otherwise the lead gets the report, the author repairs all of it in
+its own conversation, the project's quick check runs again, and whoever found the problems looks at them again. Suggestions
+cause no round of their own: the author gets them with a repair, else they go to the ledger. What the author and the quick check
+ran on the same commit is not run again. Research goes before the writing only where a method or an algorithm has to be worked out first.
+With `verifiers` above 1 Rein reads the code while the verifiers run it, and each looks again at its own findings.
 
 An item held to a speed differs in this: its author answers for the speed from the first version. Rein reads first, which takes
 minutes, and the verifier runs and times the code once Rein has nothing more against it: times of code that is about to change are worth nothing.

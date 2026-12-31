@@ -194,6 +194,8 @@ export interface Evidence {
 }
 
 export interface Verify {
+  /** What could be better, from a verifier that also read the whole branch. */
+  suggestions?: Suggestion[];
   status: "green" | "red" | "blocked";
   summary: string;
   test_commands: string;
