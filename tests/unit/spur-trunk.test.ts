@@ -192,6 +192,23 @@ describe("merging first and testing afterwards", () => {
     expect(w.at(dir, "rev-parse", "HEAD")).toBe(w.git("rev-parse", "spur/a"));
   });
 
+  it("leaves only the branch behind that has a conflict nobody settles: the others go in together", async () => {
+    const w = world({}, { "merge-": () => ({ status: "red", summary: "they cannot both hold" }) });
+    // a, b and c are one piece before d and e come: d conflicts with a, and e with nothing.
+    const slugs = ["a", "b", "c", "d", "e"];
+    for (const slug of slugs) {
+      w.git("worktree", "add", "-q", "-b", `spur/${slug}`, w.treeOf(slug), "dev");
+      w.commit(slug, slug === "a" || slug === "d" ? { list: `one\n${slug}\n` } : { [slug]: "1" });
+    }
+    let checks = 0;
+    const own = { ...w.trunk, check: (tree?: string) => ((checks += tree === undefined ? 1 : 0), w.trunk.check(tree)) };
+    const verified = slugs.map((slug) => ({ slug, commit: w.git("rev-parse", `spur/${slug}`) }));
+    const run = await w.run({ verified, max_item_attempts: 1 }, { trunk: own });
+    expect(run.value.landed).toHaveLength(4);
+    expect(run.value.landed).toEqual(expect.arrayContaining(["b", "c", "e"]));
+    expect(checks).toBeLessThanOrEqual(2);
+  });
+
   it("brings the others in while a conflict is being settled", async () => {
     const slugs = ["a", "b", "c", "d"];
     const inside = Promise.withResolvers<undefined>();

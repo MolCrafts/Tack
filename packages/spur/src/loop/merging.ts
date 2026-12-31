@@ -21,6 +21,8 @@ const LOOK = 30_000;
 const REFUSED_FOR = 45 * 60_000;
 /** Complete suites that fail on one commit without anybody being found who broke it, before they wait for the next merge. */
 const RED_TRIES = 3;
+/** How often one piece is mended before its branches go in one at a time: a large one has more than one fault. */
+const MENDS = 8;
 /** The complete suites have become slow when they take this many times what they took at first, and minutes more. */
 const SLOWER = { times: 1.5, minutes: 5 };
 
@@ -78,12 +80,15 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
         const piece = await unite(own, [entry], at, entry.done.branch!, `Merge branch '${entry.done.branch}' into ${branch}`, entry);
         if (piece !== undefined) entry.merge = piece.commit;
       }));
-      let level = pieces().filter(({ alone }) => !alone);
+      let level = pieces().filter(({ alone, apart }) => !alone && !apart);
       if (fresh.length + level.length > 1) log(`${mergeQueue.length} branches are combined two by two`);
       while (level.length > 1) {
         const pairs = level.flatMap((left, i) => (i % 2 === 0 ? [[left, level[i + 1]] as const] : []));
         level = await Promise.all(pairs.map(([left, right]) => (right === undefined ? left : pair(own, left, right))));
       }
+      // One after another onto the whole: those that conflict stay behind, and the rest is in it.
+      let [whole] = level;
+      for (const piece of pieces().filter(({ apart }) => apart)) whole = whole === undefined ? piece : await pair(own, whole, piece);
       for (const piece of pieces()) said(inPiece(piece), "ready", `combined${beside(inPiece(piece))}: next into ${branch}`);
     } finally {
       state.joining = false;
@@ -97,7 +102,7 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
     const [most, rest] = [inPiece(more), inPiece(fewer)];
     const message = `Merge ${names(rest)} with ${names(most)}`;
     const commit = await own.combine(more.commit, fewer.commit, message);
-    if (commit !== undefined) return together([...most, ...rest], { commit, tries: Math.max(more.tries, fewer.tries) });
+    if (commit !== undefined) return together([...most, ...rest], { commit, tries: Math.max(more.tries, fewer.tries), mended: Math.max(more.mended ?? 0, fewer.mended ?? 0) });
     spawn(settleMerge(own, rest, fewer, more.commit, fewer.commit, message));
     return more;
   }
@@ -108,10 +113,10 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
   }
 
   /** These come onto the target branch as one piece. Undefined when they conflict with it: that is settled beside the others. */
-  async function unite(own: Trunk, entries: readonly Queued[], left: string, right: string, message: string, { tries = 0, alone }: Partial<Omit<Piece, "commit">>): Promise<Piece | undefined> {
+  async function unite(own: Trunk, entries: readonly Queued[], left: string, right: string, message: string, { tries = 0, mended, apart, alone }: Partial<Omit<Piece, "commit">>): Promise<Piece | undefined> {
     const commit = await own.combine(left, right, message);
-    if (commit === undefined) return void spawn(settleMerge(own, entries, { tries, alone }, left, right, message));
-    return together(entries, { commit, tries, alone });
+    if (commit === undefined) return void spawn(settleMerge(own, entries, { tries, mended, apart, alone }, left, right, message));
+    return together(entries, { commit, tries, mended, apart, alone });
   }
 
   /** One check of the piece, then the target branch takes all of it. */
@@ -140,10 +145,10 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
       signal.throwIfAborted();
       if (!ran.ok) {
         log(`merge round ${number}: the quick check fails for ${names(batch)}: ${firstLine(ran.output)}`);
-        if (whole.tries < MERGE_TRIES) return void spawn(mendPiece(own, batch, whole, ran));
+        if ((whole.mended ?? 0) < MENDS) return void spawn(mendPiece(own, batch, whole, ran));
         // Several agents mended it and it still fails.
         for (const entry of batch) reconciling.set(entry.done.slug, entry);
-        again(batch, whole.tries, firstLine(ran.output));
+        again(batch, MERGE_TRIES, firstLine(ran.output), "alone");
         return void mergeQueue.push(...batch.filter(({ done }) => reconciling.delete(done.slug)));
       }
       const moved = landing(own, await own.land());
@@ -159,7 +164,7 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
 
   /** Git settles what it knows or may join; an agent settles the rest where git stopped, and what it leaves is their piece. */
   function settleMerge(own: Trunk, entries: readonly Queued[], piece: Omit<Piece, "commit">, left: string, right: string, message: string): Promise<void> {
-    return byAgent(entries, piece, piece.tries, "conflict", "its merge conflicts", async () => {
+    return byAgent(entries, piece, piece, "conflict", "its merge conflicts", async () => {
       const result = await own.open(left, right, message);
       if ("commit" in result) {
         const how = result.joined.length > 0 ? `both sides only added to ${result.joined.join(", ")}: both kept` : "git knows this conflict: settled as before";
@@ -177,7 +182,7 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
 
   /** The quick check fails on this piece: an agent mends it there. */
   function mendPiece(own: Trunk, entries: readonly Queued[], piece: Piece, ran: Ran): Promise<void> {
-    return byAgent(entries, piece, piece.tries + 1, "mending", `an agent mends what the check found: ${firstLine(ran.output)}`, async () => {
+    return byAgent(entries, piece, { ...piece, mended: (piece.mended ?? 0) + 1 }, "mending", `an agent mends what the check found: ${firstLine(ran.output)}`, async () => {
       const dir = await own.bench(piece.commit);
       const answer = await unlessFatal(office.mendMerge({ slugs: slugsOf(entries), dir, output: ran.output, turn: piece.tries }));
       return { answer, commit: await own.seal(dir, `Mend what the merge of ${names(entries)} broke`, [], [piece.commit]) };
@@ -185,7 +190,7 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
   }
 
   /** These are being settled or mended beside the others. They come back as one piece, or as they were when nobody got there. */
-  async function byAgent(entries: readonly Queued[], { tries, alone }: Omit<Piece, "commit">, after: number, step: MergeStep, note: string, work: () => Promise<{ answer: Settling | null | undefined; commit?: string }>): Promise<void> {
+  async function byAgent(entries: readonly Queued[], { tries }: Omit<Piece, "commit">, after: Omit<Piece, "commit">, step: MergeStep, note: string, work: () => Promise<{ answer: Settling | null | undefined; commit?: string }>): Promise<void> {
     for (const entry of entries) {
       if (mergeQueue.includes(entry)) drop(entry);
       reconciling.set(entry.done.slug, entry);
@@ -201,20 +206,20 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
         log(`${names(entries)}: merge settled: ${firstLine(answer.summary)}`);
         // Not on the target branch before: this commit is its merge.
         for (const entry of entries) if (entry.piece === undefined) entry.merge = commit;
-        together(entries, { commit, tries: after, alone });
-      } else if (answer !== undefined) again(entries, tries + 1, firstLine(answer?.summary ?? failed ?? "no answer"));
+        together(entries, { ...after, commit, tries: 0 });
+      } else if (answer !== undefined) again(entries, tries + 1, firstLine(answer?.summary ?? failed ?? "no answer"), step === "conflict" ? "apart" : "alone");
     } finally {
       for (const entry of entries) if (reconciling.delete(entry.done.slug)) mergeQueue.push(entry);
       wake();
     }
   }
 
-  /** It is not settled: another agent tries, then each of them goes in by itself, and only one that fails so as well goes back to its author. */
-  function again(entries: readonly Queued[], tries: number, why: string): void {
+  /** It is not settled: another agent tries, then each of them goes by itself, and only one that fails so as well goes back to its author. */
+  function again(entries: readonly Queued[], tries: number, why: string, split: "apart" | "alone"): void {
     log(`${names(entries)}: the merge is not settled (${tries}/${MERGE_TRIES}): ${why}`);
     const [only, ...more] = entries;
     if (tries < MERGE_TRIES) for (const entry of entries) Object.assign(entry.piece ?? entry, { tries });
-    else if (more.length > 0) for (const entry of entries) Object.assign(entry, { piece: undefined, merge: undefined, tries: 0, alone: true });
+    else if (more.length > 0) for (const entry of entries) Object.assign(entry, { piece: undefined, merge: undefined, tries: 0, [split]: true });
     else {
       reconciling.delete(only!.done.slug);
       giveBack(only!.task, only!.work, `${MERGE_TRIES} agents did not settle its merge: ${why}`);

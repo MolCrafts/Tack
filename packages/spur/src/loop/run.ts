@@ -70,9 +70,13 @@ export const SILENT_ATTEMPTS = 4;
 /** Finished branches combined in one commit, on its way into the target branch. */
 export interface Piece {
   commit: string;
-  /** How many agents worked on it without getting it in. */
+  /** Agents in a row that did not settle or mend it. */
   tries: number;
-  /** It is not combined with others: with them it failed again and again. */
+  /** How often an agent mended what the check found in it: each time something else, as a rule. */
+  mended?: number;
+  /** Combined with nothing but the whole, so that a conflict nobody settles is met by the one branch that has it. */
+  apart?: boolean;
+  /** Not combined at all: with others the check failed again and again. */
   alone?: boolean;
 }
 
@@ -85,8 +89,9 @@ export interface Queued {
   /** The commit that brought it onto the target branch's, and the piece it is part of since. */
   merge?: string;
   piece?: Piece;
-  /** Agents that did not settle its merge onto the target branch, and whether it goes in without the others. */
+  /** As for its piece, while it has none. */
   tries?: number;
+  apart?: boolean;
   alone?: boolean;
   /** It repairs what its merge broke, and why it is reviewed and verified again after it went in, if it is. */
   mends?: { again?: string };
