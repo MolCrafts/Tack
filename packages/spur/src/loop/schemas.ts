@@ -371,7 +371,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       summary: { type: "string" },
       rerun: { type: "string", enum: ["nothing", "quick", "affected", "all"], description: "what has to be checked again after this merge" },
       why: { type: "string", description: "one sentence: what makes that enough" },
-      elsewhere: { type: "boolean", description: "the target branch fails the same way without this branch" },
+      elsewhere: { type: "boolean", description: "only when you were given a failed check: it fails in the same way on the target branch without this branch" },
       head_sha: { type: "string" },
     },
   };

@@ -151,7 +151,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     } else if (going.length === 1) {
       const [{ entry }] = going as [(typeof going)[number]];
       countCauses(entry.done.slug, ran);
-      spawn(reconcile(entry, `merged into ${branch} at ${state.head?.slice(0, 9)}, the project's quick check fails: ${ran.output}`));
+      spawn(reconcile(entry, `merged into ${branch} at ${state.head?.slice(0, 9)}, the project's quick check fails: ${ran.output}`, true));
     } else {
       // One of them fails, whatever an agent said about it before.
       const each = going.map(({ entry }) => ({ ...entry, unchecked: false }));
@@ -223,7 +223,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
   const causesTaken = new Set<string>();
 
   /** One agent settles a merge in the item's own worktree, beside everything else, and says what has to be checked again. */
-  async function reconcile(entry: Queued, found: string): Promise<void> {
+  async function reconcile(entry: Queued, found: string, checkFailed = false): Promise<void> {
     const { task, work, done } = entry;
     const { slug } = done;
     const times = (entry.settledTimes ?? 0) + 1;
@@ -245,7 +245,8 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
       wake();
     }
     if (answer === null) return giveBack(task, work, `merge failed ${times > MERGE_TRIES ? `${MERGE_TRIES} times` : "and nobody settled it"}: ${found}`);
-    if (answer.elsewhere) {
+    // Only a check can fail without this branch as well: another fault of the target branch holds up no merge that was settled.
+    if (answer.elsewhere && checkFailed) {
       log(`${slug}: ${branch} fails without it as well: it waits for the next commit there`);
       return void mergeQueue.push({ ...entry, notOn: at });
     }

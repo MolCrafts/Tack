@@ -38,8 +38,9 @@ describe("merging first and testing afterwards", () => {
       } catch {
         w.commit(tree.at(-1)!, { list: "one\ntwo\nthree\n" }, "merge dev");
       }
-      return { status: "green", summary: "", rerun, why: "only the list was in conflict" };
+      return { status: "green", summary: "", rerun, why: "only the list was in conflict", elsewhere: true };
     };
+    // A fault that dev has besides holds up no conflict that was settled.
     let one = world({ a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } }, { "merge-": settled("nothing") });
     const run = await one.run({ merge_batch: 2 });
     expect([...run.value.landed].sort()).toEqual(["a", "b"]);
