@@ -1,7 +1,7 @@
 /** Items nobody holds to a speed: read and verified at once, repaired by their author, looked at again by whoever found it. */
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { readSettings } from "../../packages/spur/src/loop/settings.ts";
-import { drive, happy, ITEM, NO_GIT, type Reply, runSpur as runLoop } from "../spur-loop.ts";
+import { drive, happy, ITEM, type Reply, runSpur as runLoop } from "../spur-loop.ts";
 import { clearWorlds, world } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -34,7 +34,7 @@ describe("an item nobody holds to a speed", () => {
     const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
     expect(prompt("verify-df-mp2")).toContain("do not time it");
     // What nobody ever computes holds no branch up.
-    for (const label of ["review-df-mp2", "verify-df-mp2"]) expect(prompt(label)).toContain("that is a place, not a person thought up for it");
+    for (const label of ["review-df-mp2", "verify-df-mp2"]) expect(prompt(label)).toContain("The input has to be one that occurs in the work this software is for");
     expect(prompt("verify-df-mp2")).not.toContain("decide the speed gate");
     expect(prompt("impl-df-mp2")).not.toContain("TIME IT EARLY");
   });
@@ -83,14 +83,6 @@ describe("an item nobody holds to a speed", () => {
     // Where the conversation does not open, a new agent has all it needs.
     expect(repair!.prompt).toContain("THE ITEM");
     expect(repair!.prompt).toContain("null entries");
-  });
-
-  it("brings a target branch that moved into conflict in with the repair, and has the verifier look at the result", async () => {
-    const repository = { ...NO_GIT, wouldConflict: async () => ["src/a.py"] };
-    const run = await runLoop(PLAIN, happy({ review: () => ({ summary: "", problems: [problem("x")], suggestions: [] }), recheck: () => good() }), { conversations: true, repository });
-    expect(run.calls.find(({ label }) => label.startsWith("repair-"))!.opts.resume!.say).toContain("MERGE DRIFT: spur/df-mp2 already conflicts with dev in src/a.py. Run `git merge dev` in this worktree first");
-    expect(steps(run.labels).slice(-2).sort()).toEqual(["recheck-df-mp2-review-r1", "recheck-df-mp2-verify-r1"]);
-    expect(run.value.landed).toEqual(["df-mp2"]);
   });
 
   it("brings what both found to its lead at once, and each looks again at its own", async () => {

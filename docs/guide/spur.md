@@ -406,9 +406,8 @@ for a problem it can show:
 
 Only what is in the branch is judged. How it is published (pull requests, the commits or tags that repositories name of one another,
 approvals, releases) holds no item up, also where the project has rules for it; the summary says what publishing will need.
-A wrong result counts for input that occurs in the work the software is for, shown by a file, example or page that has it, or asked for by the acceptance or a rule; an imagined user is no evidence.
-Numbers at the edge of what a type can hold, or sizes and distances no real case comes near, hold nothing up. After a repair a further case of the same rule counts
-only where input of the project itself runs into it.
+A wrong result counts for input that occurs in the work the software is for: numbers at the edge of what a type can hold,
+or sizes and distances no real case comes near, hold nothing up.
 A problem without evidence is dropped. One the target branch already has goes to
 the ledger. One round is one repair by the author and one check by the agent that found the problem. After a repair
 of review problems that check is small: the evidence of those problems
@@ -419,8 +418,6 @@ for its words alone, with every test passed and every number held, counts as
 such: the text is corrected, and nothing is verified or timed a second time. A problem that is still
 there after two repairs is attacked at its premise: a new agent first tests the
 assumption the two shared.
-
-Where the target branch has moved into conflict with the item, its author brings it in with the repair, before anything else, so that what is checked then is what will be merged.
 
 An item has 2 rounds for its code, whatever problem each was for. When they are used up the item is skipped, its branch is kept, and
 the next one is taken: no fresh agent begins it again. If its tests pass and only review problems are left, it is
