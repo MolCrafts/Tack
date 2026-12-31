@@ -13,7 +13,7 @@ function world(said = { effort: false, rounds: false }) {
   rs.useFakeTimers({ toFake: ["Date"], now: 0 });
   const journal = Journal.open("r");
   const over = new Set<string>();
-  const tuning = new Tuning({ journal, areaOf: (slug) => slug[0]!.toUpperCase(), ended: (slug) => over.has(slug), said, usualRounds: 2 });
+  const tuning = new Tuning({ journal, areaOf: (slug) => slug[0]!.toUpperCase(), ended: (slug) => over.has(slug), proven: () => true, said, usualRounds: 2 });
   const spent = (label: string, item: string | undefined, tokens = 1000) => {
     rs.setSystemTime(Date.now() + 2 * MIN);
     journal.write({ e: "spent", key: label, label, phase: "Review", ...(item && { item }), answered: true, ms: MIN, waitMs: 0, prompt: 1, profile: { ms: MIN, toolMs: 0, requests: 1, lost: 0, tokens: { input: tokens, cached: 0, output: 0 }, first: tokens, peak: tokens, tools: {} } });
@@ -97,7 +97,7 @@ describe("effort and repair rounds", () => {
     // What leads the run thinks as the args say.
     expect(tuning.effortOf("census-w1", "Census")).toBeUndefined();
     expect([tuning.roundsOf("a"), tuning.roundsOf("b")]).toEqual([3, 2]);
-    expect(tuning.set({ effort: [{ step: "review", effort: "low" }], rounds: [{ item: "all", rounds: 9 }] })).toMatchObject({ done: [], refused: [expect.stringContaining("low"), expect.stringContaining("9")] });
+    expect(tuning.set({ rounds: [{ item: "all", rounds: 9 }] })).toMatchObject({ done: [], refused: [expect.stringContaining("9")] });
     expect(journal.past().tuned).toMatchObject({ effort: { all: "medium", review: "high" }, rounds: { a: 3 } });
 
     const { tuning: fixed } = world({ effort: true, rounds: true });
@@ -178,7 +178,7 @@ describe("in a run", () => {
   });
 
   it("wakes the chief when items are repaired again and again, or looking costs more than writing", () => {
-    const calm = { now: 0, places: 10, used: Array(LOOKS).fill(9), waiting: 5, green: 0, greenFor: 0, leads: [], outcomes: [], files: {}, areas: [] };
+    const calm = { redFor: 0, repairs: {}, read: {}, places: 10, used: Array(LOOKS).fill(9), waiting: 5, green: 0, greenFor: 0, leads: [], outcomes: [], files: {}, areas: [] };
     const keys = (more: object) => signalsOf({ ...calm, ...more }).map(({ key }) => key);
     expect(keys({ repairs: { a: 3, b: 1 }, read: { impl: { agents: 5, tokens: 9 }, repair: { agents: 5, tokens: 8 } } })).toEqual([]);
     expect(keys({ repairs: { a: 3, b: 5 } })).toEqual(["repairs"]);

@@ -650,8 +650,8 @@ describe("the agents of a run on DSH", () => {
     const series = new SeriesEvents(bus() as never);
     const engine = series.engine({ start: (request: { meta: object }) => ({ id: "c", meta: request.meta, result: Promise.resolve({ stopReason: "completed", value: 1, agentsStarted: 1 }), cancel: () => undefined, dispose: async () => undefined }) } as never, async ({ call }) => {
       for (;;) await call({ label: "x", phase: "Implement", prompt: "x", schema: {} });
-    }, 48);
-    expect(await engine.start({ parent: {} as never, meta: LOOP, maxTotalAgents: 2 }).result).toMatchObject({ stopReason: "error", agentsStarted: 2, error: expect.stringMatching(/2 agent calls.*maxTotalAgents/) });
+    }, 2);
+    expect(await engine.start({ parent: {} as never, meta: LOOP }).result).toMatchObject({ stopReason: "error", agentsStarted: 2, error: expect.stringMatching(/2 agent calls.*maxTotalAgents/) });
   });
 
   it("cancels the active DSH call and stops the run before the next step", async () => {

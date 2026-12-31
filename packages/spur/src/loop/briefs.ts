@@ -6,7 +6,7 @@
  * written here only. An author gets all of it; whoever judges the work of
  * others gets the facts, never what the authors decided and why.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "@tack/lab";
 
@@ -19,9 +19,10 @@ const PARTS = {
 } as const;
 type Part = keyof typeof PARTS;
 const NAMES = Object.keys(PARTS) as Part[];
+type Brief = Partial<Record<Part, string>>;
 
 /** A part left out stays as it is. */
-export type BriefChange = { area: string } & Partial<Record<Part, string>>;
+export type BriefChange = { area: string } & Brief;
 
 /** Characters one part may have: every prompt of the area carries it. */
 export const PART_LIMIT = 2_000;
@@ -30,31 +31,27 @@ export const PART_LIMIT = 2_000;
 const fit = (text: string): string => (text.length <= PART_LIMIT ? text : text.slice(0, Math.max(text.lastIndexOf("\n", PART_LIMIT), 0) || PART_LIMIT));
 
 export class Briefs {
-  private readonly kept = new Map<string, Partial<Record<Part, string>>>();
+  private readonly kept: Map<string, Brief>;
 
   /** Without `dir` they last as long as the run. */
   constructor(
     private readonly areas: readonly { id: string; name: string }[],
     private readonly dir?: string,
   ) {
-    for (const { id } of areas) this.kept.set(id, this.read(id));
-  }
-
-  /** The area of an item: its own, or the only one there is. */
-  private areaOf(area: string | undefined): string | undefined {
-    return area ?? (this.areas.length === 1 ? this.areas[0]!.id : undefined);
+    this.kept = new Map(areas.map(({ id }) => [id, this.read(id)]));
   }
 
   /** Another area, which begins with the brief of the one it comes from. */
-  add(area: { id: string; name: string }, from: string): void {
-    const brief = this.read(area.id);
-    this.kept.set(area.id, Object.keys(brief).length > 0 ? brief : { ...this.kept.get(from) });
-    if (Object.keys(this.kept.get(area.id)!).length > 0) this.write(area.id, this.kept.get(area.id)!);
+  add({ id }: { id: string; name: string }, from: string): void {
+    const own = this.read(id);
+    const brief = Object.keys(own).length > 0 ? own : this.kept.get(from)!;
+    this.kept.set(id, brief);
+    if (Object.keys(brief).length > 0) this.write(id, brief);
   }
 
   /** Those nobody has written yet. */
   missing(): string[] {
-    return this.areas.filter(({ id }) => Object.keys(this.kept.get(id) ?? {}).length === 0).map(({ id }) => id);
+    return this.ids.filter((id) => Object.keys(this.kept.get(id)!).length === 0);
   }
 
   get ids(): string[] {
@@ -63,23 +60,23 @@ export class Briefs {
 
   /** The brief as a prompt carries it: "" where there is none. `facts`: for an agent that judges. */
   text(area: string | undefined, facts = false): string {
-    const id = this.areaOf(area);
-    const brief = id === undefined ? undefined : this.kept.get(id);
-    const parts = NAMES.filter((name) => brief?.[name] && (!facts || PARTS[name].facts)).map((name) => `${PARTS[name].title}: ${brief![name]}`);
+    // An item without an area belongs to the only one there is.
+    const id = area ?? (this.areas.length === 1 ? this.areas[0]!.id : "");
+    const brief = this.kept.get(id) ?? {};
+    const parts = NAMES.filter((name) => brief[name] && (!facts || PARTS[name].facts)).map((name) => `${PARTS[name].title}: ${brief[name]}`);
     return parts.length === 0 ? "" : `AREA BRIEF of ${id}, from those who worked here before; where it differs, the files are right:\n${parts.join("\n")}\n\n`;
   }
 
   /** Takes over what agents wrote; returns what was cut or refused, to be logged. */
-  put(changes: readonly BriefChange[] | undefined): string[] {
+  put(changes: readonly BriefChange[] = []): string[] {
     const said: string[] = [];
-    for (const change of changes ?? []) {
+    for (const change of changes) {
       const id = this.areas.length === 1 ? this.areas[0]!.id : change.area;
-      const brief = this.kept.get(id);
-      if (brief === undefined) {
+      if (!this.kept.has(id)) {
         said.push(`brief of ${id}: there is no such area`);
         continue;
       }
-      const next = { ...brief };
+      const next = { ...this.kept.get(id) };
       for (const name of NAMES) {
         const text = change[name]?.trim();
         if (!text) continue;
@@ -92,23 +89,17 @@ export class Briefs {
     return said;
   }
 
-  private write(id: string, brief: Partial<Record<Part, string>>): void {
+  private write(id: string, brief: Brief): void {
     if (this.dir === undefined) return;
-    const name = this.areas.find((area) => area.id === id)!.name;
+    const { name } = this.areas.find((area) => area.id === id)!;
     const parts = NAMES.filter((part) => brief[part]).map((part) => `## ${PARTS[part].title}\n\n${brief[part]!.replace(/^## /gm, "### ")}\n`);
     writeAtomic(join(this.dir, `${id}.md`), `# ${name}\n\nWhat Spur's agents know about this area. Spur writes this file; a correction made here is read by the next run.\n\n${parts.join("\n")}`);
   }
 
-  private read(id: string): Partial<Record<Part, string>> {
-    if (this.dir === undefined) return {};
-    let text: string;
-    try {
-      text = readFileSync(join(this.dir, `${id}.md`), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw error;
-    }
-    const sections = new Map(text.split(/^## /m).slice(1).map((section) => [section.split("\n", 1)[0]!.trim(), section.slice(section.indexOf("\n") + 1).trim()]));
-    return Object.fromEntries(NAMES.flatMap((part) => (sections.get(PARTS[part].title) ? [[part, fit(sections.get(PARTS[part].title)!)]] : [])));
+  private read(id: string): Brief {
+    const file = this.dir && join(this.dir, `${id}.md`);
+    if (!file || !existsSync(file)) return {};
+    const sections = new Map(readFileSync(file, "utf8").split(/^## /m).slice(1).map((section) => [section.split("\n", 1)[0]!.trim(), section.slice(section.indexOf("\n") + 1).trim()]));
+    return Object.fromEntries(NAMES.map((part) => [part, fit(sections.get(PARTS[part].title) ?? "")]).filter(([, text]) => text));
   }
 }

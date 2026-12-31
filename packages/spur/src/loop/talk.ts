@@ -28,11 +28,12 @@ export class Talk {
       const before = this.conversation();
       this.turns += 1;
       const label = `${this.name}-${this.turns}`;
-      let tried = 0;
+      let resume = before && { ...before, say: say(begins) };
       return this.deps.calls.insist(() => {
+        const answer = this.deps.calls.serve<T>(prompt, { ...call, label, resume });
         // Where that conversation gave no answer, a new agent is asked.
-        const resume = tried++ === 0 ? before : undefined;
-        return this.deps.calls.serve<T>(prompt, { ...call, label, ...(resume !== undefined && { resume: { ...resume, say: say(begins) } }) });
+        resume = undefined;
+        return answer;
       });
     });
   }
@@ -43,8 +44,7 @@ export class Talk {
   }
 
   private conversation(): Worker | undefined {
-    if (this.turns === 0) return this.first();
-    return this.deps.journal.lastWorker(`${this.name}-`);
+    return this.turns === 0 ? this.first() : this.deps.journal.lastWorker(`${this.name}-`);
   }
 
   private alone<T>(work: () => Promise<T>): Promise<T> {

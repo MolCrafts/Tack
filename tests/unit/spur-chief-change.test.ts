@@ -13,9 +13,9 @@ import { landings } from "../../packages/spur/src/loop/merged.ts";
 import { merging } from "../../packages/spur/src/loop/merging.ts";
 import { openRun, type Queued } from "../../packages/spur/src/loop/run.ts";
 import type { Trunk } from "../../packages/spur/src/loop/trunk.ts";
-import { type Args, readSettings } from "../../packages/spur/src/loop/settings.ts";
+import type { Args } from "../../packages/spur/src/loop/settings.ts";
 import { Tuning } from "../../packages/spur/src/loop/tuning.ts";
-import { happy, ITEM, mattersOf, NO_GIT, NOTHING_LEFT, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, mattersOf, NO_GIT, NOTHING_LEFT, runSpur, settingsOf } from "../spur-loop.ts";
 import { local } from "../../packages/spur/src/backlog/local.ts";
 
 // Offline pin: the twenty answered repair spent records in event order.
@@ -192,8 +192,8 @@ describe("chief local changes", () => {
     const { target } = fixture();
     for (const change of [null, {}, { ...target, check: " " }, { ...target, branch: "missing" }, { ...target, branch: "@{-1}" },
       { ...target, checkout: tmpdir() }, { ...target, checkout: join(target.checkout, "packages") }, { ...target, push: true }])
-      expect(() => readSettings({ chief_change: change as typeof target })).toThrow();
-    expect(readSettings({ chief_change: target }).chiefChange?.branch).toBe("trial");
+      expect(() => settingsOf({ chief_change: change as typeof target })).toThrow();
+    expect(settingsOf({ chief_change: target }).chiefChange?.branch).toBe("trial");
   });
 
   it("uses the measured cohort, checks one exact commit and lets project dispatch progress during independent review", async () => {
@@ -480,7 +480,7 @@ describe("chief local changes", () => {
       call: async ({ label }) => label.startsWith("culprits-")
         ? { cause: "branches", summary: "bad", culprits: [{ slug: "c", why: "repair it" }] }
         : { branch: "dev" },
-    }, { settings: readSettings({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: { ...NO_GIT, contains: async (commit, merge) => commit === merge }, journal, trunk: () => trunk, wait: async () => {}, cwd: tmpdir(), backlog: local, finisher: NOTHING_LEFT, measures: () => undefined });
+    }, { settings: settingsOf({ backends: ["cpu"], compute: { enabled: false }, merge: { check: "quick", suites: ["full"] } }), repository: { ...NO_GIT, contains: async (commit, merge) => commit === merge }, journal, trunk: () => trunk, wait: async () => {}, cwd: tmpdir(), backlog: local, finisher: NOTHING_LEFT, measures: () => undefined });
     if ("stopped" in run) throw Error("setup failed");
     const items = lifecycle(run);
     const merges = merging(run, items, landings(run, items), lastly(run));
@@ -523,7 +523,7 @@ describe("chief local changes", () => {
 
   it("counts complete items only and excludes work crossing a settings boundary", () => {
     const journal = Journal.open("r");
-    const tuning = new Tuning({ journal, areaOf: () => "A", ended: (item) => item !== "open", said: { effort: false, rounds: false }, usualRounds: 2 });
+    const tuning = new Tuning({ journal, areaOf: () => "A", ended: (item) => item !== "open", proven: () => true, said: { effort: false, rounds: false }, usualRounds: 2 });
     const spent = (item: string, step: string) => journal.write({ e: "spent", key: item, label: step, item, phase: "Review", ms: 100, waitMs: 0, prompt: 1, answered: true });
     journal.write({ e: "begin", key: "prior" });
     expect(tuning.cohort(scope)?.sample.n).toBe(0);

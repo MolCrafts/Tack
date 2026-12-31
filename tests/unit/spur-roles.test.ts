@@ -112,10 +112,20 @@ describe("worker and reviewer", () => {
     expect(await go(timed(4, 1), timed(4))).toEqual(["impl-df-mp2", "review-df-mp2", "review-df-mp2-r1"]);
   });
 
-  it("are not merged on a red review, a failed test or no answer", async () => {
-    const bad = { ...REVIEWED, backends: [{ ...REVIEWED.backends[0], tests_ok: false }] };
-    for (const answer of [{ ...REVIEWED, status: "red" }, bad, null]) {
-      const run = await runSpur({ ...ONE, max_item_attempts: 1 }, team(undefined, { review: () => answer }));
+  it("say nothing of backends where the CPU is the only one, and a green review passes without", async () => {
+    const { backends: _, ...review } = REVIEWED;
+    const run = await runSpur(ONE, team(undefined, { review: () => review }));
+    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(of(run)).toEqual(["impl-df-mp2", "review-df-mp2"]);
+    const asked = (one: Awaited<ReturnType<typeof runSpur>>) => at(one, "review-df-mp2").opts.schema.properties as { backends?: { items: { properties: { backend: object } } } };
+    expect(asked(run).backends).toBeUndefined();
+    const both = await runSpur({ ...ONE, backends: ["cpu", "cuda"] }, team(undefined, {}, [{ ...PLAIN, backends: ["cpu", "cuda"] }]));
+    expect(asked(both).backends!.items.properties.backend).toMatchObject({ enum: ["cpu", "cuda"] });
+  });
+
+  it("are not merged on a red review, whatever its lead says, or on no answer", async () => {
+    for (const answer of [{ ...REVIEWED, status: "red" }, { ...found("odd electrons"), status: "red" }, null]) {
+      const run = await runSpur({ ...ONE, max_item_attempts: 2 }, team(({ kind }) => (kind === "stuck" ? { decision: "accept", text: "good enough" } : undefined), { review: () => answer }));
       expect(run.value.landed).toEqual([]);
     }
   });

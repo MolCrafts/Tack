@@ -16,9 +16,9 @@ import { type Repository, repository } from "../../packages/spur/src/loop/git.ts
 import { hasJournal, Journal, journalPath } from "../../packages/spur/src/loop/journal.ts";
 import { Places, rankOf } from "../../packages/spur/src/loop/places.ts";
 import { setUp } from "../../packages/spur/src/loop/setup.ts";
-import { type Args, readSettings } from "../../packages/spur/src/loop/settings.ts";
+import type { Args } from "../../packages/spur/src/loop/settings.ts";
 import { DECIDED } from "../../packages/spur/src/loop/types.ts";
-import { happy, ITEM, mattersOf, NO_GIT, type Reply, REVIEWED, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, mattersOf, NO_GIT, type Reply, REVIEWED, runSpur, settingsOf } from "../spur-loop.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -524,7 +524,7 @@ describe("carrying a run on after its last census", () => {
     const part = async (args: Args, on: string, cuda: boolean) => {
       const journal = Journal.open(`s${n + 1}`, { dir, ...(n > 0 && { from: `s${n}` }) });
       n += 1;
-      const ground = await setUp({ settings: readSettings({ compute: { enabled: false }, ...args }), cwd: dir, repository: { ...NO_GIT, current: async () => on }, journal, devices: async (name) => ({ device: name === "cpu" || cuda, toolchain: name === "cpu" || cuda }), log: () => undefined });
+      const ground = await setUp({ settings: settingsOf({ compute: { enabled: false }, ...args }), cwd: dir, repository: { ...NO_GIT, current: async () => on }, journal, devices: async (name) => ({ device: name === "cpu" || cuda, toolchain: name === "cpu" || cuda }), log: () => undefined });
       journal.close();
       return "stopped" in ground ? ground.stopped : { branch: ground.branch, usable: ground.usableNames };
     };
@@ -612,7 +612,7 @@ describe("spur schemas", () => {
       walk(schema.anyOf, path);
     };
     for (const areas of [[], [{ id: "H", name: "DFT" }]]) {
-      for (const [name, schema] of Object.entries(schemas(areas))) walk(strictSchema(schema), name);
+      for (const [name, schema] of Object.entries(schemas(areas, true))) walk(strictSchema(schema), name);
     }
     expect(loose).toEqual([]);
   });

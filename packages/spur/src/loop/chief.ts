@@ -17,6 +17,7 @@ import type { Run } from "./run.js";
 import { type Call, callsOf, profileOf, stepTable } from "../profile.js";
 import { type Look, LOOKS, type Signal, signalsOf } from "./signals.js";
 import { ALL, describeAdvice, repairsOf, type Wanted } from "./tuning.js";
+import type { Answer, Schemas } from "./schemas.js";
 import type { Item, Settled, Steering } from "./types.js";
 
 /** A signal that is still there after so many minutes is told again. */
@@ -29,7 +30,7 @@ export type Chief = ReturnType<typeof chief>;
 const minutes = (ms: number) => ms / 60_000;
 
 export function chief(run: Run, { take }: Lifecycle) {
-  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake, tuning } = run;
+  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, writing, approving, mergeQueue, reconciling, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake, tuning } = run;
   const { maxWaves, tooling, chiefEvery } = settings;
   /** Somebody has to see across the areas, or to try changes of Spur itself. */
   const needed = () => settings.fields.length > 1 || settings.chiefChange !== undefined;
@@ -43,6 +44,19 @@ export function chief(run: Run, { take }: Lifecycle) {
   let last: Promise<unknown> = Promise.resolve();
   let greenSince: number | undefined;
   let redSince: number | undefined;
+
+  const ROLE =
+    `You are the CHIEF OF STAFF of this run. Workers do the items, reviewers check them, and a lead for each area approves the merges into ${branch}. You see to the whole: that nothing stands still, that places and machines go where they count, and that the leads agree where areas meet. ` +
+    "You decide what the goal, the number of agents and the budget leave open, and ask nobody. Overrule a lead only for the sake of the whole, and say why. " +
+    "Look into the repository, the ledger and the worktrees as far as a decision rests on it. Change no code, commit nothing, start no job; the only thing you write is ## findings of the ledger. Accuracy, tolerances and tests are not yours to loosen.\n\n";
+
+  // What an earlier part of the run left in force.
+  if (past.chief !== undefined) {
+    const { upto, shares, first, holdNew, words, decided = [], report = state.report } = past.chief;
+    for (const { area, text } of words) leads.tell(area, text);
+    covered = past.chief.covered;
+    Object.assign(state, { reviewed: upto, shares: new Map(Object.entries(shares)), first, holdNew, decided, report });
+  }
 
   /** What the run looks like now, measured. */
   function look(): Look {
@@ -58,21 +72,20 @@ export function chief(run: Run, { take }: Lifecycle) {
       if (path !== undefined) files[path] = (files[path] ?? 0) + 1;
     }
     const { done } = callsOf(journal.written());
-    const by = (of: (call: Call) => string | undefined) => [...Map.groupBy(done, of)].flatMap(([name, calls]) => (name === undefined ? [] : [[name, calls] as const]));
+    const by = <V>(name: (call: Call) => string | undefined, sum: (calls: Call[]) => V) => Object.fromEntries([...Map.groupBy(done, name)].filter(([one]) => one !== undefined).map(([one, calls]) => [one!, sum(calls)]));
     return {
-      now,
       places: places.size,
-      used: [...used],
+      used,
       waiting: pool.length,
       green,
-      greenFor: greenSince === undefined ? 0 : minutes(now - greenSince),
+      greenFor: minutes(now - (greenSince ?? now)),
       leads: leads.waiting().map(({ area, matters, since }) => ({ area, matters, forMin: minutes(now - since) })),
-      ...(redSince !== undefined && { redFor: minutes(now - redSince) }),
+      redFor: minutes(now - (redSince ?? now)),
       outcomes: settled.map(({ outcome }) => outcome),
       files,
       areas: settings.areas.map(({ id }) => ({ id, open: held().filter(({ item }) => item.area === id).length, merged: landed().filter((slug) => areaOf.get(slug) === id).length })),
-      repairs: Object.fromEntries(by(({ item }) => item).map(([slug, calls]) => [slug, repairsOf(calls)])),
-      read: Object.fromEntries(by(({ step }) => step).map(([step, calls]) => [step, { agents: calls.length, tokens: calls.reduce((sum, { profile }) => sum + (profile?.tokens.input ?? 0), 0) }])),
+      repairs: by(({ item }) => item, repairsOf),
+      read: by(({ step }) => step, (calls) => ({ agents: calls.length, tokens: calls.reduce((sum, { profile }) => sum + (profile?.tokens.input ?? 0), 0) })),
     };
   }
 
@@ -93,7 +106,7 @@ export function chief(run: Run, { take }: Lifecycle) {
       "OPENING: the census is at work beside you. Look at the project for a few minutes: its size and languages, how its tests show that something is right, what the goal asks for. Then set " +
       "effort, how hard those who write or check code think where the lead does not say it: medium for usual application code, high where a passing test does not show that it is right or speed is asked for, another level for one step only where it needs that; " +
       `and rounds, how often the code of an item may be repaired before it is skipped: now ${tuning.roundsOf(ALL)}, and usually right. `;
-    const answer = await chiefTalk.turn<Wanted & { why?: string }>(ground.law + STEP + ROLE + task, () => task, { phase: "Chief", schema: schemas.opening, readOnly: true });
+    const answer = await chiefTalk.turn<Answer<Schemas["opening"]>>(ground.law + STEP + ROLE + task, () => task, { phase: "Chief", schema: schemas.opening, readOnly: true });
     if (answer !== null) decide(adjust(answer), answer.why);
   }
 
@@ -107,13 +120,13 @@ export function chief(run: Run, { take }: Lifecycle) {
   function adjust(wanted: Wanted): string[] {
     const { done, refused } = tuning.set(wanted);
     for (const line of done) log(`chief: ${line}`);
-    for (const line of refused) refuse(line);
+    refused.forEach(refuse);
     return done;
   }
 
-  const decide = (done: readonly string[], why: string | undefined): void => {
-    if (done.length > 0) state.decided.push(`${done.join("; ")}${why?.trim() ? `. Why: ${why.trim()}` : ""}`);
-  };
+  function decide(done: readonly string[], why = ""): void {
+    if (done.length > 0) state.decided.push(`${done.join("; ")}${why && `. Why: ${why}`}`);
+  }
 
   /** Once a minute: whether something is wrong that was not told, or a report is due. */
   function watch(): void {
@@ -130,17 +143,22 @@ export function chief(run: Run, { take }: Lifecycle) {
   }
 
   /** What went into the target branch although something was held against it: named in every report, whatever the chief says. */
-  const against = (batch: readonly Settled[]) => of("merged", batch).flatMap(({ slug, note }) => (note.decision === undefined ? [] : [`${slug}: ${note.why ?? "something was held against it"}; merged all the same: ${note.decision}`]));
+  const against = (batch: readonly Settled[]) => of("merged", batch).flatMap(({ slug, note }) => (note.decision === undefined ? [] : [`${slug}: ${note.why}; merged all the same: ${note.decision}`]));
+
+  function tell(text: string): void {
+    state.report = { at: new Date().toISOString(), text };
+    fact({ fact: "report", text });
+    log(`REPORT: ${text}`);
+  }
 
   /** One look at the whole run; `report`: it also tells the person how things stand. */
-  function round(signals: readonly Signal[], report: boolean, final = report): Promise<Item | undefined> {
+  async function round(signals: readonly Signal[], report: boolean, final = report): Promise<Item | undefined> {
     if (!needed()) {
       if (final && settled.length > state.reviewed) summary();
-      return Promise.resolve(undefined);
+      return undefined;
     }
-    // Closing may run during the edit. Leave this look for the next
-    // round (or the final report), never wait behind it under withLedger.
-    if (state.chiefEditing) return Promise.resolve(undefined);
+    // Closing may run during the edit: this look is left to the next round, which would else wait under the ledger.
+    if (state.chiefEditing) return undefined;
     const turn = busy.chief ? last.then(() => once(signals, report, final)) : once(signals, report, final);
     last = turn.catch(() => undefined);
     return turn;
@@ -148,70 +166,64 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** The report of a run without a chief: what became of every item, and what its lead said of it. */
   function summary(): void {
-    const last = new Map(settled.map((entry) => [entry.slug, entry]));
-    const lines = (outcome: Settled["outcome"], said: string) => [...last.values()].filter((entry) => entry.outcome === outcome).map(({ slug, note, review }) => `- ${said} ${slug}: ${outcome === "merged" ? (review ?? note.speed ?? "") : (note.why ?? "no reason given")}`);
-    const text = [...lines("merged", "merged"), ...lines("blocked", "given up"), ...lines("handed_over", "not merged"), ...lines("in_progress", "unfinished"), ...against([...last.values()]).map((line) => `- held against ${line}`)].join("\n") || "Nothing was finished.";
+    const ended = [...new Map(settled.map((entry) => [entry.slug, entry])).values()];
+    const lines = (outcome: Settled["outcome"], said: string) => of(outcome, ended).map(({ slug, note, review }) => `- ${said} ${slug}: ${outcome === "merged" ? (review ?? note.speed ?? "") : note.why}`);
     state.reviewed = settled.length;
-    state.report = { at: new Date().toISOString(), text };
-    fact({ fact: "report", text });
-    log(`REPORT: ${text}`);
+    tell([...lines("merged", "merged"), ...lines("blocked", "given up"), ...lines("handed_over", "not merged"), ...lines("in_progress", "unfinished"), ...against(ended).map((line) => `- held against ${line}`)].join("\n") || "Nothing was finished.");
+  }
+
+  /** What a look tells the chief. */
+  function situation(turn: number, signals: readonly Signal[], batch: readonly Settled[], report: boolean, final: boolean): string {
+    const resources = pareto.summary();
+    const numbers = deps.measures?.();
+    return (
+      `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. A signal is a symptom: find its cause before you act.\n` : ""}` +
+      `${numbers ? `NUMBERS: ${numbers}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
+      `WHERE THE TIME AND THE TOKENS WENT so far, by step (min, model and tools are minutes of the agents):\n${stepTable(profileOf(journal.written()))}\n` +
+      `SET for the agents: ${tuning.now()}.\n` +
+      `ADVICE to the agents of a step so far: ${tuning.lines().map((line) => `\n  - ${line}`).join("") || "none"}\n` +
+      `AREAS and their items now:\n${settings.fields.map(({ id, name }) => `${id} (${name}), share ${state.shares.get(id) ?? 1}:\n${standing(id).map((line) => `  - ${line}`).join("\n") || "  - nothing"}`).join("\n")}\n` +
+      `LEVERS in force: ${state.holdNew ? "no new item begins; " : ""}first: ${state.first.join(", ") || "none"}.\n` +
+      `${state.decided.length > 0 ? `YOU DECIDED, and no report has told it yet: ${state.decided.join(" | ")}\n` : ""}` +
+      `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
+      office.findings(turn, proposed) +
+      "LEVERS, only where they change something; all empty when things go well. shares: places among the areas. first: slugs that go before others. hold_new: only what was begun goes on. items: at most three that make the coming work cheaper (a refactor, a file to split), never a feature. areas: a part of an area gets a lead of its own, about ten agents each. " +
+      "words: to a lead, heard at its next turn. effort: medium for usual code, high where a passing test does not show that it is right, xhigh for a single step. rounds: more for an item that is nearly right and that others wait for, fewer where repairs do not help. " +
+      "advice: to every agent of one step from now on, how to work (what to read first or leave unread, what to look for at once), for a cause you found in what several of them did; say in why what you expect. Never what counts as a problem, what may pass or be left out, nor anything about acceptance, tolerances, speeds, permissions or budget. One is on trial at a time; Tack compares the measure you name and withdraws it when that is not clearly lower. " +
+      (change
+        ? `SPUR ITSELF: ${change.status()}. ${final ? "Final report only." : "If Spur itself causes a measured cost, name one change with step, measure, reason and expected effect. No concurrent advice. Only in a separate editing turn may you implement it yourself."} ` +
+          "This is a steering turn in the project. No code edits here. "
+        : "What would have to change in Tack itself goes in your report as a proposal. ") +
+      (report
+        ? "REPORT: for the person who started this run and reads nothing else, in the language of the goal: what was merged and what that means for the goal, what limits the run, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
+        : "No report is due. ")
+    );
   }
 
   async function once(signals: readonly Signal[], report: boolean, final: boolean): Promise<Item | undefined> {
-    const look = begin("chief");
+    const turn = begin("chief");
     if (change) await change.initialized();
     judged();
-    const from = state.reviewed;
     const upto = settled.length;
-    const batch = settled.slice(from, upto);
     if (signals.length > 0) log(`to the chief: ${signals.map(({ text }) => text).join("; ")}`);
     try {
-      const resources = pareto.summary();
-      const lines = settings.fields.map(({ id, name }) => `${id} (${name}), share ${state.shares.get(id) ?? 1}:\n${standing(id).map((line) => `  - ${line}`).join("\n") || "  - nothing"}`);
-      const now =
-        `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. A signal is a symptom: find its cause before you act.\n` : ""}` +
-        `${deps.measures?.() ? `NUMBERS: ${deps.measures()}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
-        `WHERE THE TIME AND THE TOKENS WENT so far, by step (min, model and tools are minutes of the agents):\n${stepTable(profileOf(journal.written()))}\n` +
-        `SET for the agents: ${tuning.now()}.\n` +
-        `ADVICE to the agents of a step so far: ${tuning.lines().map((line) => `\n  - ${line}`).join("") || "none"}\n` +
-        `AREAS and their items now:\n${lines.join("\n")}\n` +
-        `LEVERS in force: ${state.holdNew ? "no new item begins; " : ""}first: ${state.first.join(", ") || "none"}.\n` +
-        `${state.decided.length > 0 ? `YOU DECIDED, and no report has told it yet: ${state.decided.join(" | ")}\n` : ""}` +
-        `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
-        office.findings(look, proposed) +
-        "LEVERS, only where they change something; all empty when things go well. shares: places among the areas. first: slugs that go before others. hold_new: only what was begun goes on. items: at most three that make the coming work cheaper (a refactor, a file to split), never a feature. areas: a part of an area gets a lead of its own, about ten agents each. " +
-        "words: to a lead, heard at its next turn. effort: medium for usual code, high where a passing test does not show that it is right, xhigh for a single step. rounds: more for an item that is nearly right and that others wait for, fewer where repairs do not help. " +
-        "advice: to every agent of one step from now on, how to work (what to read first or leave unread, what to look for at once), for a cause you found in what several of them did; say in why what you expect. Never what counts as a problem, what may pass or be left out, nor anything about acceptance, tolerances, speeds, permissions or budget. One is on trial at a time; Tack compares the measure you name and withdraws it when that is not clearly lower. " +
-        (change
-          ? `SPUR ITSELF: ${change.status()}. ${final ? "Final report only." : "If Spur itself causes a measured cost, name one change with step, measure, reason and expected effect. No concurrent advice. Only in a separate editing turn may you implement it yourself."} ` +
-            "This is a steering turn in the project. No code edits here. "
-          : "What would have to change in Tack itself goes in your report as a proposal. ") +
-        (report
-          ? "REPORT: for the person who started this run and reads nothing else, in the language of the goal: what was merged and what that means for the goal, what limits the run, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
-          : "No report is due. ");
+      const now = situation(turn, signals, settled.slice(state.reviewed, upto), report, final);
       phase("Chief");
-      const answer = await withLedger(() =>
-        chiefTalk.turn<Steering>(
-          ground.law + STEP + ROLE + (state.report ? `YOUR LAST REPORT, or that of the chief before you: ${state.report.text}\n\n` : "") + now,
-          () => now,
-          { phase: "Chief", schema: schemas.steering },
-        ),
-      );
+      const before = state.report ? `YOUR LAST REPORT, or that of the chief before you: ${state.report.text}\n\n` : "";
+      const answer = await withLedger(() => chiefTalk.turn<Steering>(ground.law + STEP + ROLE + before + now, () => now, { phase: "Chief", schema: schemas.steering }));
       if (answer === null) return undefined;
       state.reviewed = upto;
       const durable = steer(answer);
       if (!final && answer.change) change?.propose(answer.change);
-      if (report || answer.report?.trim()) {
+      if (report || answer.report) {
         const overruled = against(settled.slice(covered, upto));
-        const text = [answer.report?.trim() || answer.summary, ...(state.decided.length > 0 ? [`Decided since the last report: ${state.decided.join("\n- ").replace(/^/, "\n- ")}`] : []), ...(overruled.length > 0 ? [`Merged although something was held against it: ${overruled.join("; ")}`] : [])].join("\n");
+        const decided = state.decided.map((line) => `\n- ${line}`).join("");
         covered = upto;
         state.decided = [];
-        state.report = { at: new Date().toISOString(), text };
         reported = Date.now();
-        fact({ fact: "report", text });
-        log(`REPORT: ${text}`);
+        tell([answer.report || answer.summary, decided && `Decided since the last report: ${decided}`, overruled.length > 0 && `Merged although something was held against it: ${overruled.join("; ")}`].filter(Boolean).join("\n"));
       }
-      journal.write({ e: "chief", upto, covered, shares: Object.fromEntries(state.shares), first: state.first, holdNew: state.holdNew, words: leads.unheard(), ...(state.decided.length > 0 && { decided: state.decided }), ...(state.report && { report: state.report }) });
+      journal.write({ e: "chief", upto, covered, shares: Object.fromEntries(state.shares), first: state.first, holdNew: state.holdNew, words: leads.unheard(), decided: state.decided, ...(state.report && { report: state.report }) });
       return durable;
     } finally {
       busy.chief = false;
@@ -220,86 +232,69 @@ export function chief(run: Run, { take }: Lifecycle) {
   }
 
   /** Pulls the levers; returns the one durable fix against what recurs, where there is a new one. */
-  function steer(answer: Steering): Item | undefined {
+  function steer({ areas = [], shares = [], first, hold_new, words = [], drop_advice = [], effort, rounds: repairs, advice, items = [], briefs: written, findings, regressions: worse = [], proposal, why }: Steering): Item | undefined {
     const done: string[] = [];
     const did = (what: string) => {
       log(`chief: ${what}`);
       done.push(what);
     };
+    const isHeld = (slug: string) => held().some(({ item }) => item.slug === slug);
     const known = new Set(settings.fields.map(({ id }) => id));
-    for (const { id, name, from, items } of answer.areas ?? []) {
+    for (const { id, name, from, items: its } of areas) {
       if (!/^[\w.-]+$/.test(id) || known.has(id) || !known.has(from)) continue;
-      const slugs = items.filter((slug) => held().some(({ item }) => item.slug === slug));
+      const slugs = its.filter(isHeld);
       addArea({ id, name, from, slugs });
       known.add(id);
       did(`${id} (${name}) has a lead of its own now, with ${slugs.join(", ") || "no item yet"}`);
     }
-    if (answer.shares !== undefined && answer.shares.length > 0) {
-      state.shares = new Map(answer.shares.filter(({ area, share }) => known.has(area) && share > 0).map(({ area, share }) => [area, Math.min(share, 10)]));
+    if (shares.length > 0) {
+      state.shares = new Map(shares.filter(({ area, share }) => known.has(area) && share > 0).map(({ area, share }) => [area, Math.min(share, 10)]));
       did(`places among the areas: ${[...state.shares].map(([area, share]) => `${area} ${share}`).join(", ")}`);
     }
-    if (answer.first !== undefined) {
-      state.first = answer.first.filter((slug) => held().some(({ item }) => item.slug === slug));
+    if (first !== undefined) {
+      state.first = first.filter(isHeld);
       if (state.first.length > 0) did(`first ${state.first.join(", ")}`);
     }
-    if (answer.hold_new !== undefined && answer.hold_new !== state.holdNew) {
-      state.holdNew = answer.hold_new;
-      did(`${state.holdNew ? "no new item begins until what was begun is through" : "new items begin again"}`);
+    if (hold_new !== undefined && hold_new !== state.holdNew) {
+      state.holdNew = hold_new;
+      did(hold_new ? "no new item begins until what was begun is through" : "new items begin again");
     }
-    for (const { area, text } of answer.words ?? [])
-      if (known.has(area)) {
-        leads.tell(area, text);
-        did(`to the lead of ${area}: ${text}`);
-      }
-    for (const id of answer.drop_advice ?? []) {
+    for (const { area, text } of words.filter((one) => known.has(one.area))) {
+      leads.tell(area, text);
+      did(`to the lead of ${area}: ${text}`);
+    }
+    for (const id of drop_advice) {
       const one = tuning.drop(id);
       if (one !== undefined) did(`advice taken back: ${describeAdvice(one)}`);
     }
-    if (answer.effort?.length || answer.rounds?.length) done.push(...adjust(answer));
-    if (answer.advice?.text.trim()) {
-      const one = tuning.put(answer.advice);
-      if (typeof one === "string") refuse(`advice to ${answer.advice.step}: ${one}`);
+    if (effort?.length || repairs?.length) done.push(...adjust({ effort, rounds: repairs }));
+    if (advice?.text) {
+      const one = tuning.put(advice);
+      if (typeof one === "string") refuse(`advice to ${advice.step}: ${one}`);
       else did(`advice ${describeAdvice(one)}`);
     }
     // Winding down, nothing new begins: what it wants is in its report and, as findings, in the ledger.
     const open = state.dry === undefined && rounds.census < maxWaves;
-    for (const item of (answer.items ?? []).slice(0, MOST_ITEMS)) {
+    const queue = (item: Item) => take({ item, round: rounds.census, touches: [], rewrites: [] }, true);
+    for (const item of items.slice(0, MOST_ITEMS)) {
       if (!open || run.taken.has(item.slug)) continue;
-      take({ item, round: rounds.census, touches: [], rewrites: [] }, true);
+      queue(item);
       did(`${item.slug} (${item.kind}) queued: ${item.title}`);
     }
-    for (const line of briefs.put(answer.briefs)) log(line);
-    for (const finding of answer.findings ?? []) sightings[finding.key] = Math.max((sightings[finding.key] ?? 0) + 1, finding.count ?? 1);
-    regressions.push(...(answer.regressions ?? []));
-    const next = gates.durableItem(answer, sightings, [...proposed, ...landed()]);
+    for (const line of briefs.put(written)) log(line);
+    for (const { key, count } of findings) sightings[key] = Math.max((sightings[key] ?? 0) + 1, count);
+    regressions.push(...worse);
     // One tooling item at a time, beside the work the goal asks for.
-    const durable = next !== undefined && tooling && ![...pool, ...writing.values(), ...approving.values()].some(isTooling) ? next : undefined;
+    const free = tooling && ![...pool, ...writing.values(), ...approving.values()].some(isTooling);
+    const durable = free ? gates.durableItem(proposal, sightings, [...proposed, ...landed()]) : undefined;
     if (durable !== undefined) {
       proposed.push(durable.slug);
-      if (open) take({ item: durable, round: rounds.census, touches: [], rewrites: [] }, true);
+      if (open) queue(durable);
       did(`${durable.shared_cause} recurs, ${durable.slug} ${open ? "queued" : "proposed"}`);
     }
-    decide(done, answer.why);
+    decide(done, why);
     return durable;
   }
 
-  const ROLE =
-    `You are the CHIEF OF STAFF of this run. Workers do the items, reviewers check them, and a lead for each area approves the merges into ${branch}. You see to the whole: that nothing stands still, that places and machines go where they count, and that the leads agree where areas meet. ` +
-    "You decide what the goal, the number of agents and the budget leave open, and ask nobody. Overrule a lead only for the sake of the whole, and say why. " +
-    "Look into the repository, the ledger and the worktrees as far as a decision rests on it. Change no code, commit nothing, start no job; the only thing you write is ## findings of the ledger. Accuracy, tolerances and tests are not yours to loosen.\n\n";
-
-  // What an earlier part of the run left in force.
-  if (past.chief !== undefined) {
-    const { upto, covered: before, shares, first, holdNew, words, decided = [], report } = past.chief;
-    for (const { area, text } of words) leads.tell(area, text);
-    state.reviewed = Math.min(upto, past.settled.length);
-    covered = Math.min(before, state.reviewed);
-    state.shares = new Map(Object.entries(shares));
-    state.first = first;
-    state.holdNew = holdNew;
-    state.decided = [...decided];
-    if (report !== undefined) state.report = report;
-  }
-
-  return { open, round, watch, change, mind: () => every(1, () => Promise.resolve(watch())) };
+  return { open, round, watch, change, mind: () => every(1, async () => watch()) };
 }

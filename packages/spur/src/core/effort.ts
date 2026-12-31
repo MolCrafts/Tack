@@ -21,11 +21,11 @@ const DEFAULT: Efforts = { lead: "medium", code: "medium" };
 
 /** `args.effort`: `{"lead": …, "code": …}`, either of them, or neither. */
 export function effortsOf(args: unknown): Efforts {
-  const said = (args as { effort?: unknown } | null | undefined)?.effort ?? {};
-  const wrong = typeof said !== "object" || Array.isArray(said) || Object.entries(said).some(([name, value]) => !(name in DEFAULT) || !(EFFORTS as readonly unknown[]).includes(value));
+  const said = (args as { effort?: unknown } | undefined)?.effort ?? {};
+  const wrong = typeof said !== "object" || Object.entries(said).some(([name, value]) => !(name in DEFAULT) || !(EFFORTS as readonly unknown[]).includes(value));
   if (wrong) throw new Error(`spur: effort is {"lead": …, "code": …}, each one of ${EFFORTS.join(", ")}; got ${JSON.stringify(said)}`);
   return { ...DEFAULT, ...said };
 }
 
 export const leads = (phase: string): boolean => LEAD.has(phase);
-export const effortFor = (phase: string, efforts: Efforts): Effort => (LEAD.has(phase) ? efforts.lead : efforts.code);
+export const effortFor = (phase: string, efforts: Efforts): Effort => (leads(phase) ? efforts.lead : efforts.code);

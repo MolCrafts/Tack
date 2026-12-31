@@ -5,8 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Finish, finisher, type Finisher, ownerOf, remoteScript } from "../../packages/spur/src/loop/finish.ts";
-import { readSettings } from "../../packages/spur/src/loop/settings.ts";
-import { happy, ITEM, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, runSpur, settingsOf } from "../spur-loop.ts";
 
 const molq = { command: "molq", cluster: "lavas" };
 const NONE = JSON.stringify({ result: { snapshots: [] } });
@@ -135,7 +134,7 @@ describe("the last stage of an item", () => {
   });
 
   it("builds in a directory of this checkout and target, under a name that Finish accepts", () => {
-    const at = (target: string | undefined, name: string, key: string) => readSettings({ ...(target !== undefined && { target }) }, undefined, { name, key }).workRoot;
+    const at = (target: string | undefined, name: string, key: string) => settingsOf({ target }, { name, key }).workRoot;
     expect(at("QE 7.6", "engine", "0a1b2c3d")).toBe("/tmp/tack-work/qe-7-6-0a1b2c3d");
     expect(at("QE 7.6", "engine", "ffffffff")).not.toBe(at("QE 7.6", "engine", "0a1b2c3d"));
     for (const root of [at("./src (all of it)", "x", "0a1b2c3d"), at("计算", "x", "0a1b2c3d"), at("x".repeat(400), "x", "0a1b2c3d"), at(undefined, ".my repo", "0a1b2c3d")]) expect(root).toMatch(/^\/tmp\/tack-work\/\w[\w.-]{0,80}$/);
@@ -177,15 +176,15 @@ describe("what a run left in the checkout", () => {
     writeFileSync(join(r.dir, "dumps", "core.py"), "print()");
     writeFileSync(join(r.dir, "perf.data"), "x");
     symlinkSync(join(r.dir, "dumps"), join(r.dir, "link.prof"));
-    const { removed, left } = await it.sweep(before, readSettings().intermediates);
+    const { removed, left } = await it.sweep(before, settingsOf().intermediates);
     expect(removed.sort()).toEqual(["dumps/core", "dumps/core.123", "perf.data", "pkg/__pycache__/"]);
     expect(left.sort()).toEqual(["core/", "data.prof/", "dumps/core.7", "dumps/core.py", "lib/", "link.prof"]);
     for (const path of ["core/main.py", "data.prof/main.py", "lib/core.d/main.py", "dumps/core.7", "dumps/core.py", "dumps/tracked"]) expect(existsSync(join(r.dir, path))).toBe(true);
   });
 
   it("is judged by patterns only: none of the defaults is a sentence", () => {
-    for (const pattern of readSettings().intermediates) expect(pattern).toMatch(/^[\w.*?-]+\/?$/);
-    expect(readSettings().intermediates.filter((pattern) => pattern.startsWith("core"))).toEqual([]);
+    for (const pattern of settingsOf().intermediates) expect(pattern).toMatch(/^[\w.*?-]+\/?$/);
+    expect(settingsOf().intermediates.filter((pattern) => pattern.startsWith("core"))).toEqual([]);
   });
 });
 

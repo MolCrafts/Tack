@@ -38,7 +38,6 @@ export interface RunRequest {
   meta: WorkflowMeta;
   args?: Record<string, unknown>;
   subagentProvider?: string;
-  maxTotalAgents?: number;
   parent: Agent;
   signal?: AbortSignal;
 }
@@ -50,7 +49,7 @@ export interface RunEngine {
 
 /** DSH's engine (`ctx.workflowEngine`): runs a script. */
 export interface WorkflowEngine {
-  start(request: RunRequest & { script: string }): WorkflowRun;
+  start(request: RunRequest & { script: string; maxTotalAgents: number }): WorkflowRun;
 }
 
 interface JobHandle {

@@ -7,7 +7,7 @@ import { happy, ITEM as PLAIN, mattersOf, REVIEWED, type Reply, runSpur } from "
 /** A chief is there where a run has more than one area. */
 const ARGS = { target: "T", max_waves: 1, backends: ["cpu"], areas: ["A", "B"] };
 const ITEM = { ...PLAIN, area: "A" };
-const calm: Look = { now: 0, places: 10, used: Array(LOOKS).fill(9), waiting: 5, green: 0, greenFor: 0, leads: [], outcomes: [], files: {}, areas: [] };
+const calm: Look = { places: 10, used: Array(LOOKS).fill(9), waiting: 5, green: 0, greenFor: 0, leads: [], outcomes: [], files: {}, areas: [], redFor: 0, repairs: {}, read: {} };
 const keys = (more: Partial<Look>) => signalsOf({ ...calm, ...more }).map(({ key }) => key);
 const gives = (steering: object) => () => ({ summary: "s", findings: [], report: "", ...steering });
 const all = (slugs: string[]) => ({ deliver: (prompt: string) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) });
@@ -158,7 +158,7 @@ describe("the chief", () => {
     expect(run.calls.find(({ label }) => label === "chief-1")!.prompt).toContain("YOU DECIDED, and no report has told it yet: new items begin again");
     expect(run.value.report).toContain("- new items begin again. Why: two of three places stood empty");
     expect(run.value.report).toContain("- places among the areas: A 2. Why: one area carries the goal");
-    expect(journal.past().chief!.decided).toBeUndefined();
+    expect(journal.past().chief!.decided).toEqual([]);
   });
 
   it("does not stop the run when it gives no answer", async () => {

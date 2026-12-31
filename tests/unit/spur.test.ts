@@ -6,19 +6,18 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "@rstest/core";
 import { workerPrompt } from "../../packages/spur/src/core/prompt.ts";
-import { drive, happy, ITEM, NO_GIT, type Reply, REVIEWED, runSpur } from "../spur-loop.ts";
-import { readSettings } from "../../packages/spur/src/loop/settings.ts";
+import { drive, happy, ITEM, NO_GIT, type Reply, REVIEWED, runSpur, settingsOf } from "../spur-loop.ts";
 
 describe("spur workflow", () => {
   it("several clusters: each item keeps to one, and all of them are cleaned up", () => {
-    const { running: law, clusters, compute } = readSettings({ compute: { clusters: ["gpu-1", "gpu-2", "gpu-1"] } });
+    const { running: law, clusters, compute } = settingsOf({ compute: { clusters: ["gpu-1", "gpu-2", "gpu-1"] } });
     expect(clusters).toEqual(["gpu-1", "gpu-2"]);
     expect(compute.cluster).toBe("gpu-1");
     expect(law).toContain("job submit <cluster> ");
     expect(law).toContain(`c=(gpu-1 gpu-2); echo "\${c[$(printf %s '<slug>' | cksum | cut -d' ' -f1) % 2]}"`);
-    expect(readSettings({ compute: { cluster: "gpu-1" } }).running).toContain("job submit gpu-1 ");
+    expect(settingsOf({ compute: { cluster: "gpu-1" } }).running).toContain("job submit gpu-1 ");
     // Built on a machine of its own, an item is tied to no GPU: its jobs go where the fewest wait.
-    expect(readSettings({ compute: { local: true, clusters: ["gpu-1", "gpu-2"] }, build_slots: { cluster: "builder" } }).running).toContain("<cluster> is the one with the fewest jobs at that moment: for c in gpu-1 gpu-2;");
+    expect(settingsOf({ compute: { local: true, clusters: ["gpu-1", "gpu-2"] }, build_slots: { cluster: "builder" } }).running).toContain("<cluster> is the one with the fewest jobs at that moment: for c in gpu-1 gpu-2;");
   });
 
   it("keeps all compute off this host by default, CPU included; compute.local lets a local device run", async () => {
@@ -107,8 +106,10 @@ describe("spur workflow", () => {
   });
 
   it("does not merge wrong numbers, nor a backend whose public entry point nobody used", async () => {
-    const off = await gate({ require_perf: false }, { ...REVIEWED, backends: [REVIEWED.backends[0], { ...REVIEWED.backends[1], accuracy_ok: false, max_error: "3e-5" }] });
-    expect(off.why).toContain("cuda off by 3e-5");
+    const off = await gate({ require_perf: false }, { ...REVIEWED, status: "red", problems: [{ title: "cuda off by 3e-5", kind: "acceptance", where: "mp2.cu:7", evidence: "printed -0.20403", expected: "-0.20406" }] });
+    expect(off.why).toBe("review: cuda off by 3e-5");
+    const unbuilt = await gate({ require_perf: false }, { ...REVIEWED, backends: [{ backend: "cuda", built: false, ran: false }] });
+    expect(unbuilt.why).toBe("cuda did not build");
     const internal = await gate({ require_perf: false }, { ...REVIEWED, evidence: [drive("cpu"), drive("cuda", false)] });
     expect(internal.run.labels).not.toContain("deliver-w1");
     expect(internal.landed).toEqual([]);

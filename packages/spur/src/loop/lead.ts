@@ -41,11 +41,23 @@ export interface Matter {
 export type AskLead = (item: Item, matter: Matter) => Promise<Ruling | null>;
 
 interface Waiting extends Matter {
-  id: string;
   slug: string;
+  since: number;
   tries: number;
   resolve(ruling: Ruling | null): void;
   reject(error: unknown): void;
+}
+
+/** One lead: its conversation, and what lies before it. */
+interface Desk {
+  talk: Talk;
+  waiting: Waiting[];
+  /** It is being asked, turn after turn, until nothing waits. */
+  busy: boolean;
+  /** What the chief has to say to it at its next turn. */
+  words: string[];
+  /** The kinds of matter it was told how to rule on, in this part of the run. */
+  told: Set<MatterKind>;
 }
 
 export interface LeadsDeps {
@@ -75,143 +87,119 @@ const HOW: Record<MatterKind, string> = {
 };
 
 export class Leads {
-  private readonly queues = new Map<string, Waiting[]>();
-  private readonly busy = new Set<string>();
-  private readonly talks = new Map<string, Talk>();
-  /** Since when each matter waits, by area. */
-  private readonly since = new Map<string, Map<string, number>>();
-  /** What the chief has to say to a lead at its next turn. */
-  private readonly words = new Map<string, string[]>();
-  /** The kinds of matter each lead was told how to rule on, in this part of the run. */
-  private readonly told = new Map<string, Set<MatterKind>>();
-  /** What each item waits for. */
-  private readonly waitingFor = new Map<string, MatterKind[]>();
+  private readonly desks = new Map<string, Desk>();
 
   constructor(private readonly deps: LeadsDeps) {}
 
   /** Whether an item waits for its lead: it uses no place then. */
   waits(slug: string, kind?: MatterKind): boolean {
-    const kinds = this.waitingFor.get(slug) ?? [];
-    return kind === undefined ? kinds.length > 0 : kinds.includes(kind);
+    return [...this.desks.values()].some(({ waiting }) => waiting.some((one) => one.slug === slug && (kind === undefined || one.kind === kind)));
   }
 
   /** What waits for each lead, and since when. */
   waiting(): { area: string; matters: number; since: number }[] {
-    return [...this.since].filter(([, open]) => open.size > 0).map(([area, open]) => ({ area, matters: open.size, since: Math.min(...open.values()) }));
+    return [...this.desks].filter(([, { waiting }]) => waiting.length > 0).map(([area, { waiting }]) => ({ area, matters: waiting.length, since: Math.min(...waiting.map(({ since }) => since)) }));
   }
 
   /** The chief speaks to a lead, who hears it with the next matter. */
   tell(area: string, text: string): void {
-    this.words.set(area, [...(this.words.get(area) ?? []), text]);
+    this.desk(area).words.push(text);
   }
 
   /** What was said and not heard yet. */
   unheard(): { area: string; text: string }[] {
-    return [...this.words].flatMap(([area, texts]) => texts.map((text) => ({ area, text })));
+    return [...this.desks].flatMap(([area, { words }]) => words.map((text) => ({ area, text })));
   }
 
   /** The lead's ruling; null when there is none after TRIES turns. */
-  readonly ask: AskLead = async (item, { kind, text, key, pass, asked }) => {
-    const kept = this.deps.journal.answer(key);
-    if (kept !== undefined && kept.at > (pass?.at ?? -1)) {
-      if (pass !== undefined) pass.at = kept.at;
-      return kept.value as Ruling;
-    }
-    const area = this.areaOf(item);
-    const waiting = this.waitingFor.get(item.slug) ?? [];
-    this.waitingFor.set(item.slug, waiting);
-    waiting.push(kind);
-    const open = this.since.get(area) ?? new Map<string, number>();
-    this.since.set(area, open);
-    open.set(key, Date.now());
-    try {
+  readonly ask: AskLead = async (item, matter) => {
+    const { areas, journal } = this.deps;
+    const { key, pass } = matter;
+    const area = (areas.find(({ id }) => id === item.area) ?? areas[0]!).id;
+    if ((journal.answer(key)?.at ?? -1) <= (pass?.at ?? -1)) {
       const ruling = await new Promise<Ruling | null>((resolve, reject) => {
-        const queue = this.queues.get(area) ?? [];
-        this.queues.set(area, queue);
-        queue.push({ kind, text, key, ...(asked !== undefined && { asked }), id: key, slug: item.slug, tries: 0, resolve, reject });
+        this.desk(area).waiting.push({ ...matter, slug: item.slug, since: Date.now(), tries: 0, resolve, reject });
         void this.serve(area);
       });
-      if (ruling !== null && pass !== undefined) pass.at = this.deps.journal.answer(key)!.at;
-      return ruling;
-    } finally {
-      waiting.splice(waiting.indexOf(kind), 1);
-      open.delete(key);
+      if (ruling === null) return null;
     }
+    const { at, value } = journal.answer(key)!;
+    if (pass !== undefined) pass.at = at;
+    return value as Ruling;
   };
 
-  private talk(area: string): Talk {
+  private desk(area: string): Desk {
     const { areas, journal } = this.deps;
-    let talk = this.talks.get(area);
-    if (talk === undefined) {
+    let desk = this.desks.get(area);
+    if (desk === undefined) {
       // The first lead of the only area goes on in the conversation of the census, which has just read everything.
-      talk = new Talk(`lead-${area}`, this.deps, () => (areas.length === 1 ? journal.lastWorker("census-w") : undefined));
-      this.talks.set(area, talk);
+      const talk = new Talk(`lead-${area}`, this.deps, () => (areas.length === 1 ? journal.lastWorker("census-w") : undefined));
+      this.desks.set(area, (desk = { talk, waiting: [], busy: false, words: [], told: new Set() }));
     }
-    return talk;
-  }
-
-  private areaOf({ area }: Pick<Item, "area">): string {
-    return this.deps.areas.find(({ id }) => id === area)?.id ?? this.deps.areas[0]!.id;
+    return desk;
   }
 
   /** Answers what waits for one lead, turn after turn, until nothing does. */
   private async serve(area: string): Promise<void> {
-    if (this.busy.has(area)) return;
-    this.busy.add(area);
-    const queue = this.queues.get(area)!;
-    try {
-      // What is asked in the same moment is answered in the same turn.
-      await new Promise((next) => setImmediate(next));
-      while (queue.length > 0) {
-        const now = queue.splice(0);
-        try {
-          const answer = await this.turn(area, now);
-          for (const matter of now) {
-            const ruling = answer?.rulings.find(({ id }) => id === matter.id);
-            if (ruling !== undefined) {
-              const { id: _, ...value } = ruling;
-              this.deps.journal.write({ e: "answer", key: matter.key, value });
-              this.deps.log(`lead of ${area}, ${matter.kind} of ${matter.slug}: ${ruling.decision.replace("_", " ")}${ruling.study ? ` (first: ${ruling.study})` : ""}${ruling.text ? `: ${ruling.text}` : ""}`);
-              this.deps.fact({ fact: "ruling", area, slug: matter.slug, kind: matter.kind, decision: ruling.decision, text: ruling.text, ...(matter.asked !== undefined && { asked: matter.asked }) });
-              matter.resolve(value);
-            } else if (answer === null || ++matter.tries >= TRIES) {
-              this.deps.log(`lead of ${area}, ${matter.kind} of ${matter.slug}: no ruling`);
-              matter.resolve(null);
-            } else queue.push(matter);
+    const { journal, log, fact } = this.deps;
+    const desk = this.desk(area);
+    if (desk.busy) return;
+    desk.busy = true;
+    // What is asked in the same moment is answered in the same turn.
+    await new Promise((next) => setImmediate(next));
+    while (desk.waiting.length > 0) {
+      const now = [...desk.waiting];
+      const over = (matter: Waiting) => void desk.waiting.splice(desk.waiting.indexOf(matter), 1);
+      try {
+        const answer = await this.turn(area, desk, now);
+        for (const matter of now) {
+          const { key, kind, slug, asked } = matter;
+          const ruling = answer?.rulings.find(({ id }) => id === key);
+          if (ruling === undefined && answer !== null && ++matter.tries < TRIES) continue;
+          over(matter);
+          if (ruling === undefined) {
+            log(`lead of ${area}, ${kind} of ${slug}: no ruling`);
+            matter.resolve(null);
+            continue;
           }
-        } catch (error) {
-          for (const matter of now) matter.reject(error);
+          const { id: _, ...value } = ruling;
+          const { decision, study, text } = value;
+          journal.write({ e: "answer", key, value });
+          log(`lead of ${area}, ${kind} of ${slug}: ${decision.replace("_", " ")}${study ? ` (first: ${study})` : ""}${text ? `: ${text}` : ""}`);
+          fact({ fact: "ruling", area, slug, kind, decision, text, ...(asked !== undefined && { asked }) });
+          matter.resolve(value);
+        }
+      } catch (error) {
+        for (const matter of now) {
+          over(matter);
+          matter.reject(error);
         }
       }
-    } finally {
-      this.busy.delete(area);
     }
+    desk.busy = false;
   }
 
-  private async turn(area: string, matters: readonly Waiting[]): Promise<Rulings | null> {
-    const { law, schemas, briefs, log } = this.deps;
+  private async turn(area: string, { talk, words, told }: Desk, matters: readonly Waiting[]): Promise<Rulings | null> {
+    const { areas, law, schemas, briefs, standing, advice, log } = this.deps;
     const kinds = [...new Set(matters.map(({ kind }) => kind))];
-    const words = this.words.get(area) ?? [];
-    this.words.delete(area);
-    const said = this.told.get(area);
+    const heard = words.splice(0);
     /** What a kind of matter is, once in a conversation. */
     const asked = (all: boolean) =>
-      `${words.length > 0 ? `THE CHIEF OF STAFF SAYS, and it holds from now on: ${words.join("; ")}\n\n` : ""}` +
-      `${kinds.map((kind) => (all || !said?.has(kind) ? HOW[kind] : `${kind.toUpperCase()}: as before.`)).join("\n")}\nTHE ITEMS OF YOUR AREA now:\n${this.deps.standing(area).map((line) => `- ${line}`).join("\n") || "- none"}\n\n` +
-      `${matters.map(({ id, kind, text }) => `MATTER ${id} (${kind}): ${text}`).join("\n\n")}\n\n` +
+      `${heard.length > 0 ? `THE CHIEF OF STAFF SAYS, and it holds from now on: ${heard.join("; ")}\n\n` : ""}` +
+      `${kinds.map((kind) => (all || !told.has(kind) ? HOW[kind] : `${kind.toUpperCase()}: as before.`)).join("\n")}\nTHE ITEMS OF YOUR AREA now:\n${standing(area).map((line) => `- ${line}`).join("\n") || "- none"}\n\n` +
+      `${matters.map(({ key, kind, text }) => `MATTER ${key} (${kind}): ${text}`).join("\n\n")}\n\n` +
       "Return one ruling for each matter, under its id; whoever reads its text sees nothing else of yours. In briefs only what coming items need and the brief lacks or has wrong." +
-      this.deps.advice(area);
+      advice(area);
     const role =
-      `You LEAD the area ${area} (${this.deps.areas.find(({ id }) => id === area)!.name}) to the end of this run, and answer for what goes into the target branch. A worker does each item, a reviewer checks it, and the two settle what is wrong. ` +
+      `You LEAD the area ${area} (${areas.find(({ id }) => id === area)!.name}) to the end of this run, and answer for what goes into the target branch. A worker does each item, a reviewer checks it, and the two settle what is wrong. ` +
       "What waits for you is below. Somebody waits: look into code, diff or evidence only where a ruling rests on it. Change no file and start no job. Accuracy, tolerances, speeds and tests are not yours to loosen; an acceptance no program can meet may be brought to the nearest limit that still catches a wrong result.\n\n";
-    const answer = await this.talk(area).turn<Rulings>(
+    const answer = await talk.turn<Rulings>(
       law + STEP + role + briefs.text(area) + this.recent(area) + asked(true),
       (begins) => (begins ? `Your census is done. ${role}` : "") + asked(begins),
       { phase: "Lead", schema: schemas.rulings, readOnly: true },
     );
-    if (answer !== null) this.told.set(area, new Set([...(this.told.get(area) ?? []), ...kinds]));
-    // Not heard: the next turn says it again.
-    if (answer === null && words.length > 0) this.words.set(area, [...words, ...(this.words.get(area) ?? [])]);
+    if (answer === null) words.unshift(...heard);
+    else for (const kind of kinds) told.add(kind);
     for (const line of briefs.put(answer?.briefs?.map((brief) => ({ ...brief, area })))) log(line);
     return answer;
   }

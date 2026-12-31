@@ -40,6 +40,9 @@ export const NOTHING_LEFT: Finisher = {
   kept: async () => [],
 };
 
+/** The settings of a run whose machine has a molq without a default cluster. */
+export const settingsOf = (args?: Args, checkout = { name: "engine", key: "0a1b2c3d" }) => readSettings(args, { command: "molq" }, checkout);
+
 /** The effort is said unless a test leaves it open: then the chief looks at the project first. */
 export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher = NOTHING_LEFT, trunk, receive, traffic, clusterLoad, runtime, onCall, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
@@ -106,8 +109,8 @@ export const EVIDENCE = { evidence: [drive("cpu"), drive("cuda")] };
 export const REVIEWED = {
   status: "green", summary: "sound", problems: [], suggestions: [], test_commands: "ctest -R dfmp2", t_oracle_s: 8, oracle_threads: 8, ...EVIDENCE,
   backends: [
-    { backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 4, threads: 8 },
-    { backend: "cuda", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s: 1 },
+    { backend: "cpu", built: true, ran: true, t_s: 4, threads: 8 },
+    { backend: "cuda", built: true, ran: true, t_s: 1 },
   ],
 };
 

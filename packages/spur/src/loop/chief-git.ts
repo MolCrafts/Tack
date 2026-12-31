@@ -1,5 +1,7 @@
-/** Local-only, one checked child of the named ref. The project merge queue
- * can reset a worktree and integrate several branches. Neither is safe here. */
+/**
+ * The git side of a change of Spur itself (./chief-change.ts): one checked child commit of the named local branch, in one
+ * transaction. The project's merge queue may reset a worktree and take several branches together; neither is safe here.
+ */
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
@@ -18,9 +20,8 @@ export interface ChiefTarget {
 }
 
 export function chiefTarget(value: ChiefTarget) {
-  const keys = ["branch", "check", "checkout"] as const;
-  if (!value || Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key) || typeof value[key] !== "string" || !value[key].trim() || value[key].includes("\0")))
-    throw new Error("chief_change needs exactly checkout, branch and check");
+  const given = Object.entries(value ?? {});
+  if (given.map(([key]) => key).sort().join() !== "branch,check,checkout" || given.some(([, text]) => typeof text !== "string" || !text.trim() || text.includes("\0"))) throw new Error("chief_change needs exactly checkout, branch and check");
   const { checkout, branch, check } = value;
   if (!isAbsolute(checkout) || branch.startsWith("-") || branch.startsWith("refs/") || branch === "HEAD") throw new Error("chief_change needs an absolute checkout and a local branch name");
   const { root, common } = checkoutOf(checkout);
@@ -37,15 +38,18 @@ export function chiefTarget(value: ChiefTarget) {
 }
 
 type Target = ReturnType<typeof chiefTarget>;
+/** What was begun is ended, also when the run is cancelled. */
 const cleanup = new AbortController().signal;
+/** Never through a replacement object, which could make an unrelated commit look like a descendant. */
 const git = (cwd: string, signal: AbortSignal, ...args: string[]) => command("git", ["--no-replace-objects", ...args], { cwd, signal });
 
-// The Git ref is a mutex and a receipt, never a second history. A dead
-// process cannot hold it. On Linux distinguish a reused pid as well.
+/** Kept in a ref of the checkout: who holds the branch, and the receipt of what was landed. A dead process holds nothing. */
 interface Owner {
   host: string;
   home: string;
+  /** 0: given up. */
   pid: number;
+  /** When that process began, where the machine tells (Linux): a pid is used again. */
   birth?: string;
   token: string;
   last?: string;
@@ -62,16 +66,16 @@ function birth(pid: number): string | undefined {
   }
 }
 
-function alive(owner: Owner): boolean {
-  if (!owner.pid) return false;
-  if (owner.host !== hostname()) return true;
+function alive({ host, pid, birth: began }: Owner): boolean {
+  if (!pid) return false;
+  if (host !== hostname()) return true;
   try {
-    process.kill(owner.pid, 0);
-    const now = birth(owner.pid);
-    return !now || !owner.birth || now === owner.birth;
+    process.kill(pid, 0);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
+  const now = birth(pid);
+  return !now || !began || now === began;
 }
 
 export async function claim(target: Target, home: string, signal: AbortSignal) {
@@ -82,8 +86,7 @@ export async function claim(target: Target, home: string, signal: AbortSignal) {
   if (stored && (alive(stored) || (stored.home !== home && (stored.pid || stored.landed)))) throw new Error("chief branch belongs to another running process or journal directory");
   const previous = stored?.home === home ? stored : undefined;
   let owner: Owner = { ...previous, host: hostname(), home, pid: process.pid, birth: birth(process.pid), token: randomUUID() };
-  // Cancellation before starting update-ref refuses the operation. Once it
-  // starts, wait for the atomic result even on cancellation.
+  // Cancelled before the transaction, nothing happens; once it has begun, its result is waited for.
   async function update(next: Owner, landing?: { base: string; sha: string; branch: string; ready(): void }) {
     const hash = (await command("git", ["hash-object", "-w", "--stdin"], { cwd, input: JSON.stringify(next), signal: cleanup })).trim();
     const input = [oid ? `update ${lock} ${hash} ${oid}` : `create ${lock} ${hash}`];
@@ -91,8 +94,7 @@ export async function claim(target: Target, home: string, signal: AbortSignal) {
       await available(target, landing.base, signal);
       landing.ready();
       signal.throwIfAborted();
-      input.push(`verify refs/heads/${landing.branch} ${landing.sha}`);
-      input.push(`update ${ref} ${landing.sha} ${landing.base}`);
+      input.push(`verify refs/heads/${landing.branch} ${landing.sha}`, `update ${ref} ${landing.sha} ${landing.base}`);
     }
     await command("git", ["update-ref", "--no-deref", "--stdin"], { cwd, input: input.join("\n") + "\n", signal: cleanup });
     oid = hash;
@@ -102,7 +104,7 @@ export async function claim(target: Target, home: string, signal: AbortSignal) {
   return {
     previous,
     land: (trial: string, base: string, sha: string, branch: string, ready: () => void) => update({ ...owner, trial, landed: sha }, { base, sha, branch, ready }),
-    // Publish the terminal journal while we still exclude other owners.
+    /** Names the journal that has the outcome, while no other process can own the branch. */
     resolve: (last: string) => update({ ...owner, last, landed: undefined, trial: undefined }),
     release: (last = owner.last) => update({ ...owner, pid: 0, last }),
   };
@@ -119,23 +121,20 @@ async function available({ checkout, ref, branch, common }: Target, base: string
   if (list.split("\0").includes(`branch ${ref}`)) throw new Error("chief target is checked out");
 }
 
-/** The loaded build and the target must contain the trial and agree on
- * Spur. Later unrelated commits need not have been built. */
+/** The loaded build and the target have the change (`required`) and the same Spur; later commits elsewhere need not be built. */
 export async function matches(target: Target, base: string, revision: string | null, signal: AbortSignal, required?: string) {
   if (!revision) return false;
   const { checkout } = target;
-  if (required) {
-    // Use raw ancestry, just as for the diff. Local replacement objects
-    // must never make an unrelated build look like a descendant.
-    await Promise.all([revision, base].map((rev) => git(checkout, signal, "merge-base", "--is-ancestor", required, rev)));
-  }
-  const trees = await git(checkout, signal, "rev-parse", ...[base, revision, ...(required ? [required] : [])].map((rev) => `${rev}:packages/spur`));
+  if (required) for (const rev of [revision, base]) await git(checkout, signal, "merge-base", "--is-ancestor", required, rev);
+  const trees = await git(checkout, signal, "rev-parse", ...[base, revision, required ?? base].map((rev) => `${rev}:packages/spur`));
   return new Set(trees.trim().split("\n")).size === 1;
 }
 
+/** The worktree the commit is made in. */
 interface Candidate {
   cwd: string;
   branch: string;
+  /** Throws unless `sha` is all there is on the branch: one clean child of the target within Spur's own files, or the exact inverse of what `undo` was given. */
   verify(sha: string): Promise<void>;
   check(): Promise<{ ok: boolean; output: string }>;
   undo(sha: string): Promise<string>;
@@ -168,23 +167,18 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
     if (inverse !== undefined) {
       if (!inverse || inverse !== changes) throw new Error("the revert is not the exact inverse");
     } else {
-      let source = false;
-      let test = false;
-      const parts = changes.split("\0");
-      for (let i = 0; i < parts.length - 1; i += 2) {
-        const path = parts[i + 1]!;
-        if (!/^:(?:000000|100644) 100644 /.test(parts[i]!)) throw new Error("only ordinary files may be added or edited");
-        if (/^packages\/spur\/src\/[\w./-]+\.ts$/.test(path)) source = true;
-        else if (/^tests\/unit\/spur[\w.-]*\.test\.ts$/.test(path)) test = true;
-        else if (path !== "docs/guide/spur.md") throw new Error(`outside Spur: ${path}`);
-      }
-      if (!source || !test) throw new Error("a Spur change and regression test are required");
+      // Pairs of ":<old mode> <new mode> <old id> <new id> <status>" and the path.
+      const entries = [...changes.matchAll(/([^\0]+)\0([^\0]+)\0/g)].map(([, modes, path]) => ({ modes: modes!, path: path! }));
+      if (entries.some(({ modes }) => !/^:(?:000000|100644) 100644 /.test(modes))) throw new Error("only ordinary files may be added or edited");
+      const [source, test] = [/^packages\/spur\/src\/[\w./-]+\.ts$/, /^tests\/unit\/spur[\w.-]*\.test\.ts$/];
+      const outside = entries.find(({ path }) => !source.test(path) && !test.test(path) && path !== "docs/guide/spur.md");
+      if (outside !== undefined) throw new Error(`outside Spur: ${outside.path}`);
+      if (![source, test].every((one) => entries.some(({ path }) => one.test(path)))) throw new Error("a Spur change and regression test are required");
     }
     await available(target, base, signal);
   }
   try {
     signal.throwIfAborted();
-    // Finish registration even if cancelled, so finally can remove it.
     await git(checkout, cleanup, "worktree", "add", "-b", branch, cwd, base);
     await work({
       cwd, branch, verify,
@@ -192,8 +186,7 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
       async undo(sha) {
         if (!(await repo.contains(base, sha))) throw new Error("the target no longer contains the chief commit");
         inverse = await diff(sha, `${sha}^`);
-        // Git revert commits without the pre-commit hook. Stage only,
-        // then take the same hooked path as the original change.
+        // git revert commits without the pre-commit hook: the commit is made like every other.
         await at("revert", "--no-commit", sha);
         await at("commit", "-m", `revert(spur): withdraw chief change ${sha}`);
         return (await at("rev-parse", "HEAD")).trim();
