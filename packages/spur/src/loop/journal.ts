@@ -24,7 +24,7 @@ export type Office = "census" | "merge" | "close" | "chief";
 
 export type Entry =
   | { e: "chief_change"; change: Change }
-  | { e: "run"; run: string; from?: string; args?: unknown; appVersion?: string; cwd?: string; provider?: string; sessionId?: string }
+  | { e: "run"; run: string; from?: string; args?: unknown; cwd?: string; provider?: string; sessionId?: string }
   | { e: "stop_policy"; policy: StopPolicy }
   | { e: "resumed_as"; run: string }
   | { e: "begin"; key: string }
@@ -114,8 +114,6 @@ export interface Past {
   owed: Ended[];
   /** Agent calls made. */
   calls: number;
-  /** Another version of spur wrote the last part. */
-  versionUpgrade?: { from: string; to: string };
 }
 
 export interface NewArea {
@@ -161,20 +159,16 @@ export class Journal {
     private readonly entries: Written[],
     private file: number | undefined,
     readonly path: string | undefined,
-    private readonly versionUpgrade: Past["versionUpgrade"],
   ) {
     entries.forEach((entry, at) => this.index(entry, at));
     this.from = entries.length;
-    // Another version may not go on in the conversations of this one.
-    if (versionUpgrade !== undefined) this.workers.clear();
   }
 
   /** A journal of its own for `run`; with `from`, one that starts with everything that run wrote. Without `dir` it is kept in memory only. */
   static open(run: string, { dir, ...origin }: Origin & { dir?: string } = {}): Journal {
-    const { from, appVersion } = origin;
+    const { from } = origin;
     if (from !== undefined && dir === undefined) throw new Error("spur keeps no journals here (persist is off): there is nothing to carry on");
     const past = from === undefined ? [] : readJournal(dir!, from);
-    const before = past.findLast((entry) => entry.e === "run")?.appVersion;
     const path = dir && journalPath(dir, run);
     let file: number | undefined;
     if (path) {
@@ -183,7 +177,7 @@ export class Journal {
       file = openSync(path, "ax", 0o600);
       appendFileSync(file, past.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
     }
-    const journal = new Journal(past, file, path, before && appVersion && before !== appVersion ? { from: before, to: appVersion } : undefined);
+    const journal = new Journal(past, file, path);
     journal.write({ e: "run", run, ...origin });
     return journal;
   }
@@ -262,7 +256,7 @@ export class Journal {
   }
 
   past(): Past {
-    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0, versionUpgrade: this.versionUpgrade };
+    const past: Past = { open: [], settled: [], taken: {}, closed: 0, areas: [], rounds: { census: 0, merge: 0, close: 0, chief: 0 }, gaps: -1, sightings: {}, proposed: [], regressions: [], clashes: {}, tripped: {}, broken: {}, verified: {}, deps: {}, resources: [], owed: [], calls: 0 };
     /** Every item, and those that are not finished. */
     const items: Record<string, Past["open"][number]> = {};
     const open = new Set<string>();

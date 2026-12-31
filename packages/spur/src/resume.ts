@@ -9,22 +9,35 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { Workflows } from "./host.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { isFatalMessage } from "./loop/errors.js";
-import { fruitless, hasJournal, type JournalMeta, markJournalResumed, readJournalMeta } from "./loop/journal.js";
+import { fruitless, hasJournal, markJournalResumed, readJournalMeta } from "./loop/journal.js";
+import { LOOP } from "./loop/meta.js";
 import type { RunBoard, RunView } from "./runs.js";
 
 type Started = ReturnType<Workflows["run"]>;
 type AgentOf = (sessionId: string) => Promise<Agent>;
 
-/** Why this run cannot be carried on, or undefined; `run` where the board has it, `meta` where its journal is read. */
-function refusal(run: RunView | undefined, meta?: JournalMeta): string | undefined {
-  if (run !== undefined && run.saved === undefined) return "it was not started by spur";
-  if (run?.status === "running") return "it is still going";
-  const next = run?.resumedAs ?? meta?.resumedAs;
-  return next && `it was carried on as ${next}: name that one`;
+/** A run that is not on the board any more, as its journal knows it. */
+export function fromJournal(id: string, journals: string | undefined): RunView | undefined {
+  if (journals === undefined || !hasJournal(journals, id)) return undefined;
+  const meta = readJournalMeta(journals, id);
+  return {
+    id, name: LOOP.name, description: LOOP.description, phases: LOOP.phases!,
+    status: meta.stopPolicy === undefined || meta.stopPolicy === "immediate" ? "error" : "completed",
+    stopPolicy: meta.stopPolicy, resumedAs: meta.resumedAs, startedAt: meta.startedAt!, agents: [], lines: [],
+    saved: { provider: meta.provider!, sessionId: meta.sessionId!, cwd: meta.cwd!, args: meta.args },
+    value: { waves: meta.waves },
+  };
+}
+
+/** Why this run cannot be carried on, or undefined. */
+function refusal(run: RunView): string | undefined {
+  if (run.saved === undefined) return "it was not started by spur";
+  if (run.status === "running") return "it is still going";
+  return run.resumedAs && `it was carried on as ${run.resumedAs}: name that one`;
 }
 
 /** Whether there is a journal to carry this run on from, and something left to do. */
-export function resumable(_board: RunBoard, run: RunView, journals: string | undefined): boolean {
+export function resumable(run: RunView, journals: string | undefined): boolean {
   const { unfinished = [], status } = (run.value ?? {}) as { unfinished?: unknown[]; status?: string };
   const leftOver = run.status !== "completed" || unfinished.length > 0 || (run.stopPolicy ?? "immediate") !== "immediate" || status === "max_waves";
   return leftOver && refusal(run) === undefined && journals !== undefined && hasJournal(journals, run.id);
@@ -44,8 +57,6 @@ export interface Change {
 export interface ResumeOptions {
   /** Where the journals are: with one, a run that the board has forgotten is carried on too. */
   journals?: string;
-  /** For a journal that names no provider. */
-  fallbackProvider?: string;
   /** Opens a session in the run's directory when its own is gone. */
   openFallback?(cwd: string): Promise<{ agent: Agent; sessionId: string }>;
 }
@@ -53,17 +64,16 @@ export interface ResumeOptions {
 /** Waves of a run that named no number (./loop/settings.ts), and those it gets more when it had used them up. */
 const WAVES = 3;
 
-export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}, { journals, fallbackProvider, openFallback }: ResumeOptions = {}): Promise<Started & { sessionId: string }> {
+export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run">, agentOf: AgentOf, id: string, change: Change = {}, { journals, openFallback }: ResumeOptions = {}): Promise<Started & { sessionId: string }> {
   const look = () => {
-    const run = board.get(id);
-    const meta = journals !== undefined && hasJournal(journals, id) ? readJournalMeta(journals, id) : undefined;
-    if (run === undefined && meta === undefined) throw new Error(`run ${id} is not on the board`);
-    const why = refusal(run, meta);
+    const run = board.get(id) ?? fromJournal(id, journals);
+    if (run === undefined) throw new Error(`run ${id} is not on the board`);
+    const why = refusal(run);
     if (why !== undefined) throw new Error(`run ${id} cannot be carried on: ${why}`);
-    return { run, meta };
+    return run;
   };
-  const { run, meta } = look();
-  const saved = run?.saved ?? { provider: meta!.provider ?? fallbackProvider, sessionId: meta!.sessionId!, cwd: meta!.cwd!, args: meta!.args };
+  const run = look();
+  const saved = run.saved!;
   const { agent: parent, sessionId } = await agentOf(saved.sessionId).then(
     (agent) => ({ agent, sessionId: saved.sessionId }),
     (error: unknown) => {
@@ -74,7 +84,7 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
   // Someone else may have carried it on while the session was being opened: two runs must never share its branches.
   look();
   const args: Record<string, unknown> & { max_waves?: number | null } = { ...(change.args ?? (saved.args as Record<string, unknown> | undefined)), ...(change.agents !== undefined && { agents: change.agents }) };
-  const { waves = meta?.waves ?? 0, status = meta?.stopPolicy } = (run?.value ?? {}) as { waves?: number; status?: string };
+  const { waves = 0, status = run.stopPolicy } = (run.value ?? {}) as { waves?: number; status?: string };
   const usedUp = change.args?.max_waves === undefined && (status === "max_waves" || status === "after_queue");
   const more = change.moreWaves ?? (usedUp ? WAVES : 0);
   const { max_waves: limit = WAVES } = args;
@@ -82,8 +92,8 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
   const named = change.gpus ?? (change.args && gpuBudget(change.args));
   const gpus = typeof named === "number" ? named : undefined;
   const started = workflows.run({ args: gpus === undefined ? args : withGpus(args, gpus), resume: id, ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
-  board.resumedAs(id, started.runId);
-  if (meta !== undefined) markJournalResumed(journals!, id, started.runId);
+  if (board.get(id) !== undefined) board.resumedAs(id, started.runId);
+  if (journals !== undefined && hasJournal(journals, id)) markJournalResumed(journals, id, started.runId);
   return { ...started, sessionId };
 }
 

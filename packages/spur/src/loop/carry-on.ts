@@ -14,7 +14,6 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     mergeQueue.push({ task: { ...task, begun: true }, work: { item: task.item, required: done.backends!, impl, earlier: true, handover: done.handover }, done, ...more });
     taken.add(task.item.slug);
   };
-  if (past.versionUpgrade !== undefined) log(`carried on across @tack/spur ${past.versionUpgrade.from} → ${past.versionUpgrade.to}: dropped prior worker thread handles, continuing from kept branches and journal`);
   settled.push(...past.settled);
   state.booked = past.closed;
   if (rounds.census > 0) fact({ fact: "census", round: rounds.census });

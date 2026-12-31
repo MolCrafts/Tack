@@ -13,12 +13,11 @@ import { agentOf, openSession, type SessionHost } from "@tack/devkit";
 import { readRunView } from "@tack/lab";
 import { cost } from "./cost.js";
 import { providers, SPUR_API, type Workflows } from "./host.js";
-import { readJournalMeta } from "./loop/journal.js";
 import { LOOP } from "./loop/meta.js";
 import type { Item, PauseMode, StopPolicy } from "./loop/types.js";
 import { chainOf, pace } from "./pace.js";
 import { runProgress } from "./progress.js";
-import { resumable, resumeRun } from "./resume.js";
+import { fromJournal, resumable, resumeRun } from "./resume.js";
 import type { RunView } from "./runs.js";
 
 export interface SpurWebContext {
@@ -96,19 +95,8 @@ function checked(body: unknown): Body {
   return body as unknown as Body;
 }
 
-/** A run that is not on the board any more, as its journal knows it. */
-function fromJournal(id: string, journals: string): RunView | undefined {
-  const meta = readJournalMeta(journals, id);
-  return meta && {
-    id, name: LOOP.name, description: LOOP.description, phases: LOOP.phases!,
-    status: meta.stopPolicy === undefined || meta.stopPolicy === "immediate" ? "error" : "completed",
-    stopPolicy: meta.stopPolicy, resumedAs: meta.resumedAs, startedAt: meta.startedAt!, agents: [], lines: [],
-    saved: { provider: meta.provider!, sessionId: meta.sessionId!, cwd: meta.cwd!, args: meta.args },
-  };
-}
-
 async function shown({ workflows: { board }, journals }: WebDeps, id: string) {
-  const run = board.get(id) ?? (journals === undefined ? undefined : fromJournal(id, journals));
+  const run = board.get(id) ?? fromJournal(id, journals);
   if (!run?.saved) throw refusal("This spur run is not on the board (Tack restarted, or it was pruned).", 404);
   const { journalLocation: at } = run;
   // A run and those it carries on count as one.
@@ -118,7 +106,7 @@ async function shown({ workflows: { board }, journals }: WebDeps, id: string) {
       ...run,
       journal: at && (await readRunView(at.root, "spur", run.name, { workflowRun: id, execution: at.execution })),
       progress: runProgress(run), pace: pace(chain), cost: cost(chain),
-      cancellable: board.canCancel(id), resumable: resumable(board, run, journals),
+      cancellable: board.canCancel(id), resumable: resumable(run, journals),
     },
   };
 }
@@ -136,7 +124,7 @@ function listed({ workflows: { board }, provider, get }: WebDeps, session: strin
   };
 }
 
-async function act({ workflows, provider: fallbackProvider, journals, get }: WebDeps, body: Body): Promise<object> {
+async function act({ workflows, journals, get }: WebDeps, body: Body): Promise<object> {
   const { board } = workflows;
   const { action, run, args, provider } = body;
   const agent = (session: string) => agentOf<Agent>(get, session);
@@ -161,7 +149,7 @@ async function act({ workflows, provider: fallbackProvider, journals, get }: Web
     case "add":
       return { said: board.tell(run, { kind: "add", items: body.items }) };
     case "resume":
-      return started(await resumeRun(board, workflows, agent, run, { args, provider, agents: body.agents, gpus: body.gpu_budget, moreWaves: body.more_waves }, { journals, fallbackProvider, openFallback: open }));
+      return started(await resumeRun(board, workflows, agent, run, { args, provider, agents: body.agents, gpus: body.gpu_budget, moreWaves: body.more_waves }, { journals, openFallback: open }));
     default: {
       const { sessionId, agent: parent } = body.session === undefined ? await open(body.workspace!) : { sessionId: body.session, agent: await agent(body.session) };
       return started({ ...workflows.run({ args, provider, parent }), sessionId });

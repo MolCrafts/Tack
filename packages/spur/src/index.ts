@@ -13,7 +13,6 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createHash, randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -42,8 +41,6 @@ import { labRecorder } from "./record.js";
 import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { mountSpurWeb, type SpurWebContext } from "./web.js";
-
-const { version: appVersion } = createRequire(import.meta.url)("../package.json") as { version: string };
 
 export const name = "tack-spur";
 export const inject = ["tools", "workflowEngine"];
@@ -110,7 +107,7 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
       if (!known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
       const gpus = resume === undefined ? asked : named;
       const engine = events.engine(ctx.workflowEngine, async (steps) => {
-        const journal = Journal.open(steps.runId, { dir: journals, from: resume, args, appVersion, cwd: checkout.root, provider, sessionId: String(parent.session.id) });
+        const journal = Journal.open(steps.runId, { dir: journals, from: resume, args, cwd: checkout.root, provider, sessionId: String(parent.session.id) });
         const counter: Traffic = { served: 0, lost: 0 };
         const counts = reportsTraffic(provider);
         if (counts) counters.add(counter);

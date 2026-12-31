@@ -940,7 +940,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
 describe("Stop policies, live pause/unpause, and cross-version resume", () => {
   it("after_items completes active items through merge, preserves unstarted queue items, and resumes seamlessly", async () => {
     const dir = tempDir("spur-after-items-");
-    const journal1 = Journal.open("r-items-1", { dir, appVersion: "0.1.0", cwd: dir });
+    const journal1 = Journal.open("r-items-1", { dir,  cwd: dir });
     let send!: (msg: Message) => string;
     const itemAImpl = Promise.withResolvers<void>();
     const releaseAImpl = Promise.withResolvers<void>();
@@ -983,7 +983,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     expect(res1.value.unfinished.map((u) => u.slug)).toEqual(["item-b"]);
 
     // Carry on into a new run (even on a bumped version): item-b picks up immediately.
-    const journal2 = Journal.open("r-items-2", { dir, from: "r-items-1", appVersion: "0.2.0", cwd: dir });
+    const journal2 = Journal.open("r-items-2", { dir, from: "r-items-1",  cwd: dir });
     const res2 = await runSpur(
       { max_waves: 2, max_item_attempts: 1, agents: 1 },
       base,
@@ -1082,11 +1082,11 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     expect(res.value.landed.sort()).toEqual(["p1", "p2"]);
   });
 
-  it("cross-version restart drops incompatible worker thread resumes, falls back cleanly when board.json is absent, and extends waves", async () => {
+  it("a run the board has forgotten is carried on from its journal, once, with more waves", async () => {
     const dir = tempDir("spur-upgrade-");
     const j1 = Journal.open("old-v1", {
       dir,
-      appVersion: "0.1.0",
+      
       cwd: "/repo/old",
       provider: "codex",
       sessionId: "legacy-session",
@@ -1098,17 +1098,14 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     j1.write({ e: "stop_policy", policy: "after_items" });
     j1.close();
 
-    // Upgrading @tack/spur 0.1.0 -> 0.2.0: cached answers & cutOff branch state survive, stale thread handles are cleared.
-    const j2 = Journal.open("new-v2", { dir, from: "old-v1", appVersion: "0.2.0", cwd: "/repo/old", provider: "codex", sessionId: "legacy-session" });
-    expect(j2.past().versionUpgrade).toEqual({ from: "0.1.0", to: "0.2.0" });
+    const j2 = Journal.open("new-v2", { dir, from: "old-v1",  cwd: "/repo/old", provider: "codex", sessionId: "legacy-session" });
     expect(j2.answer("x/0/claim")).toBeDefined();
     expect(j2.cutOff("x/0/impl-x")).toBe(true);
-    expect(j2.lastWorker("x/0/impl-x")).toBeUndefined();
-    expect(j2.cutOffWorker("x/0/impl-x")).toBeUndefined();
+    expect(j2.cutOffWorker("x/0/impl-x")).toEqual({ child: "stale-thread-99", engine: "codex" });
     j2.close();
 
     expect(readJournalMeta(dir, "old-v1")).toMatchObject({
-      appVersion: "0.1.0",
+      
       cwd: "/repo/old",
       provider: "codex",
       sessionId: "legacy-session",
@@ -1128,7 +1125,6 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
       { moreWaves: 2 },
       {
         journals: dir,
-        fallbackProvider: "codex",
         openFallback: async (cwd) => ({ agent: { id: "fresh-agent", cwd } as never, sessionId: "fresh-session" }),
       },
     );
@@ -1169,7 +1165,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     const reloaded = new RunBoard({ load: () => [structuredClone(pausedStored)], save: () => undefined });
     expect(reloaded.interrupted).toEqual([]);
     expect(reloaded.get("paused-1")).toMatchObject({ status: "cancelled", paused: true });
-    expect(resumable(reloaded, reloaded.get("paused-1")!, dir)).toBe(true);
+    expect(resumable(reloaded.get("paused-1")!, dir)).toBe(true);
   });
 
   it("RunBoard & HTTP API expose live pause, unpause, stop policies, and completed-by-policy resumable flag", async () => {
@@ -1189,7 +1185,7 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
       saved: { provider: "codex", sessionId: "s1", cwd: "/w", args: { target: "t" } },
     };
     const board = new RunBoard({ load: () => [endedView], save: () => undefined });
-    expect(resumable(board, endedView, dir)).toBe(true);
+    expect(resumable(endedView, dir)).toBe(true);
 
     const events = new EventEmitter();
     board.listen(events as never);
