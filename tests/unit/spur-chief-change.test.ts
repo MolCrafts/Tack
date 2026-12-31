@@ -1,15 +1,21 @@
 /** One real local ref transaction and its next process, with scripted agents. */
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentCall } from "../../packages/spur/src/core/engine.ts";
 import { chiefTarget, claim } from "../../packages/spur/src/loop/chief-git.ts";
 import { Journal } from "../../packages/spur/src/loop/journal.ts";
-import { readSettings } from "../../packages/spur/src/loop/settings.ts";
+import { lastly } from "../../packages/spur/src/loop/lastly.ts";
+import { lifecycle } from "../../packages/spur/src/loop/lifecycle.ts";
+import { landings } from "../../packages/spur/src/loop/merged.ts";
+import { merging } from "../../packages/spur/src/loop/merging.ts";
+import { openRun, type Queued } from "../../packages/spur/src/loop/run.ts";
+import type { Trunk } from "../../packages/spur/src/loop/trunk.ts";
+import { type Args, readSettings } from "../../packages/spur/src/loop/settings.ts";
 import { Tuning } from "../../packages/spur/src/loop/tuning.ts";
-import { happy, ITEM, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, NO_GIT, runSpur } from "../spur-loop.ts";
 
 // Offline pin: the twenty answered repair spent records in event order.
 // Columns are input, output and elapsed ms. Tuning counts both token columns.
@@ -32,7 +38,7 @@ function spend(journal: Journal, rows: readonly (readonly [number, number, numbe
     const key = "repair-" + i;
     journal.write({ e: "begin", key });
     journal.write({ e: "spent", key, label: key, item: "item" + i, phase: "Implement", answered: true, ms, waitMs: 0, prompt: 1,
-      profile: { ms, toolMs: 0, requests: 1, lost: 0, tokens: { input, cached: 0, output }, first: input, peak: input, tools: {} } });
+      profile: { ms, toolMs: 0, requests: input + output ? 1 : 0, lost: 0, tokens: { input, cached: 0, output }, first: input, peak: input, tools: {} } });
   });
 }
 
@@ -55,6 +61,12 @@ function fixture() {
   mkdirSync(dir);
   const local = (...args: string[]) => git(checkout, ...args);
   local("init", "-q", "-b", "live");
+  // Only the disposable repository supplies the fixture identity and hooks.
+  local("config", "--local", "user.name", "t");
+  local("config", "--local", "user.email", "t@t");
+  const hooks = join(checkout, ".git", "hooks");
+  local("config", "--local", "core.hooksPath", hooks);
+  const hook = (name: string, body: string) => writeFileSync(join(hooks, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
   put(checkout, "packages/spur/package.json", '{"name":"@tack/spur"}');
   put(checkout, source, "export const words = 'repeat repeat';\n");
   local("add", ".");
@@ -66,7 +78,7 @@ function fixture() {
   let round = 0;
   async function run(options: {
     revision?: string | null; process?: string; from?: string; rows?: readonly (readonly [number, number, number])[];
-    fault?: string; worker?: boolean; effort?: "medium"; agents?: number;
+    args?: Args; decision?: boolean; fault?: string; worker?: boolean; effort?: "medium"; agents?: number;
   } = {}) {
     const { fault, worker, from, rows = repairs, revision = original, agents = 4 } = options;
     const name = "run" + ++round;
@@ -88,15 +100,22 @@ function fixture() {
       };
     }
     const sequence: string[] = [];
+    const editing = Promise.withResolvers<void>();
     const reviewing = Promise.withResolvers<void>();
     const finished = Promise.withResolvers<void>();
     const base = happy();
     const answer = async (prompt: string, label: string) => {
       const call = seen.get(label)!;
-      if (worker && label === "census-w2") return { summary: "", gaps_remaining: 1, items: [{ ...ITEM, slug: "other", title: "Other" }] };
+      if ((worker || options.decision) && label === "census-w2") return { summary: "", gaps_remaining: 1, items: [{ ...ITEM, slug: "other", title: "Other" }] };
       if (label === "chief-1") return { summary: "change", findings: [], report: "", change: scope };
       if (label.startsWith("change-")) {
         const tree = call.cwd!;
+        if (options.decision) {
+          sequence.push("edit begins");
+          editing.resolve();
+          await finished.promise;
+          sequence.push("edit resumes");
+        }
         put(tree, source, "export const words = 'repeat';\n");
         if (fault !== "no test") put(tree, test, "import { words } from '../../packages/spur/src/example';\nif (words !== 'repeat') throw Error();\n");
         if (fault === "scope") put(tree, "outside", "no");
@@ -118,7 +137,19 @@ function fixture() {
         sequence.push("review ends");
         return { sha: fault === "stale" ? original : sha, correct: fault !== "wrong", preserved: fault !== "weaker", why: fault === "malformed" ? "" : "checked" };
       }
-      if (label === "impl-other") {
+      if (options.decision && label === "research-other") {
+        await editing.promise;
+        return { status: "ok", algorithm: "a", oracle_files: "f", plan: "A or B", waits_for: ["owner"] };
+      }
+      if (options.decision && label === "decide-other") {
+        sequence.push("decision");
+        return { decision: "go_on", text: "use approach B" };
+      }
+      if (options.decision && label === "impl-other") {
+        sequence.push("item resumes");
+        finished.resolve();
+      }
+      if (worker && label === "impl-other") {
         await reviewing.promise;
         sequence.push("worker completes");
         finished.resolve();
@@ -127,7 +158,7 @@ function fixture() {
       return base(prompt, label);
     };
     try {
-      const result = await runSpur({ target: "T", backends: ["cpu"], max_waves: 3, optimize_rounds: 0, agents, chief_change: target,
+      const result = await runSpur({ target: "T", backends: ["cpu"], max_waves: 3, optimize_rounds: 0, agents, chief_change: target, ...options.args,
         ...(options.effort && { effort: { code: options.effort } }) }, answer, {
         cwd, journal, runtime, conversations: true, signal: abort.signal, onCall: (call) => seen.set(call.label, call),
       });
@@ -138,7 +169,7 @@ function fixture() {
       journal.close();
     }
   }
-  return { target, dir, original, head, local, run };
+  return { target, dir, original, head, local, run, hook };
 }
 
 describe("chief local changes", () => {
@@ -187,6 +218,127 @@ describe("chief local changes", () => {
     expect(kept.last).toMatchObject({ id: first.last!.id, event: "kept", after: { n: 5, value: 2477642.4 } });
     expect(w.head()).toBe(revision);
   });
+
+  it("resumes a parked project item through a fresh decision reader during the edit", async () => {
+    const result = await fixture().run({ decision: true });
+    expect(result.sequence).toEqual(["edit begins", "decision", "item resumes", "edit resumes", "review begins", "review ends"]);
+    const decision = result.calls.find(({ label }) => label === "decide-other")!;
+    expect(decision.opts.readOnly).toBe(true);
+    expect(decision.opts.resume).toBeUndefined();
+    expect(decision.prompt).toContain("A or B");
+    expect(result.calls.find(({ label }) => label === "impl-other")!.prompt).toContain("DECISION: use approach B");
+    expect(result.value.landed).toContain("other");
+    expect(result.events).toEqual(success);
+  });
+
+  it("refuses to edit without a configured identity", async () => {
+    const w = fixture();
+    w.local("config", "--local", "user.name", "");
+    const result = await w.run();
+    expect(result.last?.detail).toContain("git knows no name");
+    expect(result.edits).toHaveLength(0);
+    expect(w.head()).toBe(w.original);
+  });
+
+  it("runs checkout preparation and mandatory commit hooks in both directions and verifies the committed inverse", async () => {
+    const w = fixture();
+    w.hook("post-checkout", "touch \"$(git rev-parse --git-dir)/prepared\"");
+    const prepared = 'test -f "$(git rev-parse --git-dir)/prepared" || exit 1';
+    w.hook("pre-commit", prepared);
+    expect((await w.run()).events).toEqual(success);
+    const revision = w.head();
+    w.hook("pre-commit", prepared + "\necho rejected-by-hook >&2\nexit 1");
+    const failed = await w.run({ revision });
+    expect(failed.events).toEqual(["active", "reverse", "reverting", "reverse_failed"]);
+    expect(failed.last?.detail).toContain("rejected-by-hook");
+    expect(failed.reviews).toHaveLength(0);
+    expect(w.head()).toBe(revision);
+    w.hook("pre-commit", prepared + "\necho changed >> " + source + "\ngit add " + source);
+    const altered = await w.run({ revision });
+    expect(altered.last?.detail).toContain("not the exact inverse");
+    expect(altered.reviews).toHaveLength(0);
+    expect(w.head()).toBe(revision);
+    w.hook("pre-commit", prepared);
+    expect((await w.run({ revision })).last?.event).toBe("landed");
+    expect(w.local("rev-parse", "trial^{tree}")).toBe(w.local("rev-parse", "live^{tree}"));
+  });
+
+  it("defers both keep and reversal under different workload, execution and acceptance settings", async () => {
+    const w = fixture();
+    expect((await w.run()).events).toEqual(success);
+    const revision = w.head();
+    const cheaper = repairs.map(() => [100, 10, 100] as const);
+    for (const args of [{ speed_beside: true }, { compute: { enabled: false } }, { backends: ["cpu", "cuda"] }, { law: "Additional acceptance requirements" }]) {
+      for (const rows of [cheaper, repairs]) {
+        const pending = await w.run({ revision, args, rows });
+        expect(pending.events).toEqual(["active"]);
+        expect(pending.last?.after).toBeUndefined();
+        expect(w.head()).toBe(revision);
+      }
+    }
+    expect((await w.run({ revision, rows: cheaper })).last?.event).toBe("kept");
+  });
+
+  it("counts only recorded token usage on both sides of the comparison", async () => {
+    const w = fixture();
+    const same = [3097053, 0, 100] as const;
+    const rows = [same, same, same, same, [0, 0, 100]] as const;
+    expect((await w.run({ rows })).edits).toHaveLength(0);
+    expect((await w.run()).events).toEqual(success);
+    const revision = w.head();
+    const partial = await w.run({ revision, rows });
+    expect(partial.events).toEqual(["active", "sample"]);
+    expect(partial.last?.after).toEqual({ n: 4, value: 3097053 });
+    const completed = await w.run({ revision, rows: [same] });
+    expect(completed.changes.find(({ event }) => event === "reverse")?.after).toEqual({ n: 5, value: 3097053 });
+    expect(completed.last?.event).toBe("landed");
+  });
+
+  for (const failure of ["resolve", "release"]) {
+    it(`recovers a terminal decision after an interrupted ${failure} with the earlier journal expired`, async () => {
+      const w = fixture();
+      const first = await w.run();
+      const key = first.last!.key;
+      const pin = join(w.dir, ".chief-" + key);
+      const ref = "refs/tack/chief/" + key;
+      rmSync(join(w.dir, first.name + ".jsonl"));
+      // Reject exactly one transaction. The pin must exist until the
+      // terminal receipt is committed and be gone before ownership ends.
+      w.hook("reference-transaction", `
+        test "$1" = prepared || exit 0
+        while read old new ref; do
+          test "$ref" = "${ref}" || continue
+          data=$(git cat-file blob "$new")
+          echo "$data" | grep -q '"last":"run2"' || continue
+          if echo "$data" | grep -q '"pid":0,'; then op=release; else op=resolve; fi
+          test "$op" = ${failure} || continue
+          if test -f "${pin}"; then echo pinned; else echo unpinned; fi > "${w.dir}/boundary"
+          exit 1
+        done`);
+      const revision = w.head();
+      await expect(w.run({ revision, rows: repairs.map(() => [10, 10, 100]) })).rejects.toThrow();
+      expect(readFileSync(join(w.dir, "boundary"), "utf8").trim()).toBe(failure === "resolve" ? "pinned" : "unpinned");
+      w.hook("reference-transaction", "exit 0");
+      const old = w.local("rev-parse", ref);
+      const receipt = JSON.parse(w.local("cat-file", "blob", old));
+      if (failure === "release") {
+        expect(receipt.last).toBe("run2");
+        expect(receipt.landed).toBeUndefined();
+        // The process died after unlinking but before releasing.
+        put(w.dir, "dead", JSON.stringify({ ...receipt, pid: 2147483647 }));
+        w.local("update-ref", ref, w.local("hash-object", "-w", join(w.dir, "dead")), old);
+      } else {
+        // Even the second journal name can expire before recovery.
+        rmSync(join(w.dir, "run2.jsonl"));
+      }
+      const next = await w.run({ revision, rows: [] });
+      expect(next.calls.find(({ label }) => label === "chief-1")!.prompt).toContain(first.last!.id + " kept");
+      expect(existsSync(pin)).toBe(false);
+      expect(w.head()).toBe(revision);
+      const later = await w.run({ revision, rows: [] });
+      expect(later.calls.find(({ label }) => label === "chief-1")!.prompt).toContain(first.last!.id + " kept");
+    });
+  }
 
   it("reconciles a committed intent, rejects a reversal, then checks and reviews only the exact inverse above unrelated work", async () => {
     const w = fixture();
@@ -266,6 +418,9 @@ describe("chief local changes", () => {
     w.local("update-ref", ref, w.local("hash-object", "-w", join(w.dir, "stale")), old);
     const reclaimed = await claim(target, w.dir, signal);
     expect(reclaimed.previous?.pid).toBe(2147483647);
+    await expect(first.resolve("stale")).rejects.toThrow();
+    await expect(first.release()).rejects.toThrow();
+    await expect(claim(target, w.dir, signal)).rejects.toThrow("another running process");
     await reclaimed.release();
     expect((await w.run({ agents: 1 })).edits).toHaveLength(0);
     w.target.branch = "live";
@@ -275,11 +430,66 @@ describe("chief local changes", () => {
     expect(w.head()).toBe(w.original);
   });
 
+  it("waits through a failed suite, breaker and repair until the replacement merge passes", async () => {
+    const journal = Journal.open("suite");
+    let green = false;
+    const trunk = {
+      green: async () => undefined, head: async () => green ? "fixed" : "bad", direct: async () => [],
+      test: async () => ({ ok: green, output: green ? "" : "test failed" }), suiteTree: async () => "/suite",
+    } as unknown as Trunk;
+    const run = await openRun({
+      runId: "suite", signal: new AbortController().signal, ending: new AbortController().signal,
+      phase() {}, log() {}, fact() {}, receive() {}, cancel() {}, decide: async () => { throw Error(); },
+      call: async ({ label }) => label.startsWith("culprits-")
+        ? { cause: "branches", summary: "bad", culprits: [{ slug: "c", why: "repair it" }] }
+        : { branch: "dev" },
+    }, { settings: readSettings({ merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk });
+    if ("stopped" in run) throw Error("setup failed");
+    const items = lifecycle(run);
+    const merges = merging(run, items, landings(run, items), lastly(run));
+    const sample = () => run.tuning.cohort({ step: "review", measure: "repairs" })?.sample;
+    const spent = (item: string, label: string) => {
+      journal.write({ e: "begin", key: item });
+      journal.write({ e: "spent", key: item, label, item, phase: "Review", ms: 100, waitMs: 0, prompt: 1, answered: true });
+    };
+    for (const slug of ["a", "b", "c"]) {
+      spent(slug, "review-" + slug);
+      run.settled.push({ slug, outcome: "merged", wave: 1, note: {} });
+    }
+    const item = { ...ITEM, slug: "c", kind: "capability" } as const;
+    const entry: Queued = {
+      task: { item, round: 1, touches: [], rewrites: [] }, work: { item, required: ["cpu"], research: null },
+      done: { slug: "c", kind: item.kind, branch: "spur/c", merge: "bad", closes: [], evidence: [] },
+    };
+    run.untested.set("c", entry);
+    expect(sample()).toEqual({ n: 2, value: 0 });
+    await merges.suiteRound(trunk);
+    expect(run.breakers.map(({ entry }) => entry.done.slug)).toEqual(["c"]);
+    run.untested.delete("c");
+    expect(sample()?.n).toBe(2);
+    run.breakers.shift();
+    run.knownRed.set("c", ["test"]);
+    expect(sample()?.n).toBe(2);
+    run.knownRed.clear();
+    run.settled.push({ slug: "c", outcome: "in_progress", wave: 2, note: {} });
+    spent("c", "repair-c");
+    expect(sample()?.n).toBe(2);
+    run.settled.push({ slug: "c", outcome: "merged", wave: 2, note: {} });
+    entry.done.merge = "fixed";
+    run.untested.set("c", entry);
+    expect(sample()?.n).toBe(2);
+    green = true;
+    await merges.suiteRound(trunk);
+    await Promise.all(run.running);
+    expect(sample()).toEqual({ n: 3, value: 1 / 3 });
+  });
+
   it("counts complete items only and excludes work crossing a settings boundary", () => {
     const journal = Journal.open("r");
     const tuning = new Tuning({ journal, areaOf: () => "A", ended: (item) => item !== "open", said: { effort: false, rounds: false }, usualRounds: 2 });
     const spent = (item: string, step: string) => journal.write({ e: "spent", key: item, label: step, item, phase: "Review", ms: 100, waitMs: 0, prompt: 1, answered: true });
     journal.write({ e: "begin", key: "prior" });
+    expect(tuning.cohort(scope)?.sample.n).toBe(0);
     tuning.set({ rounds: [{ item: "all", rounds: 3 }] });
     spent("prior", "review");
     for (const item of ["prior", "open", "done"]) {

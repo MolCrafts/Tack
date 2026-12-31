@@ -73,13 +73,26 @@ export function chiefChange(run: Run) {
   const name = basename(journal.path, ".jsonl");
   const check = createHash("sha256").update(target.check).digest("hex");
   const repo = repository(checkout);
+  // Hash once per run. Use effective defaults and actual bootstrap placement.
+  // Object insertion order in an args file does not change the workload.
+  const workload = createHash("sha256").update(JSON.stringify({
+    project, branch: run.branch, target: settings.target, goal: settings.goal, oracle: settings.oracle, mode: settings.mode,
+    constraints: settings.workload, forbidden: settings.forbidden, shared: settings.sharedFiles,
+    tooling: settings.tooling, newItems: settings.newItems, split: settings.splitAfter, audit: settings.auditSample,
+    named: settings.namedBackends, requested: settings.requestedBackends, usable: run.usable.map((b) => [b.name, run.where(b), settings.oracleSpeedup(b.name)]),
+    remote: settings.remoteOn, local: settings.localOn, compute: settings.compute, clusters: settings.clusters,
+    agents: settings.agents, ahead: settings.ahead, cpuFirst: settings.cpuFirst, buildOnly: settings.allowBuildOnly,
+    speedBeside: settings.speedBeside, requirePerf: settings.requirePerf, minSpeedup: settings.minSpeedup, gpuMinSpeedup: settings.gpuMinSpeedup,
+    optimize: settings.optimizeRounds, maxOptimize: settings.maxOptimizeRounds, gain: settings.minRoundGain,
+    attempts: settings.maxItemAttempts, review: settings.reviewOn, verifiers: settings.verifiers,
+    delivery: settings.deliver, merge: settings.merge, batch: settings.mergeBatch, effort: effortsOf(settings),
+  }, (_, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)).digest("hex");
   let owner: Awaited<ReturnType<typeof claim>> | undefined;
   let current: Change | undefined;
   let pinned = false;
   let working = false;
   let tried = false;
   let active = false;
-  let editing = false;
   let unavailable: string | undefined;
   let prior: Measured | undefined;
   let seen = -1;
@@ -107,7 +120,7 @@ export function chiefChange(run: Run) {
   function cohort(request: Request) {
     const result = tuning.cohort(request);
     if (!result) return undefined;
-    const conditions = JSON.stringify([project, run.branch, settings.target, "codex", effortsOf(settings), settings.reviewOn, settings.verifiers, settings.optimizeRounds, result.conditions]);
+    const conditions = JSON.stringify([project, run.branch, settings.target, "codex", workload, settings.fields, result.conditions]);
     return { conditions, before: result.sample };
   }
 
@@ -127,10 +140,16 @@ export function chiefChange(run: Run) {
     }
     // The pin names the latest writer. Its inherited history is a prefix,
     // never another set of samples. No scan of every project on this host.
-    const entry = parse(readFileSync(path, "utf8")).findLast((e) => e.e === "chief_change" && e.change.key === key);
+    const history = parse(readFileSync(path, "utf8"));
+    const entry = history.findLast((e) => e.e === "chief_change" && e.change.key === key);
     if (entry?.e !== "chief_change") throw new Error("cannot recover the chief journal");
     current = entry.change;
-    if (terminal(current.event)) return;
+    if (terminal(current.event)) {
+      // Interrupted cleanup. The pin may be the only link left to this
+      // outcome, so publish it in a retained journal before unpinning.
+      if (path === pin) next(current.event, { detail: current.detail });
+      return;
+    }
     if (current.checkout !== checkout || current.project !== project || current.check !== check) throw new Error("pending change belongs to another checkout, project or check");
     const head = await repo.head(branch);
     if (!head) throw new Error("missing target branch");
@@ -178,7 +197,7 @@ export function chiefChange(run: Run) {
         const prompt = `CHIEF OF STAFF, this separate turn alone authorizes you to implement one measured Spur change yourself. ${describe(trial)}. ` +
           `Work only in ${cwd}, branch ${tree.branch} from ${base}. Read AGENTS.md there. Edit packages/spur/src TypeScript, add a meaningful failing-before regression in tests/unit/spur*.test.ts, and update docs/guide/spur.md if needed. ` +
           "Make exactly one commit as the configured Git user with all hooks. No other worktree, ref change, delegation, job, remote operation, push, live build or restart. Tack checks and lands it. " + protectedRules;
-        editing = true;
+        state.chiefEditing = true;
         try {
           const answer = await chiefTalk.within((conversation) => {
             // A twentieth steering turn rotates only at the next look.
@@ -190,7 +209,7 @@ export function chiefChange(run: Run) {
           if (!answer || typeof answer.sha !== "string") throw new Error("chief gave no commit");
           sha = answer.sha;
         } finally {
-          editing = false;
+          state.chiefEditing = false;
         }
       }
       ready();
@@ -282,15 +301,18 @@ export function chiefChange(run: Run) {
     start: () => { initialized = launch(start, true); },
     initialized: () => initialized,
     propose, observe,
-    editing: () => editing,
     status: () => (current ? describe(current) : "no prior change") + (unavailable ? ` (unavailable: ${unavailable})` : ""),
     async close() {
       if (!owner) return;
-      const resolved = current !== undefined && terminal(current.event);
+      // After a crash either the pin or the receipt must still identify
+      // the terminal record. Never unlink anything after giving up the lock.
       try {
-        if (resolved) rmSync(pin, { force: true });
+        if (pinned && current && terminal(current.event)) {
+          await owner.resolve(name);
+          rmSync(pin);
+        }
       } finally {
-        await owner.release(pinned ? name : undefined, resolved);
+        await owner.release(pinned ? name : undefined);
       }
     },
   };

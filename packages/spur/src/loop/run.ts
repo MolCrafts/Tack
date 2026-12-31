@@ -138,6 +138,8 @@ interface State {
   /** Nobody waits for it any more: the run ends with these branches green and not merged. */
   gaveUp: boolean;
   testing: boolean;
+  /** A project decision must not queue behind a Spur implementation. */
+  chiefEditing?: boolean;
   /** What broke the loop itself. */
   broken: { error: unknown } | undefined;
   /** What the chief has in force (./chief.ts): how many of `settled` it has seen, the share of each area, what goes first, and that nothing new begins. */
@@ -234,7 +236,13 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   };
 
   const tuning = new Tuning(
-    { journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id, ended: (slug) => settled.some((one) => one.slug === slug) && !held().some(({ item }) => item.slug === slug), said: settings.said, usualRounds: settings.maxRepairRounds },
+    {
+      journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id,
+      ended: (slug) => settled.some((one) => one.slug === slug) && !inHand(slug),
+      proven: (slug) => settled.findLast((one) => one.slug === slug)?.outcome !== "in_progress" &&
+        !untested.has(slug) && !knownRed.has(slug) && !breakers.some(({ entry }) => entry.done.slug === slug),
+      said: settings.said, usualRounds: settings.maxRepairRounds,
+    },
     past.tuned,
   );
   const calls = new Calls({

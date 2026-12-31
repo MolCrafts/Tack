@@ -349,7 +349,15 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     targetBranch,
     agents,
     reportEvery: a.report_every ?? REPORT_EVERY,
-    ...(a.chief_change !== undefined && { chiefChange: chiefTarget(a.chief_change), effort: a.effort }),
+    ...(a.chief_change !== undefined && {
+      chiefChange: chiefTarget(a.chief_change), effort: a.effort,
+      // Keep the caller's constraints separate from the generated instructions:
+      // the proposal itself can change the latter.
+      workload: {
+        law: a.law, benchmarkRule, gaps: a.gap_sources, build: a.build, test: a.test, commands: a.backend_commands,
+        verification: a.verification?.skill, slots, gpuBudget: c.gpu_budget,
+      },
+    }),
     chiefEvery: Math.max(a.chief_every ?? CHIEF_EVERY, 0),
     ahead,
     mergeBatch,

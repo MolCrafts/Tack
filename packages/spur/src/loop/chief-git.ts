@@ -102,7 +102,9 @@ export async function claim(target: Target, home: string, signal: AbortSignal) {
   return {
     previous,
     land: (trial: string, base: string, sha: string, branch: string, ready: () => void) => update({ ...owner, trial, landed: sha }, { base, sha, branch, ready }),
-    release: (last = owner.last, resolved = false) => update({ ...owner, pid: 0, last, ...(resolved && { landed: undefined, trial: undefined }) }),
+    // Publish the terminal journal while we still exclude other owners.
+    resolve: (last: string) => update({ ...owner, last, landed: undefined, trial: undefined }),
+    release: (last = owner.last) => update({ ...owner, pid: 0, last }),
   };
 }
 
@@ -190,7 +192,10 @@ export async function withCandidate(target: Target, base: string, signal: AbortS
       async undo(sha) {
         if (!(await repo.contains(base, sha))) throw new Error("the target no longer contains the chief commit");
         inverse = await diff(sha, `${sha}^`);
-        await at("revert", "--no-edit", sha);
+        // Git revert commits without the pre-commit hook. Stage only,
+        // then take the same hooked path as the original change.
+        await at("revert", "--no-commit", sha);
+        await at("commit", "-m", `revert(spur): withdraw chief change ${sha}`);
         return (await at("rev-parse", "HEAD")).trim();
       },
     });

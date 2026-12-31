@@ -113,7 +113,7 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** Once a minute: whether something is wrong that was not told, or a report is due. */
   function watch(): void {
-    if (state.paused || state.draining || state.halt !== undefined || change?.editing()) return;
+    if (state.paused || state.draining || state.halt !== undefined || state.chiefEditing) return;
     judged();
     const now = Date.now();
     const signals = signalsOf(look());
@@ -132,7 +132,7 @@ export function chief(run: Run, { take }: Lifecycle) {
   function round(signals: readonly Signal[], report: boolean, final = report): Promise<Item | undefined> {
     // Closing may run during the edit. Leave this look for the next
     // round (or the final report), never wait behind it under withLedger.
-    if (change?.editing()) return Promise.resolve(undefined);
+    if (state.chiefEditing) return Promise.resolve(undefined);
     const turn = busy.chief ? last.then(() => once(signals, report, final)) : once(signals, report, final);
     last = turn.catch(() => undefined);
     return turn;

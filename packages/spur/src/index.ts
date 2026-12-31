@@ -135,7 +135,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       const adapter =
         request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === cwd || d.checkout === realpathSync(workspace));
       const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
-      if (changing || (plan?.review ?? request.args?.review !== false)) needRein((service) => ctx.get(service));
+      if (changing || (plan?.review ?? request.args?.review !== false)) needRein((service) => ctx.get(service), changing);
       const meta = plan
         ? {
             ...LOOP,

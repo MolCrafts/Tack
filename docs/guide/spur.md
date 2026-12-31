@@ -302,6 +302,15 @@ in the web process, create a local branch that nobody has checked out. From the
 project directory, pass the object in `--args` (the same object goes in the
 `args` of `spur_run` or in the file for `--args-file`).
 
+Prepare the checkout first. Git must know your commit identity. Both the
+edit and its possible reversal start in fresh linked worktrees, and both run
+commit hooks **before** the configured check. For example, use a trusted
+shared Git hooks directory whose `post-checkout` runs `npm ci && npm run build`
+in each newly created Tack worktree and whose `pre-commit` runs
+`.githooks/pre-commit` there. Preserve the other hooks too. The normal
+`.githooks` directory alone does not install dependencies on checkout.
+Rein is required even with `review: false`.
+
 ```sh
 git -C "$HOME/Tack" branch chief-trial HEAD
 tack spur run --provider codex --args "$(node -e '
@@ -310,18 +319,19 @@ tack spur run --provider codex --args "$(node -e '
     chief_change: {
       checkout: process.env.HOME + "/Tack",
       branch: "chief-trial",
-      check: "npm ci && npm test"
+      check: "npm test"
     }
   }))')"
 ```
 
 Use only a trusted checkout and check command. The checkout is an absolute
 path to the repository root. The command runs in Bash in a fresh linked
-worktree, with `TACK_BASE` set to the parent commit. Arrange any prerequisites
-for the repository’s commit hooks there too. The chief gets one editing turn
+worktree, with `TACK_BASE` set to the parent commit. If a hook fails, the
+commit cannot land. The chief gets one editing turn
 for a single commit in Spur TypeScript, a regression test and any needed
 Spur guide update. Steering turns still work in the project. Project dispatch
-continues during the change. The edit and review use spare agent capacity and
+continues during the change. While the chief edits, a fresh read-only agent
+can decide a parked item under the same rules. The edit and review use spare agent capacity and
 the existing budget. A single place leaves no capacity for a change.
 
 Tack checks the exact commit and asks a fresh Rein reader whether it does what
@@ -337,9 +347,12 @@ To activate a change, build Tack cleanly from the updated branch and start
 Use the same Tack home, project and `chief_change` in later runs. One trial
 per branch stays pending until a later web process loads a matching build.
 Only comparable completed calls begun under that build count, with matching
-settings and no advice on trial. Tack compares mean input plus output tokens
-or minutes per agent (at least five), or repairs per completed item (at least
-three). It keeps a decrease of at least 20%. Otherwise it checks and asks Rein
+workload, backends, execution settings, step selection, effort and acceptance
+rules, and no advice on trial. Changed conditions leave the trial pending.
+Tack compares mean input plus output tokens or minutes per agent (at least
+five measured calls), or repairs per completed item (at least three). Calls
+without recorded token usage do not count toward a token comparison. Items
+awaiting complete suites or repair still count as unfinished. It keeps a decrease of at least 20%. Otherwise it checks and asks Rein
 to review the exact inverse of its own commit before advancing the branch
 again. Unrelated later work stays in place. A conflict or refusal leaves the
 reversal pending. A reversal also takes effect at the next clean build and
