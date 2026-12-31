@@ -81,13 +81,29 @@ export function createProcessShutdown(
 }
 
 /**
- * Boot one profile and leave process lifetime to the app it mounts.
- * @returns the booted root context and its shutdown controller.
+ * Close the services a command booted for itself. The command's result and exit
+ * code are its caller's: a close that fails or takes too long is only a warning.
+ */
+export async function closeHostPlane(dispose: () => Promise<void>, warn: (line: string) => void, timeoutMs = SHUTDOWN_TIMEOUT_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<string>((settle) => {
+    timer = setTimeout(() => settle(`did not close within ${timeoutMs / 1000} s`), timeoutMs);
+  });
+  const closing = Promise.resolve().then(dispose).then(() => undefined, (error: unknown) => `did not close cleanly: ${error instanceof Error ? error.message : String(error)}`);
+  const problem = await Promise.race([closing, late]);
+  clearTimeout(timer);
+  if (problem !== undefined) warn(`tack: warning: the runtime's services ${problem}`);
+}
+
+/**
+ * Boot one profile and leave process lifetime to the app it mounts, or to a
+ * caller that ends with `dispose` and keeps its own exit code.
+ * @returns the booted root context and what disposes it.
  */
 export async function bootProfile(
   modules: BootModules,
   request: BootRequest,
-): Promise<{ ctx: BootedContext; shutdown: ProcessShutdown }> {
+): Promise<{ ctx: BootedContext; dispose: () => Promise<void> }> {
   const { appBoot, cmdline, httpProxy, launchEnvironment } = modules;
   const { binName, profile } = request;
   const environment = appBoot.loadLayeredEnv(binName);
@@ -97,6 +113,7 @@ export async function bootProfile(
 
   let current: BootedContext | undefined;
   let disposal: Promise<void> | undefined;
+  const handlers: (() => void)[] = [];
   const dispose = () =>
     (disposal ??= (async () => {
       const failures: unknown[] = [];
@@ -107,6 +124,8 @@ export async function bootProfile(
           failures.push(error);
         }
       }
+      // One command may boot several times; each takes its process handlers with it.
+      for (const remove of handlers) remove();
       if (failures.length === 1) throw failures[0];
       if (failures.length > 1) throw new AggregateError(failures, `${binName}: profile cleanup failed`);
     })());
@@ -135,11 +154,16 @@ export async function bootProfile(
       interrupted = true;
       shutdown.interrupt(code);
     };
-    process.on("SIGTERM", () => interrupt(0));
-    process.on("SIGINT", () => interrupt(130));
-    appBoot.installFailLoud(binName, process, async () => {
-      await current?.fiber.dispose();
-    });
+    const onTerm = () => interrupt(0);
+    const onInt = () => interrupt(130);
+    process.on("SIGTERM", onTerm);
+    process.on("SIGINT", onInt);
+    handlers.push(
+      () => void process.off("SIGTERM", onTerm).off("SIGINT", onInt),
+      appBoot.installFailLoud(binName, process, async () => {
+        await current?.fiber.dispose();
+      }),
+    );
 
     const profileContext = {
       name: request.name,
@@ -175,7 +199,7 @@ export async function bootProfile(
       for (const listener of [...readyListeners]) listener();
       readyListeners.clear();
     }
-    return { ctx, shutdown };
+    return { ctx, dispose };
   } catch (error) {
     try {
       await dispose();

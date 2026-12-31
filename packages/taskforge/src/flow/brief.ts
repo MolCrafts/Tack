@@ -12,16 +12,15 @@ import { join, resolve } from "node:path";
 import { FlowError, fileSha256, writeAtomic } from "./files.js";
 import { Real, canonicalSha256, fileText } from "./json.js";
 import { inside, prepareInquiry, requireInquiry } from "./research.js";
-import { readyTask, skillDigest } from "./stage-inputs.js";
+import { checkCitations, checkedSources } from "./sources.js";
+import { isObject, type Obj, readyTask, skillDigest } from "./stage-inputs.js";
 import { guidanceRoot } from "../shared/guidance.js";
 
-type Obj = Record<string, unknown>;
-const isObject = (value: unknown): value is Obj => typeof value === "object" && value !== null && !Array.isArray(value);
 const fail = (message: string): never => {
   throw new FlowError(message);
 };
 
-const INSTRUCTION = "Read stage_contract, shared scientific_quality guidance, the bound Skill, sources and user request. Before defining the technical task, explain the research setting in the existing Brief for a scientifically literate reader unfamiliar with this specialty: the object, practical setting, desired outcome, obstacle and the part this question addresses. Investigate gaps through Agent-selected live questions; no fixed question list or extra schema fields. Describe the intended reader-facing question and its reading structure in the Brief, not only implementation decisions. The main controller selects questions and research methods, dispatches each question to a persistent answering agent, waits for its actual completed response, then reviews and follows up. Question banks are suggestions, not a required sequence. For live-inquiry tasks, record each question, use research dispatch/bind/complete for actual host turns and evidence, then review the returned answer and decide follow-up or sufficiency. Self-authored answer records do not satisfy this process. Finish the live process against the actual Brief before handoff. Questions and follow-up counts are Agent-selected; retrospective Q&A is not this process. Preserve source conditions, explicit user constraints, actual execution evidence and unresolved scientific limits; never claim prior acceptance covers changed inputs. Legacy records remain readable.";
+const INSTRUCTION = "Read stage_contract, shared scientific_quality guidance, the bound Skill, sources and user request. Before defining the technical task, explain the research setting in the existing Brief for a scientifically literate reader unfamiliar with this specialty: the object, practical setting, desired outcome, obstacle and the part this question addresses. Investigate gaps through Agent-selected live questions; choose relevant questions for the available material. Describe the intended reader-facing question and its reading structure in the Brief, not only implementation decisions. The main controller selects questions and research methods, dispatches each question to a persistent answering agent, waits for its actual completed response, then reviews and follows up. Question banks are suggestions, not a required sequence. For live-inquiry tasks, record each question, use research dispatch/bind/complete for actual host turns and evidence, then review the returned answer and decide follow-up or sufficiency. Self-authored answer records do not satisfy this process. Finish the live process against the actual Brief before handoff. Questions and follow-up counts are Agent-selected; retrospective Q&A is not this process. Cite source passages. Specify the smallest meaningful input size, the scoring contract for empty, baseline and reference runs, and the time and CPU limits. Preserve source conditions, explicit user constraints, actual execution evidence and unresolved scientific limits; never claim prior acceptance covers changed inputs. Legacy records remain readable.";
 
 function readObject(path: string): Obj | undefined {
   if (!existsSync(path) || !statSync(path).isFile()) return undefined;
@@ -57,6 +56,7 @@ function inquiryInputs(config: Obj): Obj {
 /** Stage02 prepare. */
 export function briefPrepare(taskDir: string): Obj {
   const { task, manifest, config, questionType } = readyTask(taskDir);
+  const sources = checkedSources(task, config);
   const research = prepareInquiry(task, "brief", inquiryInputs(config));
   const contracts = join(guidanceRoot(), "contracts");
   const execution = config.execution as Obj;
@@ -80,10 +80,13 @@ export function briefPrepare(taskDir: string): Obj {
     question_type: questionType,
     profile: execution.profile ?? "default",
     brief_mode: brief.mode ?? "agent",
+    validation: config.validation,
+    requirements: config.requirements,
     materials: ((config.materials as Obj[]) ?? []).map((material) => material.stored),
     skill_root: "skillbank",
     skill_digest: skillDigest(task),
-    instruction: INSTRUCTION,
+    citation_sources: sources.map((entry) => ({ ...entry, path: "inputs/source-text/" + entry.text })),
+    instruction: INSTRUCTION + (sources.length ? " In QuestionDesignBrief.json include a nonempty evidence array. Each entry has source (the text alias from citation_sources), quote (exact passage from its path, retaining whitespace), and finding (what it supports). Check quotes before the final review." : ""),
   };
   const path = join(task, "inputs", "brief", "agent-context.json");
   writeAtomic(path, fileText(context));
@@ -108,6 +111,7 @@ export function briefFinalize(taskDir: string, briefJson: string, briefMarkdown:
   const content = JSON.parse(readFileSync(jsonPath, "utf8")) as unknown;
   if (!isObject(content)) fail("QuestionDesignBrief.json must be an object");
   if ((content as Obj).question_type !== questionType) fail("QuestionDesignBrief.json question_type must match the task question_type");
+  const citations = checkCitations(task, checkedSources(task, config), (content as Obj).evidence);
   const targetJson = join(task, "inputs", "brief", "QuestionDesignBrief.json");
   const targetMarkdown = join(task, "inputs", "brief", "QuestionDesignBrief.md");
   mkdirSync(join(task, "inputs", "brief"), { recursive: true });
@@ -120,7 +124,8 @@ export function briefFinalize(taskDir: string, briefJson: string, briefMarkdown:
     json_sha256: fileSha256(targetJson),
     markdown: "inputs/brief/QuestionDesignBrief.md",
     markdown_sha256: fileSha256(targetMarkdown),
-    ...(receipt !== undefined && { research_process: receipt }),
+    research_process: receipt,
+    ...(citations && { citations_sha256: canonicalSha256(citations) }),
   };
   next.skill = { digest: skillDigest(task), loaded_for_stage: "brief", root: "skillbank" };
   next.updated_at = new Date().toISOString().replace("Z", "000+00:00");
@@ -128,5 +133,5 @@ export function briefFinalize(taskDir: string, briefJson: string, briefMarkdown:
   next.manifest_sha256 = canonicalSha256(next);
   const manifestPath = join(task, "inputs", "input-manifest.json");
   writeAtomic(manifestPath, fileText(next));
-  return { brief_json: targetJson, brief_markdown: targetMarkdown, manifest: manifestPath, question_type: questionType, ready: true, task_dir: task };
+  return { citations, brief_json: targetJson, brief_markdown: targetMarkdown, manifest: manifestPath, question_type: questionType, ready: true, task_dir: task };
 }

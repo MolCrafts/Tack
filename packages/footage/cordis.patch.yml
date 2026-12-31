@@ -1,0 +1,6 @@
+# Footage (docs/guide/footage.md): who called what, when and for how long, in
+# $TACK_HOME/footage.db. Every profile records; tack web shows it.
+- insert:
+    - id: tack-footage
+      name: '@tack/footage'
+      config: {}

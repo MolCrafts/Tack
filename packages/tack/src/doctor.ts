@@ -38,7 +38,7 @@ export async function collectDoctorReport(runtime: Runtime | undefined, context:
   report.runtime = { name: runtime.name, version: runtime.version };
   report.packageManager = runtime.packageManager;
   try {
-    runtime.ensureProfile(context.profile);
+    const { broken } = runtime.ensureProfile(context.profile);
     report.profiles = runtime.listProfiles();
     const ids = runtime.composeRowIds(context.profile);
     report.compose = {
@@ -46,7 +46,8 @@ export async function collectDoctorReport(runtime: Runtime | undefined, context:
       rows: ids.length,
       missing: context.requiredRowIds.filter((id) => !ids.includes(id)),
     };
-    if (report.compose.missing.length === 0) report.readiness = await runtime.readiness(context.profile);
+    if (broken !== undefined) report.error = broken;
+    else if (report.compose.missing.length === 0) report.readiness = await runtime.readiness(context.profile);
   } catch (error) {
     report.error = error instanceof Error ? error.message : String(error);
   }

@@ -20,6 +20,7 @@ import { citations, workflowGraph } from "./graph.ts";
 import { duration } from "./format.ts";
 import { plainText } from "./markdown.js";
 
+/** @returns {{ nodes: any[], links: any[], loops?: any[] }} */
 function graph(view, journal, job) {
   const docs = journal?.docs ?? [];
   const records = job
@@ -63,7 +64,7 @@ function graph(view, journal, job) {
   return {
     ...graph,
     loops,
-    nodes: graph.nodes.map((n) => {
+    nodes: graph.nodes.map((/** @type {any} */ n) => {
       const iterations = loops.find((l) => l.until === n.id)?.iterations;
       const count = iterations?.filter((i) => i.route === "continue").length;
       const progress = n.parallel

@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import type { MolabClient, RunLocator } from "../molab/client.js";
-import { type Jobs, type KvTable, type SessionExecution, SessionExecutions, startedExecution } from "./executions.js";
+import { type Jobs, keyOf, type KvTable, type SessionExecution, SessionExecutions, startedExecution } from "./executions.js";
 
 export const RESEARCH_API = "/api/tack/research";
 
@@ -16,8 +16,26 @@ const HEADERS = { "Cache-Control": "no-store" };
 /** The molab reads the Research canvas needs. */
 export type ResearchReads = Pick<MolabClient, "scope" | "knowledgeGraph" | "listKnowledge" | "readDoc" | "workspaceRuns">;
 
+/** One file per execution: a headless run and the web host write the same ledger, and neither may put its own copy of the whole over the other's. */
 export function domainSpec(): unknown {
-  return { name: "research", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
+  return { name: "research_executions", version: 1, layout: "per-record", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
+}
+
+/** The ledger as earlier versions kept it, in one file. It is read once, into a new one that is still empty. */
+const EARLIER = { name: "research", version: 1, layout: "single", invalidRecords: "backup-and-skip", tables: { executions: { valueSchema: z.looseObject({}) } } };
+
+async function takeOver(ctx: Pick<SessionContext, "storageDomain" | "logger">, table: KvTable<SessionExecution>): Promise<void> {
+  if (table.entries().next().done !== true) return;
+  try {
+    const earlier = await ctx.storageDomain.open(EARLIER);
+    try {
+      for (const [, job] of (earlier.table("executions") as KvTable<SessionExecution>).entries()) await table.put(keyOf(job.id), job);
+    } finally {
+      await earlier.close();
+    }
+  } catch (error) {
+    ctx.logger.warn(`tack-research: the earlier ledger (research.json) could not be read: ${String(error)}`);
+  }
 }
 
 /** Every attempt of the served scope, one row each. */
@@ -85,6 +103,7 @@ export interface SessionContext {
   get(name: string): unknown;
   on(event: "tools/post-execute", listener: (exec: { name: string; arguments: unknown; agent?: { session: { id: unknown } } }, result: unknown, next: () => Promise<unknown>) => Promise<unknown>): unknown;
   effect(execute: () => (() => unknown) | Promise<() => unknown>, label?: string): unknown;
+  inject(names: ["webApp"], callback: (ctx: SessionContext) => void): unknown;
   inject(names: ["connection"], callback: (ctx: SessionContext & { connection: { fetch: { register(route: { path: string; methods: ("GET" | "POST")[]; requestBody: "buffered"; fetch(request: Request): Promise<Response> }): () => unknown } } }) => void): unknown;
   logger: { warn(message: string): void };
 }
@@ -92,9 +111,11 @@ export interface SessionContext {
 /** Bind every execution a session starts to that session, and serve the Research canvas. */
 export async function bindSessions(ctx: SessionContext, molab: MolabClient, pollMs: number): Promise<void> {
   const domain = await ctx.storageDomain.open(domainSpec());
+  const table = domain.table("executions") as KvTable<SessionExecution>;
+  await takeOver(ctx, table);
   const controller = () => ctx.get("sessionController") as { resolveAgent(id: string): Promise<{ agent: unknown } | { error: unknown }> } | undefined;
   const service = new SessionExecutions({
-    table: domain.table("executions") as KvTable<SessionExecution>,
+    table,
     molab,
     jobs: () => ctx.get("jobs") as Jobs | undefined,
     ensureSession: async (sessionId) => {
@@ -115,12 +136,16 @@ export async function bindSessions(ctx: SessionContext, molab: MolabClient, poll
     return next();
   });
   ctx.effect(() => {
-    void service.start(pollMs).catch((error: unknown) => ctx.logger.warn(`tack-research: start failed: ${String(error)}`));
+    service.start(pollMs);
     return async () => {
       service.stop();
       await domain.close();
     };
   }, "tack-research: session executions");
+  // The web host stays: what other processes started is followed there, and only there.
+  ctx.inject(["webApp"], () => {
+    void service.adopt().catch((error: unknown) => ctx.logger.warn(`tack-research: start failed: ${String(error)}`));
+  });
   ctx.inject(["connection"], (c) => {
     c.effect(() => c.connection.fetch.register({ path: RESEARCH_API, methods: ["GET"], requestBody: "buffered", fetch: (request) => researchRequest(service, request, molab) }), "tack-research: API");
   });

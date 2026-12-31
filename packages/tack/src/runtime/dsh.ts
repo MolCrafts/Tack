@@ -5,12 +5,12 @@
  * exports is Tack-shaped; no runtime types leak out. All DSH imports are
  * dynamic so the home binding below runs before any runtime module loads.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { reconcileTemplateBundles } from "../profiles.js";
-import { bootProfile } from "./boot.js";
+import { brokenTemplate, reconcileTemplateBundles } from "../profiles.js";
+import { bootProfile, closeHostPlane } from "./boot.js";
 import * as models from "./models.js";
 import type { ModelSelection, ProviderModels, ProviderRoute } from "./models.js";
 import { bundledPnpm, readTackCompat, type PluginRecord } from "./plugins.js";
@@ -57,21 +57,23 @@ const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 /** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
-/** Autodev on DSH's workflow engine, run on those providers, with the Autodev panel and `tack autodev`. */
-const TACK_BUNDLE_AUTODEV = "@tack/autodev";
+/** Spur on DSH's workflow engine, run on those providers, with the Spur panel and `tack spur`. */
+const TACK_BUNDLE_SPUR = "@tack/spur";
 /** MCP servers from $TACK_HOME/mcp.json, each through DSH's own MCP client; every profile. */
 const TACK_BUNDLE_MCP = "@tack/mcp";
 /** The one writer of molab Plans (`lab_plan_*`); every profile. */
 const TACK_BUNDLE_LAB = "@tack/lab";
+/** Who called what, when and for how long, in one SQLite file, and the Footage panel; every profile. */
+const TACK_BUNDLE_FOOTAGE = "@tack/footage";
 /** Tack's one route to compute (molq to the registered cluster), its ledger and `tack compute`; long-lived (web) profiles only. */
 const TACK_BUNDLE_COMPUTE = "@tack/compute";
-/** The long-running GitHub coding agent (row off until a deployment patch configures it); web profiles only. */
-const TACK_BUNDLE_SUPERAGENT = "@tack/superagent";
+/** The read-only reviewer: a subagent provider Spur's review step and conversations ask; its GitHub bot is off until a deployment patch enables it. */
+const TACK_BUNDLE_REIN = "@tack/rein";
 const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
-/** One-shot subagent providers, after the app bundles and before Tack policy; then autodev, which runs on them. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_AUTODEV];
+/** One-shot subagent providers, after the app bundles and before Tack policy; then rein, which reviews, and spur, which runs on them all. */
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_REIN, TACK_BUNDLE_SPUR];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -79,22 +81,52 @@ const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BU
  * list is reconciled to the template, keeping user-added bundles after it.
  */
 export const PROFILE_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
-  default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB],
+  default: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB],
   /** DSH's browser shell with Tack's base policy and brand occupants. */
-  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_SUPERAGENT, TACK_BUNDLE_TASKFORGE],
+  web: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_TASKFORGE],
   /** `tack run` as a supervisor: it reads and answers, and the official subagent plugins do the workspace work. */
-  supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_SUPERVISE],
+  supervise: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_SUPERVISE],
   /**
    * `tack web --profile research`: Molab-bound research. Web-based because approving compute
    * needs an answerer and waiting on it needs the schedule service, both web-host rows.
    */
-  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH],
+  research: [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_BASE, TACK_BUNDLE_UI, TACK_BUNDLE_ATTACH, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_COMPUTE, TACK_BUNDLE_RESEARCH],
   /** `tack run --profile research-run`: the molab tools on the headless stack, for reading and recording. */
-  "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_RESEARCH_RUN],
+  "research-run": [RUNTIME_BUNDLE_BASE, RUNTIME_BUNDLE_HEADLESS, TACK_BUNDLE_BASE, TACK_BUNDLE_RUN, ...RUNTIME_AGENT_PLUGINS, TACK_BUNDLE_FOOTAGE, TACK_BUNDLE_MCP, TACK_BUNDLE_LAB, TACK_BUNDLE_RESEARCH_RUN],
 };
 
-/** The app bundles: the runtime's and Tack's. Rows they insert are switched off in host-plane boots (MCP servers stay on only to list tools). */
-const APP_BUNDLES: readonly string[] = [TACK_BUNDLE_MCP, RUNTIME_BUNDLE_HEADLESS, RUNTIME_BUNDLE_WEB, TACK_BUNDLE_ATTACH, TACK_BUNDLE_RUN, TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN];
+/**
+ * What the rows a template bundle inserts do in a host-plane boot, the short one behind `tack model`, `tack auth` or `tack doctor`:
+ * `host` rows stay (routes, credentials, policy), `app` rows are off (they serve, watch or write), and `tools` rows are on only
+ * to list the tools. Every bundle of every template is here (tests/unit/profiles.test.ts); a bundle the user added stays on.
+ */
+export const HOST_PLANE: Readonly<Record<string, "host" | "app" | "tools">> = {
+  [RUNTIME_BUNDLE_BASE]: "host",
+  [RUNTIME_BUNDLE_HEADLESS]: "app",
+  [RUNTIME_BUNDLE_WEB]: "app",
+  [RUNTIME_BUNDLE_CLAUDE]: "host",
+  [TACK_BUNDLE_BASE]: "host",
+  [TACK_BUNDLE_MAIN]: "host",
+  [TACK_BUNDLE_CODEX]: "host",
+  [TACK_BUNDLE_SUBAGENTS]: "host",
+  [TACK_BUNDLE_SUPERVISE]: "host",
+  [TACK_BUNDLE_RUN]: "app",
+  [TACK_BUNDLE_UI]: "app",
+  [TACK_BUNDLE_ATTACH]: "app",
+  [TACK_BUNDLE_FOOTAGE]: "app",
+  [TACK_BUNDLE_REIN]: "app",
+  [TACK_BUNDLE_TASKFORGE]: "app",
+  [TACK_BUNDLE_RESEARCH]: "app",
+  [TACK_BUNDLE_RESEARCH_RUN]: "app",
+  [TACK_BUNDLE_SPUR]: "tools",
+  [TACK_BUNDLE_COMPUTE]: "tools",
+  [TACK_BUNDLE_LAB]: "tools",
+  [TACK_BUNDLE_MCP]: "tools",
+};
+/** The one row of the research bundles that is on when tools are inspected: `tack doctor` proves that it activates. */
+const INSPECTED_APP_ROW = "tack-molplot";
+/** Subagent provider and tool rows in app-classified bundles (`@tack/rein`) that belong on the tool plane without booting the bot. */
+const TOOL_APP_ROWS = new Set(["subagent-rein", "tool-subagent-rein"]);
 
 /** The runtime module behind every agent preset row. */
 const AGENT_PRESET_MODULE = "@deepseek-ai/dsh-agent-preset";
@@ -110,6 +142,9 @@ export interface SkippedBundle {
   reason: string;
 }
 
+/** A profile Tack refuses to boot; its message is for the user. */
+class ProfileError extends Error {}
+
 export interface ProfileInfo {
   name: string;
   dir: string;
@@ -118,6 +153,8 @@ export interface ProfileInfo {
   /** Bundles that actually contributed a layer, in order. */
   layers: string[];
   skipped: SkippedBundle[];
+  /** Why the profile cannot boot: bundles of its own template were skipped. */
+  broken?: string;
 }
 
 export interface BootOptions {
@@ -250,6 +287,8 @@ export function bindHome(
     warn(`tack: ignoring ${RUNTIME_HOME_ENV}=${existing}; Tack uses ${tackHome} (set TACK_HOME to change it)`);
   }
   env[RUNTIME_HOME_ENV] = tackHome;
+  // Plugins and the processes they start read this one: they must not resolve it again from another directory.
+  env.TACK_HOME = tackHome;
 }
 
 /** Load the runtime. Imports the runtime lazily so {@link bindHome} takes effect first. */
@@ -276,9 +315,11 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
 
   const toInfo = (name: string, profile: ReturnType<typeof appBoot.loadProfileDirectory>): ProfileInfo => {
     const manifest = appBoot.readProfileManifest(BIN_NAME, profile.dir);
+    const broken = brokenTemplate(name, PROFILE_TEMPLATES[name] ?? [], profile.skippedBundles);
     return {
       name,
       dir: profile.dir,
+      ...(broken !== undefined && { broken }),
       bundles: [...(manifest.dsh?.profile?.bundles ?? [])],
       layers: profile.layers.map((layer) => layer.packageName),
       skipped: profile.skippedBundles.map(({ packageName, reason }) => ({ packageName, reason })),
@@ -295,25 +336,28 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       mkdirSync(dir, { recursive: true });
       appBoot.initProfile(dir, template);
     } else {
-      const template = PROFILE_TEMPLATES[name];
-      if (template !== undefined) {
-        const manifest = appBoot.readProfileManifest(BIN_NAME, dir);
-        const next = reconcileTemplateBundles(manifest.dsh?.profile?.bundles ?? [], template);
-        if (next !== undefined) appBoot.writeProfileBundles(dir, manifest, next);
-      }
+      const manifest = appBoot.readProfileManifest(BIN_NAME, dir);
+      const next = reconcileTemplateBundles(manifest.dsh?.profile?.bundles ?? [], PROFILE_TEMPLATES[name] ?? []);
+      if (next !== undefined) appBoot.writeProfileBundles(dir, manifest, next);
     }
     const root = join(dir, PROFILE_ROOT_FILENAME);
     if (!existsSync(root)) writeFileSync(root, PROFILE_ROOT_CONFIG);
     return appBoot.loadProfileDirectory(BIN_NAME, dir, INSTALL_ANCHOR);
   };
 
-  const composeLayers = (profile: ReturnType<typeof appBoot.loadProfileDirectory>) => [
-    ...profile.layers.map((layer) => layer.patches),
-    profile.patches,
+  /** The composition of a profile, in the order a boot applies it: its bundles, its own patch, the home's patch. */
+  const layersOf = (name: string, profile: ReturnType<typeof appBoot.loadProfileDirectory>) => [
+    ...profile.layers.map((layer) => ({ label: layer.packageName, patches: layer.patches })),
+    { label: `${name}/${appBoot.PROFILE_PATCH_FILENAME}`, patches: profile.patches },
+    { label: `~/${appBoot.PROFILE_PATCH_FILENAME}`, patches: appBoot.loadOptionalPatches(BIN_NAME, join(tackHome, appBoot.PROFILE_PATCH_FILENAME)) ?? [] },
   ];
+  const compose = (name: string) => appBoot.composeEntries(layersOf(name, load(name)).map((layer) => layer.patches));
 
-  const start = (name: string, profile: ReturnType<typeof appBoot.loadProfileDirectory>, patchFiles: readonly string[], args: readonly string[]) =>
-    bootProfile(bootModules, {
+  const start = (name: string, profile: ReturnType<typeof appBoot.loadProfileDirectory>, patchFiles: readonly string[], args: readonly string[]) => {
+    const broken = brokenTemplate(name, PROFILE_TEMPLATES[name] ?? [], profile.skippedBundles);
+    if (broken !== undefined) throw new ProfileError(broken);
+    appBoot.reportSkippedBundles(BIN_NAME, profile);
+    return bootProfile(bootModules, {
       binName: BIN_NAME,
       name,
       profile,
@@ -325,30 +369,47 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       rootFilename: PROFILE_ROOT_FILENAME,
       rootConfig: PROFILE_ROOT_CONFIG,
     });
+  };
+
+  /** `use` with a one-boot patch file. Boot reads it before it mounts anything, so it is gone when `use` settles. */
+  const withPatchFile = async <T>(text: string, use: (file: string) => Promise<T>): Promise<T> => {
+    const dir = mkdtempSync(join(tmpdir(), "tack-patch-"));
+    try {
+      const file = join(dir, "run.patch.yml");
+      writeFileSync(file, text);
+      return await use(file);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
 
   /**
-   * Boot the host services with every app row and live reload disabled.
+   * Boot the host services with the app rows (`HOST_PLANE`) and live reload disabled:
+   * for settings, for the readiness `tack doctor` reports, or to list the tools.
    * The full bundle stack stays, so settings writes reconcile against the
    * same files a normal boot sees.
    */
-  const withHostPlane = async <T>(name: string, use: (ctx: { get(service: string): unknown }) => Promise<T> | T, inspectTools = false): Promise<T> => {
+  const withHostPlane = async <T>(name: string, use: (ctx: { get(service: string): unknown }) => Promise<T> | T, purpose: "settings" | "readiness" | "tools" = "settings"): Promise<T> => {
     const loaded = load(name);
     const ids = new Set<string>(["hmr"]);
     for (const layer of loaded.layers) {
-      const app = APP_BUNDLES.includes(layer.packageName);
+      const plane = HOST_PLANE[layer.packageName] ?? "host";
+      const off = plane === "app" || (plane === "tools" && purpose !== "tools");
       for (const patch of layer.patches as { insert?: { id?: string; name?: string }[] }[]) {
         for (const entry of patch.insert ?? []) {
           if (typeof entry.id !== "string") continue;
           // A plugin's agent presets wait on the preset service, which only an app mounts.
-          if (entry.name === AGENT_PRESET_MODULE || (app && !(inspectTools && ["tack-molplot", "tack-mcp"].includes(entry.id)))) ids.add(entry.id);
+          const keep =
+            (purpose !== "settings" && entry.id === INSPECTED_APP_ROW) ||
+            (purpose === "tools" && TOOL_APP_ROWS.has(entry.id));
+          if (entry.name === AGENT_PRESET_MODULE || (off && !keep)) ids.add(entry.id);
         }
       }
     }
-    const file = join(mkdtempSync(join(tmpdir(), "tack-host-")), "host-plane.patch.yml");
-    writeFileSync(file, [...ids].map((id) => `- id: ${JSON.stringify(id)}\n  disabled: true\n`).join(""));
-    const { ctx, shutdown } = await start(name, loaded, [file], []);
+    const rows = [...ids].map((id) => `- id: ${JSON.stringify(id)}\n  disabled: true\n`).join("");
+    const { ctx, dispose } = await withPatchFile(rows, (file) => start(name, loaded, [file], []));
     try {
-      if (inspectTools && loaded.layers.some((layer) => [TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN].includes(layer.packageName))) {
+      if (purpose !== "settings" && loaded.layers.some((layer) => [TACK_BUNDLE_RESEARCH, TACK_BUNDLE_RESEARCH_RUN].includes(layer.packageName))) {
         const registry = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;
         const names = new Set(registry?.schemas().map((tool) => tool.name));
         const missing = ["molplot_chart", "molplot_serve"].filter((tool) => !names.has(tool));
@@ -356,21 +417,8 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
       }
       return await use(ctx as unknown as { get(service: string): unknown });
     } finally {
-      await shutdown.shutdown(0);
+      await closeHostPlane(dispose, (line) => void process.stderr.write(`${line}\n`));
     }
-  };
-
-  /** A one-run overlay replacing row configs; the saved profile layer is untouched. */
-  const configOverlay = (configs: Readonly<Record<string, unknown>>): string => {
-    const dir = mkdtempSync(join(tmpdir(), "tack-overlay-"));
-    const file = join(dir, "run.patch.yml");
-    writeFileSync(
-      file,
-      Object.entries(configs)
-        .map(([id, config]) => `- id: ${JSON.stringify(id)}\n  config: ${JSON.stringify(config)}\n`)
-        .join(""),
-    );
-    return file;
   };
 
   const credentialsService = (ctx: models.ServiceGetter) => {
@@ -402,30 +450,30 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
         .sort()
         .map((name) => {
           try {
-            return toInfo(name, appBoot.loadProfileDirectory(BIN_NAME, profileDir(name), INSTALL_ANCHOR));
+            return toInfo(name, load(name));
           } catch (error) {
             return { name, dir: profileDir(name), bundles: [], layers: [], skipped: [{ packageName: "*", reason: String(error) }] };
           }
         });
     },
-    composeRowIds: (name) => appBoot.composeEntries(composeLayers(load(name))).map((entry) => entry.id),
+    composeRowIds: (name) => compose(name).map((entry) => entry.id),
     renderDump: (name, patchFiles) => {
       const profile = load(name);
-      const layers = profile.layers.map((layer) => ({ label: layer.packageName, patches: layer.patches }));
-      layers.push({ label: `${name}/${appBoot.PROFILE_PATCH_FILENAME}`, patches: profile.patches });
-      const homePatches = appBoot.loadOptionalPatches(BIN_NAME, join(tackHome, appBoot.PROFILE_PATCH_FILENAME));
-      if (homePatches !== undefined) layers.push({ label: `~/${appBoot.PROFILE_PATCH_FILENAME}`, patches: homePatches });
-      for (const file of patchFiles) {
-        layers.push({ label: file, patches: appBoot.loadOverlayPatches(BIN_NAME, resolve(file)) });
-      }
+      const layers = [
+        ...layersOf(name, profile),
+        ...patchFiles.map((file) => ({ label: file, patches: appBoot.loadOverlayPatches(BIN_NAME, resolve(file)) })),
+      ];
+      appBoot.reportSkippedBundles(BIN_NAME, profile);
       return appBoot.renderConfigDump(BIN_NAME, join(profile.dir, PROFILE_ROOT_FILENAME), layers);
     },
     boot: async (name, options) => {
-      const patchFiles = [...options.patchFiles];
-      if (options.model !== undefined) patchFiles.push(configOverlay({ "agent-default-model": { provider: options.model.provider, model: options.model.model } }));
-      await start(name, load(name), patchFiles, options.args);
+      const { model, patchFiles, args } = options;
+      if (model === undefined) return void (await start(name, load(name), patchFiles, args));
+      // The model of this one run; the saved profile layer is untouched.
+      const row = `- id: agent-default-model\n  config: ${JSON.stringify({ provider: model.provider, model: model.model })}\n`;
+      await withPatchFile(row, (file) => start(name, load(name), [...patchFiles, file], args));
     },
-    isStartupError: (error): error is Error => error instanceof appBoot.StartupError,
+    isStartupError: (error): error is Error => error instanceof appBoot.StartupError || error instanceof ProfileError,
     pluginCommand: async (name, verb, specs) => {
       const profile = load(name);
       const result = await pluginOps.runPluginCommand(
@@ -513,14 +561,14 @@ export async function loadRuntime(tackHome: string): Promise<Runtime> {
         if (keyRef === undefined) return { model, keySet: false };
         const info = await credentialsService(ctx).describe(credentials.credentialRef(keyRef));
         return { model, keyRef, keySet: info.configured, ...(info.source !== undefined && { keySource: info.source }) };
-      }, true),
-    subagentRows: (name) => findSubagentRows(appBoot.composeEntries(composeLayers(load(name)))),
+      }, "readiness"),
+    subagentRows: (name) => findSubagentRows(compose(name)),
     probeModel: (name, selection, prompt, timeoutMs) => withHostPlane(name, (ctx) => models.probeSelection(ctx, selection, prompt, timeoutMs)),
     listTools: (name) =>
       withHostPlane(name, (ctx) => {
         const tools = ctx.get("tools") as { schemas(): { name: string }[] } | undefined;
         if (tools === undefined) throw new Error(`tack: profile "${name}" mounts no tool registry`);
         return tools.schemas().map((schema) => schema.name).sort();
-      }, true),
+      }, "tools"),
   };
 }

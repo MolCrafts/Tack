@@ -4,11 +4,15 @@
  * a restart, a switched engine), and which DSH tools the bridge serves.
  */
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Harness, HarnessEvent, Session, SessionSpec, Turn } from "../../packages/harness/src/index.ts";
-import { activityLine, pendingInput, runTurn, transcript } from "../../packages/main/src/adapter.ts";
+import { MainAdapter, activityLine, runTurn } from "../../packages/main/src/adapter.ts";
+import { knownAfter, pendingInput, transcript } from "../../packages/main/src/conversation.ts";
+import { apply } from "../../packages/main/src/index.ts";
 import { HarnessSessions } from "../../packages/main/src/sessions.ts";
 import { dshTools, type ToolRuntime } from "../../packages/main/src/tools.ts";
 
@@ -28,7 +32,8 @@ function fakeSession(id: string, script: (emit: (event: HarnessEvent) => void) =
     harness: "fake",
     sent: [] as string[],
     closed: false,
-    send: async (message: string) => {
+    send: async (message: string, signal?: AbortSignal) => {
+      if (signal?.aborted) return { status: "interrupted" as const };
       session.sent.push(message);
       await Promise.resolve();
       const turn = script((event) => listeners.forEach((listener) => listener(event)));
@@ -46,6 +51,7 @@ function fakeSession(id: string, script: (emit: (event: HarnessEvent) => void) =
 }
 
 function fakeHarness(id: string) {
+  const sessions: ReturnType<typeof fakeSession>[] = [];
   const started: SessionSpec[] = [];
   const resumed: string[] = [];
   let count = 0;
@@ -54,7 +60,9 @@ function fakeHarness(id: string) {
     start: async (spec) => {
       started.push(spec);
       count += 1;
-      return fakeSession(`${id}-${count}`, () => ({ status: "completed", answer: "ok" }));
+      const session = fakeSession(`${id}-${count}`, () => ({ status: "completed", answer: "ok" }));
+      sessions.push(session);
+      return session;
     },
     resume: async (sessionId) => {
       resumed.push(sessionId);
@@ -64,7 +72,7 @@ function fakeHarness(id: string) {
       throw new Error("unused");
     },
   };
-  return { harness, started, resumed };
+  return { harness, sessions, started, resumed };
 }
 
 describe("main harness", () => {
@@ -104,6 +112,7 @@ describe("main harness", () => {
     const a = await first.bind({ dshSessionId: "s1", engine: "codex", instructions: "sys" });
     expect(a.fresh).toBe(true);
     expect(codex.started[0]).toMatchObject({ cwd: "/w", instructions: "sys", permissions: "workspace-write" });
+    await first.delivered(a, knownAfter([user("hi")], "sys"));
     const again = await first.bind({ dshSessionId: "s1", engine: "codex", instructions: "sys" });
     expect([again.fresh, again.session.id, codex.started.length]).toEqual([false, "codex-1", 1]);
 
@@ -116,7 +125,83 @@ describe("main harness", () => {
 
     const oneOff = await restarted.bind({ engine: "codex", instructions: "" });
     expect(oneOff.ephemeral).toBe(true);
+    expect(codex.started.map(({ ephemeral }) => ephemeral)).toEqual([false, true]);
+    // The conversation is in the engine's own store: only the binding is written here.
+    expect(readdirSync(stateDir)).toEqual(["sessions.json"]);
     await restarted.close();
+  });
+
+  /** Call the bridge's one tool the way the engine does. */
+  async function callTool(url: string): Promise<void> {
+    const client = new Client({ name: "engine", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+    await client.callTool({ name: "t", arguments: {} });
+    await client.close();
+  }
+
+  it("hears the bridge's tool calls on every step, and gives up engine and bridge, not the binding, when the DSH session ends", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tack-main-"));
+    dirs.push(stateDir);
+    const codex = fakeHarness("codex");
+    const tools = () => [{ name: "t", description: "", parameters: { type: "object", properties: {} }, execute: () => "done" }];
+    const sessions = new HarnessSessions({ stateDir, harnesses: { codex: codex.harness, "claude-code": codex.harness }, permissions: async () => "full", cwd: () => "/w", tools });
+    const request = { dshSessionId: "s1", engine: "codex" as const, instructions: "" };
+    for (const step of [1, 2]) {
+      const bound = await sessions.bind(request);
+      await sessions.delivered(bound, knownAfter([user("hi")], ""));
+      const heard: string[] = [];
+      const off = bound.session.on((event) => heard.push(event.type));
+      await callTool(codex.started[0]!.toolsUrl!);
+      off();
+      expect([step, heard]).toEqual([step, ["tool.before", "tool.after"]]);
+    }
+
+    // The next step waits until the old engine is gone: two must never hold one native session.
+    const order: string[] = [];
+    codex.sessions[0]!.close = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      order.push("closed");
+    };
+    const [, again] = await Promise.all([sessions.end("s1"), sessions.bind(request).then((bound) => (order.push("bound"), bound))]);
+    expect(order).toEqual(["closed", "bound"]);
+    expect([again.fresh, codex.resumed]).toEqual([false, ["codex-1"]]);
+    await expect(callTool(codex.started[0]!.toolsUrl!)).rejects.toThrow();
+    await sessions.end("never seen");
+    await sessions.close();
+  });
+
+  it("ends a session's engine when DSH disposes its agent", () => {
+    const listeners = new Map<string, (event: never) => void>();
+    const stateDir = mkdtempSync(join(tmpdir(), "tack-main-"));
+    dirs.push(stateDir);
+    apply({ llm: { registerAdapter: () => () => {} }, tools: {}, agents: { get: () => undefined }, get: () => undefined, on: (event: string, listener: (event: never) => void) => void listeners.set(event, listener) } as never, { stateDir });
+    expect(() => listeners.get("agent/disposed")!({ agent: { session: { id: "s1" } } } as never)).not.toThrow();
+  });
+
+  it("sends nothing when the user stops before the engine is open", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tack-main-"));
+    dirs.push(stateDir);
+    const codex = fakeHarness("codex");
+    const abort = new AbortController();
+    const start = codex.harness.start;
+    codex.harness.start = async (spec) => {
+      abort.abort(); // Stop pressed while the engine starts
+      return start(spec);
+    };
+    const sessions = new HarnessSessions({ stateDir, harnesses: { codex: codex.harness, "claude-code": codex.harness }, permissions: async () => "full", cwd: () => "/w" });
+    const adapter = new MainAdapter({ sessions, models: async () => [] });
+    const step = async (sessionId: string) => {
+      const chunks: unknown[] = [];
+      for await (const chunk of adapter.stream({ provider: "codex", model: "default", messages: [user("hi")], sessionId, signal: abort.signal } as never)) chunks.push(chunk);
+      return chunks;
+    };
+    const stopped = [{ type: "finish", reason: { kind: "aborted", failure: { message: "interrupted", code: "ABORTED" } } }];
+    expect(await step("s1")).toEqual(stopped);
+    expect(codex.sessions.map((session) => session.sent)).toEqual([[]]);
+    // Stopped before that: no engine is started at all.
+    expect(await step("s2")).toEqual(stopped);
+    expect(codex.started).toHaveLength(1);
+    await sessions.close();
   });
 
   it("serves DSH's tools except the ones the engines own, and runs them as the session's agent", async () => {

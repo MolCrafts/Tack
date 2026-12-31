@@ -10,7 +10,7 @@ import { intakeFinalize, intakePrepare } from "./intake.js";
 import { reopenInquiry, researchAction, researchEvent, researchHelp, researchStatus } from "./research.js";
 import { briefFinalize, briefPrepare } from "./brief.js";
 import { authorFinalize, authorPrepare } from "./author.js";
-import { blindDecide, blindPrepare, blindRecord, blindResolveReview, blindServiceReady } from "./blind.js";
+import { adjudicate, blindDecide, blindPrepare, blindRecord, blindResolveReview, blindServiceReady } from "./blind.js";
 import { experienceFinalize, experienceInterviewReady, experiencePrepare } from "./experience.js";
 import { reconstructFinalize, reconstructInterviewReady, reconstructPrepare } from "./reconstruct.js";
 import { freezePrepare, publishFinalize, publishFreeze, publishPrepare } from "./publish.js";
@@ -37,11 +37,15 @@ function tool(name: string, description: string, actions: string[], properties: 
     parameters: { type: "object", properties: { action: { type: "string", enum: actions }, ...properties }, required: ["action"], additionalProperties: false },
     execute: (args: never, _context: ToolCallContext) => {
       const a = args as Args;
-      try {
-        return run(String(a.action), a);
-      } catch (error) {
+      const refuse = (error: unknown): never => {
         if (error instanceof FlowError) throw new Error(JSON.stringify({ ready: false, error: error.message }), { cause: error });
         throw error;
+      };
+      try {
+        const result = run(String(a.action), a);
+        return result instanceof Promise ? result.catch(refuse) : result;
+      } catch (error) {
+        return refuse(error);
       }
     },
   };
@@ -62,7 +66,7 @@ export function authoringTools(): ToolDefinition[] {
         if (action === "reopen") return reopenInquiry(need(args, "task_dir"), args.request);
         return researchAction(need(args, "task_dir"), action, args.request);
       }),
-    tool("taskforge_brief", "Stage02 research and design brief. `prepare` opens the brief inquiry and writes inputs/brief/agent-context.json; `finalize` hands off QuestionDesignBrief.json and .md (inside the task) after the brief inquiry finished against them.", ["prepare", "finalize"],
+    tool("taskforge_brief", "Stage02 research and design brief. `prepare` opens the brief inquiry and writes inputs/brief/agent-context.json with citation_sources. For indexed materials, include exact {source, quote, finding} entries in the brief evidence array; `finalize` hands off QuestionDesignBrief.json and .md (inside the task) after the brief inquiry finished against them.", ["prepare", "finalize"],
       { task_dir: TASK, brief_json: str("finalize: QuestionDesignBrief.json path."), brief_md: str("finalize: QuestionDesignBrief.md path.") },
       (action, args) => (action === "prepare" ? briefPrepare(need(args, "task_dir")) : briefFinalize(need(args, "task_dir"), need(args, "brief_json"), need(args, "brief_md")))),
     tool("taskforge_author", "Stage03 initial package. `prepare` opens the author inquiry and writes inputs/author/agent-context.json; `finalize` checks the package (required paths, environment/resource.json, task.toml run contract) after the author inquiry finished against it, and publishes it to artifacts/<question_id>/v1/problems.", ["prepare", "finalize"],
@@ -96,14 +100,15 @@ export function authoringTools(): ToolDefinition[] {
 /** The grading part: Stage04 receipts, round results and routing decisions. */
 export function gradingTools(): ToolDefinition[] {
   return [
-    tool("taskforge_blind", "Stage04 blind validation records. `prepare` binds the published package and protocol; `service-ready` records the execution service's readiness receipt file; `record` stores one attempt's result file (completed round, or platform failure that uses no round); `decide` records the routing decision file for the latest completed round; `resolve-review` resolves a needs_review decision from a review file.", ["prepare", "service-ready", "record", "decide", "resolve-review"],
-      { task_dir: TASK, receipt: str("service-ready: receipt file path."), result: str("record: result file path."), decision: str("decide: decision file path."), review: str("resolve-review: review file path.") },
+    tool("taskforge_blind", "Stage04 blind validation records. Planned tasks auto-record results. For planned evaluation_complete and blind_resisted decisions or resolutions include quality_review with evidence_id from the completion notice, reviewer, science, feasibility, difficulty and analysis. `prepare` binds the published package and protocol; `service-ready` records the execution service's readiness receipt file; Legacy `record` stores one attempt's result file (completed round, or platform failure that uses no round); `decide` records the routing decision file for the latest completed round; `resolve-review` resolves a needs_review decision from a review file.", ["prepare", "service-ready", "record", "decide", "resolve-review", "adjudicate"],
+      { task_dir: TASK, receipt: str("service-ready: receipt file path."), result: str("record: result file path."), decision: str("decide: decision file path."), review: str("resolve-review or adjudicate: path to review JSON. For claims use reviewer, decision (upheld, dismissed or inconclusive), rationale, evidence_id from decide needs_review.") },
       (action, args) => {
         const task = need(args, "task_dir");
         if (action === "prepare") return blindPrepare(task);
         if (action === "service-ready") return blindServiceReady(task, need(args, "receipt"));
         if (action === "record") return blindRecord(task, need(args, "result"));
         if (action === "decide") return blindDecide(task, need(args, "decision"));
+        if (action === "adjudicate") return adjudicate(task, need(args, "review"));
         return blindResolveReview(task, need(args, "review"));
       }),
   ];

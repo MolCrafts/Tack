@@ -1,0 +1,12 @@
+{
+  "workflow": "research-loop-v2",
+  "analysis_threshold": 0.6,
+  "cases": [
+    {"score": 0, "submitted": true, "termination": "finished", "analysis": false, "passed": false},
+    {"score": 0.6, "submitted": true, "termination": "finished", "analysis": false, "passed": false},
+    {"score": 0.61, "submitted": true, "termination": "finished", "analysis": true, "passed": false},
+    {"score": 1, "submitted": true, "termination": "finished", "analysis": true, "passed": true},
+    {"score": 1, "submitted": false, "termination": "finished", "analysis": false, "passed": false},
+    {"score": 1, "submitted": true, "termination": "time_limit", "analysis": false, "passed": false}
+  ]
+}

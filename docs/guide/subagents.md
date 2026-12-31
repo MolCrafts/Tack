@@ -12,6 +12,11 @@ and supports an output schema. Tack puts both on every profile and loads each
 package's own `cordis.patch.yml`; existing profiles move from the DSH plugin
 to `@tack/codex` when they next load.
 
+A second row of `@tack/codex`, with a `providerName` and `instructions` of its
+own, is a specialist: the same engine that is told who it is before every task.
+[Rein](rein.md), the read-only reviewer, is one (provider `rein`, tool
+`subagent_rein`).
+
 The plugins register `subagent_claude_code` (provider `claude-code`) and
 `subagent_codex` (provider `codex`). A call starts the child and returns its
 id; the runtime delivers the result back to the parent. Tack's
@@ -20,12 +25,15 @@ things. Claude Code runs in `auto` mode: the provider's own default, `dontAsk`,
 denies every permission prompt, so a child could neither write a file nor run
 a command; `auto` hands each request to Claude Code's permission classifier,
 and the child's own user and project settings (hooks included) still apply.
-And while an agent has a subagent or a background job running, a shell
-`sleep` is refused with the way to wait: end the turn (the completion notice
-opens the next one, and a headless run stays up until its children finish) or
-`job_output` with `wait: true`. The `supervise`
-profile cannot edit files or run commands itself, and it hands that work to
-one of those tools.
+And while an agent has a subagent or a background job running, a `sleep` in
+DSH's own shell tool is refused with the way to wait: end the turn (the
+completion notice opens the next one, and a headless run stays up until its
+children finish) or `job_output` with `wait: true`. An agent that runs on Codex
+or Claude Code uses that engine's shell, which this rule does not reach. The `supervise`
+profile cannot change files itself: DSH's command and edit tools are off, and
+its engine is bound to `read-only` (Codex may still run commands that only read;
+Claude Code has no shell there). It hands work to one of those tools, whose
+subagents keep their own access.
 
 ```sh
 tack run --profile supervise "npm test fails; get it passing"
@@ -45,12 +53,33 @@ reasoning; DSH's other tools (`ask_user_question`, `schedule_*`, `job_*`,
 per-session MCP bridge and run under DSH's policy. The binding is kept in
 `$TACK_HOME/tack-main/sessions.json`, so a session resumes the same native
 session after a restart; switching the engine in the model picker starts a new
-one with the conversation so far, and switching the model keeps it. The
+one with the conversation so far, and switching the model keeps it. When DSH
+disposes of a session's agent, as it does once an in-process subagent has
+finished, its engine process stops; another step resumes it. The
 default is `codex/default` in every profile (`tack model use` changes it; the
-web model picker changes one session). Codex runs in its `workspace-write`
-sandbox, or without one where the sandbox cannot start (a container without
-user namespaces; the log says so); set `permissions` on the `tack-main` row to
-choose. DeepSeek's routes are off.
+web model picker changes one session). DeepSeek's routes are off.
+
+What the engine's own tools may change is the narrower of two settings:
+`permissions` on the `tack-main` row, and the session's permission preset in DSH
+(the web picker, `permissionPreset` over attach), which takes effect at the next
+step. DSH's bridged tools work at every level, under DSH's policy.
+
+| Level | Codex | Claude Code |
+|---|---|---|
+| `read-only` | its sandbox refuses every write | no shell and no edit tools |
+| `workspace-write` | its sandbox: writes in the workspace and temporary directories, no network | shell in Claude Code's sandbox, edits refused outside the workspace and temporary directories; network allowed |
+| `full` | no sandbox | no sandbox |
+
+Without `permissions` the row stands at `workspace-write`. A machine that refuses
+Codex's sandbox (a container without user namespaces) runs at `full` instead, and
+the log says so; when the check itself fails, it stays at `workspace-write` and
+the log gives the reason. Claude Code needs its own sandbox for
+`workspace-write` (on Linux `bubblewrap` and `socat`); without it the turn fails
+with that reason.
+
+A binding not used for 60 days is dropped, and its session goes on in a new
+native one with the conversation so far. The routes take text only: DSH replaces
+an image with a note.
 
 **Which model runs where.** The in-process `subagent` runs on the session's
 own route, so it is another native session of the same engine. `subagent_codex`

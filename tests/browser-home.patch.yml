@@ -1,0 +1,5 @@
+# Both browser gates: the default workspace opens under the test's own home,
+# not in the system's Documents folder, which not every machine can name.
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js "process.env.TACK_TEST_DOCUMENTS"

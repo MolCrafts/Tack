@@ -1,0 +1,236 @@
+/* The Footage panel, styled under @tack/ui Apple constitution. Zero literal colors. */
+.fg-scroll {
+  height: 100%;
+  overflow: auto;
+  padding: 20px;
+  box-sizing: border-box;
+  background: var(--tack-canvas);
+}
+.tv .tv-plane:has(> .fg-scroll) {
+  background-image: none;
+}
+.fg-scroll h2 {
+  margin: 0 0 8px;
+  font: 600 1.375rem / 1.75rem var(--text);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.fg-scroll svg {
+  display: block;
+}
+.fg-scroll text {
+  font-family: var(--text);
+  fill: var(--tack-ink);
+}
+.fg-scroll .fg-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.fg-scroll .fg-number {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.fg-scroll .fg-note {
+  font-size: 0.75rem;
+  fill: var(--tack-muted);
+}
+.fg-scroll [data-off="true"] {
+  fill: var(--tack-muted);
+}
+.fg-scroll [data-slow="true"] {
+  fill: var(--tack-you-text);
+  font-weight: 600;
+}
+.fg-scroll [data-bad="true"] {
+  fill: var(--tack-failed-text);
+}
+.fg-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font: 400 0.75rem / 1.125rem var(--text);
+  color: var(--tack-muted);
+}
+.fg-key b {
+  color: var(--tack-ink);
+  font-weight: 600;
+}
+.fg-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fg-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dot);
+}
+.fg-key .fg-square {
+  border-radius: 3px;
+}
+.fg-scroll :is([data-tone="working"], [data-tone="step"]) {
+  --dot: var(--tack-partial-border);
+}
+.fg-scroll :is([data-tone="waiting"], [data-tone="unfinished"]) {
+  --dot: var(--tack-you-border);
+}
+.fg-scroll [data-tone="landed"] {
+  --dot: var(--tack-done-border);
+}
+.fg-scroll [data-tone="handed"] {
+  --dot: var(--tack-done-text);
+}
+.fg-scroll [data-tone="failed"] {
+  --dot: var(--tack-failed-border);
+}
+.fg-swarm {
+  position: relative;
+}
+.fg-cluster[role="button"] {
+  cursor: pointer;
+  outline: none;
+}
+.fg-cluster[role="button"]:focus-visible text.fg-name {
+  fill: var(--tack-accent);
+  text-decoration: underline;
+}
+.fg-dots {
+  fill: none;
+  stroke: var(--dot);
+  stroke-linecap: round;
+}
+.fg-none {
+  fill: none;
+  stroke: var(--tack-wire);
+}
+.fg-way {
+  fill: var(--tack-dot);
+  opacity: 0.55;
+}
+.fg-moving {
+  fill: none;
+  stroke: var(--tack-partial-border);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-dasharray: 0 26;
+  animation: fg-move 2.4s linear infinite;
+}
+@keyframes fg-move {
+  from {
+    stroke-dashoffset: 26;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-moving {
+    animation: none;
+  }
+}
+.fg-back {
+  fill: none;
+  stroke: var(--tack-failed-border);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+}
+.fg-ring {
+  fill: none;
+  stroke: var(--tack-ink);
+  stroke-width: 2;
+}
+.fg-card {
+  position: absolute;
+  width: 264px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 0.5px solid var(--tack-glass-border);
+  border-radius: var(--r2);
+  background: var(--tack-glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--float);
+  z-index: 2;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .fg-card {
+    background: var(--tack-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.fg-card b {
+  font-weight: 600;
+}
+.tv .fg-card button {
+  margin-top: 8px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--r1);
+  background: var(--tack-selection);
+  color: var(--tack-accent);
+  font-weight: 500;
+}
+.tv .fg-card button:hover {
+  opacity: 0.9;
+}
+.fg-standing {
+  flex: none;
+  color: var(--dot);
+  font-weight: 600;
+}
+.fg-river {
+  margin-top: 28px;
+}
+.fg-limit,
+.fg-idle {
+  fill: none;
+  stroke: var(--tack-wire);
+}
+.fg-limit {
+  stroke-dasharray: 3 5;
+}
+.fg-cursor {
+  stroke: var(--tack-ink);
+}
+.fg-call {
+  fill: none;
+  stroke: var(--tack-partial-border);
+  stroke-width: 1.4;
+}
+.fg-bad {
+  fill: none;
+  stroke: var(--tack-failed-border);
+  stroke-width: 2;
+}
+.fg-piece rect {
+  fill: var(--tack-partial-border);
+}
+.fg-piece text {
+  font-size: 0.75rem;
+  font-weight: 500;
+  fill: var(--tack-on-vivid);
+  pointer-events: none;
+}
+.fg-piece[data-kind="caller"] rect {
+  fill: var(--tack-fill);
+}
+.fg-piece[data-kind="caller"] text {
+  fill: var(--tack-ink);
+}
+.fg-piece[data-tone="waiting"] rect {
+  fill: var(--tack-you-border);
+}
+.fg-piece[data-tone="failed"] rect {
+  fill: var(--tack-failed-border);
+}
+.fg-piece[role="button"] {
+  cursor: pointer;
+  outline: none;
+}
+.fg-piece[role="button"]:is(:hover, :focus-visible) rect {
+  stroke: var(--tack-ink);
+  stroke-width: 1.5;
+}

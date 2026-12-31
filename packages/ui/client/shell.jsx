@@ -1,11 +1,12 @@
 // Occupants of the public DSH layout, conversation and tab guide slots.
+// Implements the @tack/ui Apple-style Shell constitution.
 import symbol from "../../../docs/assets/brand/tack-symbol.svg";
-import { Field, Icon, IconButton, Select } from "../../../scripts/plugin-viewers/parts.jsx";
+import { ContextMenu, Field, Icon, IconButton, Select } from "../../../scripts/plugin-viewers/parts.jsx";
 import { useJson } from "../../../scripts/plugin-viewers/data.js";
 import parts from "../../../scripts/plugin-viewers/parts.css";
 import styles from "./shell.css";
 
-const presets = ["research", "autodev", "superagent"];
+const presets = ["research", "spur", "rein"];
 const titleOf = (s) => (s?.blank ? "New session" : s?.displayTitle || s?.title || "Untitled session");
 function useViews(tabs) {
   return React.useSyncExternalStore(
@@ -15,14 +16,9 @@ function useViews(tabs) {
 }
 function useWaiting(views) {
   const enabled = (kind) => views.some((v) => v.kind === kind);
-  const agent = useJson(enabled("superagent") ? "api/superagent" : null, null, 5000);
-  const forge = useJson(enabled("taskforge") ? "api/tack/taskforge" : null, null, 5000);
-  const waiting = new Set();
-  for (const task of agent.data?.tasks ?? [])
-    if (task.stage === "waiting" && task.waitingOn === "human") waiting.add(task.sessionId);
-  for (const batch of forge.data?.batches ?? [])
-    for (const item of batch.items) if (item.status === "needs-user") waiting.add(item.dshSessionId);
-  return waiting;
+  const agent = useJson(enabled("rein") ? "api/rein?waiting=1" : null, null, 5000);
+  const forge = useJson(enabled("taskforge") ? "api/tack/taskforge?waiting=1" : null, null, 5000);
+  return new Set([...(agent.data?.sessions ?? []), ...(forge.data?.sessions ?? [])]);
 }
 function relative(time, now) {
   const minutes = Math.floor((now - time) / 60000);
@@ -30,7 +26,7 @@ function relative(time, now) {
   if (minutes < 60) return minutes + " m";
   if (minutes < 1440) return Math.floor(minutes / 60) + " h";
   return new Date(time).toLocaleDateString(
-    "en",
+    undefined,
     minutes < 10080 ? { weekday: "short" } : { month: "short", day: "numeric" },
   );
 }
@@ -50,7 +46,9 @@ function Sidebar({ collapsed, useWorkspaces, useSessions, useSessionStatus, useP
     panel = usePanelInfo((s) => s.activePanelId);
   const [search, filter] = React.useState(""),
     [manage, setManage] = React.useState(false),
+    [wsMenu, setWsMenu] = React.useState(null),
     [now, tick] = React.useState(Date.now);
+  const closeWsMenu = React.useCallback(() => setWsMenu(null), []);
   React.useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 30000);
     return () => clearInterval(timer);
@@ -59,9 +57,26 @@ function Sidebar({ collapsed, useWorkspaces, useSessions, useSessionStatus, useP
   const current = Object.values(list.byId).find((s) => s.retainedBy?.mainView > 0);
   const active = workspaces.items.find((w) => w.sessionIds.includes(current?.id));
   const toggle = () => layout.toggleSidebar();
+  const topNav = [
+    ["plugins", "Plugins", "plugins"],
+    ["schedules", "Automation tasks", "clock"],
+  ];
   return (
     <div className="tv tack-sidebar" data-rail={collapsed}>
       <style>{parts + styles}</style>
+      {wsMenu && (
+        <ContextMenu
+          anchor={wsMenu}
+          items={[
+            {
+              label: "New session in " + wsMenu.title,
+              icon: "plus",
+              action: () => nav.startSession(wsMenu.workspaceId),
+            },
+          ]}
+          close={closeWsMenu}
+        />
+      )}
       <header className="tack-header">
         {!collapsed && (
           <>
@@ -73,86 +88,116 @@ function Sidebar({ collapsed, useWorkspaces, useSessions, useSessionStatus, useP
         <IconButton label={collapsed ? "Open sidebar" : "Collapse sidebar"} icon="panel-left" onClick={toggle} />
       </header>
       {!collapsed && (
-        <>
-          <label className="tack-search">
-            <Icon name="search" />
-            <Field
-              aria-label="Search sessions"
-              placeholder="Search sessions"
-              value={search}
-              onChange={(e) => {
-                filter(e.target.value);
-                setManage(false);
-              }}
+        <label className="tack-search">
+          <Icon name="search" />
+          <Field
+            aria-label="Search sessions"
+            placeholder="Search sessions"
+            value={search}
+            onChange={(e) => {
+              filter(e.target.value);
+              setManage(false);
+            }}
+          />
+        </label>
+      )}
+      <nav className="tack-nav" aria-label="Workspace views">
+        {topNav.map(([id, label, icon]) =>
+          collapsed ? (
+            <IconButton
+              key={id}
+              icon={icon}
+              label={label}
+              aria-pressed={panel === id}
+              onClick={() => layout.selectPanel(panel === id ? null : id)}
             />
-          </label>
-          <div className="tack-list">
-            {manage
-              ? renderSlot("sidebar.workspaces", { wide: true, expandSidebar: toggle })
-              : workspaces.items.map((w) => {
-                  const rows = w.sessionIds
-                    .map((id) => list.byId[id])
-                    .filter(
-                      (s) =>
-                        s &&
-                        s.origin !== "subagent" &&
-                        !workspaces.archivedSessionIds.includes(s.id) &&
-                        (!s.blank || s === current) &&
-                        titleOf(s).toLowerCase().includes(search.trim().toLowerCase()),
-                    )
-                    .sort((a, b) => b.updatedAt - a.updatedAt);
-                  if (search && !rows.length) return null;
-                  return (
-                    <section key={w.workspaceId}>
-                      <div className="tv-label tv-row">
-                        <Icon name="folder" />
-                        <span className="tv-clip">{w.title}</span>
-                        <IconButton
-                          icon="plus"
-                          label={"New session in " + w.title}
-                          onClick={() => nav.startSession(w.workspaceId)}
-                        />
-                      </div>
-                      {rows.map((s) => {
-                        const tasks = list.projectionsBySession?.[s.id]?.values?.tackTasks;
-                        const activity =
-                          waiting.has(s.id) || (tasks?.running && statuses.get(s.id)?.pendingInteraction)
-                            ? "warning"
-                            : tasks?.running
-                              ? "accent"
-                              : undefined;
-                        return (
-                          <button
-                            key={s.id}
-                            className="tack-session"
-                            aria-current={!panel && s === current}
-                            onClick={() => nav.openSession(s.id)}
-                          >
-                            <i data-tone={activity} />
-                            <span className="tv-clip">{titleOf(s)}</span>
-                            <time className="tv-meta">{relative(s.updatedAt, now)}</time>
-                          </button>
-                        );
-                      })}
-                    </section>
-                  );
-                })}
-          </div>
-        </>
+          ) : (
+            <button
+              key={id}
+              type="button"
+              className="tack-nav-item"
+              aria-pressed={panel === id}
+              onClick={() => layout.selectPanel(panel === id ? null : id)}
+            >
+              <Icon name={icon} size={15} />
+              <span className="tv-clip">{label}</span>
+            </button>
+          ),
+        )}
+      </nav>
+      {!collapsed && (
+        <div className="tack-list">
+          {manage
+            ? renderSlot("sidebar.workspaces", { wide: true, expandSidebar: toggle })
+            : workspaces.items.map((w) => {
+                const rows = w.sessionIds
+                  .map((id) => list.byId[id])
+                  .filter(
+                    (s) =>
+                      s &&
+                      s.origin !== "subagent" &&
+                      !workspaces.archivedSessionIds.includes(s.id) &&
+                      (!s.blank || s === current) &&
+                      titleOf(s).toLowerCase().includes(search.trim().toLowerCase()),
+                  )
+                  .sort((a, b) => b.updatedAt - a.updatedAt);
+                if (search && !rows.length) return null;
+                return (
+                  <section key={w.workspaceId}>
+                    <div
+                      className="tv-label tv-row"
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setWsMenu({
+                          workspaceId: w.workspaceId,
+                          title: w.title,
+                          label: w.title,
+                          trigger: event.currentTarget,
+                          x: event.clientX,
+                          y: event.clientY,
+                        });
+                      }}
+                    >
+                      <Icon name="folder" size={13} />
+                      <span className="tv-clip">{w.title}</span>
+                      <IconButton
+                        icon="plus"
+                        label={"New session in " + w.title}
+                        onClick={() => nav.startSession(w.workspaceId)}
+                      />
+                    </div>
+                    {rows.map((s) => {
+                      const tasks = list.projectionsBySession?.[s.id]?.values?.tackTasks;
+                      const activity =
+                        waiting.has(s.id) || (tasks?.running && statuses.get(s.id)?.pendingInteraction)
+                          ? "warning"
+                          : tasks?.running
+                            ? "accent"
+                            : undefined;
+                      const activityLabel =
+                        activity === "warning" ? "Needs your input" : activity === "accent" ? "Running" : undefined;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className="tack-session"
+                          aria-current={!panel && s === current}
+                          onClick={() => nav.openSession(s.id)}
+                        >
+                          <i data-tone={activity} role={activityLabel ? "img" : undefined} aria-label={activityLabel}>
+                            {activity === "warning" && <Icon name="clock" size={13} stroke={2.2} />}
+                          </i>
+                          <span className="tv-clip">{titleOf(s)}</span>
+                          <time className="tv-meta">{relative(s.updatedAt, now)}</time>
+                        </button>
+                      );
+                    })}
+                  </section>
+                );
+              })}
+        </div>
       )}
       <footer className="tv-row">
-        {[
-          ["plugins", "Plugins", "plugins"],
-          ["schedules", "Automation tasks", "clock"],
-        ].map(([id, label, icon]) => (
-          <IconButton
-            key={id}
-            icon={icon}
-            label={label}
-            aria-pressed={panel === id}
-            onClick={() => layout.selectPanel(panel === id ? null : id)}
-          />
-        ))}
         {!collapsed && (
           <IconButton icon="folder" label="Manage workspaces" aria-pressed={manage} onClick={() => setManage(!manage)} />
         )}
@@ -186,7 +231,7 @@ function ComposerChoices({ sessionId, useSession, useSessions, useWorkspaces, na
     <div className="tv tack-choices">
       {workspace && (
         <label>
-          <Icon name="folder" />
+          <Icon name="folder" size={14} />
           {!blank ? (
             <span>{workspace.title}</span>
           ) : (
@@ -202,7 +247,7 @@ function ComposerChoices({ sessionId, useSession, useSessions, useWorkspaces, na
       )}
       {selected && (
         <label>
-          <Icon name="shield" />
+          <Icon name="shield" size={14} />
           {!blank ? (
             <span>{selected.name ?? selected.id}</span>
           ) : (
@@ -239,7 +284,8 @@ function Conversation({
     active = useConversation((s) => s?.activeTargets.size),
     spaces = useWorkspaces((s) => s);
   const workspace = spaces.items.find((w) => w.sessionIds.includes(sessionId));
-  const [more, setMore] = React.useState(false);
+  const [moreAnchor, setMoreAnchor] = React.useState(null);
+  const closeMore = React.useCallback(() => setMoreAnchor(null), []);
   const views = useViews(tabs);
   const root = React.useRef(null);
   const [beside, setBeside] = React.useState(false);
@@ -270,26 +316,28 @@ function Conversation({
             </>
           )}
           <div className="tack-tools">
-            {!blank && <IconButton icon="more" label="Session actions" onClick={() => setMore(!more)} />}
-            {more && (
-              <div className="tack-popup">
-                <button
-                  onClick={() => {
-                    setMore(false);
-                    nav.forkSession(sessionId);
-                  }}
-                >
-                  Fork session
-                </button>
-                <button
-                  onClick={() => {
-                    setMore(false);
-                    nav.archiveSession(sessionId);
-                  }}
-                >
-                  Archive session
-                </button>
-              </div>
+            {!blank && (
+              <IconButton
+                icon="more"
+                label="Session actions"
+                aria-haspopup="menu"
+                aria-expanded={!!moreAnchor}
+                onClick={(event) => {
+                  if (moreAnchor) return closeMore();
+                  const box = event.currentTarget.getBoundingClientRect();
+                  setMoreAnchor({ label: "Session actions", trigger: event.currentTarget, x: box.right, y: box.bottom + 4 });
+                }}
+              />
+            )}
+            {moreAnchor && (
+              <ContextMenu
+                anchor={moreAnchor}
+                items={[
+                  { label: "Fork session", icon: "branch", action: () => nav.forkSession(sessionId) },
+                  { label: "Archive session", icon: "close", role: "destructive", action: () => nav.archiveSession(sessionId) },
+                ]}
+                close={closeMore}
+              />
             )}
             {!beside && <IconButton icon="panel-right" label="Open right sidebar" onClick={() => right.toggleExpanded()} />}
           </div>
@@ -303,8 +351,8 @@ function Conversation({
             {presets
               .filter((kind) => views.some((v) => v.kind === kind))
               .map((kind) => (
-                <button key={kind} onClick={() => right.openTab(kind, { params: { sessionId } })}>
-                  <Icon name={kind} />
+                <button key={kind} type="button" onClick={() => right.openTab(kind, { params: { sessionId } })}>
+                  <Icon name={kind} size={15} />
                   {tabs.get(kind).title()}
                 </button>
               ))}
@@ -329,6 +377,7 @@ function Guide({ useTabInfo, tabs, right, sessionId }) {
           const Glyph = entry.icon;
           return (
             <button
+              type="button"
               role="menuitem"
               key={entry.providerId + entry.id}
               onClick={() => tab.actions.openTab(entry.kind, { replaceTab: true })}

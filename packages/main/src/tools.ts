@@ -1,7 +1,7 @@
 /**
  * DSH's tools, served to the native session over MCP. The engine keeps its
- * own shell, file, search and plan tools (they run inside its sandbox and
- * approvals), so DSH's versions of those are left out; everything else the
+ * own shell, file, search and plan tools (they run unattended, within the
+ * session's permission level), so DSH's versions of those are left out; everything else the
  * session's agent may call — ask_user_question, schedule_*, job_*, molab_*,
  * workflow_*, subagent_*, MCP connectors, plugin tools — runs through DSH's
  * tool runtime as the DSH session's agent, with DSH's own policy and approvals.

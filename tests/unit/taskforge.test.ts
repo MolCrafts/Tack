@@ -5,107 +5,35 @@
  * signal, and the whole solver → verifier → verdict → notice chain against a
  * scripted molq CLI, all on flow tasks.
  */
-import { describe, expect, it } from "@rstest/core";
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, it, rs } from "@rstest/core";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClaudeCodeHarness, CodexHarness, Host, type ToolDefinition } from "../../packages/harness/src/index.js";
 import * as plugin from "../../packages/taskforge/src/index.js";
-import { parseConfig, type TaskforgeConfig } from "../../packages/taskforge/src/shared/config.js";
-import { roundPackage, roundsRoot, solverSpec, verifierSpec, type Headless } from "../../packages/taskforge/src/solve/index.js";
+import { parseConfig } from "../../packages/taskforge/src/shared/config.js";
+import { roundResult, roundsRoot, solverSpec, verifierSpec } from "../../packages/taskforge/src/solve/index.js";
 import { batchVerdict, platformFailure, readReward } from "../../packages/taskforge/src/grade/index.js";
-import { stagePackageDigest } from "../../packages/taskforge/src/flow/author.js";
+import { authorPrepare, authorFinalize } from "../../packages/taskforge/src/flow/author.js";
+import { stagePackageDigest } from "../../packages/taskforge/src/flow/digest.js";
 import { itemRequest, itemTask, itemTaskId, launchMessage, type BatchItem } from "../../packages/taskforge/src/batch/runner.js";
 import { endAttempt, itemRun, itemWorkDir, startAttempt, syncItem } from "../../packages/taskforge/src/batch/lab.js";
-import { intakePrepare } from "../../packages/taskforge/src/flow/intake.js";
+import { briefPrepare, briefFinalize } from "../../packages/taskforge/src/flow/brief.js";
+import { researchAction } from "../../packages/taskforge/src/flow/research.js";
+import { checkCitations, checkedSources, indexSources, verifiedBriefCitations } from "../../packages/taskforge/src/flow/sources.js";
+import { intakePrepare, intakeFinalize } from "../../packages/taskforge/src/flow/intake.js";
 import { stage04Results } from "../../packages/taskforge/src/solve/service.js";
+import { addNotice } from "../../packages/taskforge/src/shared/jobs.js";
+import { passed } from "../../packages/taskforge/src/flow/validation.js";
+import { writeJson, readJson, sha256File } from "../../packages/taskforge/src/shared/task.js";
+import { freezePrepare, publishFreeze } from "../../packages/taskforge/src/flow/publish.js";
 import { watchOnce } from "../../packages/taskforge/src/watch.js";
 import { useCompute } from "../../packages/taskforge/src/shared/molq.js";
 import { ComputeService, loadConfig as computeConfig, MemoryTable, Molq, type ComputeJob } from "../../packages/compute/src/index.js";
 import { finalDelivery, imageBuildNote, openDecisions, taskStatus } from "../../packages/taskforge/src/author/tools.js";
 import { guidanceRoot } from "../../packages/taskforge/src/shared/guidance.js";
 import { accountKey, resolveAccount } from "../../packages/taskforge/src/shared/accounts.js";
-
-const IMAGE = `registry.example/base/python@sha256:${"a".repeat(64)}`;
-const headless: Headless = (harness, spec) => (harness === "codex" ? new CodexHarness() : new ClaudeCodeHarness()).headless(spec);
-
-function temp(prefix: string): string {
-  return mkdtempSync(join(tmpdir(), prefix));
-}
-
-/** A fake `molq`: submit creates the run directory with scripted outputs; status says succeeded. */
-function fakeMolq(dir: string, reward = "0.4"): string {
-  const path = join(dir, "molq");
-  writeFileSync(path, `#!/usr/bin/env node
-const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
-const args = process.argv.slice(2);
-const read = (v) => JSON.parse(fs.readFileSync(v.slice(1), "utf8"));
-const out = (result) => { console.log(JSON.stringify({ jsonrpc: "2.0", id: 1, result })); process.exit(0); };
-if (args[0] === "job" && args[1] === "submit") {
-  const root = args[args.indexOf("--project-root") + 1];
-  const spec = read(args[args.indexOf("--spec") + 1]);
-  const id = crypto.randomUUID().replace(/-/g, "");
-  const run = path.join(root, ".molq", "jobs", id);
-  fs.mkdirSync(run, { recursive: true });
-  fs.writeFileSync(path.join(${JSON.stringify(dir)}, "spec-" + id + ".json"), JSON.stringify(spec));
-  const name = spec.scheduling.name;
-  if (name.startsWith("q-verify")) { fs.mkdirSync(path.join(run, "verifier"), { recursive: true }); fs.writeFileSync(path.join(run, "verifier", "reward.txt"), ${JSON.stringify(reward)}); fs.writeFileSync(path.join(run, "verifier.json"), '{"exit_code":0}'); }
-  else if (name.startsWith("q-blind") || name.startsWith("q-oracle")) {
-    const mode = name.startsWith("q-oracle") ? "oracle" : "blind";
-    fs.writeFileSync(path.join(run, "solver.json"), JSON.stringify({ exit_code: 0, elapsed_sec: 42, termination: "finished", mode }));
-    fs.mkdirSync(path.join(run, "artifacts", "outputs"), { recursive: true });
-    fs.writeFileSync(path.join(run, "artifacts", "outputs", "answer.txt"), "5050");
-    fs.mkdirSync(path.join(run, "logs", "agent"), { recursive: true });
-    fs.writeFileSync(path.join(run, "logs", "agent", "codex.jsonl"), '{"type":"thread.started"}\\n{"type":"turn.completed"}\\n');
-  } else fs.writeFileSync(path.join(run, "stdout"), "computed\\n");
-  out({ ref: { run_id: id, project_root: root, cluster: args[2] }, snapshot: { state: "queued", terminal: false } });
-}
-if (args[0] === "job" && args[1] === "status") out({ snapshots: [{ state: "succeeded", terminal: true, exit_code: 0, native_diagnostic: { cleanup_verified: true } }] });
-console.log(JSON.stringify({ error: { code: -32000, message: "unsupported", data: { kind: "INVALID_INPUT", message: "unsupported " + args.join(" ") } } }));
-process.exit(1);
-`);
-  chmodSync(path, 0o755);
-  return path;
-}
-
-function config(dir: string, molq: string): TaskforgeConfig {
-  const secrets = join(dir, "secret.env");
-  writeFileSync(secrets, "MODEL_KEY=sk-test-secret\n");
-  const binary = join(dir, "codex-bin");
-  writeFileSync(binary, "");
-  return parseConfig({
-    stateDir: join(dir, "state"), molq, molqImage: "true", cluster: "test-cluster", imagePreparer: "test",
-    jobEnv: { HTTPS_PROXY: "http://proxy.example:1" }, defaultImage: IMAGE,
-    solver: { harness: "codex", model: "model-x", provider: { baseUrl: "https://models.example/v1", apiKeyEnv: "MODEL_KEY" }, secretEnvFiles: [secrets], cliBinaries: { codex: binary } },
-    watchSeconds: 1,
-  });
-}
-
-/**
- * A flow task as Stage03 leaves it: Stage01's question config and ready
- * manifest, a Skill snapshot, and the package published at
- * artifacts/q1/v1/problems with its digest in the manifest.
- */
-function taskWithPackage(dir: string, rounds = 3): string {
-  const task = join(dir, "task");
-  const root = join(task, "artifacts", "q1", "v1", "problems");
-  for (const sub of ["environment/inputs", "tests", "solution"]) mkdirSync(join(root, sub), { recursive: true });
-  mkdirSync(join(task, "inputs"), { recursive: true });
-  mkdirSync(join(task, "skillbank"), { recursive: true });
-  writeFileSync(join(task, "skillbank", "SKILL.md"), "# fixture skill\n");
-  writeFileSync(join(root, "instruction.md"), "Sum 1..N.\n");
-  writeFileSync(join(root, "environment", "inputs", "n.txt"), "100\n");
-  writeFileSync(join(root, "tests", "test.sh"), "echo 1 > /logs/verifier/reward.txt\n");
-  writeFileSync(join(root, "tests", "reference.txt"), "the hidden reference value is 5050, with enough text to count as content\n");
-  writeFileSync(join(root, "solution", "solve.sh"), "echo 5050 > /app/outputs/answer.txt\n");
-  writeFileSync(join(root, "task.toml"), `schema_version = "1.3"\nartifacts = [{source = "/app/outputs", destination = "outputs"}]\n[task]\nname = "t/sum"\n[environment]\nworkdir = "/app"\ndocker_image = "${IMAGE}"\ncpus = 2\nmemory_mb = 2048\n[agent]\ntimeout_sec = 600\n[verifier]\nenvironment_mode = "separate"\ntimeout_sec = 120\n`);
-  writeFileSync(join(task, "inputs", "question-config.json"), JSON.stringify({ schema_version: 1, task_id: "t", question_id: "q1", execution: { mode: "author-and-validate", question_type: "optimization", profile: "default" }, validation: { workflow: "research-loop-v2", analysis_threshold: 0.6, hint_enabled: false, max_blind_rounds: rounds }, researcher: {} }));
-  writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ schema_version: 1, status: "ready", task_id: "t", question_id: "q1", current_package: { root: "artifacts/q1/v1/problems", sha256: stagePackageDigest(root) } }));
-  return task;
-}
-
-const published = (task: string) => roundPackage(task).frozen;
+import { IMAGE, config, fakeMolq, headless, published, taskWithPackage, temp } from "../taskforge-fixtures.js";
 
 describe("image builds", () => {
   it("tells the author what a Dockerfile must set to reach the network, from the config", () => {
@@ -135,13 +63,13 @@ describe("model accounts", () => {
       const explicit = parseConfig({ ...base, solver: { ...base.solver, account: { id: "a", endpoints: { codex: "http://a.example/v1" }, tokenFile: join(dir, "a.token") } } });
       const first = solverSpec(explicit, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
       expect(first.account).toBe("a");
-      expect((first.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-a");
+      expect((first.spec.execution as { env: Record<string, string> }).env.MODEL_API_KEY).toBe("tok-a");
       expect(JSON.stringify(first.summary)).not.toContain("tok-a");
       // The operator switches the config to a wagent account: the next round uses it.
       const switched = parseConfig({ ...base, solver: { ...base.solver, account: { wagent: "codex-b" } } });
       const second = solverSpec(switched, task, published(task), "blind", headless, { harness: "codex", model: "model-x" });
       expect(second.account).toBe("wagent:codex-b");
-      expect((second.spec.execution as { container: { env: Record<string, string> } }).container.env.MODEL_API_KEY).toBe("tok-b");
+      expect((second.spec.execution as { env: Record<string, string> }).env.MODEL_API_KEY).toBe("tok-b");
       expect(resolveAccount({ wagent: "codex-b" }, "codex")).toMatchObject({ baseUrl: "http://b.example/v1", gateway: true });
       expect(resolveAccount({ wagent: "codex-main" }, "codex")).toBeUndefined();
       expect(() => resolveAccount({ wagent: "codex-b" }, "claude-code")).toThrow(/not for claude-code/);
@@ -192,26 +120,27 @@ describe("job specs", () => {
     writeFileSync(companion, "official-companion-fixture");
     cfg.solver.cliBinaries["codex-code-mode-host"] = companion;
     const plan = solverSpec(cfg, task, frozen, "blind", headless, { harness: "codex", model: "model-x" });
-    const container = (plan.spec.execution as { container: { image: string; mounts: { source: string; target: string; read_only?: boolean }[]; env: Record<string, string> } }).container;
+    const { container, env } = plan.spec.execution as { container: { image: string; mounts: { source: string; target: string }[] }; env: Record<string, string> };
     expect(container.image).toBe(IMAGE);
     const targets = container.mounts.map((mount) => mount.target);
     expect(targets).toEqual(["/q-task/environment", "/q-task/instruction.md", "/q-agent/bin/codex", "/q-agent/bin/codex-code-mode-host"]);
-    expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host", read_only: true });
+    expect(container.mounts).toContainEqual({ source: companion, target: "/q-agent/bin/codex-code-mode-host" });
     expect(container.mounts.some((mount) => mount.source.includes("/tests") || mount.source.includes("/solution"))).toBe(false);
-    expect(container.env.MODEL_KEY).toBe("sk-test-secret");
-    expect(container.env.HTTPS_PROXY).toBe("http://proxy.example:1");
+    expect(env.MODEL_KEY).toBe("sk-test-secret");
+    expect(env.HTTPS_PROXY).toBe("http://proxy.example:1");
     const script = (plan.spec.execution as { units: { command: { argv: string[] } }[] }).units[0]!.command.argv[2]!;
     expect(script).toContain("/q-agent/bin/codex exec");
     expect(script).toContain("timeout -k 30 600");
+    expect(script).toContain("no blind round can run on it"); // where the machine mounts the answers
     expect(JSON.stringify(plan.spec).toLowerCase()).not.toMatch(/tack/);
     expect(JSON.stringify(plan.summary)).not.toContain("sk-test-secret");
     const oracle = solverSpec(cfg, task, frozen, "oracle", headless, { harness: "codex", model: "model-x" });
     expect(JSON.stringify(oracle.spec)).toContain("/q-task/solution");
     expect(JSON.stringify(oracle.spec)).not.toContain("sk-test-secret");
     const verifier = verifierSpec(cfg, task, frozen, join(roundsRoot(task, 1, "blind"), "round-01"));
-    const vmounts = (verifier.spec.execution as { container: { mounts: { target: string }[]; env: Record<string, string> } }).container;
-    expect(vmounts.mounts.map((mount) => mount.target)).toEqual(["/q-task/environment", "/tests", "/q-submission"]);
-    expect(vmounts.env.MODEL_KEY).toBeUndefined();
+    const verified = verifier.spec.execution as { container: { mounts: { target: string }[] }; env: Record<string, string> };
+    expect(verified.container.mounts.map((mount) => mount.target)).toEqual(["/q-task/environment", "/tests", "/q-submission"]);
+    expect(verified.env.MODEL_KEY).toBeUndefined();
   });
 });
 
@@ -223,6 +152,13 @@ describe("grading rules", () => {
     expect(readReward(join(dir, "v"))).toEqual({ reward: 0.75 });
     writeFileSync(join(dir, "v", "reward.txt"), "1.5");
     expect(readReward(join(dir, "v")).reason).toMatch(/outside/);
+    const json = join(dir, "v", "reward.json");
+    writeJson(json, { elapsed_sec: 1 });
+    expect(readReward(join(dir, "v")).reason).toMatch(/finite/);
+    writeJson(json, { score: 1, reward: 0 });
+    expect(readReward(join(dir, "v")).reason).toMatch(/conflicting/);
+    writeJson(json, { score: 0 });
+    expect(readReward(join(dir, "v"))).toEqual({ reward: 0 });
     const run = join(dir, "run");
     expect(platformFailure(run, { mode: "blind" })).toMatch(/did not start/);
     mkdirSync(join(run, "logs", "agent"), { recursive: true });
@@ -291,7 +227,7 @@ describe("plugin on the Tack host", () => {
     const task = taskWithPackage(dir, 2);
     const cfg = config(dir, "unused");
     // Every job goes through the compute service (as in tack web), here over a scripted molq.
-    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4"), cluster: "test-cluster", runRoot: join(dir, "runs") }, { TACK_HOME: join(dir, "home") });
+    const computeSettings = computeConfig({ molq: fakeMolq(dir, "0.4") }, { TACK_HOME: join(dir, "home") });
     const table = new MemoryTable<ComputeJob>();
     const compute = new ComputeService({ config: () => computeSettings, molq: new Molq(() => computeSettings), table, logger: { warn: () => {} } });
     const release = useCompute(compute, async (owner) => (owner.task === task ? "dsh-session-1" : undefined));
@@ -307,11 +243,13 @@ describe("plugin on the Tack host", () => {
     const notices: string[] = [];
     for (let pass = 0; pass < 4 && notices.length === 0; pass++) {
       await compute.poll();
-      await watchOnce(cfg, (session, text) => {
+      // Two watchers at once (two batches in one process): the work and the notice still happen once.
+      const notify = (session: string, text: string) => {
         expect(session).toBe("s1");
         notices.push(text);
         return true;
-      });
+      };
+      await Promise.all([watchOnce(cfg, notify, headless), watchOnce(cfg, notify, headless)]);
     }
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("Routing: blind_resisted");
@@ -319,24 +257,87 @@ describe("plugin on the Tack host", () => {
     const round = JSON.parse(readFileSync(join(roundDir, "round.json"), "utf8"));
     expect(round).toMatchObject({ status: "scored", reward: 0.4, termination: "finished", harness: "codex", model: "model-x" });
     expect(existsSync(join(roundDir, "artifacts", "outputs", "answer.txt"))).toBe(true);
-    expect(existsSync(join(roundDir, "verification", "verifier", "reward.txt"))).toBe(true);
+    expect(existsSync(join(roundDir, "verification", round.verifier_run, "verifier", "reward.txt"))).toBe(true);
     // The service wrote each scored round's Stage04 result for taskforge_blind record.
     expect(JSON.parse(readFileSync(join(roundDir, "stage04-result.json"), "utf8"))).toMatchObject({ round: 1, status: "completed", score: 0.4 });
     expect(taskStatus(cfg, task)).toMatchObject({ question_id: "q1", stage01: "ready", current_package: { revision: "artifacts/q1/v1", max_blind_rounds: 2 }, delivery: null });
     // A second pass sends nothing new.
     await watchOnce(cfg, () => {
       throw new Error("no further notice expected");
-    });
+    }, headless);
     // The compute ledger holds every job, in the item's session, submitted by taskforge.
     const jobs = compute.list();
     expect(jobs.length).toBe(4);
     expect(jobs.every((job) => job.plugin === "taskforge" && job.sessionId === "dsh-session-1" && job.state === "completed" && job.cluster === "test-cluster")).toBe(true);
+    // What is finished is read once per process, not at every pass.
+    const finished = readdirSync(join(cfg.stateDir, "jobs"));
+    for (const name of finished) writeFileSync(join(cfg.stateDir, "jobs", name), "no longer JSON");
+    for (const name of readdirSync(join(cfg.stateDir, "notices"))) writeFileSync(join(cfg.stateDir, "notices", name), "no longer JSON");
+    expect(await watchOnce(cfg, () => true, headless)).toEqual({ refreshed: 0, settled: 0, delivered: 0, errors: [] });
     release();
+  });
+
+  it("asks for a refused verifier again", async () => {
+    const dir = temp("q-held-");
+    const task = taskWithPackage(dir, 2);
+    const cfg = config(dir, "unused");
+    const settings = computeConfig({ molq: fakeMolq(dir, "0.4") }, { TACK_HOME: join(dir, "home") });
+    const molq = new Molq(() => settings);
+    let refuse = 1;
+    const submit = molq.submit.bind(molq);
+    molq.submit = async (cluster, root, spec, key) => {
+      if (String((spec.scheduling as { name: string }).name).startsWith("q-verify") && refuse-- > 0) return { ok: false, error: { kind: "UNAVAILABLE", message: "try later" } };
+      return submit(cluster, root, spec, key);
+    };
+    const compute = new ComputeService({ config: () => settings, molq, table: new MemoryTable<ComputeJob>(), logger: { warn: () => {} } });
+    const release = useCompute(compute, async () => "dsh-session-1");
+    const host = new Host([new CodexHarness(), new ClaudeCodeHarness()]);
+    await host.plugin(plugin as never, { watch: false, settings: { ...cfg, solver: { ...cfg.solver } } });
+    const solve = host.tools().find((tool: ToolDefinition) => tool.name === "taskforge_solve")!;
+    const call = async (args: Record<string, unknown>) => (await solve.execute({ task_dir: task, ...args } as never, { signal: new AbortController().signal, sessionId: "s1" })) as Record<string, unknown>;
+    await call({ action: "ready" });
+    expect(((await call({ action: "run", mode: "blind" })).rounds as unknown[]).length).toBe(2);
+    const notices: string[] = [];
+    const errors: string[] = [];
+    for (let pass = 0; pass < 100 && notices.length === 0; pass++) {
+      await compute.poll();
+      await new Promise((resolve) => setTimeout(resolve, 50)); // a freed place is given away on its own time
+      errors.push(...(await watchOnce(cfg, (_session, text) => notices.push(text) > 0, headless)).errors);
+    }
+    expect(errors).toEqual([expect.stringContaining("try later")]);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("Routing: blind_resisted");
+    const second = join(roundsRoot(task, 1, "blind"), "round-02");
+    expect(readFileSync(join(second, "verification", roundResult(second)!.verifier_run!, "verifier", "reward.txt"), "utf8")).toBe("0.4");
+    release();
+  });
+
+  it("stops its watcher when the plugin is unloaded", async () => {
+    const dir = temp("q-watch-");
+    const cfg = config(dir, "unused");
+    addNotice(cfg, "s1", join(dir, "task"), "a job ended");
+    const host = new Host([]);
+    let asked = 0;
+    host.notify = () => {
+      asked++;
+      return false; // not open here: it is offered again at the next pass
+    };
+    const fiber = await host.ctx.plugin(plugin as never, { settings: { ...cfg, solver: { ...cfg.solver } } } as never);
+    const passed = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await passed(1300);
+    expect(asked).toBe(1);
+    // A watcher left behind has lost its services: every later pass would fail, and say so.
+    const errors = rs.spyOn(console, "error").mockImplementation(() => {});
+    await (fiber as unknown as { dispose(): Promise<void> }).dispose();
+    await passed(1300);
+    expect(asked).toBe(1);
+    expect(errors.mock.calls).toEqual([]);
+    errors.mockRestore();
   });
 });
 
 describe("batch runner", () => {
-  it("starts Stage01 in the item's work directory, prompts with the task's own configuration, and finishes on Stage08's record", () => {
+  it("starts Stage01 in the item's work directory, prompts with the task's own configuration, and finishes on Stage08's record", async () => {
     const dir = temp("q-batch-");
     writeFileSync(join(dir, "paper.txt"), "sum of 1..100 is 5050\n");
     writeFileSync(join(dir, "SKILL.md"), "# skill\n");
@@ -353,7 +354,7 @@ describe("batch runner", () => {
     expect(task).toBe(join(work, itemTaskId("lj", "lj-1")));
     expect(itemTaskId("lj", "lj-1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(itemTaskId("other", "lj-1")).not.toBe(itemTaskId("lj", "lj-1"));
-    const prepared = intakePrepare(itemRequest("lj", item, work));
+    const prepared = await intakePrepare(itemRequest("lj", item, work));
     expect(prepared.task_dir).toBe(task);
     const text = launchMessage(item, task, join(dir, "out"), config(dir, "molq"));
     expect(text).toContain(`任务目录：${task}`);
@@ -379,7 +380,7 @@ describe("batch runner", () => {
     writeFileSync(join(task, "artifacts", qid, "v1", "problems", "task.toml"), "x = 1\n");
     syncItem(run, execution, task);
     expect(status()).toMatchObject({ "stage01-intake": "completed", "stage02-brief": "completed", "stage03-author": "completed", "stage08-publish": "running" });
-    expect(readFileSync(join(run.dir, "knowledges", "design-brief.md"), "utf8")).toContain("class: Plan");
+    expect(readFileSync(join(run.dir, "knowledges", "design-brief.md"), "utf8")).toContain("class: Note");
     expect(existsSync(join(run.experiment.dir, "assets", "item-lj-1--package-v1", "asset.json"))).toBe(true);
 
     writeFileSync(join(task, "inputs", "input-manifest.json"), JSON.stringify({ status: "ready", final_freeze: { signal: "frozen", delivery_path: join(dir, "out") } }));
@@ -395,5 +396,102 @@ describe("batch runner", () => {
     const next = startAttempt(run, {});
     expect(leftover.record()).toMatchObject({ status: "interrupted" });
     expect(next.record()).toMatchObject({ id: "e03", mode: "resume", based_on_execution_id: "e02" });
+  });
+});
+
+describe("source citations", () => {
+  const cases = JSON.parse(readFileSync(new URL("../fixtures/citations-v1.json", import.meta.url), "utf8")) as {
+    material: string; valid: unknown[]; invalid: unknown[][]; expected: unknown; pdf: unknown[];
+  };
+
+  it("checks exact portable quotes and binds the reviewed brief to the frozen sources", async () => {
+    const dir = temp("q-cite-");
+    const materials = join(dir,"research");
+    mkdirSync(materials);
+    writeFileSync(join(materials,"paper.md"), cases.material);
+    writeFileSync(join(materials,"supplement.csv"), "4,5");
+    const { task_dir: task } = await intakePrepare({ schema_version: 1, artifact_root:join(dir,"work"), materials:[materials],
+      execution:{mode:"author-only",question_type:"optimization"},
+      skillbank:[join(process.cwd(),"packages/taskforge/guidance/flow/skillbank/optimization-teacher/v9")] });
+    intakeFinalize(task,{schema_version:1,ready:true,checked_by:"test",checked_at:"2026-03-22T01:02:03Z"});
+    const prepared = briefPrepare(task);
+    expect(readJson(String(prepared.context))).toMatchObject({citation_sources:[{
+      text:"source-1.md",stored:"001-research/paper.md",path:"inputs/source-text/source-1.md",
+    }]});
+    const config = readJson<Record<string,unknown>>(join(task,"inputs/question-config.json"))!;
+    const sources = checkedSources(task,config);
+    for (const refs of cases.invalid) expect(() => checkCitations(task,sources,refs)).toThrow();
+    expect(checkCitations(task, sources, cases.valid)).toEqual(cases.expected);
+
+    // Replay a fixture host response through the normal research journal and handoff.
+    const reviewFixture = (stage: string, deliverables: string[]) => {
+      const { question_id } = researchAction(task,"ask",{stage,question:"How many rows?",reason:"size"});
+      const args = {stage,question_id};
+      const { evidence_id } = researchAction(task,"investigate",{...args,path:"inputs/source-text/source-1.md"});
+      const { dispatch } = researchAction(task,"dispatch",args) as { dispatch:Record<string,unknown> };
+      const host = { dispatch_id:dispatch.id, agent_id:"fixture", host_reference:"fixture:1" };
+      researchAction(task,"bind",{...args,binding:{...host,tool:dispatch.requested_tool,arguments:dispatch.requested_arguments}});
+      researchAction(task,"complete",{...args,evidence_ids:[evidence_id],completion:{
+        ...host,completion_source:"collaboration.final_answer",status:"completed",text:"4 rows including zeros.",
+      }});
+      researchAction(task,"review",{...args,artifacts:deliverables,decision:"sufficient",text:"verified",design_impact:"keep all"});
+      researchAction(task,"finish",{stage,deliverables,reason:"verified"});
+    };
+    const json = join(task,"reviewed.json");
+    const md = join(task,"reviewed.md");
+    writeJson(json,{question_type:"optimization",evidence:cases.valid});
+    writeFileSync(md,"# Four rows\n");
+    reviewFixture("brief",[json,md]);
+    const before = sha256File(json);
+    expect(briefFinalize(task,json,md).citations).toEqual(cases.expected);
+    const manifest = readJson<Record<string,unknown>>(join(task,"inputs/input-manifest.json"))!;
+    const reviewed = join(task,"inputs/brief/QuestionDesignBrief.json");
+    expect(sha256File(reviewed)).toBe(before);
+    expect(verifiedBriefCitations(task,manifest,config)).toEqual(cases.expected);
+    const extracted = join(task,"inputs/source-text/source-1.md");
+    const original = readFileSync(extracted);
+    writeFileSync(extracted,"incorrect");
+    expect(() => authorPrepare(task)).toThrow(/extracted text changed/);
+    writeFileSync(extracted,original);
+    expect(authorPrepare(task)).toMatchObject({prepared:true});
+    const candidate = join(task, "candidate");
+    cpSync(new URL("../fixtures/terminal-v1/", import.meta.url),candidate,{recursive:true});
+    reviewFixture("author",[candidate]);
+    const record = authorFinalize(task, candidate);
+    const delivery = join(dir,"delivery");
+    freezePrepare(task,delivery);
+    writeJson(join(task, "inputs/publish/editorial-review.json"), {
+      decision:"accept", source_package_sha256:record.package_sha256, candidate_package_sha256:stagePackageDigest(candidate),
+      equivalence_review:"same", readability_review:"clear",
+    });
+    expect(publishFreeze(task,candidate,delivery)).toMatchObject({signal:"frozen"});
+    expect(readJson(join(delivery,"trace/citations.json"))).toEqual(cases.expected);
+    expect(readFileSync(join(delivery,"trace/source-text/source-1.md"))).toEqual(original);
+    expect(existsSync(join(delivery,"problem/citations.json"))).toBe(false);
+    writeJson(reviewed,{question_type:"optimization",evidence:[]});
+    expect(() => authorPrepare(task)).toThrow(/changed after review/);
+    writeFileSync(join(task,"inputs/materials/001-research/paper.md"),"rewritten");
+    expect(() => checkedSources(task,config)).toThrow(/materials changed/);
+  });
+
+  it("keeps legacy and validate-only materials out of the extraction path", async () => {
+    const task = temp("q-cite-legacy-");
+    expect(checkedSources(task, {})).toEqual([]);
+    expect(await indexSources(task,"validate-only")).toBeUndefined();
+    expect(existsSync(join(task,"inputs/source-text"))).toBe(false);
+  });
+
+  it.skipIf(spawnSync("pdftotext", ["-v"]).status !== 0)("extracts and verifies page two of a PDF", async () => {
+    const task = temp("q-cite-pdf-");
+    const path = join(task,"inputs/materials/001-paper.PDF");
+    mkdirSync(join(task,"inputs/materials"),{recursive:true});
+    cpSync(new URL("../fixtures/citations-v1.pdf", import.meta.url),path);
+    const config = {citation_index:await indexSources(task,"author-only")};
+    const evidence = checkCitations(task,checkedSources(task,config),cases.pdf)!.evidence[0]!;
+    expect(evidence).toMatchObject({start_line:3,end_line:3,start_page:2,end_page:2,source_sha256:sha256File(path)});
+    const text = readFileSync(join(task,"inputs/source-text/source-1.txt"));
+    expect(text.subarray(evidence.byte_start,evidence.byte_end).toString()).toBe(evidence.quote);
+    writeFileSync(path,"invalid PDF");
+    await expect(indexSources(task,"author-only")).rejects.toThrow(/PDF text extraction failed/);
   });
 });

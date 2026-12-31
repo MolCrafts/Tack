@@ -14,8 +14,8 @@ owns the commands.
 1. **Write a unit test.** Every test goes in `tests/unit/`. Test the
    function or module directly; do not boot `tack web`, drive a model or
    install from source. There are no end-to-end suites.
-2. **Use the fakes.** molab through `tests/fake-molab.ts`, the superagent
-   host through `tests/superagent-fakes.ts`.
+2. **Use the fakes.** molab through `tests/fake-molab.ts`, the rein
+   host through `tests/rein-fakes.ts`.
 3. **Keep the guard tests green.** `isolation`, `closure` and
    `architecture` in `tests/unit/` enforce AGENTS.md `## Design
    preferences`; change the code, not the guard.

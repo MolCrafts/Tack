@@ -1,53 +1,37 @@
 #!/usr/bin/env node
 /**
- * Regenerate `src/codex/protocol/` from the Codex this harness drives.
+ * Regenerate `src/codex/protocol/` from the installed Codex's own app-server
+ * types: the one copy in Tack, used by the harness, `@tack/codex` and the
+ * rein.
  *
- * `codex app-server generate-ts` emits the whole app-server protocol; only the
- * transitive closure of the types the Codex harness uses is kept, with import
- * specifiers made ESM-explicit. Run after changing the Codex release:
- *   CODEX_BIN=codex node packages/harness/scripts/codex-protocol.mjs
+ * `codex app-server generate-ts` emits the whole protocol (hundreds of files);
+ * only the transitive closure of the types Tack uses is kept, with import
+ * specifiers made ESM-explicit. Run after bumping `@openai/codex` in
+ * packages/codex:
+ *   node packages/harness/scripts/codex-protocol.mjs
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOTS = [
-  "InitializeParams",
-  "InitializeResponse",
-  "ServerRequest",
-  "ServerNotification",
-  "v2/ThreadStartParams",
-  "v2/ThreadStartResponse",
-  "v2/ThreadResumeParams",
-  "v2/ThreadResumeResponse",
-  "v2/TurnStartParams",
-  "v2/TurnStartResponse",
-  "v2/TurnInterruptParams",
-  "v2/TurnCompletedNotification",
-  "v2/ItemStartedNotification",
-  "v2/ItemCompletedNotification",
-  "v2/ErrorNotification",
-  "v2/ThreadTokenUsageUpdatedNotification",
-  "ApplyPatchApprovalResponse",
-  "ExecCommandApprovalResponse",
-  "v2/CommandExecutionRequestApprovalResponse",
-  "v2/FileChangeRequestApprovalResponse",
-  "v2/PermissionsRequestApprovalResponse",
-  "v2/ToolRequestUserInputResponse",
-  "v2/McpServerElicitationRequestResponse",
-  "v2/DynamicToolCallResponse",
-];
-
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(packageDir, "src", "codex", "protocol");
-const codex = process.env.CODEX_BIN ?? "codex";
-const version = execFileSync(codex, ["--version"], { encoding: "utf8" }).trim().replace(/^codex-cli\s+/, "");
+// @tack/codex owns the Codex dependency.
+const codexPackage = createRequire(join(packageDir, "..", "codex", "package.json")).resolve("@openai/codex/package.json");
+const manifest = JSON.parse(readFileSync(codexPackage, "utf8"));
+const codexBin = resolve(dirname(codexPackage), manifest.bin.codex);
+
+/** Entry types: exactly what the harness's sources import; everything they reference is kept. */
+const ROOTS = ["app-server.ts", "harness.ts"].flatMap((file) =>
+  [...readFileSync(join(packageDir, "src", "codex", file), "utf8").matchAll(/from "\.\/protocol\/([^"]+)\.js"/g)].map((match) => match[1]),
+);
 
 const generated = mkdtempSync(join(tmpdir(), "codex-protocol-"));
 try {
-  execFileSync(codex, ["app-server", "generate-ts", "--out", generated], { stdio: "inherit" });
+  execFileSync(process.execPath, [codexBin, "app-server", "generate-ts", "--out", generated], { stdio: "inherit" });
   const keep = new Set();
   const visit = (name) => {
     if (keep.has(name)) return;
@@ -65,8 +49,8 @@ try {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, readFileSync(join(generated, `${name}.ts`), "utf8").replace(/from "(\.{1,2}\/[^"]+)"/g, 'from "$1.js"'));
   }
-  writeFileSync(join(out, "VERSION"), `${version}\n`);
-  console.log(`codex ${version}: kept ${keep.size} protocol types in ${relative(process.cwd(), out)}`);
+  writeFileSync(join(out, "VERSION"), `${manifest.version}\n`);
+  console.log(`codex ${manifest.version}: kept ${keep.size} protocol types in ${relative(process.cwd(), out)}`);
 } finally {
   rmSync(generated, { recursive: true, force: true });
 }

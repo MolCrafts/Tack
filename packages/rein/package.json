@@ -1,0 +1,68 @@
+{
+  "name": "@tack/rein",
+  "version": "0.1.0",
+  "description": "Rein reads: a read-only subagent that reviews changes and answers questions about code, for Spur and for conversations. Its GitHub bot is off by default.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "WORKFLOW.example.md",
+    "examples"
+  ],
+  "keywords": [
+    "tack-plugin",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs rein"
+  },
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "rein": {
+        "description": "the state and tasks of Rein's GitHub bot; enqueue, pause, resume, retry, cancel",
+        "module": "./lib/command.js"
+      }
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "credentials": [
+        "REIN_GITHUB_APP_ID",
+        "REIN_GITHUB_PRIVATE_KEY",
+        "REIN_GITHUB_WEBHOOK_SECRET",
+        "REIN_GITHUB_TOKEN"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "dependencies": {
+    "@tack/codex": "0.1.0",
+    "@tack/devkit": "0.1.0",
+    "@tack/lab": "0.1.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.5"
+  }
+}

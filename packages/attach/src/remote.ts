@@ -21,6 +21,7 @@ declare module "@deepseek-ai/dsh-typert-protocol" {
     "attach/not-found": Record<never, never>
     "attach/conflict": Record<never, never>
     "attach/closed": Record<never, never>
+    "attach/failed": Record<never, never>
   }
 }
 
@@ -174,7 +175,10 @@ export class AttachRemote extends TypertRemoteService {
       if (code === "bad-request") throw new RemoteError("gateway/bad-request", message, {});
       if (code === "not-found") throw new RemoteError("attach/not-found", message, {});
       if (code === "conflict") throw new RemoteError("attach/conflict", message, {});
-      throw new RemoteError("attach/unavailable", code === "unavailable" ? message : "Attach request failed", {});
+      if (code === "unavailable") throw new RemoteError("attach/unavailable", message, {});
+      // Not one of ours: the text may name paths or keys, so it stays in the host's log.
+      this.ctx.logger?.warn(`attach: a request failed: ${error instanceof Error ? error.stack ?? message : String(error)}`);
+      throw new RemoteError("attach/failed", "The host failed to do this; the log of `tack web` has the reason", {});
     }
   }
 }

@@ -103,7 +103,7 @@ function parse(args: string[]) {
 }
 
 function human(operation: string, value: PlanSummary[] | PlanView): string {
-  if (Array.isArray(value)) return value.length === 0 ? "No Plans in this workspace." : value.map((plan) => `${plan.path}  ${plan.segments} segment(s)  rev ${plan.revision}`).join("\n");
+  if (Array.isArray(value)) return value.length === 0 ? "No Plans in this workspace." : value.map((plan) => `${plan.path}  ${plan.problem ?? `${plan.segments} segment(s)  rev ${plan.revision}`}`).join("\n");
   if (operation !== "lab_plan_read") return renderResult(operation, value).split("\n")[0]!;
   const parts = value.segmentList.map((segment) => {
     const meta = [segment.at, segment.by, segment.session].filter(Boolean).join(", ");

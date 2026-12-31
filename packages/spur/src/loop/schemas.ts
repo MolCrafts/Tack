@@ -1,0 +1,432 @@
+/** What each agent has to answer, in the JSON Schema subset the engine accepts. */
+
+import type { Decision } from "./types.js";
+
+export type Schemas = ReturnType<typeof schemas>;
+
+export function schemas(areas: readonly { id: string; name: string }[]) {
+  const backendSchema = {
+    type: "object",
+    required: ["name", "toolchain", "device"],
+    properties: {
+      name: { type: "string" },
+      toolchain: { type: "boolean", description: "its compiler/SDK is installed and the project can be configured for it" },
+      device: { type: "boolean", description: "a device of this kind is present on this host" },
+      remote: { type: "boolean", description: "no local device, but a cluster molq knows offers one (tests and timings run there)" },
+      build: { type: "string", description: "scoped configure+build command for this backend" },
+      test: { type: "string", description: "how this backend's tests are selected" },
+      notes: { type: "string" },
+    },
+  };
+  const bootSchema = {
+    type: "object",
+    required: ["status", "summary", "branch", "backends"],
+    properties: {
+      status: { type: "string" },
+      summary: { type: "string" },
+      branch: { type: "string" },
+      backends: { type: "array", items: backendSchema },
+    },
+  };
+  const verifierSchema = {
+    type: "object",
+    required: ["status", "summary"],
+    properties: {
+      status: { type: "string", enum: ["proven", "draft", "missing"], description: "proven only if this step launched, checked and drove one mapped feature with it; written or found but not driven = draft" },
+      summary: { type: "string" },
+      skill_dir: { type: "string", description: "the skill's directory, relative to the repository root" },
+      generated: { type: "boolean" },
+      worktree_path: { type: "string" },
+      branch: { type: "string" },
+      catalogue: { type: "string", description: "the repository's own machine-readable capability catalogue, when it has one: the map's status source" },
+      proof: {
+        type: "object",
+        required: ["feature", "command", "evidence"],
+        properties: { feature: { type: "string" }, command: { type: "string" }, evidence: { type: "string", description: "path of the captured evidence, checked to exist after cleanup" } },
+      },
+    },
+  };
+  const evidenceSchema = {
+    type: "array",
+    items: {
+      type: "object",
+      required: ["backend", "entry_point", "public", "command", "state", "path"],
+      properties: {
+        backend: { type: "string" },
+        entry_point: { type: "string", description: "what a user calls: the public API, command or input file" },
+        public: { type: "boolean", description: "false for an internal setter, a test-only hook or a unit test" },
+        command: { type: "string" },
+        action: { type: "string", description: "what was exercised, with which input" },
+        state: { type: "string", description: "the observed result: values against the reference, files written" },
+        path: { type: "string", description: "the captured output under EVIDENCE" },
+      },
+    },
+  };
+  const problemsSchema = {
+    type: "array",
+    description: "only what must be fixed before the branch may merge; [] when nothing must",
+    items: {
+      type: "object",
+      required: ["title", "kind", "where", "evidence", "expected", "pre_existing"],
+      properties: {
+        title: { type: "string", description: "short; keep the title of a problem you were given that is still there" },
+        kind: { type: "string", enum: ["bug", "gate", "rule", "docs"] },
+        where: { type: "string", description: "file:line" },
+        evidence: {
+          type: "string",
+          description: "bug: the exact command and the output it printed; gate: what was loosened; rule: the rule's own words and its file; docs: what the page says and what running it shows, or the behaviour no page mentions",
+        },
+        expected: { type: "string", description: "what it must be instead" },
+        pre_existing: { type: "boolean", description: "the target branch has it too, and this branch neither copied it nor made it reachable" },
+      },
+    },
+  };
+  const itemSchema = {
+    type: "object",
+    required: ["slug", "kind", "title", "acceptance", "rounds", ...(areas.length ? ["area"] : [])],
+    properties: {
+      ...(areas.length ? { area: { type: "string", enum: areas.map(({ id }) => id), description: "the area this item moves forward" } } : {}),
+      slug: { type: "string", description: "kebab-case id, stable across waves" },
+      kind: { type: "string", enum: ["capability", "backend", "perf", "refactor", "tooling"], description: "refactor: a better structure with unchanged behaviour, only for an entry a review left in the ledger" },
+      title: { type: "string" },
+      rationale: { type: "string" },
+      oracle_ref: { type: "string", description: "oracle files/functions that define the behaviour" },
+      files: { type: "string", description: "files in this repo likely to change" },
+      backends: { type: "array", items: { type: "string" }, description: "backends this item must deliver (backend items: the missing ones)" },
+      entry_point: { type: "string", description: "the public entry point a user reaches it through" },
+      shared_cause: { type: "string", description: "the one cause behind every gap this item closes ('' when it closes one)" },
+      closes: { type: "array", items: { type: "string" }, description: "ids of the other gaps (map, ledger, feedback) this item closes" },
+      irreversible: { type: "string", description: "effects a git revert would not undo (data migration, published format, external writes); '' when none" },
+      acceptance: { type: "string", description: "observable + tolerance, and the benchmark + target speedup" },
+      benchmark: { type: "string", description: "the representative system (per BENCHMARK, not a correctness deck) and command timed against the oracle" },
+      rounds: { type: "integer", description: "1 to 3: how often its branch may be repaired and checked again. 1 small change, clear reference; 2 usual; 3 new algorithm, several backends or a changed public interface" },
+      continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
+      continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
+      after: { type: "array", items: { type: "string" }, description: "slugs of prerequisite items that must be merged before this item starts" },
+    },
+  };
+  const censusSchema = {
+    type: "object",
+    required: ["gaps_remaining", "items", "summary"],
+    properties: { gaps_remaining: { type: "integer" }, items: { type: "array", items: itemSchema }, summary: { type: "string" } },
+  };
+  const researchSchema = {
+    type: "object",
+    required: ["status", "algorithm", "oracle_files", "plan"],
+    properties: {
+      status: { type: "string", enum: ["ok", "blocked"] },
+      algorithm: { type: "string", description: "what the oracle computes and how, step by step" },
+      complexity: { type: "string", description: "cost in time and memory, and where it goes" },
+      oracle_files: { type: "string" },
+      plan: { type: "string", description: "steps a worker follows in this repo, CPU path first" },
+      optimizations: { type: "string", description: "what makes it fast: algorithmic shortcuts, data layout, batching, the library calls the oracle uses" },
+      backend_design: { type: "string", description: "per backend: kernel decomposition, memory layout, transfers, libraries (cuBLAS, cuSOLVER, ...)" },
+      pin_command: { type: "string", description: "how to produce the oracle pin offline" },
+      touches: { type: "array", items: { type: "string" }, description: "every existing file of this repository the plan edits, as repository-relative paths (files, not directories)" },
+      rewrites: {
+        type: "array",
+        items: { type: "string" },
+        description: "those of touches that the plan splits, moves, renames or restructures as a whole, so that another branch's edits anywhere in them could not be merged by git: nobody else can work on such a file meanwhile. [] when it only adds code or changes some functions, which belong in changes",
+      },
+      changes: {
+        type: "array",
+        items: { type: "string" },
+        description: "existing functions, classes or kernels whose own lines the plan changes, each as path#name; not those it only calls or adds beside, nor one that only registers things and gets a few lines more from every item. Two items that change the same one are done one after the other",
+      },
+      waits_for: {
+        type: "array",
+        items: { type: "string" },
+        description: "slugs of prerequisite items that must be merged before this item can be implemented; [] when none",
+      },
+      risks: { type: "string" },
+    },
+  };
+  const waitsForSchema = {
+    type: "array",
+    items: { type: "string" },
+    description: 'only when not green: what must happen elsewhere before this item can be finished, as slugs of other items of the ledger, or "owner" for a decision that is not yours to take: an agent that had no part in the item takes it; [] when another attempt can finish it now',
+  };
+  const noOracleTime = { type: "string", description: "only when the oracle cannot run this calculation at all: what it lacks, and how you made sure; never because timing it is laborious. '' when t_oracle_s is given" };
+  const oracleThreads = { type: "integer", description: "CPU threads that really computed in t_oracle_s, found the same way as threads: many programs stay on one until an option says otherwise; 0 without that time" };
+  const backendResultSchema = {
+    type: "object",
+    required: ["backend", "built", "ran", "threads"],
+    properties: {
+      backend: { type: "string" },
+      built: { type: "boolean" },
+      ran: { type: "boolean", description: "tests and timings ran on a device" },
+      tests_ok: { type: "boolean" },
+      accuracy_ok: { type: "boolean", description: "CPU: vs the oracle pin; others: vs CPU and the pin" },
+      max_error: { type: "string" },
+      t_s: { type: "number", description: "wall time on the benchmark" },
+      threads: { type: "integer", description: "CPU threads that really computed in that timing, processes times threads: from the program's own report or its busy threads, never the number asked for; 0 when untimed" },
+      t_before_s: { type: "number", description: "same backend on the target branch, built the same way (perf items)" },
+      notes: { type: "string" },
+    },
+  };
+  const resourceLogsSchema = {
+    type: "array",
+    description: "job telemetry read from `molq job status` / `molq job logs` (stderr, gpu, watchdog) or build logs so Spur updates the Pareto resource frontier",
+    items: {
+      type: "object",
+      properties: {
+        task_class: { type: "string", enum: ["build", "test", "bench", "verify", "port", "custom"] },
+        backend: { type: "string" },
+        cluster: { type: "string" },
+        job_ref: { type: "string" },
+        cpus: { type: "integer" },
+        memory_gib: { type: "number" },
+        gpus: { type: "integer" },
+        time_limit_seconds: { type: "integer" },
+        queue_s: { type: "number", description: "seconds waited in queue before starting" },
+        run_s: { type: "number", description: "execution wall seconds" },
+        peak_rss_gib: { type: "number" },
+        cpu_util_pct: { type: "number" },
+        gpu_util_pct: { type: "number" },
+        exit_code: { type: "integer" },
+        outcome: { type: "string", enum: ["ok", "oom", "timeout", "gpu_idle", "overqueued", "failed"] },
+        cache_hit: { type: "boolean" },
+        raw_log_excerpt: { type: "string", description: "optional raw status/log snippet for host-side parsing" },
+        note: { type: "string" },
+      },
+    },
+  };
+  const stageSchema = {
+    type: "object",
+    required: ["status", "summary"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      worktree_path: { type: "string" },
+      branch: { type: "string" },
+      head_sha: { type: "string" },
+      build_command: { type: "string" },
+      test_commands: { type: "string" },
+      docs: { type: "string", description: "the user documentation this step changed, or why none was needed" },
+      backends: { type: "array", items: backendResultSchema, description: "the benchmark as timed at head_sha, for each backend you timed" },
+      t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, if you timed it" },
+      oracle_threads: oracleThreads,
+      waits_for: waitsForSchema,
+      same_obstacle: { type: "boolean", description: "not green, and what stops you is what stopped the last attempt" },
+      resource_logs: resourceLogsSchema,
+    },
+  };
+  const verifySchema = {
+    type: "object",
+    required: ["status", "summary", "test_commands", "backends", "oracle_threads"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      test_commands: { type: "string" },
+      head_sha: { type: "string", description: "the commit verified" },
+      evidence: evidenceSchema,
+      negative_control: {
+        type: "object",
+        required: ["command", "broke", "failed"],
+        properties: { command: { type: "string" }, broke: { type: "string", description: "what was broken on purpose, in a scratch copy" }, failed: { type: "boolean", description: "the check failed on the broken code" } },
+      },
+      gates_weakened: { type: "string", description: "existing assertion, tolerance, pin, benchmark or map requirement this branch loosened although neither the item's acceptance nor PROJECT LAW asks for it; '' when none" },
+      irreversible: { type: "string", description: "effects of this branch a git revert would not undo; '' when none" },
+      tolerance: { type: "string" },
+      t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input" },
+      oracle_threads: oracleThreads,
+      no_oracle_time: noOracleTime,
+      waits_for: waitsForSchema,
+      backends: { type: "array", items: backendResultSchema },
+      problems: problemsSchema,
+      perf_exempt: { type: "boolean" },
+      perf_exempt_reason: { type: "string" },
+      resource_logs: resourceLogsSchema,
+    },
+  };
+  const reviewSchema = {
+    type: "object",
+    required: ["summary", "problems", "suggestions"],
+    properties: {
+      summary: { type: "string", description: "the judgement in one or two sentences" },
+      head_sha: { type: "string", description: "the commit read" },
+      problems: problemsSchema,
+      suggestions: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["title", "area", "when", "where", "problem", "change", "benefit"],
+          properties: {
+            title: { type: "string" },
+            area: { type: "string", enum: ["architecture", "performance"] },
+            when: { type: "string", enum: ["now", "later"], description: "now: inside this branch's own diff, small, and it needs no other file's design changed; later: larger than this item, an item of its own" },
+            where: { type: "string", description: "file:line of the code it is about" },
+            problem: { type: "string", description: "what is wrong today, from the code or a measurement" },
+            change: { type: "string", description: "what to do instead, concretely enough for another worker" },
+            benefit: { type: "string", description: "what it gains: for speed the measurement or cost argument behind it" },
+          },
+        },
+      },
+    },
+  };
+  const recheckSchema = {
+    type: "object",
+    required: ["status", "summary", "problems", "full_check"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"], description: "red: a test fails" },
+      summary: { type: "string" },
+      problems: problemsSchema,
+      full_check: { type: "boolean", description: "the repair changed behaviour beyond the problems, or so much code that the whole branch must be verified and reviewed again" },
+      head_sha: { type: "string", description: "the commit checked" },
+      evidence: evidenceSchema,
+      t_oracle_s: { type: "number" },
+      oracle_threads: oracleThreads,
+      backends: { type: "array", items: backendResultSchema, description: "timings, when this step was asked for them" },
+      perf_exempt: { type: "boolean", description: "true only when it was DECIDED that the speed is accepted as it is" },
+      resource_logs: resourceLogsSchema,
+    },
+  };
+  const simplifySchema = {
+    type: "object",
+    required: ["status", "summary"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      test_commands: { type: "string" },
+      head_sha: { type: "string", description: "the branch head after this step" },
+      review: {
+        type: "array",
+        items: { type: "object", required: ["title", "taken", "why"], properties: { title: { type: "string" }, taken: { type: "boolean" }, why: { type: "string" } } },
+        description: "each review suggestion given to this step, by its title",
+      },
+      t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in this step" },
+      oracle_threads: oracleThreads,
+      no_oracle_time: noOracleTime,
+      backends: { type: "array", items: backendResultSchema, description: "timings of the simplified branch: Optimize starts from them" },
+      resource_logs: resourceLogsSchema,
+    },
+  };
+  const optimizeSchema = {
+    type: "object",
+    required: ["status", "summary", "committed"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      hotspot: { type: "string", description: "what the profile showed" },
+      change: { type: "string" },
+      committed: { type: "boolean" },
+      commit: { type: "string" },
+      backend: { type: "string" },
+      t_before_s: { type: "number" },
+      t_after_s: { type: "number" },
+      threads: { type: "integer", description: "CPU threads that really computed in t_before_s and t_after_s" },
+      t_oracle_s: { type: "number", description: "the oracle on the same benchmark, threads and input, timed in the same job" },
+      oracle_threads: oracleThreads,
+      accuracy_ok: { type: "boolean" },
+      waits_for: waitsForSchema,
+      test_commands: { type: "string" },
+      resource_logs: resourceLogsSchema,
+    },
+  };
+  const mergedSchema = {
+    type: "object",
+    required: ["status", "summary", "rerun", "why"],
+    properties: {
+      status: { type: "string", enum: ["green", "red", "blocked"] },
+      summary: { type: "string" },
+      rerun: { type: "string", enum: ["nothing", "quick", "affected", "all"], description: "what has to be checked again after this merge" },
+      why: { type: "string", description: "one sentence: what makes that enough" },
+      elsewhere: { type: "boolean", description: "the target branch fails the same way without this branch" },
+      head_sha: { type: "string" },
+    },
+  };
+  const culpritsSchema = {
+    type: "object",
+    required: ["cause", "summary", "culprits"],
+    properties: {
+      cause: { type: "string", enum: ["branches", "machine", "older"], description: "branches: merged ones broke it; machine: the code is right (disk, network, a killed job, a timeout under load); older: it failed before any of them" },
+      summary: { type: "string" },
+      culprits: { type: "array", items: { type: "object", required: ["slug", "tests", "why"], properties: { slug: { type: "string" }, tests: { type: "array", items: { type: "string" }, description: "the failures it causes, by their names in FAILING; [] when none were given" }, why: { type: "string", description: "the failing test, the file, and what its author must change" } } } },
+    },
+  };
+  const retroSchema = {
+    type: "object",
+    required: ["summary", "findings"],
+    properties: {
+      summary: { type: "string" },
+      findings: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["key", "detail", "count"],
+          properties: {
+            key: { type: "string", description: "kebab-case name of the cause, the same one every time it recurs" },
+            detail: { type: "string" },
+            count: { type: "integer", description: "times seen in the ledger's ## findings, this wave included" },
+          },
+        },
+      },
+      proposal: {
+        type: "object",
+        required: ["finding", "fix", "title", "acceptance"],
+        properties: {
+          finding: { type: "string", description: "key of the recurring finding it ends" },
+          fix: { type: "string", enum: ["tool", "check", "skill"] },
+          title: { type: "string" },
+          files: { type: "string" },
+          acceptance: { type: "string", description: "how to see that the finding can no longer happen unnoticed" },
+        },
+      },
+      map_files: { type: "array", items: { type: "string" }, description: "files the map upkeep changed, relative to the repository root" },
+      regressions: { type: "array", items: { type: "string" }, description: "mapped behaviour the product no longer shows" },
+    },
+  };
+  const deliverSchema = {
+    type: "object",
+    required: ["status", "summary", "merged", "failed"],
+    properties: {
+      status: { type: "string" },
+      summary: { type: "string" },
+      merged: { type: "array", items: { type: "string" }, description: "slugs merged (merge) or opened as PRs (pr)" },
+      failed: { type: "array", items: { type: "string" } },
+      reasons: {
+        type: "array",
+        items: { type: "object", required: ["slug", "why"], properties: { slug: { type: "string" }, why: { type: "string", description: "the conflict or the failing test, so that its author can fix it" } } },
+        description: "one per failed slug",
+      },
+      head: { type: "string" },
+      prs: { type: "array", items: { type: "string" }, description: "PR urls, when delivering as PRs" },
+    },
+  };
+  const decisionSchema = (choices: readonly Decision["decision"][]) => ({
+    type: "object",
+    required: ["decision", "text"],
+    properties: {
+      decision: { type: "string", enum: [...choices] },
+      text: { type: "string", description: "what is decided and why, complete in itself: whoever goes on with the item reads nothing else of yours" },
+    },
+  });
+  const simpleSchema = {
+    type: "object",
+    required: ["status", "summary"],
+    properties: { status: { type: "string" }, summary: { type: "string" }, branch: { type: "string" } },
+  };
+
+  return {
+    backend: backendSchema,
+    boot: bootSchema,
+    verifier: verifierSchema,
+    evidence: evidenceSchema,
+    item: itemSchema,
+    census: censusSchema,
+    research: researchSchema,
+    stage: stageSchema,
+    backendResult: backendResultSchema,
+    verify: verifySchema,
+    review: reviewSchema,
+    recheck: recheckSchema,
+    simplify: simplifySchema,
+    optimize: optimizeSchema,
+    merged: mergedSchema,
+    culprits: culpritsSchema,
+    retro: retroSchema,
+    deliver: deliverSchema,
+    decision: decisionSchema,
+    simple: simpleSchema,
+  };
+}

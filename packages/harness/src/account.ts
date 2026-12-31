@@ -54,10 +54,3 @@ export function claudeAccountEnv(provider: { baseUrl: string; authHeader?: strin
 export function accountProvider(account: Account, apiKeyEnv = CODEX_TOKEN_ENV): ModelProvider {
   return { baseUrl: account.baseUrl, apiKeyEnv, ...(account.authHeader !== undefined && { authHeader: account.authHeader }), ...(account.gateway !== undefined && { gateway: account.gateway }) };
 }
-
-const QUOTA = /usage limit|rate limit|rate_limit|quota|insufficient|exceeded|billing|credit|429|too many requests|额度|余额|限额/i;
-
-/** Whether a model-service error means the account is out of quota (switch accounts rather than retry). */
-export function isQuotaError(text: string | undefined): boolean {
-  return text !== undefined && QUOTA.test(text);
-}

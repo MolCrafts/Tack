@@ -2,6 +2,12 @@
 import { Icon } from "./parts.jsx";
 import { ChatDock, togglePluginFullscreen } from "./chat.js";
 
+/**
+ * @param {string} kind
+ * @param {string} title
+ * @param {any} View
+ * @param {{ order?: number, description?: string, activate?: (...args: any[]) => any }} [options]
+ */
 export function plugin(kind, title, View, { order, description, activate } = {}) {
   const id = "@tack/" + kind,
     key = "tack-" + kind,

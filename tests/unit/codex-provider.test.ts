@@ -9,7 +9,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordTarget } from "../../packages/codex/src/record.js";
-import { retryDelayMs, runPatiently, settleTurn } from "../../packages/codex/src/run.js";
+import { parseConfig } from "../../packages/codex/src/index.js";
+import type { AgentOrder } from "../../packages/devkit/src/index.js";
+import { retryDelayMs, runPatiently, settleTurn, startCodexRun } from "../../packages/codex/src/run.js";
 import { CodexAppServer, isTransient } from "../../packages/codex/src/wire.js";
 
 type Message = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown };
@@ -76,7 +78,7 @@ const usage = { total: { totalTokens: 30, inputTokens: 20, cachedInputTokens: 5,
 const completed = (status: string, error: object | null = null) => ({ threadId: THREAD, turn: { id: TURN, status, error, items: [] } });
 
 async function connect(server: ReturnType<typeof fakeServer>, mode: "never" | "approve-for-me" = "never") {
-  const client = new CodexAppServer(server.stdout, server.stdin, mode);
+  const client = new CodexAppServer(server.stdout, server.stdin);
   await client.initialize("0.1.0", signal());
   await client.startThread({ cwd: "/work", ephemeral: true, permissionMode: mode }, signal());
   return client;
@@ -118,11 +120,33 @@ describe("@tack/codex wire", () => {
     expect((await client.runTurn(["go"], {}, signal())).answer).toBe("early answer");
   });
 
+  it("an abort interrupts the turn, also one Codex has not named yet", async () => {
+    const server = fakeServer();
+    handshake(server);
+    const abort = new AbortController();
+    const interrupted = new Promise((resolve) => server.on("turn/interrupt", resolve));
+    server.on("turn/start", (_params, id) => {
+      abort.abort(new Error("cancelled by the parent"));
+      server.reply(id, { turn: { id: TURN, status: "inProgress", error: null, items: [] } });
+    });
+    const client = await connect(server);
+    await expect(client.runTurn(["go"], {}, abort.signal)).rejects.toThrow("cancelled by the parent");
+    expect(await interrupted).toEqual({ threadId: THREAD, turnId: TURN });
+  });
+
+  it("survives a broken pipe to a dying Codex", () => {
+    const stdin = new PassThrough();
+    const client = new CodexAppServer(new PassThrough(), stdin);
+    // Without a listener, emitting it throws: in a host process that is the end of every agent.
+    expect(() => stdin.emit("error", new Error("write EPIPE"))).not.toThrow();
+    client.close();
+  });
+
   it("reports Codex's own reason when the thread cannot start", async () => {
     const server = fakeServer();
     server.on("initialize", (_params, id) => server.reply(id, { userAgent: "codex", codexHome: "/tmp", platformFamily: "unix", platformOs: "macos" }));
     server.on("thread/start", (_params, id) => server.fail(id, "The 'gpt-9' model is not supported when using Codex with a ChatGPT account."));
-    const client = new CodexAppServer(server.stdout, server.stdin, "never");
+    const client = new CodexAppServer(server.stdout, server.stdin);
     await client.initialize("0.1.0", signal());
     await expect(client.startThread({ cwd: "/work", ephemeral: true, model: "gpt-9", permissionMode: "never" }, signal())).rejects.toThrow("model is not supported");
   });
@@ -252,6 +276,78 @@ describe("@tack/codex wire", () => {
       { kind: "command", command: "python -c 'import rdkit'", cwd: "/work", status: "failed", exitCode: 1 },
       { kind: "file", path: "/work/plan.md", change: "add", status: "completed" },
     ]);
+  });
+});
+
+describe("@tack/codex, what whoever starts an agent asks for", () => {
+  /** One run against the scripted server; `threads` are the ones it can open again. */
+  async function run(order: AgentOrder | undefined, { threads = [] as string[], model = "gpt-a", effort = "low", ...more }: { threads?: string[]; model?: string; effort?: string; instructions?: string; readOnly?: true } = {}) {
+    const server = fakeServer();
+    handshake(server, model);
+    server.on("thread/start", (params, id) => server.reply(id, { thread: { id: THREAD, ephemeral: params.ephemeral }, model }));
+    server.on("thread/resume", ({ threadId }, id) => (threads.includes(String(threadId)) ? server.reply(id, { thread: { id: THREAD, ephemeral: false }, model }) : server.fail(id, "no rollout found")));
+    server.on("model/list", (_params, id) => server.reply(id, { data: [{ id: model, model, supportedReasoningEfforts: ["low", "high"].map((reasoningEffort) => ({ reasoningEffort })) }] }));
+    server.on("hooks/list", (_params, id) => server.reply(id, { data: [] }));
+    server.on("turn/start", (_params, id) => {
+      server.reply(id, { turn: { id: TURN, status: "inProgress", error: null, items: [] } });
+      server.notify("thread/tokenUsage/updated", { threadId: THREAD, turnId: TURN, tokenUsage: { ...usage, last: usage.total, modelContextWindow: null } });
+      server.notify("item/completed", { threadId: THREAD, turnId: TURN, completedAtMs: 0, item: { type: "commandExecution", id: "c1", command: "git show", status: "completed", exitCode: 0 } });
+      server.notify("item/completed", agentMessage("done", "final_answer"));
+      server.notify("turn/completed", completed("completed"));
+    });
+    const never = new Promise<never>(() => {});
+    const unmet: string[] = [];
+    const started = await startCodexRun(
+      { prompt: [{ type: "text", text: "the task" }], signal: signal(), cwd: "/work", parent: {} } as never,
+      {
+        cwd: "/work", ephemeral: false, effort, permissionMode: "never", env: {}, disposeGraceMs: 1, retries: 0, ...more, report: () => {}, onUnmet: (what) => unmet.push(what), ...(order && { order }),
+        spawn: () => ({ stdout: server.stdout, stdin: server.stdin, stderr: null, done: never, terminate() {}, waitForExit: async () => {} }) as never,
+      },
+    );
+    expect((await started.result).stopReason).toBe("completed");
+    const turn = server.received.find((message) => message.method === "turn/start")!.params as { effort?: string; input: { text: string }[] };
+    return { said: turn.input[0]!.text, effort: turn.effort, unmet, methods: server.received.map(({ method }) => method), thread: server.received.find(({ method }) => method === "thread/start")?.params, resumed: server.received.find(({ method }) => method === "thread/resume")?.params };
+  }
+
+  it("goes on in the conversation it is given, and starts anew where that does not open", async () => {
+    const heard: unknown[] = [];
+    const order: AgentOrder = { resume: { conversation: "old", say: "go on" }, started: (thread) => heard.push(thread), spent: (tokens) => heard.push(tokens) };
+    const again = await run(order, { threads: ["old"] });
+    expect(again.said).toBe("go on");
+    expect(again.methods).not.toContain("thread/start");
+    expect(heard).toEqual([THREAD, { input: 20, cached: 5, output: 10 }]);
+    const anew = await run(order);
+    expect(anew.said).toBe("the task");
+    expect(anew.unmet).toEqual([expect.stringMatching(/old.*no rollout found.*a new agent takes over/)]);
+  });
+
+  it("is who the row says and may only read where that is asked, also in a conversation that goes on", async () => {
+    const reader = { developerInstructions: "You are Rein.", sandbox: "read-only", approvalPolicy: "never" };
+    const { thread, resumed } = await run({ resume: { conversation: "gone", say: "go on" } }, { instructions: "You are Rein.", readOnly: true });
+    expect(resumed).toMatchObject(reader);
+    expect(thread).toMatchObject(reader);
+    const plain = (await run(undefined)).thread;
+    expect(plain).not.toHaveProperty("developerInstructions");
+    expect(plain?.sandbox).not.toBe("read-only");
+    expect(parseConfig({}).readOnly).toBe(false);
+    expect(parseConfig({ readOnly: true }).readOnly).toBe(true);
+  });
+
+  it("says that it is at work: its commands, its words and any other sign", async () => {
+    const events: unknown[] = [];
+    await run({ heard: (event) => events.push(event) });
+    expect(events).toContainEqual({ type: "alive" });
+    expect(events.filter((event) => (event as { type: string }).type !== "alive")).toEqual([{ type: "command", text: "git show" }, { type: "message", text: "done" }]);
+  });
+
+  it("thinks as hard as asked where the model can, else as configured, and says so once", async () => {
+    expect((await run({ effort: "high" })).effort).toBe("high");
+    const [first, second] = [await run({ effort: "max" }, { model: "gpt-b" }), await run({ effort: "max" }, { model: "gpt-b" })];
+    expect([first.effort, second.effort]).toEqual(["low", "low"]);
+    expect([first.unmet.length, second.unmet.length]).toEqual([1, 0]);
+    const plain = await run(undefined);
+    expect(plain.effort).toBe("low");
+    expect(plain.methods).not.toContain("model/list");
   });
 });
 

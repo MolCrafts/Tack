@@ -1,0 +1,450 @@
+/**
+ * What a run knows and all its rounds share: where every item is, what the
+ * target branch is worth, how many agents there are. The rounds
+ * (./lifecycle.ts, ./census.ts, ./merging.ts, …) each take from here what they
+ * need. What is assigned anew while the run goes is in `state`.
+ */
+import { join } from "node:path";
+import type { HostSteps } from "../core/engine.js";
+import type { Fact, ItemState } from "../facts.js";
+import type { Backlog } from "../backlog/backlog.js";
+import { local } from "../backlog/local.js";
+import { Calls } from "./calls.js";
+import { demand as demandOf } from "./demand.js";
+import { DepGraph } from "./deps.js";
+import { FatalRunError } from "./errors.js";
+import type { Finisher } from "./finish.js";
+import { gates as gatesOf } from "./gates.js";
+import type { Repository } from "./git.js";
+import type { Journal, Office } from "./journal.js";
+import { office as officeOf } from "./office.js";
+import { ParetoAllocator, type ResourceClass, type ResourceObservation } from "./pareto.js";
+import { Places } from "./places.js";
+import { runPreflight } from "./preflight.js";
+import { schemas as schemasOf } from "./schemas.js";
+import type { Settings } from "./settings.js";
+import { setUp } from "./setup.js";
+import { itemSteps } from "./steps.js";
+import { type ClusterStatus, firstSize, type Traffic } from "./throttle.js";
+import type { Trunk } from "./trunk.js";
+import type { Done, Item, Outcome, PauseMode, ResourceLogEntry, Settled, StopPolicy, Task, Work } from "./types.js";
+
+export interface LoopDeps {
+  /** The run's arguments, read (./settings.ts). */
+  settings: Settings;
+  journal: Journal;
+  /** Checkout directory for deterministic preflight checks (optional in stubbed unit tests). */
+  cwd?: string;
+  repository: Repository;
+  /** Where the items wait to be taken. Default: this run's own. */
+  backlog?: Backlog;
+  /** Removes what items that ended left on disk. */
+  finisher?: Finisher;
+  /** The target branch, where the run was given the commands to merge by (./trunk.ts). */
+  trunk?(names: { target: string; prefix: string }): Trunk;
+  /** Model requests of the workers since the start: how many were served, how many got no answer. Returns undefined when multiple runs share a single provider counter. */
+  traffic?(): Traffic | undefined;
+  /** Optional periodic probe returning live queue depth & availability per compute cluster. */
+  clusterLoad?(): Promise<Record<string, ClusterStatus> | undefined>;
+  /** A ceiling on agent calls set by the deployment, under the run's own. */
+  maxCalls?: number;
+  /** Waits; rejects when `signal` aborts. */
+  wait(ms: number, signal: AbortSignal): Promise<void>;
+}
+
+/** Merge rounds that may go wrong in a row, before the branches are merged one at a time to find the one that breaks them. */
+export const MERGE_TRIES = 3;
+/** Attempts at one item that may end because a step got no answer, before it is given up. */
+export const SILENT_ATTEMPTS = 4;
+
+export interface Queued {
+  task: Task;
+  work: Work;
+  done: Done;
+  /** Rounds that called it merged while the target branch does not hold it. */
+  doubted?: number;
+  /** How often an agent settled its merge, and what it said has to be checked again. */
+  settledTimes?: number;
+  unchecked?: boolean;
+  /** The target branch itself failed the quick check at this commit: it waits for another one. */
+  notOn?: string;
+  /** It repairs what its merge broke, and why it is reviewed and verified again after it went in, if it is. */
+  mends?: { again?: string };
+}
+
+/** A merge that broke the target branch, to be taken out of it. */
+export interface Breaker {
+  entry: Queued;
+  why: string;
+  tests: string[];
+}
+
+/** What an attempt that ended says about its item. */
+export const stateOf = ({ outcome, note }: Settled): ItemState => (outcome !== "in_progress" ? outcome : note.waits_for !== undefined ? "parked" : "again");
+
+/** What changes while the run goes. */
+interface State {
+  /** What the merge round under way took from the queue. */
+  merging: readonly Queued[];
+  /** How many ended attempts the bookkeeping has. */
+  booked: number;
+  lastGaps: number;
+  lastFresh: number;
+  lastFull: boolean;
+  settledSinceCensus: number;
+  /** A merge may free what the ledger holds back until then; so may whatever happened before the run was carried on. */
+  landedSinceCensus: boolean;
+  emptyCensus: number;
+  failStreak: number;
+  mergesLost: number;
+  /** Set once: no further census (`dry`), or no further item at all (`halt`). */
+  dry: string | undefined;
+  halt: string | undefined;
+  /** Graceful `--after-steps` draining: stop dispatching new work while in-flight steps and active merges finish. */
+  draining: boolean;
+  /** Live pause state (`true` freezes new steps & dispatches until resumed or stopped). */
+  paused: boolean;
+  pauseMode?: PauseMode;
+  /** Active stop policy requested by the user. */
+  stopPolicy?: StopPolicy;
+  /** Triggers graceful `after_steps` drain even when requested via `tell()`. */
+  requestAfterSteps?: () => void;
+  /** Resolves all waiters waiting on `paused === false`. */
+  releasePause: () => void;
+  /** Fatal environment error message when `halt === "fatal_env"`. */
+  fatalError: string | undefined;
+  /** What the suites know: the last commit they passed on, the last they ran on, and the target's newest. */
+  greenAt: string | undefined;
+  tested: string | undefined;
+  head: string | undefined;
+  reds: number;
+  /** Whether the last complete suites passed. */
+  passed: boolean | undefined;
+  /** Merges in a row during whose check the target branch moved. */
+  moves: number;
+  /** Why the target branch takes no merge, how long that has been so, and whether another try is due. */
+  refusal: { why: string; waited: number; due: boolean } | undefined;
+  /** Nobody waits for it any more: the run ends with these branches green and not merged. */
+  gaveUp: boolean;
+  testing: boolean;
+  /** What broke the loop itself. */
+  broken: { error: unknown } | undefined;
+  /** What the last stage could not remove, and why. */
+  unswept: { slug: string; why: string }[];
+  /** Live remote compute cluster queue depth & open status from periodic health probes. */
+  clusterLoad: Map<string, ClusterStatus>;
+  /** Sticky cluster assignment per item slug (preserving incremental build caches across steps). */
+  clusterOf: Map<string, string>;
+  /** True while a bounded recovery watcher is waiting for remote compute clusters to return. */
+  remoteWait: boolean;
+}
+
+export interface Parked {
+  task: Task;
+  on: string[];
+  /** What there is to decide, where the task does not say it. */
+  why?: string;
+  /** Its tests pass and something is held against it: it may be merged all the same. */
+  verified?: { task: Task; work: Work; done: Done };
+}
+
+export type Run = Extract<Awaited<ReturnType<typeof openRun>>, { state: State }>;
+
+export async function openRun(steps: HostSteps, deps: LoopDeps) {
+  const { signal, log, phase, fact } = steps;
+  const { journal, repository, settings } = deps;
+  const { agents, maxWaves, newItems, areas, branchPrefix, verifiers, reviewOn, optimizeRounds } = settings;
+  const maxCalls = Math.min(settings.maxAgents, deps.maxCalls ?? Infinity);
+  const gates = gatesOf(settings);
+  const schemas = schemasOf(areas);
+  const past = journal.past();
+  const pareto = new ParetoAllocator(past.resources, {
+    ...(deps.cwd !== undefined && { logPath: join(deps.cwd, ".tack", "spur", "resources.jsonl") }),
+    onRecord: (sample: ResourceObservation) => journal.write({ e: "resource", sample }),
+  });
+  const places = new Places(deps.traffic === undefined ? agents : firstSize(agents));
+  const wait = (ms: number): Promise<void> => deps.wait(ms, signal);
+  const demand = demandOf(deps.backlog ?? local, { log, wait });
+  /** The tests that fail on the target branch because of a merge that could not be taken out, by item. */
+  const knownRed = new Map<string, string[]>(Object.entries(past.broken).map(([slug, { tests }]) => [slug, tests]));
+  const pre = await runPreflight(repository, settings, deps.cwd);
+  if (!pre.ok) return { stopped: { status: "blocked", summary: pre.reason! } };
+
+  const fatalAbort = new AbortController();
+  const fatalHit = new Promise<never>((_, reject) => {
+    fatalAbort.signal.addEventListener("abort", () => reject(fatalAbort.signal.reason as Error), { once: true });
+  });
+  fatalHit.catch(() => undefined);
+  const callWait = (ms: number): Promise<void> => {
+    if (fatalAbort.signal.aborted) return Promise.reject(fatalAbort.signal.reason as Error);
+    return Promise.race([deps.wait(ms, signal), fatalHit]);
+  };
+  let onFatal: (error: Error) => void = (error) => {
+    if (!fatalAbort.signal.aborted) fatalAbort.abort(error);
+  };
+  const liveControl: { state?: State } = {};
+  const pauseWaiters = new Set<() => void>();
+  const waitIfPaused = (): Promise<void> | undefined => {
+    signal.throwIfAborted();
+    if (!liveControl.state?.paused) return undefined;
+    return new Promise<void>((resolve, reject) => {
+      const done = () => {
+        signal.removeEventListener("abort", onAbort);
+        pauseWaiters.delete(done);
+        resolve();
+      };
+      const onAbort = () => {
+        pauseWaiters.delete(done);
+        reject(signal.reason as Error);
+      };
+      pauseWaiters.add(done);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+  const releasePause = (): void => {
+    for (const done of [...pauseWaiters]) done();
+    pauseWaiters.clear();
+  };
+
+  const calls = new Calls({
+    call: steps.call,
+    places,
+    journal,
+    log,
+    signal,
+    wait: callWait,
+    queued: (slug, phase) => fact({ fact: "next", slug, phase }),
+    first: (slug) => knownRed.has(slug),
+    onFatal: (error) => onFatal(error),
+    waitIfPaused,
+    isDraining: () => liveControl.state?.draining === true,
+  });
+
+  let ground;
+  try {
+    ground = await setUp({ settings, schemas, gates, ask: calls.step, phase, log });
+  } catch (error) {
+    if (error instanceof FatalRunError) return { stopped: { status: "fatal_env", fatal_error: error.message } };
+    throw error;
+  }
+  if (ground.stopped !== undefined) return ground;
+  const { branch, usable, usableNames, where, verifier, proven, skillPath } = ground;
+  fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
+  const office = officeOf({ settings, schemas, ground, serve: calls.serve });
+  const trunk = settings.merge && deps.trunk?.({ target: branch, prefix: branchPrefix });
+  const greenAt = await trunk?.green();
+  const head = trunk !== undefined ? await trunk.head() : await repository.head(branch);
+  const reuseSuite = head !== undefined && past.lastSuite?.commit === head && (past.lastSuite.ok || past.lastSuite.onlyKnown === true || past.lastSuite.reds >= 3);
+  const verifyFp = JSON.stringify([branch, usableNames, optimizeRounds, reviewOn, verifiers]);
+
+  const state: State = {
+    merging: [],
+    booked: 0,
+    lastGaps: past.gaps,
+    lastFresh: past.open.length,
+    lastFull: false,
+    settledSinceCensus: 0,
+    landedSinceCensus: past.rounds.census > 0,
+    emptyCensus: 0,
+    failStreak: 0,
+    mergesLost: 0,
+    dry: newItems ? undefined : "finished_begun",
+    halt: undefined,
+    draining: false,
+    paused: false,
+    pauseMode: undefined,
+    stopPolicy: undefined,
+    requestAfterSteps: undefined,
+    releasePause,
+    fatalError: undefined,
+    greenAt,
+    tested: reuseSuite ? head : greenAt,
+    head,
+    reds: reuseSuite ? past.lastSuite!.reds : 0,
+    passed: reuseSuite ? past.lastSuite!.ok : undefined,
+    moves: 0,
+    refusal: undefined,
+    gaveUp: false,
+    testing: false,
+    broken: undefined,
+    unswept: [],
+    clusterLoad: new Map(),
+    clusterOf: new Map(),
+    remoteWait: false,
+  };
+  liveControl.state = state;
+
+  // Found by a census, not yet read; read, waiting for a place; and at work.
+  const pool: Task[] = [];
+  const ready: Task[] = [];
+  const researching = new Map<string, Task>();
+  const writing = new Map<string, Task>();
+  const mergeQueue: Queued[] = [];
+  /** Green, but an agent has to settle its merge first. */
+  const reconciling = new Map<string, Queued>();
+  /** Merged ones that broke the target branch, to be taken out of it. */
+  const breakers: Breaker[] = [];
+  /** Unfinished items that cannot go on before the slugs in `on` are merged, or before it is decided how (OWNER). */
+  const parked = new Map<string, Parked>();
+  /** Those an agent was asked about: once, until it is decided. */
+  const deciding = new Set<string>();
+  /** Dynamic dependency graph (`slug -> prerequisite slugs`) updated as items are taken or discover prerequisites. */
+  const depsGraph = new DepGraph(past.deps);
+  /** Slugs merged by another run on a shared backlog and already present on the target branch. */
+  const remoteMerged = new Set<string>();
+  /** The files of every item from its first edit until its branch is merged or given up. */
+  const claims = new Map<string, { touches: string[]; rewrites: string[]; changes: string[] }>();
+  /** Merged, and not yet part of a commit that passed the complete suites. */
+  const untested = new Map<string, Queued>();
+  /** Conflicts per file, over the whole run. */
+  const clashes: Record<string, number> = { ...past.clashes };
+  const waits = new Set<string>();
+  /** Every attempt that ended, in order; the bookkeeping has the first `state.booked`. */
+  const settled: Settled[] = [];
+  const areaOf = new Map<string, string>();
+  /** Slugs of items this run took at any time. */
+  const taken = new Set<string>();
+  /** Findings by key: how often each was seen. A recurring one becomes one queued tooling item. */
+  const sightings: Record<string, number> = { ...past.sightings };
+  const proposed = [...past.proposed];
+  const regressions = [...past.regressions];
+  const rounds = { ...past.rounds };
+  const busy: Record<Office, boolean> = { census: false, merge: false, close: false };
+
+  /** A merge that was taken out again does not count: the item has a later entry. */
+  const of = (outcome: Outcome, among: readonly Settled[] = settled) => among.filter((entry) => entry.outcome === outcome && (outcome !== "merged" || settled.findLast((one) => one.slug === entry.slug) === entry));
+  const landed = () => of("merged").map((entry) => entry.slug);
+  const tell = (slug: string, change: Omit<Extract<Fact, { fact: "item" }>, "fact" | "slug">) => fact({ fact: "item", slug, ...change });
+  const told = (item: Item, round: number) => ({ ...(item.area && { area: item.area }), backends: item.backends ?? usableNames, round, ...(item.continue_branch && { continued: true }) });
+  const isTooling = (task: Task) => task.item.kind === "tooling";
+  const isSplit = (task: Task) => task.item.slug.startsWith("split-");
+  const plain = (tasks: Iterable<Task>) => [...tasks].filter((task) => !isTooling(task)).length;
+  const held = () => [...pool, ...ready, ...researching.values(), ...writing.values(), ...[...state.merging, ...mergeQueue, ...reconciling.values()].map((entry) => entry.task), ...[...parked.values()].map((entry) => entry.task)];
+  /** Every gap the target branch no longer has. */
+  const there = () => new Set([...of("merged").flatMap((entry) => [entry.slug, ...(entry.note.closes ?? [])]), ...remoteMerged]);
+
+  // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
+  const conflict = (task: Task) => {
+    // A branch that goes on has its edits already: waiting would spare no conflict.
+    if (task.retry !== undefined || task.item.continue_branch) return undefined;
+    // Waiting for a function spares a conflict while others use the place. With nobody left to use it, settling the conflict is quicker.
+    const last = state.dry !== undefined && pool.length === 0;
+    for (const [slug, other] of claims) {
+      const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches) ?? (last ? undefined : task.changes?.find((one) => other.changes.includes(one))));
+      if (path !== undefined) return { slug, path };
+    }
+    // A file that is to be split comes free for that only when nobody new starts on it.
+    const split = ready.find((one) => one !== task && !resting(one) && isSplit(one) && gates.overlap(task.touches, one.rewrites) !== undefined);
+    return split === undefined || isSplit(task) ? undefined : { slug: split.item.slug, path: gates.overlap(task.touches, split.rewrites)! };
+  };
+  /** How many items being written share a file with this one: the fewest go first. */
+  const crowd = (task: Task) => [...claims].filter(([slug, other]) => slug !== task.item.slug && gates.overlap(task.touches, other.touches) !== undefined).length;
+
+  /** Whether something is still to be done with it: then its branch and worktree stay. */
+  const inHand = (slug: string) => held().some((task) => task.item.slug === slug);
+  const inFlight = () => researching.size + writing.size;
+  const budgetLeft = () => maxCalls - calls.used;
+  // What one item may still cost; a new one starts only when it and everything in flight can be paid for.
+  const perItem = 6 + (reviewOn ? 1 : 0) + verifiers + optimizeRounds + usableNames.length;
+  const affordable = () => budgetLeft() - inFlight() * perItem >= perItem + 5;
+
+  // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
+  const base = (one: Item) => (state.greenAt === undefined || one.after?.length ? branch : `${branchPrefix}green`);
+
+  const item = itemSteps({
+    ...ground,
+    settings,
+    schemas,
+    gates,
+    ask: calls.step,
+    ...(trunk && { check: (worktree: string) => trunk.check(worktree) }),
+    begun: (key: string) => journal.begun(key),
+    prepareStep: async (key: string, worktree: string | undefined) => {
+      if (worktree === undefined || journal.answer(key) !== undefined) return;
+      const recorded = journal.stepBase(key);
+      if (recorded !== undefined && journal.cutOff(key) && !journal.hasWorker(key)) {
+        const cleaned = await repository.resetWorktree?.(worktree, recorded);
+        if (cleaned) log(`${key}: reset dirty worktree to pre-step commit ${recorded.slice(0, 9)} before retry`);
+      } else if (recorded === undefined) {
+        const sha = await repository.worktreeHead?.(worktree);
+        if (sha !== undefined) journal.write({ e: "step_base", key, head: sha });
+      }
+    },
+    base,
+    wouldConflict: (itemBranch: string) => repository.wouldConflict?.(branch, itemBranch) ?? Promise.resolve(undefined),
+    clusterFor: (slug: string, taskClass: ResourceClass = "custom", backend?: string) =>
+      settings.clusters.length > 1
+        ? pareto.pickBestCluster(slug, taskClass, backend, settings.clusters, state.clusterLoad, state.clusterOf)
+        : settings.clusters[0],
+    resourceHint: (slug: string, taskClass: ResourceClass, backend?: string) =>
+      settings.clusters.length === 0 && !settings.remoteOn
+        ? ""
+        : pareto.promptBlock({
+            slug,
+            taskClass,
+            backend,
+            clusters: settings.clusters,
+            clusterLoad: state.clusterLoad,
+            stickyCluster: state.clusterOf.get(slug),
+            defaults: settings.compute,
+          }),
+    recordResources: (slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined) => {
+      const recorded = pareto.ingestStep(slug, phase, entries, settings.compute, state.clusterOf.get(slug));
+      for (const obs of recorded) {
+        log(`pareto ${slug} (${obs.taskClass}${obs.backend ? `/${obs.backend}` : ""}): ${obs.outcome} [${obs.requested.cpus}c/${obs.requested.memory_gib}G/${obs.requested.gpus}g${obs.runS !== undefined ? ` ${obs.runS}s` : ""}${obs.peakRssGib !== undefined ? ` rss=${obs.peakRssGib}G` : ""}]`);
+      }
+    },
+    log,
+    low: () => budgetLeft() <= writing.size * 3,
+  });
+
+  const running = new Set<Promise<void>>();
+  const spawn = (work: Promise<void>) => {
+    const task: Promise<void> = work
+      .catch((error: unknown) => {
+        state.broken ??= { error };
+      })
+      .finally(() => running.delete(task));
+    running.add(task);
+  };
+  // The ledger has one writer at a time: census, retro and ledger steps take turns.
+  let ledgerTurn: Promise<unknown> = Promise.resolve();
+  const withLedger = <T>(work: () => Promise<T>): Promise<T> => {
+    const turn = ledgerTurn.then(work);
+    ledgerTurn = turn.catch(() => undefined);
+    return turn;
+  };
+  const begin = (kind: Office): number => {
+    busy[kind] = true;
+    rounds[kind] += 1;
+    if (kind !== "census") journal.write({ e: "round", office: kind, round: rounds[kind] });
+    return rounds[kind];
+  };
+  /** After the last census round the run winds down, unless it goes on with a shared backlog: what fails now waits for the next run. What an earlier part of this run left gets its attempt. */
+  const resting = (task: Task) => !demand.shared && task.retry !== undefined && task.carried !== true && rounds.census >= maxWaves;
+
+  let rouse: () => void = () => undefined;
+  /** Until something finishes, or somebody has the loop look again. */
+  const next = (cancelled: Promise<never>): Promise<void> => Promise.race([...running, cancelled, new Promise<void>((resolve) => (rouse = resolve))]);
+  /** Has the loop look again at what may start. */
+  const wake = (): void => {
+    spawn(Promise.resolve());
+    rouse();
+  };
+  onFatal = (error: Error) => {
+    state.halt = "fatal_env";
+    state.fatalError ??= error.message;
+    if (!fatalAbort.signal.aborted) fatalAbort.abort(error);
+    wake();
+  };
+
+  return {
+    state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
+    ground, branch, usable, usableNames, where, verifier, proven, skillPath, verifyFp,
+    gates, places, calls, office, trunk, item, demand,
+    pool, ready, researching, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
+    settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
+    of, landed, tell, told, isTooling, isSplit, plain, held, there, conflict, crowd, resting, inHand, inFlight, affordable,
+    running, spawn, withLedger, begin, next, wake,
+  };
+}

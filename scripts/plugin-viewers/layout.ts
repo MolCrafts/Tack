@@ -36,6 +36,143 @@ export function ranks(nodes: Item[], width: number, height: number) {
   const k = h + 112 <= height && width >= 248 ? 1 : Math.max(0.15, Math.min(0.59, (height - 112) / h, (width - 32) / 216));
   return { k, rows };
 }
+
+/** Left-to-Right rank grouping: each rank becomes a vertical column flowing from left (rank 0) to right. */
+export function ranksHorizontal(nodes: Item[], width: number, height: number) {
+  const groups = Array.from(
+    Map.groupBy(
+      nodes.toSorted((a, b) => a.rank - b.rank || a.order - b.order || a.id.localeCompare(b.id)),
+      (n) => n.rank,
+    ).values(),
+  );
+  const cols = groups.length;
+  const maxStack = Math.max(1, ...groups.map((g) => g.length));
+  const totalW = cols * 216 + Math.max(0, cols - 1) * 72;
+  const totalH = maxStack * 86 + Math.max(0, maxStack - 1) * 16;
+  const fitW = totalW + 48 <= width;
+  const fitH = totalH + 140 <= height;
+  const k =
+    fitW && fitH
+      ? 1
+      : Math.max(0.18, Math.min(0.59, (width - 48) / Math.max(216, totalW), (height - 140) / Math.max(86, totalH)));
+  return { k, rows: groups };
+}
+
+/** Left-to-Right layered layout: rank 0 on the left, higher ranks flowing smoothly rightward. */
+export function layeredHorizontal(
+  columns: Item[][],
+  k: number,
+  width: number,
+  heights = new Map<string, number>(),
+) {
+  const overview = k < 0.6,
+    card = k > 1.4;
+  const nodes: (Item & Box)[] = [];
+  const space = Math.max(240, width - 32);
+  const nCols = Math.max(1, columns.length);
+  let colGap = overview ? 44 : Math.max(96, Math.round(112 * Math.min(1.15, k)));
+  const rowGap = overview ? 8 : Math.max(14, Math.round(18 * Math.min(1.2, k)));
+
+  // In overview mode, fit all rank columns cleanly inside the viewport width so the entire L->R graph is visible at once.
+  let rawWidths = columns.map((col) =>
+    overview
+      ? Math.max(96, ...col.map((item) => Math.min(200, item.chipWidth)))
+      : card
+        ? 300
+        : 212,
+  );
+  if (overview && nCols > 1) {
+    const need = rawWidths.reduce((a, b) => a + b, 0) + (nCols - 1) * colGap;
+    if (need > space) {
+      colGap = Math.max(14, Math.min(32, Math.floor((space * 0.14) / (nCols - 1))));
+      const budget = Math.max(nCols * 80, space - (nCols - 1) * colGap);
+      // Equalize compression gently so short root chips (e.g. "goal") remain readable instead of collapsing to 1 letter.
+      const base = Math.floor(budget / nCols);
+      const weights = rawWidths.map((w) => Math.max(base, Math.min(w, Math.round(base * 1.45))));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      rawWidths = weights.map((w) => Math.max(82, Math.floor((w / sum) * budget)));
+    }
+  }
+
+  const placedCols: (Item & Box)[][] = [];
+  let x = 0;
+
+  columns.forEach((col, idx) => {
+    const colW = rawWidths[idx]!;
+    let y = 0;
+    const placed: (Item & Box)[] = [];
+    for (const item of col) {
+      const h = overview ? 32 : card ? (heights.get(item.id) ?? 166) : nodeHeight(item);
+      placed.push({ ...item, x, y, w: colW, h });
+      y += h + rowGap;
+    }
+    placedCols.push(placed);
+    x += colW + colGap;
+  });
+
+  const tallest = Math.max(1, ...placedCols.map((c) => (c.length ? bottom(c.at(-1)!) : 0)));
+  for (const col of placedCols) {
+    const colH = col.length ? bottom(col.at(-1)!) : 0;
+    const shiftY = Math.round((tallest - colH) / 2);
+    for (const n of col) {
+      n.y += shiftY;
+      nodes.push(n);
+    }
+  }
+
+  return {
+    nodes,
+    frames: [] as (Loop & Box & { rail: number })[],
+    labels: [] as { text: string; y: number; w: number }[],
+    w: nodes.length ? Math.max(...nodes.map((n) => n.x + n.w)) : 0,
+    h: nodes.length ? Math.max(...nodes.map(bottom)) : 0,
+  };
+}
+
+/** Smooth horizontal cubic Bézier curves connecting upstream (left) to downstream (right). */
+export function bezierRoutes(
+  nodes: (Box & { id: string; rank?: number })[],
+  links: { from: string; to: string; role?: string; status?: string }[],
+  measure: (text: string) => number,
+) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const occupied: Box[] = [...nodes];
+  return links.map((link) => {
+    const a = byId.get(link.from)!;
+    const b = byId.get(link.to)!;
+    // Flow left -> right from the lower-x node to the higher-x node
+    const [u, v] = a.x <= b.x ? [a, b] : [b, a];
+    const sameCol = Math.abs(u.x - v.x) < 2;
+    let d: string;
+    let mid: Point;
+    if (sameCol) {
+      const x1 = u.x + u.w,
+        y1 = u.y + u.h / 2;
+      const x2 = v.x + v.w,
+        y2 = v.y + v.h / 2;
+      const bulge = Math.max(36, Math.min(72, Math.abs(y2 - y1) * 0.35));
+      d = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${(x1 + bulge).toFixed(1)} ${y1.toFixed(1)} ${(x2 + bulge).toFixed(1)} ${y2.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      mid = { x: x1 + bulge * 0.75, y: (y1 + y2) / 2 };
+    } else {
+      const x1 = u.x + u.w,
+        y1 = u.y + u.h / 2;
+      const x2 = v.x,
+        y2 = v.y + v.h / 2;
+      const dx = Math.max(32, (x2 - x1) * 0.48);
+      d = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${(x1 + dx).toFixed(1)} ${y1.toFixed(1)} ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      // Exact cubic Bézier midpoint at t = 0.5
+      mid = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+    }
+    const w = measure(link.role ?? "") + 12;
+    const box = { x: mid.x - w / 2, y: mid.y - 11, w, h: 22 };
+    let label: Point | undefined;
+    if (link.role && !occupied.some((n) => overlap(box, n))) {
+      occupied.push(box);
+      label = mid;
+    }
+    return { ...link, link, d, label };
+  });
+}
 export function layered(
   rows: Item[][],
   k: number,

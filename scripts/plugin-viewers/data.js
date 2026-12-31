@@ -19,14 +19,18 @@ export function useJson(url, revision, interval = 0) {
     if (!url) return;
     const controller = new AbortController();
     let timer;
+    let wait = interval;
     async function load() {
+      wait = interval;
       try {
         const data = await read(url, controller.signal);
         if (!controller.signal.aborted) set({ url, data });
       } catch (error) {
+        // Nothing is served here: a part that is switched off, or a host still starting.
+        if (error.status === 404) wait = Math.max(interval, 60_000);
         if (!controller.signal.aborted) set({ url, error: error.message, status: error.status });
       } finally {
-        if (interval && !controller.signal.aborted) timer = setTimeout(poll, interval);
+        if (interval && !controller.signal.aborted) timer = setTimeout(poll, wait);
       }
     }
     function poll() {

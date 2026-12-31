@@ -15,7 +15,8 @@ import { ClaudeCodeHarness } from "../../packages/harness/src/claude/harness.js"
 import { BRIDGE_TOOL_TIMEOUT_SEC, CodexHarness, codexInstructions, threadSettings } from "../../packages/harness/src/codex/harness.js";
 import { Host, type PluginModule } from "../../packages/harness/src/host.js";
 import { claudeProjectSlug, copyClaudeSession, copyCodexRollouts } from "../../packages/harness/src/record.js";
-import { CODEX_PROVIDER_ID, CODEX_TOKEN_ENV, claudeAccountEnv, codexProviderArgs, isQuotaError } from "../../packages/harness/src/account.js";
+import { CODEX_PROVIDER_ID, CODEX_TOKEN_ENV, claudeAccountEnv, codexProviderArgs } from "../../packages/harness/src/account.js";
+import { isQuotaError, isQuotaTurn } from "../../packages/harness/src/quota.js";
 import type { HarnessEvent, HeadlessSpec, SessionSpec, ToolDefinition } from "../../packages/harness/src/types.js";
 
 const echo = (await import(join(import.meta.dirname, "..", "..", "examples", "plugin-echo", "index.js"))) as PluginModule;
@@ -74,8 +75,13 @@ describe("tool bridge", () => {
   });
 });
 
-/** A scripted `codex app-server`: logs every request and answers one turn with the text it was sent. */
-function fakeCodex(dir: string): { binary: string; log: string } {
+/**
+ * A scripted `codex app-server`: logs every request and answers a turn with the text it was sent. Some texts
+ * change what it does: "hold" runs until interrupted, "slow" does too and takes a while to give the turn its id,
+ * "deaf" is answered, then the server closes its input and exits a little later.
+ * FAKE_STUBBORN: it ignores the end of its input and SIGTERM. FAKE_ROLLOUT: it finishes that file while stopping.
+ */
+function fakeCodex(dir: string): { binary: string; log: string; requests(): { method?: string; params?: Record<string, unknown> }[] } {
   const log = join(dir, "requests.jsonl");
   const binary = join(dir, "codex");
   writeFileSync(binary, `#!/usr/bin/env node
@@ -83,32 +89,70 @@ const fs = require("node:fs");
 const readline = require("node:readline");
 const log = ${JSON.stringify(log)};
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const { FAKE_STUBBORN, FAKE_ROLLOUT } = process.env;
+fs.writeFileSync(${JSON.stringify(join(dir, "pid"))}, String(process.pid));
+if (FAKE_STUBBORN) {
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+}
+let stopping = false;
+const stop = () => {
+  if (stopping || FAKE_STUBBORN) return;
+  stopping = true;
+  setTimeout(() => {
+    if (FAKE_ROLLOUT) fs.appendFileSync(FAKE_ROLLOUT, "last line\\n");
+    process.exit(0);
+  }, FAKE_ROLLOUT ? 200 : 0);
+};
+if (!FAKE_STUBBORN) process.on("SIGTERM", stop);
 let turn = 0;
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
+let total = 0;
+const usage = (threadId, turnId, input) => {
+  total += input;
+  const count = (n) => ({ inputTokens: n, cachedInputTokens: n / 2, outputTokens: n / 10 });
+  send({ method: "thread/tokenUsage/updated", params: { threadId, turnId, tokenUsage: { total: count(total), last: count(input) } } });
+};
+readline.createInterface({ input: process.stdin }).on("close", stop).on("line", (line) => {
   const m = JSON.parse(line);
   fs.appendFileSync(log, line + "\\n");
   if (m.id === undefined) return;
   const thread = { id: "thread-1", path: "/x/rollout.jsonl" };
   if (m.method === "initialize") return send({ id: m.id, result: { userAgent: "fake" } });
+  if (m.method === "thread/resume" && m.params.threadId !== "quiet") usage(m.params.threadId, "turn-of-before", 1000);
+  else if (m.method === "thread/resume") total = 1000;
   if (m.method === "thread/start" || m.method === "thread/resume") return send({ id: m.id, result: { thread: { ...thread, id: m.params.threadId ?? thread.id } } });
+  if (m.method === "turn/interrupt") {
+    send({ id: m.id, result: {} });
+    return send({ method: "turn/completed", params: { threadId: m.params.threadId, turn: { id: m.params.turnId, status: "interrupted", error: null } } });
+  }
   if (m.method === "turn/start") {
     const id = "turn-" + (++turn);
-    send({ id: m.id, result: { turn: { id } } });
+    const started = () => send({ id: m.id, result: { turn: { id } } });
     const threadId = m.params.threadId;
     const text = m.params.input[0].text;
+    if (text === "slow") return setTimeout(started, 300);
+    started();
+    if (text === "hold") return;
     send({ method: "item/started", params: { threadId, turnId: id, item: { type: "commandExecution", id: "c1", command: "ls" } } });
     send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: "c1", command: "ls", exitCode: 0 } } });
     send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "collabAgentToolCall", id: "a1", tool: "spawnAgent", receiverThreadIds: ["child-1"] } } });
-    send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: "m1", text: "you said: " + text, phase: "final_answer" } } });
-    send({ method: "thread/tokenUsage/updated", params: { threadId, turnId: id, tokenUsage: { total: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 2 } } } });
+    send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: "m1", text: "you said: " + text.replace("<LS>", String.fromCharCode(0x2028)), phase: "final_answer" } } });
+    // Two requests to the model in one turn.
+    usage(threadId, id, 10);
+    usage(threadId, id, 20);
+    if (text === "limit") return send({ method: "turn/completed", params: { threadId, turn: { id, status: "failed", error: { message: "Too many requests", codexErrorInfo: "rateLimitExceeded" } } } });
     send({ method: "turn/completed", params: { threadId, turn: { id, status: "completed", error: null } } });
+    if (text === "deaf") {
+      process.stdin.destroy();
+      setTimeout(() => process.exit(3), 400);
+    }
     return;
   }
   send({ id: m.id, result: {} });
 });
 `);
   chmodSync(binary, 0o755);
-  return { binary, log };
+  return { binary, log, requests: () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> }) };
 }
 
 function spec(dir: string): SessionSpec {
@@ -134,9 +178,9 @@ describe("codex harness", () => {
     session.on((event) => events.push(event));
     expect(session.id).toBe("thread-1");
     const [first, second] = await Promise.all([session.send("one"), session.send("two")]);
-    expect(first).toMatchObject({ status: "completed", answer: "you said: one", usage: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 2 } });
+    expect(first).toMatchObject({ status: "completed", answer: "you said: one", usage: { inputTokens: 30, cachedInputTokens: 15, outputTokens: 3 } });
     expect(second.answer).toBe("you said: two");
-    const requests = readFileSync(fake.log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> });
+    const requests = fake.requests();
     const start = requests.find((request) => request.method === "thread/start")!.params!;
     expect(start).toMatchObject({ cwd: dir, model: "m-1", approvalPolicy: "never", sandbox: "danger-full-access", ephemeral: false, config: { mcp_servers: { tack: { url: "http://127.0.0.1:9/mcp/x" } } } });
     expect(start.developerInstructions).toContain("Plugin instructions.");
@@ -162,9 +206,80 @@ describe("codex harness", () => {
     const fake = fakeCodex(dir);
     const session = await new CodexHarness({ binary: fake.binary }).resume("thread-9", spec(dir));
     expect(session.id).toBe("thread-9");
-    const resume = readFileSync(fake.log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown> }).find((request) => request.method === "thread/resume");
+    const resume = fake.requests().find((request) => request.method === "thread/resume");
     expect(resume?.params).toMatchObject({ threadId: "thread-9", approvalPolicy: "never" });
     await session.close();
+  });
+
+  it("counts what each turn used, not the thread's running total, also after a resume", async () => {
+    const dir = temp("tack-harness-codex-");
+    const harness = new CodexHarness({ binary: fakeCodex(dir).binary });
+    const usage = { inputTokens: 30, cachedInputTokens: 15, outputTokens: 3 };
+    const session = await harness.start(spec(dir));
+    expect((await session.send("one")).usage).toEqual(usage);
+    expect((await session.send("two")).usage).toEqual(usage);
+    await session.close();
+    // Codex may report the thread's earlier usage when it resumes, or say nothing of it.
+    for (const thread of ["thread-1", "quiet"]) {
+      const resumed = await harness.resume(thread, spec(dir));
+      expect([thread, (await resumed.send("three")).usage]).toEqual([thread, usage]);
+      expect([thread, (await resumed.send("four")).usage]).toEqual([thread, usage]);
+      await resumed.close();
+    }
+  });
+
+  it("an abort stops the turn whenever it comes: queued, before Codex named the turn, or running", async () => {
+    const dir = temp("tack-harness-codex-");
+    const fake = fakeCodex(dir);
+    const session = await new CodexHarness({ binary: fake.binary }).start(spec(dir));
+    for (const text of ["slow", "hold"]) {
+      const abort = new AbortController();
+      const turn = session.send(text, abort.signal);
+      const skipped = session.send("never sent", abort.signal);
+      setTimeout(() => abort.abort(), text === "slow" ? 50 : 200);
+      expect([text, (await turn).status, (await skipped).status]).toEqual([text, "interrupted", "interrupted"]);
+    }
+    expect((await session.send("after")).answer).toBe("you said: after");
+    expect(fake.requests().filter((request) => request.method === "turn/start").map((request) => (request.params!.input as { text: string }[])[0]!.text)).toEqual(["slow", "hold", "after"]);
+    await session.close();
+  });
+
+  it("survives a server that stops reading, and says how it exited", async () => {
+    const dir = temp("tack-harness-codex-");
+    const session = await new CodexHarness({ binary: fakeCodex(dir).binary }).start(spec(dir));
+    expect((await session.send("deaf")).status).toBe("completed");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The write fails with EPIPE; unhandled it would end the host process.
+    expect(await session.send("anyone there?")).toMatchObject({ status: "failed", error: "codex app-server exited (code 3)" });
+    expect(session.status()).toBe("failed");
+    await session.close();
+  });
+
+  it("keeps an answer whole that contains a Unicode line separator, and Codex's error code", async () => {
+    const dir = temp("tack-harness-codex-");
+    const session = await new CodexHarness({ binary: fakeCodex(dir).binary }).start(spec(dir));
+    expect((await session.send("a<LS>b")).answer).toBe("you said: a\u2028b");
+    expect(await session.send("limit")).toMatchObject({ status: "failed", error: "Too many requests", errorCode: "rateLimitExceeded" });
+    await session.close();
+  });
+
+  it("copies the transcript only once Codex has finished it, and kills a server that will not stop", async () => {
+    const dir = temp("tack-harness-codex-");
+    const day = join("sessions", "2026", "11", "22");
+    const rollout = join(day, "rollout-2026-11-22T10-00-00-thread-1.jsonl");
+    mkdirSync(join(dir, "codex-home", day), { recursive: true });
+    writeFileSync(join(dir, "codex-home", rollout), "{}\n");
+    const harness = new CodexHarness({ binary: fakeCodex(dir).binary });
+    const env = spec(dir).env!;
+    const session = await harness.start({ ...spec(dir), env: { ...env, FAKE_ROLLOUT: join(dir, "codex-home", rollout) } });
+    await session.close();
+    expect(readFileSync(join(dir, "record", rollout), "utf8")).toBe("{}\nlast line\n");
+
+    const stubborn = await harness.start({ ...spec(dir), env: { ...env, FAKE_STUBBORN: "1" } });
+    const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await stubborn.close({ force: true });
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
   });
 
   it("reports a CLI that cannot start", async () => {
@@ -173,6 +288,27 @@ describe("codex harness", () => {
 
   it("leaves instructions alone when there are no roles", () => {
     expect(codexInstructions({ ...spec("/w"), roles: [] })).toBe("Plugin instructions.");
+  });
+});
+
+describe("claude-code harness", () => {
+  it("asks a login shell for the CLI once, not once per session", async () => {
+    const home = temp("tack-harness-claude-");
+    mkdirSync(join(home, "bin"));
+    writeFileSync(join(home, ".bash_profile"), `echo asked >> ${home}/shells\nexport PATH=${home}/bin:$PATH\n`);
+    writeFileSync(join(home, "bin", "claude"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(home, "bin", "claude"), 0o755);
+    const before = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      const harness = new ClaudeCodeHarness();
+      const sessions = await Promise.all([harness.start(spec(home)), harness.start(spec(home))]);
+      sessions.push(await harness.start(spec(home)));
+      await Promise.all(sessions.map((session) => session.close({ force: true })));
+    } finally {
+      process.env.HOME = before;
+    }
+    expect(readFileSync(join(home, "shells"), "utf8")).toBe("asked\n");
   });
 });
 
@@ -196,9 +332,21 @@ describe("model accounts (as wagent's API accounts)", () => {
 
   it("recognizes quota failures", () => {
     expect(isQuotaError("You've hit your usage limit. Upgrade to Pro")).toBe(true);
-    expect(isQuotaError("unexpected status 429 Too Many Requests")).toBe(true);
-    expect(isQuotaError("stream disconnected before completion")).toBe(false);
-    expect(isQuotaError(undefined)).toBe(false);
+    for (const spent of ["You exceeded your current quota, please check your plan and billing details.", "insufficient_quota", "Credit balance is too low", "You've hit your limit · resets 3am", "5-hour limit reached", "Your workspace is out of credits", "账户余额不足"]) expect([spent, isQuotaError(spent)]).toEqual([spent, true]);
+    // These pass by themselves: the account is fine.
+    for (const passing of ["unexpected status 429 Too Many Requests", "Rate limit exceeded", "Quota exceeded for requests per minute", "stream disconnected before completion", "context window exceeded", "insufficient permissions", undefined]) expect([passing, isQuotaError(passing)]).toEqual([passing, false]);
+  });
+
+  it("goes by the engine's code first, and by the text where the code leaves it open", () => {
+    const failed = (errorCode: string | undefined, error: string) => isQuotaTurn({ status: "failed", error, ...(errorCode !== undefined && { errorCode }) });
+    expect(failed("usageLimitExceeded", "Try again later.")).toBe(true);
+    expect(failed("billing_error", "")).toBe(true);
+    expect(failed("rateLimitExceeded", "usage limit")).toBe(false);
+    expect(failed("rate_limit", "You've hit your session limit")).toBe(true);
+    expect(failed("rate_limit", "Request rejected (429)")).toBe(false);
+    expect(failed("other", "You've hit your usage limit")).toBe(true);
+    expect(failed(undefined, "You've hit your usage limit")).toBe(true);
+    expect(isQuotaTurn({ status: "completed", answer: "about the usage limit" })).toBe(false);
   });
 });
 
@@ -247,7 +395,7 @@ describe("headless descriptions", () => {
 });
 
 describe("records", () => {
-  it("copies a Claude Code session and its subagents under Harbor's projects layout", () => {
+  it("copies a Claude Code session and its subagents under Harbor's projects layout", async () => {
     const dir = temp("tack-harness-claude-");
     const cwd = "/work/paper one";
     const project = join(dir, "config", "projects", claudeProjectSlug(cwd));
@@ -255,14 +403,14 @@ describe("records", () => {
     writeFileSync(join(project, "s-1.jsonl"), "{}\n");
     writeFileSync(join(project, "s-1", "subagents", "agent-a.jsonl"), "{}\n");
     writeFileSync(join(project, "s-2.jsonl"), "{}\n");
-    copyClaudeSession(join(dir, "config"), cwd, "s-1", join(dir, "record"));
+    await copyClaudeSession(join(dir, "config"), cwd, "s-1", join(dir, "record"));
     const kept = join(dir, "record", "sessions", "projects", "-work-paper-one");
     expect(existsSync(join(kept, "s-1.jsonl"))).toBe(true);
     expect(existsSync(join(kept, "s-1", "subagents", "agent-a.jsonl"))).toBe(true);
     expect(existsSync(join(kept, "s-2.jsonl"))).toBe(false);
   });
 
-  it("copies a Codex thread with its subagent descendants found from session_meta", () => {
+  it("copies a Codex thread with its subagent descendants found from session_meta", async () => {
     const home = temp("tack-harness-codex-home-");
     const day = join(home, "sessions", "2026", "11", "22");
     mkdirSync(day, { recursive: true });
@@ -276,12 +424,12 @@ describe("records", () => {
     writeFileSync(join(day, `rollout-2026-11-22T12-02-15-${child}.jsonl`), meta(child, root));
     writeFileSync(join(day, `rollout-2026-11-22T12-04-00-${other}.jsonl`), meta(other));
     const record = temp("tack-harness-record-");
-    const copied = copyCodexRollouts(home, [root], record).map((path) => path.split("/").pop());
+    const copied = (await copyCodexRollouts(home, [root], record)).map((path) => path.split("/").pop());
     expect(copied.sort()).toEqual([`rollout-2026-11-22T12-01-04-${root}.jsonl`, `rollout-2026-11-22T12-02-15-${child}.jsonl`, `rollout-2026-11-22T12-03-00-${grandchild}.jsonl`]);
   });
 
-  it("copies nothing when Codex kept no rollout", () => {
-    expect(copyCodexRollouts(temp("tack-harness-empty-"), ["t"], temp("tack-harness-record-"))).toEqual([]);
+  it("copies nothing when Codex kept no rollout", async () => {
+    expect(await copyCodexRollouts(temp("tack-harness-empty-"), ["t"], temp("tack-harness-record-"))).toEqual([]);
   });
 });
 

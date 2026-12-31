@@ -1,0 +1,8 @@
+{
+  "commands": [
+    "awk",
+    "bash"
+  ],
+  "packages": [],
+  "python": "3.13"
+}

@@ -9,7 +9,10 @@ export const experimentRef = (experiment: string): string => `${SCHEME}experimen
 export const runRef = (experiment: string, run: string): string => `${experimentRef(experiment)}/run/${run}`;
 export const executionRef = (experiment: string, run: string, execution: string): string => `${runRef(experiment, run)}/execution/${execution}`;
 
-const ASSET_REF = /^molab:asset\/[^/\s]+$/;
+/** molab's grammar of one kind of ref (`workspace/refs.py`): its names, each with one id. */
+const pattern = (...names: string[]): RegExp => new RegExp(`^${SCHEME}${names.map((name) => `${name}/((?!\\.{1,2}(?:/|$))[^/\\s?#]+)`).join("/")}$`);
+
+const ASSET_REF = pattern("asset");
 
 /** Whether `ref` names a registered asset (`molab:asset/<id>`): a product a document can cite and molab's viewers can open. */
 export const isAssetRef = (ref: string): boolean => ASSET_REF.test(ref);
@@ -27,17 +30,20 @@ export interface ParsedRef {
   execution?: string;
 }
 
+/** A ref as earlier versions of @tack/lab wrote it, with the project in front of the experiment, in the form molab reads. Documents on disk still have them. */
+export const canonicalRef = (ref: string): string => ref.replace(/^molab:project\/[^/]+\/(?=experiment\/)/, SCHEME);
+
 const PATTERNS: [RegExp, (match: RegExpMatchArray) => ParsedRef][] = [
-  [/^molab:project\/([^/]+)$/, (m) => ({ project: m[1]! })],
-  [/^molab:experiment\/([^/]+)$/, (m) => ({ experiment: m[1]! })],
-  [/^molab:experiment\/([^/]+)\/run\/([^/]+)$/, (m) => ({ experiment: m[1]!, run: m[2]! })],
-  [/^molab:experiment\/([^/]+)\/run\/([^/]+)\/execution\/([^/]+)$/, (m) => ({ experiment: m[1]!, run: m[2]!, execution: m[3]! })],
+  [pattern("project"), (m) => ({ project: m[1]! })],
+  [pattern("experiment"), (m) => ({ experiment: m[1]! })],
+  [pattern("experiment", "run"), (m) => ({ experiment: m[1]!, run: m[2]! })],
+  [pattern("experiment", "run", "execution"), (m) => ({ experiment: m[1]!, run: m[2]!, execution: m[3]! })],
 ];
 
 /** Parse a project / experiment / run / execution ref; throws on anything else. */
 export function parseRef(ref: string): ParsedRef {
-  for (const [pattern, build] of PATTERNS) {
-    const match = ref.match(pattern);
+  for (const [shape, build] of PATTERNS) {
+    const match = canonicalRef(ref).match(shape);
     if (match !== null) return build(match);
   }
   throw new Error(

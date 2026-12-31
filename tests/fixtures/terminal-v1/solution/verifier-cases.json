@@ -1,0 +1,23 @@
+[
+  {
+    "answer": {
+      "files": {
+        "total.txt": "8\n"
+      }
+    },
+    "max_score": 0,
+    "min_score": 0,
+    "name": "incomplete"
+  },
+  {
+    "answer": {
+      "files": {
+        "count.txt": "4\n",
+        "total.txt": "8\n"
+      }
+    },
+    "max_score": 1,
+    "min_score": 1,
+    "name": "both"
+  }
+]

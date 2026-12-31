@@ -11,12 +11,15 @@
  */
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dropCaches, stagePackageDigest } from "./digest.js";
 import { FlowError, fileSha256, writeAtomic } from "./files.js";
 import { Real, canonicalSha256, fileText } from "./json.js";
-import { packageDigest, prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
-import { checkResourceJson } from "./author.js";
-import { dialogueReference, experienceReady, genericReferences, interviewReady, loadSource, now, readRegularJson, stageSkill, type Source } from "./experience.js";
+import { prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
+import { checkResourceJson, checkRunContract } from "./author.js";
+import { dialogueReference, existingTask, experienceReady, genericReferences, interviewReady, loadSource, now, readRegularJson, stageSkill, type Source } from "./experience.js";
 import { isObject, type Obj } from "./stage-inputs.js";
+import { configuredPlan } from "./validation.js";
+import { withTaskLock } from "../shared/lock.js";
 
 const fail = (message: string): never => {
   throw new FlowError(message);
@@ -27,10 +30,14 @@ const DIRECTORIES = ["environment", "tests"];
 const ORDER = ["instruction.md", "task.toml", "environment", "environment/resources.yaml", "environment/resource.json", "tests", "tests/test.sh"];
 const KEPT = ["instruction_ch.md", "instruction_en.md", "VALIDATION_CONTRACT.json"];
 
-function target(source: Source): { revision: string; root: string } {
+export function target(source: Source): { revision: string; root: string } {
   const current = basename(source.revisionRoot);
   if (!/^v[1-9]\d*$/.test(current)) fail(`current revision is not vN: ${current}`);
-  const revision = `v${Number(current.slice(1)) + 1}`;
+  const version = Number(current.slice(1)) + 1;
+  const plan = configuredPlan(source.config);
+  // Before the revision is written: its rounds could never run.
+  if (plan && version > plan.max_versions) fail(`the validation plan allows ${plan.max_versions} versions; ask the user with taskforge_decide before going further`);
+  const revision = `v${version}`;
   return { revision, root: `${dirname(source.revisionRoot)}/${revision}` };
 }
 
@@ -39,12 +46,14 @@ function inquiryInputs(source: Source, experience: Obj): Obj {
 }
 
 /** Stage07 prepare. */
-export function reconstructPrepare(taskDir: string): Obj {
+export const reconstructPrepare = (taskDir: string): Obj => withTaskLock(existingTask(taskDir), () => prepareRevision(taskDir));
+
+function prepareRevision(taskDir: string): Obj {
   const source = loadSource(taskDir);
   const experience = experienceReady(source);
+  const next = target(source);
   const research = prepareInquiry(source.task, "difficulty", inquiryInputs(source, experience));
   const skill = stageSkill("taskforge_reconstruct");
-  const next = target(source);
   const execution = source.config.execution as Obj;
   const context = {
     schema_version: 1,
@@ -110,7 +119,9 @@ function checkCandidate(candidate: string, sourcePackage: string): void {
 }
 
 /** Stage07 finalize. */
-export function reconstructFinalize(taskDir: string, packageDir: string, designPath: string): Obj {
+export const reconstructFinalize = (taskDir: string, packageDir: string, designPath: string): Obj => withTaskLock(existingTask(taskDir), () => finalizeRevision(taskDir, packageDir, designPath));
+
+function finalizeRevision(taskDir: string, packageDir: string, designPath: string): Obj {
   const source = loadSource(taskDir);
   const experience = experienceReady(source);
   const task = source.task;
@@ -122,9 +133,10 @@ export function reconstructFinalize(taskDir: string, packageDir: string, designP
   const candidate = resolve(packageDir);
   if (!existsSync(candidate) || lstatSync(packageDir).isSymbolicLink() || !statSync(candidate).isDirectory()) fail(`candidate package must be an existing directory: ${candidate}`);
   checkCandidate(candidate, source.packageRoot);
+  checkRunContract(task, candidate, source.config);
   const receipt = requireInquiry(task, "difficulty", inquiryInputs(source, experience), [candidate, resolve(designPath)]);
-  const candidateSha256 = packageDigest(candidate);
-  if (candidateSha256 === source.binding.source_package_sha256) fail("a revision must change the package bytes");
+  const candidateSha256 = stagePackageDigest(candidate);
+  if (candidateSha256 === stagePackageDigest(source.packageRoot)) fail("a revision must change the package bytes");
   const design = readRegularJson(designPath);
   if (typeof design.summary !== "string" || design.summary.trim() === "") fail("design receipt requires a summary");
   const next = target(source);
@@ -136,14 +148,15 @@ export function reconstructFinalize(taskDir: string, packageDir: string, designP
   const staging = join(dirname(destination), `.staging-${process.pid}-${Date.now()}`);
   try {
     cpSync(candidate, staging, { recursive: true, preserveTimestamps: true });
+    dropCaches(staging);
     renameSync(staging, destination);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-  const packageSha256 = packageDigest(destination);
+  const packageSha256 = stagePackageDigest(destination);
   if (packageSha256 !== candidateSha256) fail("copied package differs from the candidate");
   const designRecord: Obj = { ...design };
-  if (receipt !== undefined) designRecord.research_process = receipt;
+  designRecord.research_process = receipt;
   if (dialogue !== undefined) {
     const archive = `${next.root}/trace/difficulty/dialogue.json`;
     writeAtomic(join(task, archive), fileText(dialogue.state));
@@ -164,7 +177,7 @@ export function reconstructFinalize(taskDir: string, packageDir: string, designP
   };
   writeAtomic(join(task, next.root, "changelog", "difficulty.json"), fileText(revision));
   writeAtomic(join(task, next.root, "trace", "difficulty", "revision.json"), fileText(revision));
-  if (receipt !== undefined) writeAtomic(join(task, next.root, "trace", "research-process.json"), fileText(verifiedJournal(task)));
+  writeAtomic(join(task, next.root, "trace", "research-process.json"), fileText(verifiedJournal(task)));
   const manifest: Obj = { ...source.manifest };
   delete manifest.manifest_sha256;
   manifest.current_package = {

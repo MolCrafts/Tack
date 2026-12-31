@@ -1,0 +1,20 @@
+# The checks of this repository: MolCrafts/molcrafts-ci/docs/ci.md.
+[env]
+DSH_TELEMETRY_DISABLED = "1"
+
+[tools]
+node = "26"
+
+# The hooks on every file: hygiene, lint and the types, which read the build.
+[check.lint]
+setup = "npm ci"
+run = ["npm run build", "uvx pre-commit run --all-files --show-diff-on-failure"]
+
+[check.test]
+setup = "npm ci"
+run = "npm test"
+
+# `tack web` in Chromium, with molab faked.
+[check.browser]
+setup = "npm ci && npx playwright install --with-deps chromium"
+run = ["npm run build", "npm run test:browser"]

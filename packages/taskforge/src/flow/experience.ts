@@ -12,11 +12,14 @@
  */
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { directoryDigest, publishedDigest } from "./digest.js";
 import { FlowError, bySegments, fileSha256, writeAtomic } from "./files.js";
 import { canonicalSha256, fileText } from "./json.js";
-import { packageDigest, prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
+import { prepareInquiry, requireInquiry, verifiedJournal } from "./research.js";
 import { isObject, type Obj } from "./stage-inputs.js";
 import { guidanceRoot } from "../shared/guidance.js";
+import { withTaskLock } from "../shared/lock.js";
+import { ANALYSIS_THRESHOLD } from "./validation.js";
 
 const fail = (message: string): never => {
   throw new FlowError(message);
@@ -54,7 +57,7 @@ export function genericReferences(): Obj {
 
 export function stageSkill(dir: string): { root: string; digest: string } {
   const root = join(guidanceRoot(), dir, "skill");
-  return { root, digest: packageDigest(root) };
+  return { root, digest: directoryDigest(root) };
 }
 
 export interface Source {
@@ -91,9 +94,15 @@ function hasRegularFile(dir: string): boolean {
 }
 
 /** The source of Stages 06/07, checked as the stages require. */
-export function loadSource(taskDir: string, revision?: string): Source {
+/** The task directory, checked before anything (the lock included) is written there. */
+export function existingTask(taskDir: string): string {
   const task = resolve(taskDir);
   if (!existsSync(task) || lstatSync(taskDir).isSymbolicLink() || !statSync(task).isDirectory()) fail(`task directory is missing or invalid: ${task}`);
+  return task;
+}
+
+export function loadSource(taskDir: string, revision?: string): Source {
+  const task = existingTask(taskDir);
   const manifest = readRegularJson(join(task, "inputs", "input-manifest.json"));
   if (manifest.status !== "ready") fail("task manifest must have status=ready");
   const config = readRegularJson(join(task, "inputs", "question-config.json"));
@@ -105,7 +114,7 @@ export function loadSource(taskDir: string, revision?: string): Source {
   if (!new RegExp(`^artifacts/${(questionId as string).replace(/[.]/g, "\\.")}/v[1-9]\\d*/problems$`).test(record.root)) fail(`package root is not a revision package: ${record.root}`);
   const packageRoot = join(task, record.root);
   if (!existsSync(packageRoot) || lstatSync(packageRoot).isSymbolicLink() || !statSync(packageRoot).isDirectory()) fail(`package is missing: ${record.root}`);
-  const packageSha256 = packageDigest(packageRoot);
+  const packageSha256 = publishedDigest(packageRoot, record.sha256);
   if (packageSha256 !== record.sha256) fail("package changed after publication");
   const skill = join(task, "skillbank");
   if (!existsSync(skill) || lstatSync(skill).isSymbolicLink() || !statSync(skill).isDirectory() || !hasRegularFile(skill)) fail("the bound Skill snapshot is missing or empty");
@@ -115,7 +124,7 @@ export function loadSource(taskDir: string, revision?: string): Source {
   const service = readRegularJson(join(task, revisionRoot, "trace", "validation", "service", "session-ready.json"));
   const validation = isObject(config.validation) ? config.validation : {};
   if ((validation.workflow ?? "research-loop-v2") !== "research-loop-v2") fail("validation.workflow must be research-loop-v2");
-  const threshold = validation.analysis_threshold ?? 0.6;
+  const threshold = validation.analysis_threshold ?? ANALYSIS_THRESHOLD;
   if (typeof threshold !== "number" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) fail("validation.analysis_threshold must be finite and within [0,1]");
   if ((validation.hint_enabled ?? false) !== false) fail("research-loop-v2 requires hint_enabled=false");
   let route: string;
@@ -165,7 +174,10 @@ function inTask(task: string, path: string): string {
 }
 
 /** Record an Agent-chosen question plan and open its dialogue record (optional; not a finalize precondition). */
-export function interviewReady(task: string, stage: "experience" | "difficulty", source: Obj, stageSkillDigest: string, planPath: string): Obj {
+export const interviewReady = (task: string, stage: "experience" | "difficulty", source: Obj, stageSkillDigest: string, planPath: string): Obj =>
+  withTaskLock(task, () => openDialogue(task, stage, source, stageSkillDigest, planPath));
+
+function openDialogue(task: string, stage: "experience" | "difficulty", source: Obj, stageSkillDigest: string, planPath: string): Obj {
   const plan = readRegularJson(planPath);
   if (!Array.isArray(plan.questions) || plan.questions.length === 0 || !plan.questions.every((question) => typeof question === "string" && question.trim() !== "")) fail("interview plan requires nonempty questions");
   if (!Array.isArray(plan.guidance_sources) || plan.guidance_sources.length === 0) fail("interview plan requires guidance_sources");
@@ -201,9 +213,9 @@ function dialogueBasis(task: string, source: Obj, stageSkillDigest: string): Obj
   return {
     source,
     question_config_sha256: canonicalSha256(JSON.parse(readFileSync(join(task, "inputs", "question-config.json"), "utf8"))),
-    question_skill_sha256: packageDigest(join(task, "skillbank")),
+    question_skill_sha256: directoryDigest(join(task, "skillbank")),
     generic_guidance_sha256: canonicalSha256(Object.fromEntries(Object.entries(GENERIC).map(([key, file]) => [key, fileSha256(join(contracts, file))]))),
-    materials_sha256: existsSync(materials) ? packageDigest(materials) : null,
+    materials_sha256: existsSync(materials) ? directoryDigest(materials) : null,
     stage_skill_sha256: stageSkillDigest,
   };
 }
@@ -224,7 +236,9 @@ function bindingOf(source: Source): Obj {
 }
 
 /** Stage06 prepare. */
-export function experiencePrepare(taskDir: string, revision?: string): Obj {
+export const experiencePrepare = (taskDir: string, revision?: string): Obj => withTaskLock(existingTask(taskDir), () => prepareCard(taskDir, revision));
+
+function prepareCard(taskDir: string, revision?: string): Obj {
   const source = loadSource(taskDir, revision);
   const research = prepareInquiry(source.task, "experience", bindingOf(source));
   const skill = stageSkill("taskforge_experience");
@@ -275,7 +289,9 @@ export function cardId(binding: Obj): string {
 }
 
 /** Stage06 finalize. */
-export function experienceFinalize(taskDir: string, cardPath: string, revision?: string): Obj {
+export const experienceFinalize = (taskDir: string, cardPath: string, revision?: string): Obj => withTaskLock(existingTask(taskDir), () => finalizeCard(taskDir, cardPath, revision));
+
+function finalizeCard(taskDir: string, cardPath: string, revision?: string): Obj {
   const source = loadSource(taskDir, revision);
   const task = source.task;
   const skill = stageSkill("taskforge_experience");
@@ -290,7 +306,7 @@ export function experienceFinalize(taskDir: string, cardPath: string, revision?:
   if (!isObject(draft.content)) fail("experience card content must be an object");
   if (!Array.isArray(draft.evidence) || draft.evidence.length === 0 || !draft.evidence.every((item) => typeof item === "string" && item.trim() !== "")) fail("experience card requires evidence references");
   const content: Obj = { ...(draft.content as Obj) };
-  if (receipt !== undefined) content.research_process = receipt;
+  content.research_process = receipt;
   const traceDir = join(task, source.revisionRoot, "trace", "experience");
   if (dialogue !== undefined) {
     const archive = `${source.revisionRoot}/trace/experience/dialogue-${String(dialogue.reference.sha256).slice(0, 24)}.json`;
@@ -315,7 +331,7 @@ export function experienceFinalize(taskDir: string, cardPath: string, revision?:
       card = existing;
     }
   }
-  if (receipt !== undefined) writeAtomic(join(task, source.revisionRoot, "trace", "research-process.json"), fileText(verifiedJournal(task)));
+  writeAtomic(join(task, source.revisionRoot, "trace", "research-process.json"), fileText(verifiedJournal(task)));
   writeAtomic(cardFull, fileText(card));
   const reference = cardReference(card, cardRel);
   writeAtomic(join(task, source.revisionRoot, "changelog", "experience.json"), fileText({

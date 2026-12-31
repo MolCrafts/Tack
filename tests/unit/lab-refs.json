@@ -1,0 +1,18 @@
+[
+  { "ref": "molab:project/P1", "kind": "project" },
+  { "ref": "molab:experiment/E1", "kind": "experiment" },
+  { "ref": "molab:experiment/E1/run/R1", "kind": "run" },
+  { "ref": "molab:experiment/E1/run/R1/execution/e01", "kind": "execution" },
+  { "ref": "molab:asset/A1", "kind": "asset" },
+  { "ref": "molab:project/P1/experiment/E1", "kind": null, "was": "molab:experiment/E1" },
+  { "ref": "molab:project/P1/experiment/E1/run/R1", "kind": null, "was": "molab:experiment/E1/run/R1" },
+  { "ref": "molab:project/P1/experiment/E1/run/R1/execution/e01", "kind": null, "was": "molab:experiment/E1/run/R1/execution/e01" },
+  { "ref": "molab:run/R1", "kind": null },
+  { "ref": "molab:experiment/E1/execution/e01", "kind": null },
+  { "ref": "molab://experiment/E1", "kind": null },
+  { "ref": "molab:experiment/", "kind": null },
+  { "ref": "molab:experiment/E1/", "kind": null },
+  { "ref": "molab:experiment/..", "kind": null },
+  { "ref": "molab:experiment/a b", "kind": null },
+  { "ref": "molab:asset/A1/run/R1", "kind": null }
+]

@@ -43,7 +43,7 @@ export function taskState(status: string) {
     case "completed":
     case "succeeded":
     case "done":
-    case "landed":
+    case "merged":
       return settled("done", status);
     case "error":
     case "lost":
@@ -72,36 +72,16 @@ export function runState(status: string, tasks: { status: string }[]) {
   if (status !== "running") return taskState(status);
   return state("partial", count || "running", n ? k / n : null);
 }
-export function autodevState(status: string, steps: Step[], speed?: number) {
+export function spurState(status: string, steps: Step[], speed?: number) {
   const done = steps.filter((s) => s.status === "done").length;
   const step =
     steps.find((s) => s.status === "failed" || s.status === "running") ?? steps.find((s) => s.status === "pending");
-  if (status === "landed") return settled("done", "landed" + (speed && speed > 0 ? " " + speed.toFixed(2) + "×" : ""));
+  if (status === "merged") return settled("done", "merged" + (speed && speed > 0 ? " " + speed.toFixed(2) + "×" : ""));
   if (status === "blocked") return settled("failed", step ? "blocked at " + step.title : "blocked");
   if (status === "needs-user") return state("you", "waiting for you", done / steps.length);
   return status === "running"
     ? state("partial", (step?.title ?? status) + " " + done + "/" + steps.length, done / steps.length)
     : taskState(status);
-}
-export function superagentState(
-  task: { origin?: string; stage: string; waitingOn?: string; attempts: number },
-  steps: Step[],
-) {
-  const { stage, waitingOn } = task;
-  const current = steps.find((s) => s.status === "failed") ?? steps.find((s) => s.status !== "completed");
-  const n = steps.length,
-    k = steps.filter((s) => s.status === "completed").length;
-  const repeat = task.origin === "ci" ? task.attempts : 0;
-  if (stage === "done") return state("done", "done", 1, repeat);
-  if (stage === "failed" || stage === "blocked")
-    return state("failed", current ? "blocked at " + current.title : "blocked", 1, repeat);
-  if (stage === "cancelled") return taskState(stage);
-  const human = stage === "waiting" && (waitingOn === "human" || !waitingOn);
-  const label =
-    stage === "waiting"
-      ? "waiting for " + (human ? "you" : waitingOn === "ci" ? "CI" : "review")
-      : (current?.title ?? stage);
-  return state(stage === "queued" ? null : human ? "you" : "partial", label + " " + k + "/" + n, n ? k / n : null, repeat);
 }
 export function parallelState(p: { width: number | null; elements: { completed: number; failed: number } }) {
   const {

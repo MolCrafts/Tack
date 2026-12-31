@@ -1,4 +1,5 @@
-/* Screen-sized labels stay sharp while the camera changes spacing. Built by build.mjs. */
+/* @tack/ui Apple-style Canvas: clean grouped surface, Liquid Glass floating zoom pill
+ * anchored consistently bottom-right, concentric node cards, zero literal colors. */
 .tv-stage {
   flex: 1;
   position: relative;
@@ -7,7 +8,7 @@
   touch-action: none;
   cursor: grab;
   user-select: none;
-  background: var(--tack-canvas) radial-gradient(var(--tack-dot) 0.7px, transparent 0.9px);
+  background: var(--tack-canvas) radial-gradient(var(--tack-dot) 0.75px, transparent 1px);
 }
 .tv-stage:active {
   cursor: grabbing;
@@ -29,7 +30,7 @@
   pointer-events: none;
 }
 .tv-world text {
-  font: 400 12px/16px var(--text);
+  font: 400 0.75rem / 1rem var(--text);
   fill: var(--tack-muted);
   paint-order: stroke;
   stroke: var(--tack-canvas);
@@ -52,23 +53,32 @@
   box-shadow: var(--rest);
   padding: var(--s2) var(--s3);
   text-align: left;
+  overflow: hidden;
+  transition: box-shadow var(--motion-fast), border-color var(--motion-fast);
 }
 .tv .tv-node[data-level="overview"] {
   flex-direction: row;
   align-items: center;
   justify-content: start;
-  padding: 5px 10px;
+  padding: 5px 12px;
   gap: 6px;
   border-radius: var(--r3);
 }
-.tv .tv-node[data-level="overview"] :is(.tv-type, .tv-state) {
+.tv .tv-node[data-level="overview"] .tv-type {
   flex: none;
 }
+/* In a narrow pane the status gives way before the name does, down to its icon. */
+.tv .tv-node[data-level="overview"] .tv-state {
+  flex: 0 100 auto;
+  min-width: 13px;
+  overflow: hidden;
+}
 .tv .tv-node:is(:hover:not([aria-expanded="true"]), [aria-pressed="true"]) {
-  border: 2px solid var(--tack-accent);
+  border: 1.5px solid var(--tack-accent);
+  box-shadow: var(--float);
 }
 .tv .tv-node[data-faded="true"] {
-  opacity: 0.35;
+  opacity: 0.45;
 }
 .tv-preview {
   display: -webkit-box;
@@ -85,39 +95,50 @@
 .tv-chips > span {
   background: var(--tack-tint-neutral);
   border-radius: var(--r1);
-  padding: 2px var(--s1);
+  padding: 2px 6px;
 }
+
+/* Liquid Glass Floating Controls (consistent bottom placement in docked & fullscreen) */
 .tv .tv-zoom,
 .tv .tv-map {
   position: absolute;
   bottom: var(--s3);
-  border: var(--edge);
-  border-radius: var(--r2);
-  background: var(--tack-paper);
-  box-shadow: var(--rest);
+  border: 0.5px solid var(--tack-glass-border);
+  background: var(--tack-glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--glass-shadow);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .tv .tv-zoom,
+  .tv .tv-map {
+    background: var(--tack-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 .tv .tv-zoom {
   right: var(--s3);
-  gap: 0;
-  padding: 2px;
+  gap: 4px;
+  padding: 3px 4px;
+  border-radius: var(--pill);
   cursor: default;
 }
 .tv-zoom output {
   text-align: center;
-  width: 40px;
+  min-width: 38px;
+  font-size: 0.75rem;
+  color: var(--tack-muted);
 }
 .tv-zoom output + button {
   border-right: var(--edge);
-  border-radius: 0;
-}
-.tv[data-full="true"] .tv-zoom {
-  top: var(--s3);
-  bottom: auto;
+  border-radius: var(--r1);
 }
 .tv .tv-map {
   left: var(--s3);
   width: 120px;
   height: 76px;
+  border-radius: var(--r2);
   overflow: hidden;
 }
 .tv-map svg {
@@ -139,11 +160,10 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-
   overflow: hidden;
   margin: 0 16px 12px;
-  border: var(--edge);
-  border-radius: 16px;
+  border: 0.5px solid var(--tack-glass-border);
+  border-radius: var(--r3);
   background: var(--tack-paper);
 }
 .tack-chat > * {
@@ -192,7 +212,7 @@
   flex: 1;
 }
 .tv-plane:has(.tack-chat) {
-  background: var(--tack-canvas) radial-gradient(var(--tack-dot) 0.7px, transparent 0.9px);
+  background: var(--tack-canvas) radial-gradient(var(--tack-dot) 0.75px, transparent 1px);
   background-size: 20px 20px;
 }
 
@@ -207,6 +227,44 @@
 .tv-plane > .tack-chat {
   width: min(600px, calc(100% - 32px));
   box-shadow: var(--float);
+}
+/* Floating Liquid Glass Chat overlay directly on top of full-bleed Canvas */
+.tv-plane[data-chat-overlay="true"] > .tack-chat {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  margin: 0;
+  width: min(560px, calc(100% - 280px));
+  min-width: min(320px, calc(100% - 32px));
+  z-index: 4;
+  border: 0.5px solid var(--tack-glass-border);
+  border-radius: var(--r3);
+  background: var(--tack-glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--glass-shadow);
+}
+.tv-plane[data-chat-overlay="true"] > .tack-chat:has(.tack-chat-content[data-blank]) {
+  height: 134px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .tv-plane[data-chat-overlay="true"] > .tack-chat {
+    background: var(--tack-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@container (max-width: 720px) {
+  .tv-plane[data-chat-overlay="true"] > .tack-chat {
+    width: calc(100% - 24px);
+    bottom: 56px;
+  }
+}
+@container (max-width: 420px) {
+  .tv .tv-map {
+    display: none;
+  }
 }
 @container (max-width:290px) {
   .tv .tv-map {
@@ -266,7 +324,7 @@
   width: 100%;
   padding: 10px 12px;
   pointer-events: auto;
-  font: 400 12px/18px var(--text);
+  font: 400 0.75rem / 1.125rem var(--text);
 }
 .tv .tv-loop button > .tv-row {
   gap: 6px;
@@ -280,7 +338,7 @@
 .tv-ticks i {
   width: 16px;
   height: 6px;
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--tack-edge);
 }
 .tv-ticks i[data-status="completed"] {

@@ -1,0 +1,1 @@
+在 /app 读取 inputs/a.txt 和 inputs/b.txt，每行一个有符号十进制整数。将总和写到 outputs/total.txt，将含零的记录数写到 outputs/count.txt。只提交这两个文件，各含一个十进制整数并以换行结束。

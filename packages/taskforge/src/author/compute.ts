@@ -32,7 +32,7 @@ export interface ComputeRequest {
 export const AFTER_SUBMIT =
   "The job runs on the compute cluster. End your turn unless you have other work that does not need its results: " +
   "this session receives a message when the job (or every shard) has ended, with its state and where the results are. " +
-  "Do not poll taskforge_compute to wait. The command is stopped about 15 minutes before time_limit_seconds so that what it wrote is still returned: write results as you go.";
+  "Do not poll taskforge_compute to wait. The command is stopped at time_limit_seconds; what it wrote until then is still returned, so write results as you go.";
 
 function integer(value: unknown, fallback: number, min: number, max: number, label: string): number {
   const number = value ?? fallback;
@@ -50,15 +50,15 @@ export function computeSpec(config: TaskforgeConfig, request: ComputeRequest, sh
   if (typeof request.command !== "string" || request.command.trim() === "") throw new Error('command is required, e.g. "bash run.sh"');
   const cpus = integer(request.cpus, 8, 1, 512, "cpus");
   const memory = integer(request.memory_gib, 16, 1, 1024, "memory_gib");
-  const limit = integer(request.time_limit_seconds, 7200, 1201, 86400, "time_limit_seconds (includes about 20 minutes of staging; more than 1200)");
+  const limit = integer(request.time_limit_seconds, 7200, 60, 86400, "time_limit_seconds");
   const image = request.image ?? config.defaultImage;
-  if (!IMAGE_PATTERN.test(image)) throw new Error(`image must be a digest reference repo@sha256:<64 hex> (see taskforge_image), got ${image || "(none configured)"}`);
-  const mounts = [{ source: workdir, target: WORK_TARGET, read_only: true }];
+  if (!IMAGE_PATTERN.test(image)) throw new Error(`image must be a digest reference repo[:tag]@sha256:<64 hex> (see taskforge_image), got ${image || "(none configured)"}`);
+  const mounts = [{ source: workdir, target: WORK_TARGET }];
   for (const [index, input] of (request.inputs ?? []).entries()) {
     const source = resolve(task, input);
     if (!inside(task, source)) throw new Error(`input ${source} is outside the task`);
     if (!existsSync(source)) throw new Error(`input ${source} does not exist`);
-    mounts.push({ source, target: `${INPUTS_TARGET}/${index + 1}-${basename(source)}`, read_only: true });
+    mounts.push({ source, target: `${INPUTS_TARGET}/${index + 1}-${basename(source)}` });
   }
   if (mounts.length > 16) throw new Error("at most 15 inputs besides the work directory");
   const resultsDir = request.results_dir === undefined ? undefined : resolve(task, request.results_dir);
@@ -77,7 +77,8 @@ export function computeSpec(config: TaskforgeConfig, request: ComputeRequest, sh
     ...(shardResults !== undefined && { resultsDir: shardResults }),
     spec: {
       execution: {
-        container: { image, mounts, env },
+        container: { image, mounts },
+        env,
         units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", `set -e\ncp -a ${WORK_TARGET}/. ./\n${request.command}`] } }],
       },
       resources: { nodes: 1, tasks: 1, cpus_per_task: cpus, memory_bytes: String(memory * 1024 ** 3), time_limit_seconds: limit },

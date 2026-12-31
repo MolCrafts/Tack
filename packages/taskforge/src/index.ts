@@ -26,7 +26,7 @@ export interface PluginConfig {
   web?: boolean;
   /** Which parts to load (default: all). */
   parts?: { author?: boolean; solve?: boolean; grade?: boolean };
-  /** Run the job watcher in this host (default true). */
+  /** Run the job watcher in this host (default true). Batches in tack web share one of their host's (./web/service.ts). */
   watch?: boolean;
   /** Inline configuration instead of the config file. */
   settings?: Record<string, unknown>;
@@ -39,7 +39,7 @@ interface TaskforgeContext {
   instructions: { add(text: string): () => void };
   roles: { add(role: RoleSpec): () => void };
   harness: Pick<HarnessService, "headless" | "notify">;
-  on(event: "dispose", listener: () => void): unknown;
+  effect(execute: () => () => void, label?: string): unknown;
 }
 
 // The client module loader discovers only package-root rows. Keep the
@@ -64,7 +64,8 @@ function registerTools(ctx: TaskforgeContext, raw: PluginConfig): void {
     ctx.instructions.add(authorInstructions());
     ctx.roles.add(ANSWERER_ROLE);
   }
-  if (parts.solve) tools.push(...solveTools(config, (harness, spec) => ctx.harness.headless(harness, spec)));
+  const headless = ctx.harness.headless.bind(ctx.harness);
+  if (parts.solve) tools.push(...solveTools(config, headless));
   if (parts.grade) tools.push(...gradingTools(), ...gradeTools(config));
   // The configuration file is re-read before every call, so a corrected setting
   // (e.g. a solver CLI path) applies without restarting the host.
@@ -78,15 +79,14 @@ function registerTools(ctx: TaskforgeContext, raw: PluginConfig): void {
     });
   }
   if (raw.watch !== false && (parts.solve || parts.grade || parts.author)) {
-    const stop = startWatcher(config, (sessionId, text) => ctx.harness.notify(sessionId, text), (message) => console.error(`[taskforge] watcher: ${message}`));
-    ctx.on("dispose", stop);
+    ctx.effect(() => startWatcher(() => config, (sessionId, text) => ctx.harness.notify(sessionId, text), headless, (message) => console.error(`[taskforge] watcher: ${message}`)), "taskforge: job watcher");
   }
 }
 
 export { loadConfig, parseConfig, type TaskforgeConfig } from "./shared/config.js";
 export { finalDelivery, openDecisions, taskStatus } from "./author/tools.js";
 export { intakePrepare } from "./flow/intake.js";
-export { stagePackageDigest } from "./flow/author.js";
+export { stagePackageDigest } from "./flow/digest.js";
 export { roundPackage } from "./solve/index.js";
 export { watchOnce } from "./watch.js";
 export { exportTaskAtif } from "./grade/index.js";

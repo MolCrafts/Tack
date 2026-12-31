@@ -1,9 +1,7 @@
 /**
  * The taskforge plugin's configuration: the jobs' network environment, the
- * solver, accounts. The cluster, molq and their credentials are not here:
- * every job goes through \`@tack/compute\` (\`$TACK_HOME/compute.json\`,
- * docs/specs/normalization.md), which owns them. Old \`molq\`, \`cluster\`,
- * \`imagePreparer\` and \`processEnv*\` keys are ignored.
+ * solver, accounts. Of clusters only a name is here: every job
+ * goes through \`@tack/compute\` to molq, which owns them.
  *
  * Read from the plugin config, else the JSON file named by
  * `$TACK_TASKFORGE_CONFIG`, else `~/.tack/taskforge.json`.
@@ -11,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveTackHome } from "@tack/devkit";
 import type { ModelProvider } from "@tack/harness";
 
 /**
@@ -54,6 +53,12 @@ export interface SolverConfig {
 export interface TaskforgeConfig {
   /** Where the plugin keeps its job records and notices. */
   stateDir: string;
+  /**
+   * The molq cluster of the jobs and image builds, by name; default molq's own
+   * `default_cluster`. It must open a machine for each job's image, and that
+   * machine must not mount the storage the questions are on.
+   */
+  cluster?: string;
   /** Environment every job gets (e.g. the machine's egress proxy). */
   jobEnv: Record<string, string>;
   /** Image for computations that name none (digest-pinned). */
@@ -72,23 +77,19 @@ export interface TaskforgeConfig {
   harborPython: string;
   /** Seconds between job-watcher passes. */
   watchSeconds: number;
-  /** Blind score at or above which a question counts as solved (unless the task sets its own). */
-  blindThreshold: number;
 }
 
 export function tackHome(env: NodeJS.ProcessEnv = process.env): string {
-  return env.TACK_HOME?.trim() || join(homedir(), ".tack");
+  return resolveTackHome(env);
 }
 
-export const DEFAULTS: TaskforgeConfig = {
-  stateDir: join(tackHome(), "question"),
+/** The paths' defaults are in the Tack home the environment names when the configuration is read (`parseConfig`). */
+const DEFAULTS: Omit<TaskforgeConfig, "stateDir" | "harborPython"> = {
   jobEnv: {},
   defaultImage: "",
   imageBuild: { env: {} },
   solver: { harness: "codex", model: "", provider: { baseUrl: "", apiKeyEnv: "" }, secretEnvFiles: [], cliBinaries: {}, env: {} },
-  harborPython: join(tackHome(), "harbor-venv", "bin", "python"),
   watchSeconds: 30,
-  blindThreshold: 0.6,
 };
 
 type Raw = Record<string, unknown>;
@@ -127,13 +128,24 @@ function accountRef(raw: unknown): AccountRef | undefined {
   };
 }
 
-export function parseConfig(raw: unknown): TaskforgeConfig {
+/** Said once per process: the configuration is read again at every pass. */
+let warnedOfThreshold = false;
+
+function warnRetired(value: Raw): void {
+  if (value.blindThreshold === undefined || warnedOfThreshold) return;
+  warnedOfThreshold = true;
+  process.emitWarning("taskforge: blindThreshold in the configuration has no effect and can be removed; a task sets validation.analysis_threshold in its Stage01 request");
+}
+
+export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): TaskforgeConfig {
   const value = record(raw);
+  warnRetired(value);
   const solver = record(value.solver);
   const provider = record(solver.provider);
   const number = (input: unknown, fallback: number) => (typeof input === "number" && Number.isFinite(input) && input > 0 ? input : fallback);
   return {
-    stateDir: expand(text(value.stateDir, DEFAULTS.stateDir)),
+    stateDir: expand(text(value.stateDir, join(tackHome(env), "question"))),
+    ...(text(value.cluster, "") !== "" && { cluster: text(value.cluster, "") }),
     jobEnv: stringMap(value.jobEnv),
     defaultImage: text(value.defaultImage, DEFAULTS.defaultImage),
     imageBuild: {
@@ -152,17 +164,16 @@ export function parseConfig(raw: unknown): TaskforgeConfig {
       env: stringMap(solver.env),
     },
     ...(accountRef(value.controllerAccount) !== undefined && { controllerAccount: accountRef(value.controllerAccount)! }),
-    harborPython: expand(text(value.harborPython, DEFAULTS.harborPython)),
+    harborPython: expand(text(value.harborPython, join(tackHome(env), "harbor-venv", "bin", "python"))),
     watchSeconds: number(value.watchSeconds, DEFAULTS.watchSeconds),
-    blindThreshold: number(value.blindThreshold, DEFAULTS.blindThreshold),
   };
 }
 
 /** The configuration: plugin config when given, else the config file. */
 export function loadConfig(pluginConfig?: unknown, env: NodeJS.ProcessEnv = process.env): TaskforgeConfig {
-  if (pluginConfig !== undefined && pluginConfig !== null && Object.keys(record(pluginConfig)).length > 0) return parseConfig(pluginConfig);
+  if (pluginConfig !== undefined && pluginConfig !== null && Object.keys(record(pluginConfig)).length > 0) return parseConfig(pluginConfig, env);
   const path = env.TACK_TASKFORGE_CONFIG?.trim() || join(tackHome(env), "taskforge.json");
-  return parseConfig(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {});
+  return parseConfig(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}, env);
 }
 
 /** KEY=VALUE lines (optionally `export`, optionally quoted). */

@@ -1,15 +1,18 @@
 /**
  * Terminal side: reach the `tack web` that runs Tack's development plugins.
  *
- * The login is `tack agent`'s ($TACK_HOME/agent-auth.json: the owner cookie
- * per origin, and the default origin). When no logged-in `tack web` answers,
+ * The login is the one `tack agent login` saved ($TACK_HOME/agent-auth.json:
+ * the owner cookie per origin, and the default origin); this module is the only
+ * one that reads or writes that file. When no logged-in `tack web` answers,
  * `connectWeb` starts one in the background (`tack web --no-open`, output in
  * $TACK_HOME/web/web.log) and logs in with the launch link it prints, unless
  * told not to. Before starting one it logs in to a running `tack web` of this
  * home through its instance file ($TACK_HOME/web/instances/<pid>.json,
- * written by `tack-web-instance`), so no launch link has to be pasted.
+ * written by `tack-web-instance`), so no launch link has to be pasted; that
+ * login is for this call only and leaves the saved default as it is.
  */
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -20,8 +23,12 @@ export interface CommandContext {
   err(text: string): void;
 }
 
-/** A failure the command reports as one line, with exit code 1. */
-export class CommandError extends Error {}
+/** A failure the command reports as one line, with exit code 1; `code` names the ones a caller tells apart. */
+export class CommandError extends Error {
+  constructor(message: string, readonly code?: "url-invalid" | "token-missing" | "login-refused") {
+    super(message);
+  }
+}
 
 export interface WebConnection {
   origin: string;
@@ -38,7 +45,8 @@ export interface WebClientDeps {
   sleep(ms: number): Promise<void>;
 }
 
-interface AuthState {
+/** The saved logins: the owner cookie per origin, and the origin used when none is named. */
+export interface AuthState {
   default?: string;
   origins: Record<string, { cookie: string }>;
 }
@@ -46,21 +54,45 @@ interface AuthState {
 const authPath = (home: string) => join(home, "agent-auth.json");
 export const webLogPath = (home: string) => join(home, "web", "web.log");
 
-function readAuth(home: string): AuthState {
+const isAuthState = (value: unknown): value is Partial<AuthState> => {
+  const { default: fallback, origins = {} } = (value ?? {}) as { default?: unknown; origins?: unknown };
+  return typeof value === "object" && value !== null && !Array.isArray(value) && (fallback === undefined || typeof fallback === "string")
+    && typeof origins === "object" && origins !== null && Object.values(origins).every((row) => typeof (row as { cookie?: unknown } | null)?.cookie === "string");
+};
+
+/** The saved logins; none when there is no file. A file that is not one is set aside as `.bad`, never written over. */
+export function readAuth(home: string, warn: (text: string) => void = (text) => void process.stderr.write(text)): AuthState {
+  const path = authPath(home);
+  let text: string;
   try {
-    return { origins: {}, ...(JSON.parse(readFileSync(authPath(home), "utf8")) as Partial<AuthState>) };
-  } catch {
-    return { origins: {} };
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { origins: {} };
+    throw new CommandError(`cannot read the saved logins: ${(error as Error).message}`);
   }
+  try {
+    const value = JSON.parse(text) as unknown;
+    if (isAuthState(value)) return { origins: {}, ...value };
+  } catch {
+    // Not JSON: set aside below.
+  }
+  renameSync(path, `${path}.bad`);
+  warn(`tack: warning: the saved logins were unreadable and are now in ${path}.bad; log in again with \`tack agent login <launch link>\`\n`);
+  return { origins: {} };
 }
 
 function writeAuth(home: string, state: AuthState): void {
   const path = authPath(home);
-  const temporary = `${path}.${process.pid}.tmp`;
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(temporary, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, path);
+  try {
+    writeFileSync(temporary, JSON.stringify(state, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 /** A running `tack web` of this home, from its instance file. */
@@ -110,12 +142,12 @@ export function webInstances(home: string): WebInstance[] {
   return found.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-/** Log in to the newest running `tack web` of this home (at `origin`, when given) through its instance file. */
+/** Log in to the newest running `tack web` of this home (at `origin`, when given) through its instance file. Nothing is saved: the file is there as long as that process. */
 export async function discoverWeb(home: string, fetch: typeof globalThis.fetch, origin?: string): Promise<WebConnection | undefined> {
   for (const instance of webInstances(home)) {
     if (origin !== undefined && instance.origin !== origin) continue;
     try {
-      return await login(home, { fetch } as WebClientDeps, instance.launchUrl);
+      return await exchange(fetch, instance.launchUrl);
     } catch {
       // A process that stopped between the listing and the login; try the next.
     }
@@ -123,26 +155,36 @@ export async function discoverWeb(home: string, fetch: typeof globalThis.fetch, 
   return undefined;
 }
 
-function originOf(value: string): string {
+/** The origin of an http(s) URL. */
+export function originOf(value: string): string {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new CommandError(`not a URL: ${value}`);
+    throw new CommandError(`not a URL: ${value}`, "url-invalid");
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new CommandError(`not an http(s) URL: ${value}`);
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new CommandError(`not an http(s) URL: ${value}`, "url-invalid");
   return url.origin;
 }
 
-/** Exchange a launch link for the owner cookie and remember it as the default login. */
-async function login(home: string, deps: WebClientDeps, launchUrl: string): Promise<WebConnection> {
+/** Exchange a launch link for the owner cookie. */
+async function exchange(fetch: typeof globalThis.fetch, launchUrl: string): Promise<WebConnection> {
   const origin = originOf(launchUrl);
-  const response = await deps.fetch(launchUrl, { redirect: "manual" });
+  if (!new URL(launchUrl).searchParams.get("token")) throw new CommandError("pass the launch link `tack web` printed, including its token", "token-missing");
+  const response = await fetch(launchUrl, { redirect: "manual" });
   const cookie = response.headers.getSetCookie().map((value) => value.split(";")[0]!).find(Boolean);
-  if (response.status < 300 || response.status >= 400 || cookie === undefined) throw new CommandError(`the launch link of ${origin} was refused`);
-  const state = readAuth(home);
-  writeAuth(home, { ...state, default: origin, origins: { ...state.origins, [origin]: { cookie } } });
+  if (response.status < 300 || response.status >= 400 || cookie === undefined) {
+    throw new CommandError(`the launch link of ${origin} was refused; it is valid only for the running \`tack web\` process`, "login-refused");
+  }
   return { origin, cookie };
+}
+
+/** Log in with a launch link and save it as the default login. */
+export async function login(home: string, fetch: typeof globalThis.fetch, launchUrl: string): Promise<WebConnection> {
+  const connection = await exchange(fetch, launchUrl);
+  const state = readAuth(home);
+  writeAuth(home, { ...state, default: connection.origin, origins: { ...state.origins, [connection.origin]: { cookie: connection.cookie } } });
+  return connection;
 }
 
 /** How `tack web` at this origin answers `path` with this login: served, not served (the plugin is not in its profile), or not at all. */
@@ -166,7 +208,7 @@ export async function connectWeb(
   deps: WebClientDeps,
   options: { probe: string; plugin: string; url?: string; start: boolean; cwd: string },
 ): Promise<WebConnection> {
-  const state = readAuth(ctx.home);
+  const state = readAuth(ctx.home, ctx.err);
   const explicit = options.url ?? deps.env.TACK_WEB_URL;
   const origin = explicit !== undefined ? originOf(explicit) : state.default;
   const cookie = origin === undefined ? undefined : state.origins[origin]?.cookie;
@@ -186,7 +228,7 @@ export async function connectWeb(
   if (explicit !== undefined) throw new CommandError(`no logged-in \`tack web\` answers at ${origin}; run \`tack agent login <launch link>\` with the link it printed`);
   if (!options.start) throw new CommandError(`no \`tack web\` answers; start one (\`tack web\`) and log in with \`tack agent login <launch link>\`, or drop --no-start`);
   ctx.err("no `tack web` answers; starting one in the background\n");
-  const connection = await login(ctx.home, deps, await deps.startWeb(ctx.home, options.cwd));
+  const connection = await login(ctx.home, deps.fetch, await deps.startWeb(ctx.home, options.cwd));
   if ((await probe(deps, connection, options.probe)) !== "served") throw notServed(connection.origin);
   ctx.err(`\`tack web\` is serving ${connection.origin} (log: ${webLogPath(ctx.home)})\n`);
   return connection;
@@ -196,11 +238,16 @@ export async function connectWeb(
 export async function webApi(deps: WebClientDeps, connection: WebConnection, path: string, init: { query?: Record<string, string>; body?: unknown } = {}): Promise<Record<string, unknown>> {
   const url = new URL(`${connection.origin}${path}`);
   for (const [key, value] of Object.entries(init.query ?? {})) url.searchParams.set(key, value);
-  const response = await deps.fetch(url, {
+  const send = () => deps.fetch(url, {
     method: init.body === undefined ? "GET" : "POST",
     redirect: "manual",
     headers: { cookie: connection.cookie, accept: "application/json", ...(init.body !== undefined && { "content-type": "application/json" }) },
     ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+  });
+  // The server may close an idle connection just as it is used again. A read is asked once more; a POST may have been taken.
+  const response = await send().catch((error: unknown) => {
+    if (init.body !== undefined) throw error;
+    return send();
   });
   let value: Record<string, unknown>;
   try {

@@ -26,6 +26,9 @@ interface AgentPresets {
 /** Looks a host service up by name (a cordis context's `get`). */
 export type SessionHost = (service: string) => unknown;
 
+/** What the jobs service says when it cancels a job because Tack stops or the session's agent is closed, not because someone killed it (DSH `dsh-jobs-local`, `cancelForTeardown`). */
+export const TEARDOWN = ["jobs service disposed", "owner disposed"];
+
 const failure = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 function controllerOf<A>(get: SessionHost): SessionController<A> {
@@ -39,6 +42,23 @@ export async function agentOf<A>(get: SessionHost, sessionId: string): Promise<A
   const resolved = await controllerOf<A>(get).resolveAgent(sessionId);
   if ("error" in resolved) throw failure(`session ${sessionId} cannot be opened: ${String(resolved.error)}`, 404);
   return resolved.agent;
+}
+
+/** Whether a session still opens here: it may have been deleted, or this host has no sessions. */
+export async function sessionExists(get: SessionHost, sessionId: string): Promise<boolean> {
+  return agentOf(get, sessionId).then(() => true, () => false);
+}
+
+/** The directory a session works in: DSH's working-directory service, else the session's original project. */
+export function sessionCwd(get: SessionHost, agent: unknown): string {
+  const { session } = agent as { session: { header?: { cwd?: unknown } } };
+  try {
+    const service = get("workingDirectory") as { get(session: unknown): string } | undefined;
+    if (service !== undefined) return service.get(session);
+  } catch {
+    // fall through to the header
+  }
+  return typeof session.header?.cwd === "string" ? session.header.cwd : process.cwd();
 }
 
 /** A new native session in `workspace` (an absolute directory), titled `title`, in the default mode. */

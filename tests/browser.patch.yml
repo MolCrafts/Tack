@@ -1,10 +1,11 @@
-- id: tack-superagent
-  disabled: false
+- id: tack-rein
   config:
-    auth: app
-    pollIntervalMs: 0
-    webhookPath: ""
-    repos: [example/demo]
+    bot:
+      enabled: true
+      auth: app
+      pollIntervalMs: 0
+      webhookPath: ""
+      repos: [example/demo]
 - insert:
     - id: tack-research
       name: '@tack/research'

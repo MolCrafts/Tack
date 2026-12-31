@@ -12,3 +12,24 @@
 - insert:
     - id: tack-web-instance
       name: '@tack/plugins/web-instance'
+# What Tack leaves on disk stays bounded: old job output, worktrees, evidence
+# and temporary directories are removed every six hours (`tack tidy` by hand).
+- insert:
+    - id: tack-tidy
+      name: '@tack/plugins/tidy'
+# DeepSeek product policy of the web bundle: off, like the rows @tack/base
+# turns off for every profile (runtime-closure.json reviews each as `disable`).
+# Account screens, the switch that uploads session logs, product analytics, and
+# message ratings with the buttons that send them.
+- id: account-controller
+  disabled: true
+- id: ui-settings-session-log
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+- id: product-analytics
+  disabled: true
+- id: message-feedback
+  disabled: true
+- id: ui-message-feedback
+  disabled: true

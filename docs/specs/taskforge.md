@@ -1,233 +1,177 @@
 # Spec：Tack taskforge 出题插件（出题 · 解题 · 评分三部分）
 
-状态：v0.4 草案（2026-11-24），待确认后实施。2026-12-12：批处理已迁入 tack web，计算改走 `@tack/compute`（见 §3 的更新说明和 `normalization.md`）。
+状态：2026-12-28，按现有代码重写。阶段规格见 `question-flow.md` 与 `question-flow/`；批处理与计算的归属见 `normalization.md`；使用方法见 `packages/taskforge/README.md`。
 
-v0.4 相对 v0.3 的变更：
-- **流程照抄**：出题流程的阶段、交付物、检查、路由、评分逻辑与既定流程完全一致；给 agent 的提示词、要求、问题清单照抄原文，只去掉外部名称、把命令换成 Tack 工具（`packages/taskforge/guidance/flow/`）。各阶段的行为规格见 `question-flow.md` 与 `question-flow/`。
-- **用 molab 管理**：一道题是一个 molab 项目；评分专用内容放在同级的评分项目里；所有计算是 molab 的 experiment / run，经 molab executions 运行（molab → molq）；记录用 molab 知识文档。插件不再自己维护任务目录、不再直接调用 molq。
-- 保留：一个插件三部分、Tack 的 harness 层（可切换 Codex / Claude Code）、Harbor 题包格式、计算作业不依赖 Tack。
+早先的草案（v0.4，2026-11-24）把每道题做成一个 molab 项目、把评分内容放进同级评分项目、在作业里运行 molab 执行器。这个设计没有实施，不再有效。
 
 ## 0. 一句话
 
-`@tack/taskforge` 在 Tack 的 harness 上运行，按既定出题流程逐阶段出题、盲解、评分；题目的全部状态与计算都在 molab 里。
+`@tack/taskforge` 在 Tack 的 harness 上按既定流程逐阶段出题、盲解、评分；批处理在 `tack web` 里运行，计算经 `@tack/compute` 交给 molq，一道题的全部状态在它自己的任务目录里。
 
 | 层 | 负责 | 由谁提供 |
 |---|---|---|
-| 插件 | 出题、解题、评分三部分；各阶段的确定性工具与照抄的指导文字 | `@tack/taskforge`，写在 DSH 的插件系统上 |
-| harness | 主控与子 agent 用哪个 agent 运行 | Tack（Codex app-server / Claude Agent SDK） |
-| 记录与计算 | 项目、实验、运行、资产、知识文档；提交计算 | molab（远程执行经它的 molq 插件） |
-| 调度与平台 | 作业、镜像、集群 | molq 及其平台插件（平台细节只在 molq 与配置里） |
-| 题包 | 题目长什么样 | Harbor 任务格式 |
+| 插件 | 出题、解题、评分三部分；各阶段的确定性工具与指导文字 | `@tack/taskforge` |
+| 宿主 | 运行批处理，把条目绑定到 DSH 会话，监视作业，提供面板与命令行接口 | `tack web` 加载 `@tack/taskforge/dsh` |
+| harness | 主控与子 agent 用哪个 agent 运行 | `@tack/harness`（Codex app-server / Claude Agent SDK） |
+| 计算 | 提交、账本、取消、会话里的作业 | `@tack/compute` |
+| 调度与平台 | 作业、镜像、集群、额度、凭证 | molq（平台细节只在 molq 里） |
+| 记录 | 条目与每次尝试在 molab 工作台里可见 | `@tack/lab`，直接写 molab 的磁盘格式 |
+| 题包 | 题目长什么样 | Harbor 任务格式（schema 1.3） |
 
 ## 1. 目标与非目标
 
 ### 目标
 
-1. **流程完全一致**：阶段（Stage01–04、06–08，实时研究）、每阶段的输入输出与字段、程序检查与拒绝条件、路由与阈值规则、评分与版本规则，与 `question-flow/` 的阶段规格逐条一致。只有架构（§2）可以不同。
-2. **指导文字照抄**：主控、回答者、各阶段、各题型的提示词与要求原文照抄，只做两类替换：去掉外部名称；命令换成 Tack 工具名。不改写、不概括、不增删。
-3. **一个插件，三部分**：author（出题）、solve（解题）、grade（评分）共用插件内部的阶段代码；三部分可分别启用。
-4. **molab 管理**：题目、版本、盲解轮次、评分、审核记录都在 molab 的项目层级里，可浏览、可复跑、可追溯。
-5. **计算作业不依赖 Tack**：作业里只有任务镜像、molab 执行器、官方 agent CLI（解题时）和题包文件。
+1. **流程确定**：阶段（Stage01–04、06–08，实时研究）、每阶段的输入输出与字段、程序检查与拒绝条件、路由与阈值、评分与版本规则，按 `question-flow/` 的阶段规格执行。带 `validation.mode` 的计划任务另按 `question-flow/09-validation-plans.md`。只有架构（§2）可以有自己的设计。
+2. **指导文字只有一份**：主控、回答者、各阶段、各题型的要求都在 `packages/taskforge/guidance/flow/`；系统提示只指向这些文件并说明工具对应，不另写要求。
+3. **一个插件，三部分**：author、solve、grade 共用插件内部的阶段代码。
+4. **磁盘上的任务目录是唯一依据**：宿主重启、换会话、换账号之后，都从任务目录接着做。
+5. **计算作业不依赖 Tack**：作业里只有任务镜像、官方 agent CLI（解题时）和题包文件。
 6. **题包就是 Harbor 任务**。
-7. **逐阶段隔离验证**：每个阶段用固定输入与基准结果逐项对比，全部对齐后再端到端运行。
 
 ### 非目标
 
-- 不引用、不调用、不复制外部系统的代码；Tack 内不出现外部系统名称。
-- 不用 DSH 的 agent loop 或会话控制器作主控。
-- 插件不直接调用任何计算平台或 molq；不自建任务目录之外的状态。
+- 不用 DSH 的 agent loop 作主控。
+- 插件不直接调用 molq 或任何计算平台，不认识任何集群。
+- 不替操作员选择或轮换模型账号。
 
-## 2. 分层与架构映射
+## 2. 架构
 
-| 环节 | 流程要求 | Tack 的实现 |
+| 环节 | 实现 | 代码 |
 |---|---|---|
-| 主控 | 一个长期 agent 会话，按阶段调用确定性命令 | Tack harness 会话；确定性命令是插件工具 |
-| 阶段命令 | prepare / finalize / record / decide …，输出 JSON；拒绝时 `ready=false` | 同名工具与 action，参数与输出字段相同；拒绝原因文字相同 |
-| 任务目录 | inputs/、skillbank/、artifacts/<question_id>/vN/…、changelog/ … | **就是 molab 项目目录**：这些相对路径、文件名、字段、摘要算法照旧，放在项目目录下；molab 的 experiments/、knowledges/ 与之并列 |
-| 评分专用内容 | 题包 tests/、solution/、作者校准、评分记录；解题侧不可读 | 同级评分项目 `<项目>-grading`：完整 Harbor 题包（含 tests/、solution/）与评分运行都在这里；公开部分（instruction、environment）在题目项目里供解题运行使用 |
-| 回答者 | 宿主多 agent 机制的持续子 agent | harness 的子 agent 机制；taskforge_research dispatch 给出参数，bind 记录身份 |
-| 盲解执行服务 | 隔离沙箱运行官方 agent CLI，限时、封存提交、独立评分；写服务收据与每轮结果 | 题目项目下实验 `blind-vN`，每轮一个 run：工作流在任务镜像里运行官方 CLI（提示与配置照流程），提交登记为 run 资产；评分项目下实验 `grading-vN`，每轮一个 run，输入是该轮提交资产；taskforge_blind 按流程格式写服务收据、每轮结果、平台故障记录 |
-| 出题侧计算 | agent 在隔离计算环境里计算 | 题目或评分项目下的实验与 run，经 molab executions 运行 |
-| 完成闹钟 | 宿主监听器 + 事件投递 + ack | molab execution 结束后，插件监视器把通知作为下一条消息送入原会话；事件 id 与去重语义相同 |
-| 设计简报、审核、经验卡、重构记录 | 任务目录内的文件 | 照旧的文件，同时登记为 molab 知识文档（Plan / Observation / Finding / Report / Note），文档引用对应文件 |
-| 用户交互 | 对话中向用户提问 | 批量运行器的收件箱与决策记录 |
-| 进度页 | 任务目录内 HTML | 同一文件；可在 molab UI 中浏览 |
+| 主控 | 每个条目一个 harness 会话，长期使用，按阶段调用插件工具 | `src/batch/runner.ts` |
+| 阶段命令 | 插件工具的 action；拒绝时 `ready=false` 并给出原因。同一套命令也可用 `tack taskforge flow …` | `src/flow/`、`src/command.ts` |
+| 任务目录 | 流程规定的 `inputs/`、`skillbank/`、`artifacts/<question_id>/vN/{problems,trace,changelog}` | §5 |
+| 回答者 | harness 自带的子 agent；`taskforge_research` 的 dispatch 给出参数，bind 记录身份 | `src/flow/research.ts` |
+| 盲解执行服务 | 解题作业与评分作业分开；轮次、收据与结果由插件写 | `src/solve/`、`src/grade/` |
+| 验证计划 | `plan.ts` 决定下一步（纯函数），`pipeline.ts` 执行 | `src/solve/` |
+| 作业完成 | 监视器结算作业，把通知送入原会话 | `src/watch.ts` |
+| 用户交互 | 决定请求（`taskforge_decide`）与回复的收件箱 | `src/batch/runner.ts` |
+| 网页与命令行 | 同一个后端 `/api/tack/taskforge` | `src/web/`、`client/` |
 
-### 2.1 计算作业
-
-- molab 远程执行：计算节点运行 molab 执行器（`python -m molab.cli execute <run_dir>`），重建工作流后执行。任务镜像里没有 molab 时，由 molab 的 `--python` / `--preamble` 在作业开始时准备执行器（从配置给出的内部包源安装固定版本），镜像本身不改。
-- 解题 run：工作流的唯一任务是在 `/app` 下运行官方 agent CLI，输入是 instruction.md 加流程规定的运行说明（中英两段，原文照抄），CLI 配置照流程（推理强度、关闭网页搜索、关闭向用户提问、重试参数）；时限由 task.toml `agent.timeout_sec` 决定；只收集 `/app/outputs` 与 CLI 原始记录。
-- 评分 run：在独立作业里运行题包 tests/test.sh，输入是封存的提交资产，输出 reward 与评分日志。
-- 平台相关的一切（集群、镜像仓库、代理、内部包源）只在 molq 与配置里。
-
-## 2a. 三部分与阶段
+### 2.1 三部分与阶段
 
 | 部分 | 阶段与工具 |
 |---|---|
-| author（出题） | Stage01 taskforge_intake、Stage02 taskforge_brief、实时研究 taskforge_research、Stage03 taskforge_author、Stage06 taskforge_experience、Stage07 taskforge_reconstruct、Stage08 taskforge_publish |
-| solve（解题） | Stage04 的执行服务：taskforge_blind 启动解题 run（prepare / service-ready） |
-| grade（评分） | Stage04 的独立评分 run、record / decide / resolve-review 与路由；盲解后的整题审核记录 |
+| author（出题） | Stage01 `taskforge_intake`、Stage02 `taskforge_brief`、实时研究 `taskforge_research`、Stage03 `taskforge_author`、Stage06 `taskforge_experience`、Stage07 `taskforge_reconstruct`、Stage08 `taskforge_publish`；计算 `taskforge_compute`、镜像 `taskforge_image`、决定 `taskforge_decide` |
+| solve（解题） | Stage04 的执行服务 `taskforge_solve`：就绪收据、对照与盲解、状态、重评分 |
+| grade（评分） | Stage04 的记录与路由 `taskforge_blind`；轨迹导出 `taskforge_atif` |
 
-主控会话加载三部分；子 agent（回答者、审阅者）只加载各自需要的工具。
+### 2.2 批处理
 
-## 2b. 指导文字
+- 一个批处理由 manifest 描述，`tack web` 进程里的一个 `BatchRunner` 运行它。每个条目绑定一个 DSH 会话，每次尝试是该会话里 kind 为 `taskforge` 的后台作业。
+- `concurrency` 是同时打开的主控会话数。失败（`failed`）和停滞（`stalled`）的条目关闭会话、让出名额；回复后在原会话接着做。等人的条目（`needs-user`）保留名额。
+- 会话空闲、没有未结束的作业、也没有待送的通知时，运行器提醒主控继续，最多 `maxNudges` 次。
+- 引擎已经没有原来的对话时（resume 报告对话不存在），运行器记录 `session-lost`，另开新会话，从任务目录接手；其他 resume 错误仍按失败处理，保留原对话。
+- 已完成的条目不接受回复，接口明确拒绝。
+- 取消条目或停止批处理会在任务目录写 `stopped.json`，并取消它的作业。取消不了、照常结束的作业仍然结算入账，但计划不再启动新作业。人工重新运行或回复该条目时清除这个标记。
 
-`packages/taskforge/guidance/flow/`：照抄的流程总则（README.md）、各阶段指导（taskforge_intake/ … taskforge_publish/ 下的 skill/）、题型（skillbank/<题型>/<版本>/）、题型共创（skills/question-type-design/）、共同契约（contracts/）。任务绑定一个题型版本，复制进项目目录 `skillbank/`。主控的系统提示只指向这些文件并给出工具对应，不另写要求。
+### 2.3 作业与通知
+
+- 解题作业在 `/app` 下运行官方 agent CLI，输入是题面与 `environment/`；评分作业另起，运行 `tests/test.sh`，输入是封存的提交。两者互相看不到对方的私有内容。
+- 每个作业在 `<stateDir>/jobs/` 有一份记录，每条通知在 `<stateDir>/notices/` 有一份（`stateDir` 缺省为 `$TACK_HOME/question`）。
+- **轮次的身份是 `round.json` 的 `id`**，不是目录名：题包更换后目录名会重用。没有 `id` 的旧记录用题包摘要与提交时间对应。原轮次已经存档的作业不再改写任何轮次，只推动当前计划前进。
+- molq 的提交结果未知时，`@tack/compute` 返回没有 `ref` 的 `submitting` 作业。这算已接受：先以 `{run_id: <账本 id>}` 引用，真正的 `ref` 出现后换上。`failed` 且没有 `ref` 才是拒绝。
+- 账本里连续几次查不到的作业、以及账本报告 `lost` 的作业，都是终态。
+- 结算反复出错时有次数上限（`SETTLE_ATTEMPTS`），到达后轮次记为终态，并发一次通知。
+- 通知先于终态标记写入，编号由内容决定，重复结算不会重复通知。宿主接受该轮消息后才算送达。
+
+### 2.4 评分的可信边界
+
+- 从解题作业取回的只有指定的输出（提交、agent 日志、`solver.json`、用时记录）。作业目录里的 `verification/`、`round.json` 或任何像成绩的文件都不进入轮次目录。
+- 每个评分作业写自己的 `verification/<运行编号>/`，成绩只从 `round.json` 的 `verifier_run` 指向的目录读取。旧轮次的 `verification/verifier/` 布局仍可读。
+- 评分作业没有运行（平台故障）与评分器有缺陷是两回事，见 `question-flow/09-validation-plans.md` §4。
 
 ## 3. DSH 只用插件系统
 
-> **2026-12-12 更新（`docs/specs/normalization.md` 阶段 3）：本节部分作废。**
-> - 批处理不再跑在独立的 `tack` 进程里，而是由 `@tack/taskforge/dsh` 在 `tack web` 里运行。
-> - 每个批处理条目绑定一个 DSH 会话，条目的每次尝试都是该会话里 kind 为 `taskforge` 的后台作业，会话右侧栏显示 Taskforge 标签页。
-> - `tack taskforge batch ...` 改成 `tack web` 的客户端（`/api/tack/taskforge`）。
-> - 计算统一走 `@tack/compute`：插件不再直接调用 molq，集群配置也只在 `compute.json` 里。
-> - 主控 agent 仍然运行在 Tack 的 harness 上（Codex 或 Claude Code），不使用 DSH 的 agent loop，所以下面"不用的部分"里关于 agent loop 的约定仍然有效。
+- 用到的部分：cordis 的插件加载与服务、`defineTool` 形式的工具、会话与后台作业、右侧栏标签页。
+- 不用的部分：DSH 的 agent loop、preset、子 agent 工具。主控运行在 `@tack/harness` 上。
+- 只有 harness 层驱动 agent、引用 agent SDK；`@tack/taskforge` 不引用 `@openai/*` 或 `@anthropic-ai/claude-agent-sdk`。
 
-### 用到的部分
-
-- cordis 的插件加载、`inject`、配置 schema（`cordis.patch.yml` 组合）、事件、timer；
-- `defineTool` 形式的工具定义；
-- 插件的提示片段。
-
-### 不用的部分
-
-- DSH 的 agent loop、preset、session controller；
-- DSH 的子 agent 工具、ask-user 工具、web 主控。
-
-### 宿主与约束变化
-
-`tack` 进程负责：
-- 加载插件图；
-- 用所选 harness 启动会话；
-- 把插件的工具、指令和钩子接到 harness 上。
-
-`AGENTS.md` 里的 "Tack drives no subagent itself and wraps no SDK"（`architecture.test.ts`）要改为：
-- 只有 harness 层可以驱动 agent、引用 `@openai/*` 或 `@anthropic-ai/claude-agent-sdk`；
-- 插件不得引用这些包。
-
-## 4. harness 层（Tack 提供）
+## 4. harness 层（`@tack/harness`）
 
 harness 层做两件事：
-- 在宿主上跑**交互会话**：出题主控、答疑者、审稿人等；
+- 在宿主上跑**交互会话**：主控、答疑者、审稿人；
 - 为计算作业生成**无界面运行的描述**：盲解。
 
 ### 4.1 交互会话接口
 
-```ts
-interface Harness {
-  readonly id: "codex" | "claude-code" | string;
-  start(spec: SessionSpec): Promise<Session>;
-  resume(sessionId: string, spec: SessionSpec): Promise<Session>;
-  headless(spec: HeadlessSpec): HeadlessLaunch;   // §4.5
-}
-
-interface SessionSpec {
-  cwd: string;
-  model: string;
-  effort?: string;
-  instructions: string;        // 由插件指令片段装配而成
-  tools: ToolBridge;           // 插件工具，经 MCP 暴露
-  permissions: "full" | "workspace-write" | "read-only";
-  roles?: RoleSpec[];          // 插件声明的子 agent 角色
-  env?: Record<string, string>;
-  record: string;              // 会话原始记录写到哪里
-}
-
-interface Session {
-  id: string;
-  send(message: string): Promise<Turn>;
-  interrupt(): Promise<void>;
-  status(): SessionStatus;               // running | idle | waiting-user | failed
-  events: AsyncIterable<HarnessEvent>;   // 工具调用前后、轮次结束、子 agent 启停
-}
-```
+接口以 `packages/harness/src/types.ts` 为准：`Harness` 有 `start`、`resume`、`headless`；`Session` 有 `send`、`interrupt`、`status`、`on`、`close`。`send` 在该轮结束时返回 `Turn`（`completed` / `interrupted` / `failed`，失败时带引擎自己的 `errorCode`）。
 
 ### 4.2 两个实现
 
 | | codex | claude-code |
 |---|---|---|
-| 交互会话 | 官方 `codex app-server` 协议，复用 `@tack/codex` 的 wire 代码 | Claude Agent SDK |
-| 插件工具 | MCP（`mcp_servers`） | MCP（`mcpServers`） |
-| 指令 | developer instructions | `systemPrompt` 追加 |
-| 子 agent | Codex 自带的 `spawn_agent` / `followup_task` | SDK 的 agents（Task 工具） |
+| 交互会话 | 官方 `codex app-server` 协议 | Claude Agent SDK |
+| 插件工具 | MCP | MCP |
+| 子 agent | Codex 自带 | SDK 的 agents |
 | 无界面运行（作业内） | `codex exec --json …` | `claude -p --output-format stream-json …` |
-| 原始记录 | rollout JSONL | 会话 JSONL / stream-json |
 
-### 4.3 工具桥、事件、通知
+### 4.3 工具桥与事件
 
-**工具桥**
-- Tack 为每个交互会话起一个本地 MCP 服务，原样暴露插件工具：名字、描述、参数 schema 都不变。
-- 返回值的文本给模型，结构化部分写进记录。
-
-**事件**
-
-harness 事件统一为以下几类，以 cordis 事件发给插件：
-- `tool.before` / `tool.after`
-- `turn.end`
-- `subagent.start` / `subagent.end`
-- `session.end`
-
-**后台通知**
-
-计算作业结束、盲解结束时，Tack 用 `session.send` 把消息送回对应会话：
-- 会话忙时排队；
-- 宿主重启后按记录补送；
-- 每条只送一次。
+- 宿主为交互会话提供本地 MCP 服务，原样暴露插件工具的名字、描述与参数 schema。
+- 会话事件统一为 `turn.start`、`turn.end`、`tool.before`、`tool.after`、`subagent.start`、`subagent.end`、`message`，以 cordis 事件 `harness/event` 发给插件。
 
 ### 4.4 记录与 ATIF
 
-- 交互会话和盲解作业带回的原始记录都原样保存。
-- 由 `@tack/trajectory` 按 harness 选转换器，导出 ATIF：子 agent 嵌套，继承的上下文不重复计数，用 Harbor 校验器校验。
+- 会话记录目录按 Harbor 的 agent 日志布局保存。
+- `exportAtif` 用 Harbor 自己的转换器导出 ATIF，再用 Harbor 自己的校验器校验；需要一个装有 Harbor 的 Python（`harborPython`）。
 
 ### 4.4a 模型账号
 
-- 会话可指定一个模型账号（端点 + 凭证），做法照 wagent 的 API 账号：
-  - Codex：用 `-c` 配一个受管 provider，所有 API 账号共用同一个 provider id（`tack_api`），凭证只放在子进程环境变量里。因为 Codex 会记住线程创建时的 provider 名，共用同一个 id，同一线程才能换到别的 API 账号上 resume。
-  - Claude Code：`ANTHROPIC_BASE_URL` 加 `ANTHROPIC_AUTH_TOKEN`（bearer）或 `ANTHROPIC_API_KEY`（x-api-key）；内部网关另开 Claude Code 自带的网关兼容开关。
-- 不指定账号时用 CLI 自己的登录。用 CLI 自己登录开始的 Codex 线程，之后只能继续用这个登录。
-- **选账号、换账号不是 Tack 的功能**：由操作员改配置（比如在 wagent 里加账号，配置里写 `{"wagent": "<账号 id>"}`），Tack 只跟随配置：
-  - 解题作业每次提交时重新读配置；
-  - 批量运行器监视配置文件，`controllerAccount` 一变，就在当前轮次结束后用新账号 resume 同一会话；
-  - 额度用尽时不在原账号上重试，停下来等操作员换账号，换好后自动接着做。
+- 主控用 `controllerAccount`，解题作业用 `solver.account`；不指定时用 CLI 自己的登录。凭证只进子进程环境，不进命令行、配置文件或记录。
+- 选账号、换账号由操作员改配置。解题作业每次提交时读取；批处理运行器在当前轮次结束后用新账号 resume 同一会话。
+- 额度用尽由 harness 的 `isQuotaTurn` 判断。条目停在 `needs-user`，换账号后自动接着做；普通限流按服务故障重试。
 
-### 4.5 作业内无界面运行的描述（不依赖 Tack）
+### 4.5 作业内无界面运行的描述
 
-`harness.headless(spec)` 不启动任何进程，只返回一份纯数据，由解题部分放进 molq 作业。它包括：
-- **agent CLI**：名字、版本，以及安装方式（镜像里预装，或启动时从固定版本的安装包安装）；
-- **命令行**：例如 `codex exec --json -m <model> …`，题面从 `/app/instruction.md` 读入；
-- **配置文件和环境变量**：模型端点、代理、`CODEX_HOME` / `CLAUDE_CONFIG_DIR`，以及作业里的密钥引用；
-- **原始记录的输出路径**：例如 `/logs/agent/`，作业结束后作为 artifact 取回。
+`headless(spec)` 不启动任何进程，只返回纯数据：CLI 名称、命令行、标准输入文件、环境变量、需要的密钥名、需要预先放置的文件、日志目录。作业里只运行官方 CLI。
 
-作业里运行的只有官方 CLI，Tack 只在宿主上生成描述、取回记录。
+## 5. 磁盘布局
 
+批处理目录所在（或工作目录所在）的 molab 工作区里：
 
-## 5. 题包：Harbor 任务格式
+```
+projects/taskforge/
+  work/<batch>/<item>/<task_id>/     任务目录
+  experiments/<batch>/runs/item=<id>/
+    executions/eNN/                  一次主控会话
+    knowledges/                      design-brief.md（Note）、delivery.md（Report）
+  experiments/<batch>/assets/        每个已发布的题包
+```
 
-题包目录结构、task.toml 字段与检查规则按 `question-flow/03-author.md`（必需路径 7 项、resource.json 结构、task.toml 规则）。完整题包在评分项目；公开部分在题目项目。
+任务目录：
 
-## 6. 逐阶段隔离验证
+| 路径 | 内容 |
+|---|---|
+| `inputs/`、`skillbank/`、`artifacts/<question_id>/vN/` | 流程规定的文件 |
+| `artifacts/…/vN/trace/validation/service/<mode>/round-NN/` | 轮次：`round.json`、提交、日志、`verification/<运行编号>/` |
+| `inputs/experience/.record.lock` | 任务记录的互斥锁 |
+| `decisions.jsonl`、`records/`、`atif/` | 决定请求、主控会话记录、轨迹 |
+| `stopped.json` | 人工停止的标记 |
+| `work/validation-archive/`、`work/scales/` | 换题包之前的存档与规模快照 |
 
-按 `question-flow.md` §5：
-- 每个阶段准备固定输入夹具（快速测试材料：LJ 团簇），先运行基准实现产生基准结果（只读夹具，放在 Tack 仓库外的测试数据目录；运行基准实现时不在其源码树写入任何文件），再运行 Tack 对应工具，逐项比较：确定性项逐字段/逐字节；时间、UUID、绝对路径、run_id 归一化后比较；依赖模型的内容比较结构与必含要素。
-- 负例按各阶段规格的拒绝用例全部覆盖，拒绝原因一致。
-- 顺序：Stage01 → 实时研究 → Stage02 → Stage03 → Stage04（确定性层用手写收据与结果；端到端层同一冻结题包各跑一轮）→ Stage06 → Stage07 → Stage08。全部对齐后端到端各跑一次 LJ，比较产出的题目。
+- 设计简报用 `Note`，不用 `Plan`：molab 的 Plan 只能追加，而简报会随 Stage02 重做而替换。
+- **锁**：锁文件写明持有者的进程、主机与令牌，跨进程互斥，同一进程内可重入。持有者已退出、超过 10 分钟，或是旧版本留下的空文件时，可以接管。
+- **题包摘要**：已发布的题包只有一种摘要（`src/flow/digest.ts` 的 `stagePackageDigest`，不计 `__pycache__` 与 `.pyc`），发布时去掉这些缓存。旧任务里包含缓存的摘要仍能通过核对。
 
-## 7. 已定事项（2026-11-24）
+### 5.1 保留期限
 
-1. **评分内容隔离**：完整题包（含 tests/、solution/）、作者校准与评分 run 放在同级评分项目 `<项目>-grading`；解题 run 与题目项目的 molab 作用域看不到它；主控（作者）可读写两者。与 reproduce 方法的 criteria 项目同理。
-2. **molab 执行器进入作业**：任务镜像不改；作业开始时由 molab 的 `--python` / `--preamble` 从配置给出的内部包源安装固定版本的 molab。作业里没有 Tack。
-3. **阶段文件位置**：流程规定的 inputs/、skillbank/、artifacts/、changelog/ 等直接放在 molab 项目目录下，与 experiments/、knowledges/ 并列。
-4. **扩展 molab 知识类**：molab 新增知识类插件入口（entry point 组 `molab.knowledge_classes`，与已有的 CLI / server / UI 插件入口并列）；插件注册的类与内置类走同一套 frontmatter 字段校验与 `molab validate` 规则，类名不得与内置类重名。题目插件随附 Python 包 `molab-question`，注册：
-   - `QuestionBrief`：Stage02 设计简报（字段取自 QuestionDesignBrief.json），来源绑定简报文件；
-   - `QuestionReview`：题包审核与整题科学审核（审核种类、对象版本与摘要、结论 accept / rewrite / stop 或 publish / reconstruct / repair）；
-   - `BlindVerdict`：Stage04 每轮结果与决策（轮次、得分、路由、绑定的题包摘要与配置摘要），必须锚定评分 run 的资产；
-   - `ExperienceCard`：Stage06 经验卡（来源绑定字段照流程）；
-   - `ReconstructionDesign`：Stage07 设计收据与新版本说明。
-   阶段文件仍是流程规定的文件，知识文档链接它们，供 molab 浏览、检索与校验。
+`<stateDir>` 里已处理的作业（`handled: true`）与已送达的通知（有 `deliveredAt`）不再是任何判断的依据，任务需要的内容都已写进任务目录。旧记录由 `tack tidy` 清理。未处理的作业不能删除。
 
-## 8. 实施顺序与要删除的东西
+## 6. 题包
 
-1. 删除：插件自建任务目录与 `taskforge_task / taskforge_package / taskforge_compute / taskforge_image / taskforge_inquiry / taskforge_review / taskforge_decide` 等不符合流程的工具；直接调用 molq 的代码；英文的自拟审核问题与提示。
-2. 新建：molab 客户端接入（复用 `@tack/research` 的 molab 客户端）；按阶段实现 taskforge_intake、taskforge_research、taskforge_brief、taskforge_author、taskforge_blind、taskforge_experience、taskforge_reconstruct、taskforge_publish；解题与评分的 molab 工作流。
-3. 每实现一个阶段即做 §6 的隔离对比，通过后再做下一阶段。
-4. 端到端：LJ 快速题；之后 CREMP。
+目录结构、`task.toml` 字段与检查规则见 `question-flow/03-author.md`；多文件文本提交（`terminal-v1`）见 `question-flow/09-validation-plans.md`。
+
+## 7. 验证
+
+- 单元测试：`tests/unit/taskforge*.test.ts`，夹具在 `tests/taskforge-fixtures.ts` 与 `tests/fixtures/`。计算、harness 与 ATIF 转换器都用替身，不提交作业，也不调用模型。
+- 各阶段的确定性行为与拒绝原因对照 `question-flow/` 的规格检查。
+
+## 8. 停放的部分
+
+`packages/taskforge/molab`（Python 包 `molab-question`，向 molab 注册 `QuestionBrief`、`QuestionReview`、`BlindVerdict`、`ExperienceCard`、`ReconstructionDesign` 五个知识类）来自早先的设计。现在没有代码使用它，也不随插件发布。保留源码，不维护，不要在新代码里依赖它。
+
+## 11. 约束
+
+**Q1 平台中立。** `packages/taskforge/src` 与 `packages/harness/src` 不出现任何计算平台名称或镜像仓库地址，由 `scripts/check-taskforge-neutral.ts` 检查（`npm run lint:taskforge`）。

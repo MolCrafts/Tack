@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { splitRelations } from "./relations.js";
 import { parseDoc } from "./files.js";
 import { slugify } from "./protocol.js";
+import { entityDir } from "./workspace.js";
 
 async function entries(dir: string, files = false) {
   const children = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -49,11 +50,14 @@ export async function readRunView(root: string, project: string, experiment: str
   execution?: string;
 }) {
   const base = join(root, "projects", slugify(project), "experiments");
-  const slug = slugify(experiment);
   if (!match.workflowRun && !match.parameters) return undefined;
-  for (const name of slug ? [slug] : await entries(base)) {
+  // One directory by its name. Earlier versions gave a name without Latin letters several, at random.
+  const named = [];
+  if (slugify(experiment) === "") {
+    for (const entry of await entries(base)) if ((await document(join(base, entry, "index.md")))?.record.name === experiment) named.push(entry);
+  } else named.push(basename(entityDir(base, experiment)));
+  for (const name of named) {
     const experimentDir = join(base, name);
-    if (!slug && (await document(join(experimentDir, "index.md")))?.record.name !== experiment) continue;
     const runs = join(experimentDir, "runs");
     for (const run of await entries(runs)) {
       const dir = join(runs, run);

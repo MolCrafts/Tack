@@ -1,0 +1,1 @@
+In /app, read inputs/a.txt and inputs/b.txt (one signed decimal integer per line). Write the sum of all records to outputs/total.txt and the number of records including zeros to outputs/count.txt. Each file must contain one decimal integer followed by a newline. Supply exactly these two files.

@@ -8,7 +8,8 @@
  * over the session's MCP bridge (./tools.ts).
  */
 import { LlmAdapter, type GenerateOptions, type LlmModelInfo, type StreamChunk } from "@deepseek-ai/dsh-llm";
-import type { HarnessEvent, Session, SessionSpec, Turn } from "@tack/harness";
+import type { HarnessEvent, Session, Turn, TurnUsage } from "@tack/harness";
+import { knownAfter, stepMessage, textOf } from "./conversation.js";
 import { HarnessSessions, type Engine } from "./sessions.js";
 
 export const ROUTES: Record<Engine, string> = { codex: "Codex", "claude-code": "Claude Code" };
@@ -16,43 +17,14 @@ export const ROUTES: Record<Engine, string> = { codex: "Codex", "claude-code": "
 /** The id a route uses for "the engine's own default model". */
 export const DEFAULT_MODEL = "default";
 
+/** A step is one text message: DSH turns the images of a conversation into text that says where each is. */
+const TEXT_ONLY = { inputModalities: ["text"] as const };
+
 /** What the adapter needs from its plugin. */
 export interface AdapterDeps {
   sessions: HarnessSessions;
   /** Models the engine offers (Codex: its login's `model/list`). */
   models(engine: Engine): Promise<readonly { id: string; name?: string }[]>;
-}
-
-/** The user's text since the agent last answered (what this step must send). */
-export function pendingInput(messages: GenerateOptions["messages"]): string {
-  let start = messages.length;
-  while (start > 0 && messages[start - 1]!.role !== "assistant") start -= 1;
-  return messages
-    .slice(start)
-    .filter((message) => message.role === "user")
-    .map((message) => textOf(message.content))
-    .filter((text) => text !== "")
-    .join("\n\n");
-}
-
-/** Earlier conversation, for an engine that joins mid-conversation (a switched session). */
-export function transcript(messages: GenerateOptions["messages"]): string {
-  let end = messages.length;
-  while (end > 0 && messages[end - 1]!.role !== "assistant") end -= 1;
-  const lines = messages.slice(0, end).flatMap((message) => {
-    if (message.role !== "user" && message.role !== "assistant") return [];
-    const text = textOf(message.content);
-    return text === "" ? [] : [`${message.role === "user" ? "User" : "Assistant"}: ${text}`];
-  });
-  return lines.join("\n\n");
-}
-
-function textOf(content: unknown): string {
-  if (!Array.isArray(content)) return typeof content === "string" ? content : "";
-  return content
-    .map((block: { type?: string; text?: string }) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
-    .filter((text) => text !== "")
-    .join("\n");
 }
 
 /** The system prompt DSH assembled (a one-shot `system`, else the leading system message). */
@@ -93,8 +65,12 @@ export class MainAdapter extends LlmAdapter {
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     const engine = provider as Engine;
     const listed = await this.deps.models(engine).catch(() => []);
-    const head: LlmModelInfo = { provider, id: DEFAULT_MODEL, name: `${ROUTES[engine] ?? provider} default` };
-    return [head, ...listed.filter((model) => model.id !== DEFAULT_MODEL).map((model) => ({ provider, id: model.id, name: model.name ?? model.id }))];
+    const head: LlmModelInfo = { provider, id: DEFAULT_MODEL, name: `${ROUTES[engine] ?? provider} default`, ...TEXT_ONLY };
+    return [head, ...listed.filter((model) => model.id !== DEFAULT_MODEL).map((model) => ({ provider, id: model.id, name: model.name ?? model.id, ...TEXT_ONLY }))];
+  }
+
+  override resolveModel(provider: string, model: string) {
+    return Promise.resolve({ provider, id: model, name: model, ...TEXT_ONLY });
   }
 
   async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -105,28 +81,46 @@ export class MainAdapter extends LlmAdapter {
       yield { type: "finish", reason: { kind: "error", failure: { message: `${ROUTES[engine]} does not serve ${options.purpose} requests`, code: "AUXILIARY_UNSUPPORTED" } } } as StreamChunk;
       return;
     }
+    if (options.signal?.aborted) {
+      yield ABORTED;
+      return;
+    }
     const model = options.model === DEFAULT_MODEL ? undefined : options.model;
     const effort = options.reasoningEffort;
-    const input = pendingInput(options.messages);
+    const instructions = systemOf(options);
     const bound = await this.deps.sessions.bind({
       dshSessionId: options.sessionId === undefined ? undefined : String(options.sessionId),
       engine,
       ...(model !== undefined && { model }),
       ...(effort !== undefined && { effort: String(effort) }),
-      instructions: systemOf(options),
+      instructions,
     });
-    const earlier = bound.fresh ? transcript(options.messages) : "";
-    const message = earlier === "" ? input || "Continue." : `Conversation so far (you are joining it now):\n\n${earlier}\n\n---\n\n${input || "Continue."}`;
+    const message = stepMessage(options.messages, instructions, bound.known);
     try {
-      yield* runTurn(bound.session, message, options.signal);
+      yield* runTurn(bound.session, message, options.signal, () => this.deps.sessions.delivered(bound, knownAfter(options.messages, instructions)));
     } finally {
       if (bound.ephemeral) await this.deps.sessions.release(bound);
     }
   }
 }
 
-/** Drive one native turn and translate its events into stream chunks. */
-export async function* runTurn(session: Session, message: string, signal?: AbortSignal): AsyncGenerator<StreamChunk> {
+const ABORTED = { type: "finish", reason: { kind: "aborted", failure: { message: "interrupted", code: "ABORTED" } } } as StreamChunk;
+
+/** DSH counts cached input beside `inputTokens`; the harness layer counts it inside. */
+function usageChunk(usage: TurnUsage): StreamChunk {
+  const read = usage.cachedInputTokens ?? 0;
+  const written = usage.cacheWriteInputTokens ?? 0;
+  const inputTokens = Math.max(0, (usage.inputTokens ?? 0) - read - written);
+  return { type: "usage", usage: { inputTokens, outputTokens: usage.outputTokens ?? 0, ...(read > 0 && { cacheReadTokens: read }), ...(written > 0 && { cacheWriteTokens: written }) } } as StreamChunk;
+}
+
+/**
+ * Drive one native turn and translate its events into stream chunks. An abort of
+ * `signal`, even one before the turn starts, stops the turn. `delivered` is
+ * called once it is certain that the native conversation holds the message: the
+ * agent acted on it, or its turn began and ended with the engine still there.
+ */
+export async function* runTurn(session: Session, message: string, signal?: AbortSignal, delivered?: () => Promise<void>): AsyncGenerator<StreamChunk> {
   const queue: (HarnessEvent | { type: "settled"; turn?: Turn; error?: unknown })[] = [];
   let wake: (() => void) | undefined;
   const push = (item: (typeof queue)[number]): void => {
@@ -134,9 +128,7 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
     wake?.();
   };
   const off = session.on(push);
-  const onAbort = (): void => void session.interrupt().catch(() => {});
-  signal?.addEventListener("abort", onAbort, { once: true });
-  session.send(message).then(
+  session.send(message, signal).then(
     (turn) => push({ type: "settled", turn }),
     (error: unknown) => push({ type: "settled", error }),
   );
@@ -144,6 +136,13 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
   let reasoningOpen = false;
   let reasoningText = "";
   let pending: string | undefined;
+  let began = false;
+  let told = false;
+  const holds = async (): Promise<void> => {
+    if (told) return;
+    told = true;
+    await delivered?.();
+  };
   const reasoning = function* (text: string): Generator<StreamChunk> {
     if (!reasoningOpen) {
       reasoningOpen = true;
@@ -157,6 +156,8 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
       while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
       wake = undefined;
       const event = queue.shift()!;
+      if (event.type === "turn.start") began = true;
+      if (event.type === "message" || event.type === "tool.before" || event.type === "subagent.start") await holds();
       if (event.type === "message") {
         if (pending !== undefined) yield* reasoning(`${pending}\n\n`);
         pending = event.text;
@@ -175,6 +176,7 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
       if (event.type !== "settled") continue;
       if (reasoningOpen) yield { type: "block-end", index: 0, block: { type: "reasoning", text: reasoningText } } as StreamChunk;
       const turn = event.turn;
+      if (turn?.status === "completed" || (began && turn !== undefined && session.status() !== "failed")) await holds();
       if (event.error !== undefined || turn === undefined) {
         const text = event.error instanceof Error ? event.error.message : String(event.error ?? "the turn ended without a result");
         yield { type: "finish", reason: { kind: signal?.aborted ? "aborted" : "error", failure: { message: text, code: signal?.aborted ? "ABORTED" : "HARNESS_FAILED" } } } as StreamChunk;
@@ -187,17 +189,13 @@ export async function* runTurn(session: Session, message: string, signal?: Abort
         yield { type: "text-delta", index, text: answer } as StreamChunk;
         yield { type: "block-end", index, block: { type: "text", text: answer } } as StreamChunk;
       }
-      if (turn.usage !== undefined) {
-        const cached = turn.usage.cachedInputTokens ?? 0;
-        yield { type: "usage", usage: { inputTokens: Math.max(0, (turn.usage.inputTokens ?? 0) - cached), outputTokens: turn.usage.outputTokens ?? 0, ...(cached > 0 && { cacheReadTokens: cached }) } } as StreamChunk;
-      }
+      if (turn.usage !== undefined) yield usageChunk(turn.usage);
       if (turn.status === "completed") yield { type: "finish", reason: { kind: "stop" } } as StreamChunk;
-      else if (turn.status === "interrupted" || signal?.aborted) yield { type: "finish", reason: { kind: "aborted", failure: { message: "interrupted", code: "ABORTED" } } } as StreamChunk;
+      else if (turn.status === "interrupted" || signal?.aborted) yield ABORTED;
       else yield { type: "finish", reason: { kind: "error", failure: { message: turn.error ?? "the turn failed", code: "HARNESS_FAILED" } } } as StreamChunk;
       return;
     }
   } finally {
     off();
-    signal?.removeEventListener("abort", onAbort);
   }
 }

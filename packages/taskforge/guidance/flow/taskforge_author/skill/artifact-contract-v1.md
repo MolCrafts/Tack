@@ -30,7 +30,7 @@ grader；这些测试不是目标题的参考答案。
 
 ## 作者参考解与科学判断
 
-主控依据用户要求与题型Skill决定是否准备参考解或复现实验。没有Oracle开关或作者预求满分的程序前置；旧require_author_oracle字段兼容读取但不控制验收。solution/solve.sh始终是可选工件；若提供，真实说明来源、公开输入依赖及验证范围。
+当 validation.repeats 已设置时，准备私有 build/Dockerfile、solution/baseline.sh 和 solution/solve.sh。使用 taskforge_image build 构建 build 目录，将返回的完整摘要镜像引用写入 task.toml。禁止把凭证、私有文件或求解代码写入 Dockerfile。无 repeats 的旧题复评与只出题流程可以省略参考解。
 
 没有作者参考解仍需独立评分与有意义的校准，不能把格式校准冒称满分解。挑战可达性、科学难度和科研价值由材料及实际验证证据判断，低分不能独立证明题目成立。结构齐全也不等于科学审核通过。
 
@@ -42,12 +42,14 @@ grader；这些测试不是目标题的参考答案。
 
 通用题包目录不变：`environment/` 是唯一公开文件装载源；`tests/` 仅送入独立评分沙盒，
 `solution/` 仅供出题侧 Oracle 使用。不得将完整题包或个人存储挂载到解题沙盒。
-预构建镜像必须是无本题评分器、答案和私有数据的干净基础环境；不接受题包内 Dockerfile/Compose。
+预构建镜像必须是无本题评分器、答案和私有数据的干净基础环境；Dockerfile 只可放在私有 build/ 下。
 
 生成 `task.toml` 时必须包含以下配置（source 与题面约定的实际答案目录一致）：
 
 ```toml
 schema_version = "1.3"
+artifacts = [{source = "/app/outputs", destination = "outputs"}]
+
 [task]
 name = "org/question-name"
 
@@ -55,7 +57,8 @@ name = "org/question-name"
 workdir = "/app"
 docker_image = "registry.example/image@sha256:<immutable-digest>"
 
-artifacts = [{source = "/app/outputs", destination = "outputs"}]
+[agent]
+timeout_sec = 600
 
 [verifier]
 environment_mode = "separate"

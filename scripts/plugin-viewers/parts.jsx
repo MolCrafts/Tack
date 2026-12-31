@@ -56,6 +56,7 @@ import {
   Clock,
   Shield,
   Funnel,
+  ChartNetwork,
 } from "lucide";
 import { menuKey, menuOffset } from "./menu.ts";
 import style from "./parts.css";
@@ -86,6 +87,7 @@ const icons = {
   back: ArrowLeft,
   compute: Cpu,
   taskforge: ListChecks,
+  footage: ChartNetwork,
   plus: Plus,
   minus: Minus,
   search: Search,
@@ -102,8 +104,8 @@ const icons = {
   more: Ellipsis,
   settings: SlidersHorizontal,
   research: FlaskConical,
-  autodev: Workflow,
-  superagent: Bot,
+  spur: Workflow,
+  rein: Bot,
   "pull-request": GitPullRequest,
   branch: GitBranch,
   fit: Scan,
@@ -213,7 +215,7 @@ export function Legend() {
 export function tone(status = "") {
   const key = String(status).toLowerCase().replace(/[-_]/g, " ");
   if (["running", "in progress", "finalizing", "reviewing", "working"].includes(key)) return "accent";
-  if (["done", "completed", "succeeded", "landed", "met", "ready", "watching"].includes(key)) return "success";
+  if (["done", "completed", "succeeded", "merged", "met", "ready", "watching"].includes(key)) return "success";
   if (
     [
       "failed",
@@ -232,9 +234,11 @@ export function tone(status = "") {
   return "neutral";
 }
 export function Pill({ status, color = tone(status), dot = true, children }) {
+  const glyph =
+    color === "success" ? "check" : color === "danger" ? "close" : color === "warning" ? "clock" : null;
   return (
     <span className="tv-pill tv-label" data-tone={color}>
-      {dot && <i />}
+      {dot && (glyph ? <Icon name={glyph} size={11} stroke={2.4} /> : <i />)}
       <span className="tv-clip">{children ?? status}</span>
     </span>
   );
@@ -397,11 +401,33 @@ export function Table({ columns, rows }) {
     </table>
   );
 }
-export function Tabs({ tabs, value, onChange }) {
+export function Tabs({ tabs, value, onChange, label = "View" }) {
+  function onKeyDown(e, index) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const next =
+      e.key === "ArrowRight"
+        ? (index + 1) % tabs.length
+        : e.key === "ArrowLeft"
+          ? (index - 1 + tabs.length) % tabs.length
+          : e.key === "Home"
+            ? 0
+            : tabs.length - 1;
+    onChange(tabs[next]);
+    e.currentTarget.parentElement.children[next]?.focus();
+  }
   return (
-    <div className="tv-tabs">
-      {tabs.map((tab) => (
-        <button key={tab} aria-pressed={tab === value} onClick={() => onChange(tab)}>
+    <div className="tv-tabs" role="tablist" aria-label={label}>
+      {tabs.map((tab, index) => (
+        <button
+          key={tab}
+          type="button"
+          role="tab"
+          aria-selected={tab === value}
+          tabIndex={tab === value ? 0 : -1}
+          onKeyDown={(e) => onKeyDown(e, index)}
+          onClick={() => onChange(tab)}
+        >
           {tab}
         </button>
       ))}
@@ -491,19 +517,27 @@ export function ContextMenu({ anchor, items, close }) {
   }
   return (
     <div ref={menu} className="tv-context" popover="manual" role="menu" aria-label={anchor.label} onKeyDown={navigate}>
-      {items.map(({ label, icon, action }) => (
+      {items.map(({ label, icon, action, role, detail }) => (
         <button
           key={label}
           type="button"
           role="menuitem"
+          data-role={role}
           tabIndex={-1}
           onClick={() => {
             close();
             action();
           }}
         >
-          <Icon name={icon} />
-          {label}
+          {icon && <Icon name={icon} />}
+          {detail ? (
+            <span>
+              <b>{label}</b>
+              {detail}
+            </span>
+          ) : (
+            label
+          )}
         </button>
       ))}
     </div>

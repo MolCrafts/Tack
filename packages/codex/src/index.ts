@@ -13,6 +13,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { z } from "zod";
 import { NO_START_CAPABILITIES, assertUsableCwd, type ResolvedSubagentStartRequest, type SubagentProvider, type SubagentRun } from "@deepseek-ai/dsh-subagent";
+import { AGENT_ORDER, type AgentOrder } from "@tack/devkit";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordTarget } from "./record.js";
@@ -29,15 +30,19 @@ const ConfigSchema = z
   .object({
     /** Provider name on `ctx.subagents`. */
     providerName: z.string().min(1).default("codex"),
+    /** Who this provider's agents are, told to them before every task: a row of its own with instructions is a specialist (@tack/rein). */
+    instructions: z.string().min(1).optional(),
     /** Codex model; omitted, the account's Codex default applies. */
     model: z.string().min(1).optional(),
-    /** Reasoning effort; omitted, Codex's configured effort applies. */
+    /** Reasoning effort; omitted, Codex's configured effort applies. A spur run says its own (`args.effort`). */
     effort: z.enum(EFFORTS).optional(),
     /**
      * never: Codex's own sandbox, no approvals. approve-for-me: workspace
      * writes, escalations auto-reviewed. dangerously-bypass-approvals-and-sandbox: no limits.
      */
     permissionMode: z.enum(Object.keys(PERMISSION_MODES) as [PermissionMode, ...PermissionMode[]]).default("never"),
+    /** Hold every run of this provider to Codex's read-only sandbox, whatever `permissionMode` says. */
+    readOnly: z.boolean().default(false),
     /** Entries layered over the subprocess service's scrubbed environment. */
     env: z.record(z.string(), z.string()).default({}),
     /** Grace in milliseconds between termination signals at teardown. */
@@ -102,17 +107,25 @@ class CodexProvider implements SubagentProvider {
   start(request: ResolvedSubagentStartRequest): Promise<SubagentRun> {
     const cwd = assertUsableCwd("codex", "child cwd", request.cwd);
     const target = recordTarget(cwd, this.config.activityDir);
+    const order = request.label === undefined ? undefined : (this.ctx as unknown as { bail(event: string, label: string): AgentOrder | undefined }).bail(AGENT_ORDER, request.label);
     return startCodexRun(request, {
       cwd,
-      ephemeral: target.kind === "directory",
+      // One that may have to be gone on with later is kept by Codex.
+      ephemeral: target.kind === "directory" && order?.started === undefined,
       ...(this.config.model !== undefined && { model: this.config.model }),
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
+      ...(this.config.instructions !== undefined && { instructions: this.config.instructions }),
       permissionMode: this.config.permissionMode,
-      // The session the work belongs to: shell-only workers name it to `tack compute` and other Tack commands.
+      ...((this.config.readOnly || order?.readOnly === true) && { readOnly: true }),
+      // The session the work belongs to: shell-only workers name it to Tack commands.
       env: { ...codexCredentialEnv(this.config.env), ...this.config.env, TACK_SESSION_ID: String(request.parent.session.id) },
       disposeGraceMs: this.config.disposeGraceMs,
+      ...(order !== undefined && { order }),
+      onUnmet: (what) => this.ctx.logger.warn(`codex "${this.name}": ${what}`),
       retries: this.config.retries,
       onRetry: (attempt, delayMs, reason) => this.ctx.logger.warn(`codex "${this.name}": retry ${attempt}/${this.config.retries} in ${Math.round(delayMs / 1000)}s: ${reason}`),
+      // Whoever runs many workers at once (spur) sees from this how many the service can take.
+      onRequest: (served) => void (this.ctx as unknown as { emit(event: string, served: boolean): void }).emit("tack/model-request", served),
       spawn: (spec) => this.ctx.subprocess.spawn(spec),
       report: (summary) => {
         const { stopReason, model, usage, diagnostic, untrustedHooks } = summary;

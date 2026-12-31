@@ -1,0 +1,54 @@
+/* Research plugin styles — zero literal colors, 100% @tack/ui tokens and rem typography. */
+.tv .rs-graph-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--tack-canvas);
+}
+.tv .rs-graph-head {
+  flex: none;
+  padding: var(--s3) var(--s5) var(--s2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  border-bottom: var(--edge);
+  background: var(--tack-canvas);
+}
+.tv .rs-graph-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.tv .rs-triage-slot {
+  display: flex;
+  flex: none;
+  min-height: 0;
+}
+.tv .rs-prose-card {
+  background: var(--tack-canvas);
+  border: var(--edge);
+  border-radius: var(--r2);
+  padding: var(--s3) var(--s4);
+}
+.tv .rs-prose-card article {
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+@container (max-width: 960px) {
+  .tv .rs-triage-slot {
+    display: none;
+  }
+}
+@container (max-width: 720px) {
+  .tv .rs-graph-head {
+    padding: var(--s2) var(--s3);
+  }
+  .tv .rs-graph-head .mc-headline {
+    font-size: 0.9375rem;
+    line-height: 1.3125rem;
+  }
+}

@@ -28,14 +28,19 @@
     "packages/mcp/src",
     "packages/attach/src",
     "packages/attach/scripts",
-    "packages/autodev/src",
+    "packages/spur/src",
     "packages/devkit/src",
     "packages/compute/src",
+    "packages/footage/src",
     "packages/ui/src",
     "packages/harness/src",
     "packages/lab/src",
     "packages/main/src",
     "packages/taskforge/src",
-    "packages/superagent/src"
+    "packages/rein/src"
+  ],
+  "exclude": [
+    "node_modules",
+    "scripts/plugin-viewers/globals.d.ts"
   ]
 }

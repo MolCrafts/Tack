@@ -52,7 +52,13 @@ function Item({ entry, refresh }) {
               Send
             </button>
             {live.has(item.status) && (
-              <IconButton icon="stop" label="Cancel item" disabled={busy} onClick={() => act({ action: "cancel", ...at })} />
+              <IconButton
+                icon="stop"
+                label="Cancel item"
+                data-role="destructive"
+                disabled={busy}
+                onClick={() => act({ action: "cancel", ...at })}
+              />
             )}
           </div>
         </form>

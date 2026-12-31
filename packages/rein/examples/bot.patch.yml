@@ -1,0 +1,22 @@
+# Switch Rein's GitHub bot on:
+#   tack web --patch bot.patch.yml
+# Secrets stay in files (mode 600) and are read on every use; those not named
+# here come from Tack's credential store (`tack auth set REIN_GITHUB_…`).
+- id: tack-rein
+  config:
+    bot:
+      enabled: true
+      repos: [your-org/your-repo]
+      # For another GitHub App, change the trigger, bot login and App ID together.
+      trigger: "@mokoton"
+      auth: app
+      botLogin: "mokoton[bot]"
+      github:
+        appId: 6200989
+        privateKeyFile: ~/.config/tack/rein/mokoton.pem
+        # webhookSecretFile: ~/.config/tack/rein/webhook-secret
+      effort: high
+      maxWorkers: 2
+      pollIntervalMs: 30000
+      webhookPath: ""            # poll only; "/rein/github" with webhookSecretFile for webhooks
+      resumeOnStart: true        # carry on with unfinished tasks after a restart

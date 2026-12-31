@@ -37,11 +37,11 @@
 | `execution.question_type` | 是 | 非空字符串 | 存储去空白后的值；程序不解释其含义 |
 | `execution.profile` | 否，缺省为 `"default"` | 非空字符串 | 存储去空白后的值 |
 | `requirements` | 否，缺省为 `{}` | 对象 | 原样保留，但删除键 `require_author_oracle`（旧 Oracle 字段只作记录，不产生执行约束） |
-| `validation` | 否，缺省为 `{}` | 对象 | 只输出以下键，其他键全部丢弃（例如 `max_author_reviews`） |
+| `validation` | 否，缺省为 `{}` | 对象 | 只接受以下键与计划字段（`09-validation-plans.md` §2），出现其他键即拒绝；已停用的 `max_reviews`、`max_author_reviews` 仍可出现，丢弃 |
 | `validation.workflow` | 否，缺省为 `"research-loop-v2"` | 只能是 `research-loop-v2` | 原样 |
 | `validation.analysis_threshold` | 否，缺省为 0.6 | 数值（布尔值不算），有限，且在 [0,1] 闭区间内 | 一律转成浮点数（例如 1 存为 1.0） |
 | `validation.hint_enabled` | 否，缺省为 false | 必须是布尔值 false；true 或非布尔值都报错 | false |
-| `validation.max_blind_rounds` | 否 | 整数（布尔值不算），且 ≥ 1 | **只在请求中出现时才写入**。程序不补默认值 3；契约文档写的"默认三轮"由后续阶段解释 |
+| `validation.max_blind_rounds` | 否 | 整数（布尔值不算），且 ≥ 1 | calibration 计划缺省写入 3；evaluation 计划不接受该键 |
 | `researcher` | 否，缺省为 `{}` | 对象 | 只保留以下键，未知键静默丢弃；即使 mode 为 `author-and-validate`，这些键也都不是必填 |
 | `researcher.harness` / `model` / `model_env` / `model_source` / `api_key_env` / `base_url_env` | 否 | 出现时必须是非空字符串 | 存储去空白后的值。`model` 是 Agent 确认的不透明标识，程序不推断、不替换 |
 | `researcher.timeout_sec` | 否 | 正整数（布尔值不算） | 原样 |
@@ -121,7 +121,7 @@
    - `execution`：`{mode, question_type, profile}`
    - `research_process`：固定为 `"live-inquiry-v1"`。这是新任务进入实时研究协议的开关。
    - `requirements`：规范化后的结果
-   - `validation`：`{workflow, analysis_threshold(浮点), hint_enabled}`，外加可选的 `max_blind_rounds`
+   - `validation`：`{workflow, analysis_threshold(浮点), hint_enabled}`，以及计划字段（`09-validation-plans.md` §2）
    - `researcher`：规范化后的结果
    - `brief`：
      - `provided` 时为 `{mode:"provided", stored:"inputs/brief/<源名>", files:[...]}`
@@ -714,7 +714,7 @@ CLI 的输出约定：
 - question-config.json 全文；不同实现的绝对路径前缀需要归一化。
 - skillbank/manifest.json 全文，及其文件摘要。
 - materials、brief、source-package、skillbank 的快照目录树：文件名的序号前缀、文件内容、`files` 清单的排序和摘要。
-- 规范化规则：threshold 转浮点、max_blind_rounds 仅在提供时出现、requirements 去掉 Oracle 键、researcher 白名单、未知 validation 键被丢弃。
+- 规范化规则：threshold 转浮点、max_blind_rounds 仅在提供时出现、requirements 去掉 Oracle 键、researcher 白名单、未知 validation 键被拒绝（已停用的两个键除外）。
 - environment-config.json 的规范化结果。
 - input-manifest.json（Stage01）的全部字段，以及 manifest_sha256 的计算方法。
 - 指定节点号和固定时钟时的 Snowflake 编码。这一项需要注入时间，否则只比较位域结构：节点号位、序列位、单调递增。

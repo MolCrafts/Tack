@@ -1,12 +1,17 @@
 /**
  * @tack/devkit: what Tack's development plugins share. A plain library, not a
- * plugin. Both @tack/autodev and @tack/superagent run inside `tack web`; their
+ * plugin. Both @tack/spur and @tack/rein run inside `tack web`; their
  * terminal commands reach it through ./web-client.ts, and the server side
  * opens a native session for every run through ./sessions.ts, so whatever a
  * terminal starts is a conversation the browser lists and follows. Every
- * worker they start follows Judicious (./judicious.ts).
+ * worker they start follows Judicious (./judicious.ts), and child processes run
+ * through ./process.ts.
  */
-export { CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, discoverWeb, startWeb, webApi, webInstances, type WebInstance, webLogPath } from "./web-client.js";
-export { agentOf, openSession, type SessionHost } from "./sessions.js";
+export { type AuthState, CommandError, type CommandContext, type WebClientDeps, type WebConnection, connectWeb, defaultWebClientDeps, discoverWeb, login, originOf, readAuth, startWeb, webApi, webInstances, type WebInstance, webLogPath } from "./web-client.js";
+export { expandHome, resolveTackHome, TACK_HOME_DIR_NAME, TACK_HOME_ENV } from "./home.js";
+export { projectDir, projectRoot, WORK_ROOT } from "./project-dir.js";
+export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost, TEARDOWN } from "./sessions.js";
+export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
+export { AGENT_ORDER, type AgentEvent, type AgentOrder, type Tokens } from "./agent-order.js";
+export { type Activity, type ActivityKind, commandOf, follow, type Outcome, report, reportNative } from "./activity.js";
 export { JUDICIOUS_ROOT, judiciousGuidance } from "./judicious.js";
-export { REVIEW_SERVICE, type Reviewer, type ReviewRequest, type Finding, type Feedback } from "./review.js";

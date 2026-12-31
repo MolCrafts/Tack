@@ -1,41 +1,14 @@
 /**
- * One Codex app-server connection carrying one ephemeral thread and its
- * turns (one, or more when a turn died on a transient service failure).
- *
- * Every shape on this wire comes from `src/protocol/`, generated from the
- * installed Codex by `scripts/protocol.mjs`, so a Codex upgrade that changes
- * the protocol surfaces here as a type error rather than a runtime surprise.
- * The shared JSON-RPC line transport owns framing and correlation; this module
- * owns the product methods, the unattended answers to server requests, and
- * what a finished turn means.
+ * What a `@tack/codex` run needs of its app-server connection: permission
+ * modes, which failures pass by themselves, the thread the run asked for, and
+ * the log of what Codex did. The connection itself (framing, turns, unattended
+ * answers) is the one Tack shares, `@tack/harness/codex`.
  */
 import type { Readable, Writable } from "node:stream";
-import { JsonRpcLineTransport, JsonRpcResponseError } from "@deepseek-ai/dsh-sdk-protocol";
-import type { InitializeParams } from "./protocol/InitializeParams.js";
-import type { HooksListParams } from "./protocol/v2/HooksListParams.js";
-import type { HooksListResponse } from "./protocol/v2/HooksListResponse.js";
-import type { InitializeResponse } from "./protocol/InitializeResponse.js";
-import type { ServerRequest } from "./protocol/ServerRequest.js";
-import type { ApplyPatchApprovalResponse } from "./protocol/ApplyPatchApprovalResponse.js";
-import type { ExecCommandApprovalResponse } from "./protocol/ExecCommandApprovalResponse.js";
-import type { CommandExecutionRequestApprovalResponse } from "./protocol/v2/CommandExecutionRequestApprovalResponse.js";
-import type { DynamicToolCallResponse } from "./protocol/v2/DynamicToolCallResponse.js";
-import type { ErrorNotification } from "./protocol/v2/ErrorNotification.js";
-import type { FileChangeRequestApprovalResponse } from "./protocol/v2/FileChangeRequestApprovalResponse.js";
-import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotification.js";
-import type { McpServerElicitationRequestResponse } from "./protocol/v2/McpServerElicitationRequestResponse.js";
-import type { PermissionsRequestApprovalResponse } from "./protocol/v2/PermissionsRequestApprovalResponse.js";
-import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.js";
-import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.js";
-import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.js";
-import type { ThreadTokenUsageUpdatedNotification } from "./protocol/v2/ThreadTokenUsageUpdatedNotification.js";
-import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.js";
-import type { Turn } from "./protocol/v2/Turn.js";
-import type { TurnCompletedNotification } from "./protocol/v2/TurnCompletedNotification.js";
-import type { TurnError } from "./protocol/v2/TurnError.js";
-import type { TurnStartParams } from "./protocol/v2/TurnStartParams.js";
-import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.js";
-import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
+import { type AgentOrder, commandOf, report } from "@tack/devkit";
+import { CodexConnection, turnErrorCode, type HooksListParams, type HooksListResponse, type JsonValue, type ThreadItem, type ThreadStartParams, type TurnError, type TurnOutcome, type TurnStartParams } from "@tack/harness/codex";
+
+export type { TurnOutcome } from "@tack/harness/codex";
 
 /** Unattended permission modes, each a fixed set of `thread/start` fields. */
 export const PERMISSION_MODES = {
@@ -49,6 +22,9 @@ export const PERMISSION_MODES = {
 
 export type PermissionMode = keyof typeof PERMISSION_MODES;
 
+/** An agent that may only read: Codex's own sandbox holds it to that, and nobody lets it out. */
+const READ_ONLY = { approvalPolicy: "never", sandbox: "read-only" } as const satisfies Pick<ThreadStartParams, "approvalPolicy" | "sandbox">;
+
 /** What the thread runs with: Codex settings fill whatever is omitted. */
 export interface ThreadOptions {
   cwd: string;
@@ -57,37 +33,27 @@ export interface ThreadOptions {
   model?: string;
   effort?: TurnStartParams["effort"];
   permissionMode: PermissionMode;
+  /** Reads only, whatever `permissionMode` says. */
+  readOnly?: boolean;
+  /** Who the agent is, before every task (Codex's developer instructions). */
+  instructions?: string;
 }
+
+const settingsOf = ({ cwd, model, permissionMode, readOnly, instructions }: ThreadOptions) => ({
+  cwd,
+  ...(model !== undefined && { model }),
+  ...(instructions !== undefined && { developerInstructions: instructions }),
+  ...(readOnly === true ? READ_ONLY : PERMISSION_MODES[permissionMode]),
+});
 
 /** One thing Codex did in the workspace, for the run's activity log. */
 export type Activity =
   | { kind: "command"; command: string; cwd: string; status: string; exitCode: number | null }
   | { kind: "file"; path: string; change: string; status: string };
 
-/** How a turn ended, with everything a diagnostic needs. */
-export interface TurnOutcome {
-  status: Turn["status"];
-  /** The final answer, else the latest partial one, else the latest unphased message. */
-  answer?: string;
-  error?: TurnError;
-  usage?: ThreadTokenUsage;
-}
-
-/** The answer to each server request an unattended run can receive. */
-type Answer =
-  | CommandExecutionRequestApprovalResponse
-  | FileChangeRequestApprovalResponse
-  | PermissionsRequestApprovalResponse
-  | ToolRequestUserInputResponse
-  | McpServerElicitationRequestResponse
-  | DynamicToolCallResponse
-  | ApplyPatchApprovalResponse
-  | ExecCommandApprovalResponse;
-
 /** A turn-level error message, its Codex error code, and the model, in one line. */
 export function describeTurnError(error: TurnError, model: string | undefined): string {
-  const info = error.codexErrorInfo;
-  const code = info === null ? undefined : typeof info === "string" ? info : Object.keys(info)[0];
+  const code = turnErrorCode(error);
   const facts = [code && `code: ${code}`, model && `model: ${model}`].filter(Boolean).join("; ");
   const details = error.additionalDetails ? ` — ${error.additionalDetails}` : "";
   return `${error.message}${details}${facts ? ` (${facts})` : ""}`;
@@ -111,75 +77,90 @@ export function isTransient(error: TurnError | undefined): boolean {
   return TRANSIENT_TEXT.test(`${error.message} ${error.additionalDetails ?? ""}`);
 }
 
-/** The message of a JSON-RPC error response, else of any error. */
 export function errorMessage(error: unknown): string {
-  if (error instanceof JsonRpcResponseError) return error.message;
   return error instanceof Error ? error.message : String(error);
 }
 
 export class CodexAppServer {
-  private readonly transport: JsonRpcLineTransport;
+  private readonly connection: CodexConnection;
   private readonly declined: string[] = [];
-  private threadId?: string;
-  private turnId?: string;
-  /** Notifications for a turn whose id `turn/start` has not returned yet. */
-  private readonly early: { method: string; params: Record<string, unknown> }[] = [];
-  private turnDone?: PromiseWithResolvers<Turn>;
-  private finalAnswer?: string;
-  private partialAnswer?: string;
-  private unphasedAnswer?: string;
-  private lastError?: TurnError;
-  private usage?: ThreadTokenUsage;
   private readonly activity: Activity[] = [];
+  private threadId?: string;
   /** The model Codex actually runs, from `thread/start`. */
   model?: string;
 
+  /** `agent`: the run's id, under which what it does is reported as it happens. */
   constructor(
     stdout: Readable,
     stdin: Writable,
-    private readonly permissionMode: PermissionMode,
+    private readonly agent?: string,
+    /** Told of every model request: whether it was served, or failed and is perhaps tried again. */
+    requested?: (served: boolean) => void,
+    /** Told that the agent is at work. */
+    heard?: AgentOrder["heard"],
   ) {
-    this.transport = new JsonRpcLineTransport(stdout, stdin);
-    this.transport.onRequest((method, params) => Promise.resolve(this.answer(method, params)));
-    this.transport.onNotification((method, params) => this.observe(method, params));
+    this.connection = new CodexConnection(stdout, stdin, {
+      activity: (method) => {
+        if (method === "thread/tokenUsage/updated") requested?.(true);
+        else if (method === "error") requested?.(false);
+        heard?.({ type: "alive" });
+      },
+      declined: (what) => void this.declined.push(what),
+      item: (event, item) => {
+        this.reportItem(item, event === "completed");
+        if (event === "started" && item.type === "commandExecution") {
+          heard?.({ type: "command_start", text: item.command });
+          return;
+        }
+        if (event !== "completed") return;
+        this.recordItem(item);
+        if (item.type === "commandExecution") heard?.({ type: "command", text: item.command });
+        else if (item.type === "agentMessage") heard?.({ type: "message", text: item.text.slice(0, 500) });
+      },
+    });
   }
 
   /** The `initialize` / `initialized` handshake. */
-  async initialize(version: string, signal: AbortSignal): Promise<InitializeResponse> {
-    const params: InitializeParams = {
-      clientInfo: { name: "tack", title: "Tack", version },
-      capabilities: { experimentalApi: false, requestAttestation: false },
-    };
-    this.transport.start();
-    const response = (await this.transport.request("initialize", params, signal)) as InitializeResponse;
-    this.transport.notify("initialized");
-    await this.transport.flush();
-    return response;
+  initialize(version: string, signal: AbortSignal): Promise<void> {
+    return this.connection.initialize({ version }, signal);
   }
 
   /** The models this Codex login is offered (`model/list`), with the default marked. */
   async listModels(signal: AbortSignal): Promise<{ id: string; isDefault: boolean }[]> {
-    const response = (await this.transport.request("model/list", {}, signal)) as { data?: { id?: string; model?: string; isDefault?: boolean; hidden?: boolean }[] };
+    const response = await this.connection.request<{ data?: { id?: string; model?: string; isDefault?: boolean; hidden?: boolean }[] }>("model/list", {}, { signal });
     return (response.data ?? []).flatMap((entry) => {
       const id = entry.id ?? entry.model;
       return id === undefined || entry.hidden === true ? [] : [{ id, isDefault: entry.isDefault === true }];
     });
   }
 
+  /** How hard `model` can think, as Codex lists it; undefined when it does not say. */
+  async effortsOf(model: string, signal: AbortSignal): Promise<readonly string[] | undefined> {
+    const response = await this.connection.request<{ data?: { id?: string; model?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] }[] }>("model/list", { includeHidden: true }, { signal });
+    return response.data?.find((entry) => entry.id === model || entry.model === model)?.supportedReasoningEfforts?.map(({ reasoningEffort }) => reasoningEffort);
+  }
+
+  /** Go on in a thread that Codex kept from an earlier run. */
+  async resumeThread(threadId: string, options: ThreadOptions): Promise<void> {
+    const { thread, model } = await this.connection.resumeThread({ threadId, ...settingsOf(options) });
+    this.threadId = thread.id;
+    this.model = model;
+  }
+
+  /** The thread the run is in, once it has one. */
+  get thread(): string | undefined {
+    return this.threadId;
+  }
+
   /** Create the run's thread. */
   async startThread(options: ThreadOptions, signal: AbortSignal): Promise<void> {
-    const params: ThreadStartParams = {
-      cwd: options.cwd,
-      ephemeral: options.ephemeral,
-      ...(options.model !== undefined && { model: options.model }),
-      ...PERMISSION_MODES[options.permissionMode],
-    };
-    const response = (await this.transport.request("thread/start", params, signal)) as ThreadStartResponse;
-    if (response.thread.ephemeral !== options.ephemeral) {
-      throw new Error(`codex: app-server created a ${response.thread.ephemeral ? "ephemeral" : "persisted"} thread; asked for the other`);
+    const params: ThreadStartParams = { ephemeral: options.ephemeral, ...settingsOf(options) };
+    const { thread, model } = await this.connection.startThread(params, signal);
+    if (thread.ephemeral !== options.ephemeral) {
+      throw new Error(`codex: app-server created a ${thread.ephemeral ? "ephemeral" : "persisted"} thread; asked for the other`);
     }
-    this.threadId = response.thread.id;
-    this.model = response.model;
+    this.threadId = thread.id;
+    this.model = model;
   }
 
   /**
@@ -188,46 +169,22 @@ export class CodexAppServer {
    * not trusted is skipped without a word; this makes that visible.
    */
   async untrustedHooks(signal: AbortSignal): Promise<string[]> {
-    const params: HooksListParams = { threadId: this.requireThread() };
-    const response = (await this.transport.request("hooks/list", params, signal)) as HooksListResponse;
+    const params: HooksListParams = { threadId: this.threadId };
+    const response = await this.connection.request<HooksListResponse>("hooks/list", params, { signal });
     return response.data.flatMap((entry) =>
       entry.hooks.filter((hook) => hook.enabled && (hook.trustStatus === "untrusted" || hook.trustStatus === "modified")).map((hook) => `${hook.key} (${hook.trustStatus})`),
     );
   }
 
-  /** Submit the task and wait for this turn's terminal notification. */
-  async runTurn(
-    texts: readonly string[],
-    options: { effort?: TurnStartParams["effort"]; outputSchema?: JsonValue },
-    signal: AbortSignal,
-  ): Promise<TurnOutcome> {
-    const threadId = this.requireThread();
-    this.forgetTurn();
-    this.turnDone = Promise.withResolvers<Turn>();
-    const params: TurnStartParams = {
-      threadId,
-      input: texts.map((text) => ({ type: "text", text, text_elements: [] })),
-      ...(options.effort !== undefined && { effort: options.effort }),
-      ...(options.outputSchema !== undefined && { outputSchema: options.outputSchema }),
-    };
-    const started = (await this.transport.request("turn/start", params, signal)) as TurnStartResponse;
-    this.turnId = started.turn.id;
-    for (const { method, params: early } of this.early.splice(0)) this.observe(method, early);
-    const turn = await raceAbort(this.turnDone.promise, signal);
-    const answer = this.finalAnswer ?? this.partialAnswer ?? this.unphasedAnswer;
-    const error = turn.error ?? (turn.status === "completed" ? undefined : this.lastError);
-    return {
-      status: turn.status,
-      ...(answer !== undefined && answer.trim() !== "" && { answer }),
-      ...(error != null && { error }),
-      ...(this.usage !== undefined && { usage: this.usage }),
-    };
+  /** Submit the task and wait for this turn's end; an abort interrupts the turn and rejects. */
+  runTurn(texts: readonly string[], options: { effort?: TurnStartParams["effort"]; outputSchema?: JsonValue }, signal: AbortSignal): Promise<TurnOutcome> {
+    return this.connection.runTurn(texts, options, signal);
   }
 
   /** The best answer observed so far, as content (for a cancelled or failed run). */
   answerSoFar(): { type: "text"; text: string }[] {
-    const answer = this.finalAnswer ?? this.partialAnswer ?? this.unphasedAnswer;
-    return answer === undefined || answer.trim() === "" ? [] : [{ type: "text", text: answer }];
+    const { answer } = this.connection.progress();
+    return answer === undefined ? [] : [{ type: "text", text: answer }];
   }
 
   /** Commands Codex ran and files it changed, in order. */
@@ -240,124 +197,27 @@ export class CodexAppServer {
     return this.declined;
   }
 
-  /** Best-effort remote cancellation; process teardown stays authoritative. */
-  interrupt(): void {
-    if (this.threadId === undefined || this.turnId === undefined) return;
-    this.transport.request("turn/interrupt", { threadId: this.threadId, turnId: this.turnId }).catch(() => {});
-  }
-
   close(): void {
-    this.transport.close();
+    this.connection.close();
   }
 
-  /** Nothing of an earlier turn may stand in for the next one's id, answer or error. */
-  private forgetTurn(): void {
-    this.turnId = undefined;
-    this.finalAnswer = undefined;
-    this.partialAnswer = undefined;
-    this.unphasedAnswer = undefined;
-    this.lastError = undefined;
-  }
-
-  private requireThread(): string {
-    if (this.threadId === undefined) throw new Error("codex: no thread; call startThread first");
-    return this.threadId;
-  }
-
-  /** Answer a server request without a human: decline anything that needs one. */
-  private answer(method: string, params: Record<string, unknown>): Answer {
-    const request = { method, params } as ServerRequest;
-    switch (request.method) {
-      case "item/commandExecution/requestApproval":
-        this.declined.push(`command: ${request.params.command ?? "(unnamed)"}`);
-        return { decision: "decline" };
-      case "item/fileChange/requestApproval":
-        this.declined.push("file change");
-        return { decision: "decline" };
-      case "item/permissions/requestApproval":
-        this.declined.push("additional permissions");
-        return { permissions: {}, scope: "turn" };
-      case "item/tool/requestUserInput":
-        this.declined.push("user input");
-        return { answers: {} };
-      case "mcpServer/elicitation/request":
-        this.declined.push(`MCP input (${request.params.serverName})`);
-        return { action: "decline", content: null, _meta: null };
-      case "item/tool/call":
-        this.declined.push(`client tool ${request.params.tool}`);
-        return { contentItems: [{ type: "inputText", text: "This client provides no tools." }], success: false };
-      case "applyPatchApproval":
-        this.declined.push("patch");
-        return { decision: "abort" };
-      case "execCommandApproval":
-        this.declined.push(`command: ${request.params.command.join(" ")}`);
-        return { decision: "abort" };
-      default:
-        throw new Error(`codex: unsupported app-server request ${JSON.stringify(method)}`);
+  private reportItem(item: ThreadItem, over: boolean): void {
+    const { agent } = this;
+    if (agent === undefined) return;
+    const said = { id: `${agent}/${item.id}`, agent };
+    const ended = (ok: boolean, ms?: number | null) => (over ? { outcome: ok ? ("ok" as const) : ("failed" as const), ...(ms != null && { ms }) } : {});
+    if (item.type === "commandExecution") report({ ...said, ...commandOf(item.command), ...ended(item.exitCode === 0, item.durationMs) });
+    else if (item.type === "mcpToolCall") report({ ...said, kind: "tool", plugin: item.server, name: item.tool, ...ended(item.error === null, item.durationMs) });
+    else if (item.type === "fileChange" && over) {
+      item.changes.forEach((change, n) => report({ ...said, id: `${said.id}/${n}`, kind: "file", name: change.kind.type, ...ended(item.status === "completed") }));
     }
   }
 
-  private observe(method: string, params: Record<string, unknown>): void {
-    if (params.threadId !== undefined && params.threadId !== this.threadId) return;
-    const turnId = typeof params.turnId === "string" ? params.turnId : turnOf(method, params);
-    if (turnId !== undefined && this.turnDone !== undefined && this.turnId === undefined) {
-      this.early.push({ method, params });
-      return;
-    }
-    if (turnId !== undefined && turnId !== this.turnId) return;
-    switch (method) {
-      case "item/completed":
-        this.recordItem(params as ItemCompletedNotification);
-        return;
-      case "error": {
-        const notice = params as ErrorNotification;
-        if (!notice.willRetry) this.lastError = notice.error;
-        return;
-      }
-      case "thread/tokenUsage/updated":
-        this.usage = (params as ThreadTokenUsageUpdatedNotification).tokenUsage;
-        return;
-      case "turn/completed":
-        this.turnDone?.resolve((params as TurnCompletedNotification).turn);
-        return;
-      default:
-        return;
-    }
-  }
-
-  private recordItem({ item }: ItemCompletedNotification): void {
+  private recordItem(item: ThreadItem): void {
     if (item.type === "commandExecution") {
       this.activity.push({ kind: "command", command: item.command, cwd: String(item.cwd), status: item.status, exitCode: item.exitCode });
-      return;
+    } else if (item.type === "fileChange") {
+      for (const change of item.changes) this.activity.push({ kind: "file", path: change.path, change: change.kind.type, status: item.status });
     }
-    if (item.type === "fileChange") {
-      for (const change of item.changes) {
-        this.activity.push({ kind: "file", path: change.path, change: change.kind.type, status: item.status });
-      }
-      return;
-    }
-    if (item.type !== "agentMessage") return;
-    if (item.phase === "final_answer") this.finalAnswer = item.text;
-    else if (item.phase === "partial_answer") this.partialAnswer = item.text;
-    else if (item.phase === null) this.unphasedAnswer = item.text;
-  }
-}
-
-/** The turn id a `turn/*` notification carries inside its `turn`. */
-function turnOf(method: string, params: Record<string, unknown>): string | undefined {
-  if (!method.startsWith("turn/")) return undefined;
-  const turn = params.turn as { id?: unknown } | undefined;
-  return typeof turn?.id === "string" ? turn.id : undefined;
-}
-
-async function raceAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
-  const aborted = Promise.withResolvers<never>();
-  const onAbort = (): void => aborted.reject(signal.reason instanceof Error ? signal.reason : new Error("codex: aborted"));
-  signal.addEventListener("abort", onAbort, { once: true });
-  try {
-    return await Promise.race([pending, aborted.promise]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
   }
 }

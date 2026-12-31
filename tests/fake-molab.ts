@@ -9,11 +9,14 @@ import { withRelations, type Relation } from "../packages/lab/src/relations.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+/** molab's states of an attempt (`workspace/domain.py`, `ExecutionStatus`). */
+export type FakeStatus = "queued" | "running" | "finalizing" | "succeeded" | "failed" | "cancelled" | "interrupted" | "stopped";
+
 export interface FakeExecution {
   id: string;
   runId: string;
   mode: string;
-  status: string;
+  status: FakeStatus;
   createdAt: string;
   log?: string;
   finishedAt?: string | null;
@@ -45,7 +48,7 @@ export interface FakeMolab {
   /** Create an experiment and a run under the served project; returns their ids. */
   seedRun(params?: Record<string, unknown>): { experiment: string; run: string };
   link(path: string, target: string, role: Relation["role"]): void;
-  settle(run: string, execution: string, status: string): void;
+  settle(run: string, execution: string, status: FakeStatus): void;
   /** Put an ordinary workspace file in place (a worker's product). */
   plantFile(relPath: string): void;
   /** What `GET /api/projects/{p}/experiments/{id}/workflow/dry-run` answers for an experiment (until set: 404, no workflow stored). */
@@ -159,7 +162,7 @@ export async function startFakeMolab(root = "/tmp/fake-ws/projects/polymer"): Pr
           backend: a.executor.backend, errorMessage: a.error?.message })),
       })) });
     }
-    if (method === "GET" && path === "/api/workspace/scope") return send(200, { name: context().projects[0]?.name });
+    if (method === "GET" && path === "/api/workspace/scope") return send(200, { id: context().projects[0]?.id, name: context().projects[0]?.name });
     if (method === "GET" && path === "/api/workspace/context") return send(200, context());
 
     if ((m = path.match(/^\/api\/projects\/([^/]+)\/experiments\/([^/]+)\/workflow\/dry-run$/)) && method === "GET") {

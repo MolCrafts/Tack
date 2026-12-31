@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { readDoc, renderDoc, writeAtomic } from "./files.js";
+import { type Doc, parseDoc, peekRecord, renderDoc, writeAtomic } from "./files.js";
 import { slugify } from "./protocol.js";
 import { type Relation, splitRelations, withRelations } from "./relations.js";
 
@@ -54,6 +54,8 @@ export interface PlanSummary {
   segments: number;
   /** Pass back as `base` to append to exactly this text. */
   revision: string;
+  /** Why its text cannot be read, when it cannot: only the name of the file is known then. */
+  problem?: string;
 }
 
 export interface PlanView extends PlanSummary {
@@ -98,7 +100,7 @@ function hostDir(root: string, host: string | undefined): { dir: string; host: s
   const dir = resolve(root, raw);
   const rel = relative(root, dir);
   if (rel.startsWith("..") || isAbsolute(rel)) throw new PlanError("bad-request", `host ${raw} is outside the workspace`);
-  const type = readDoc(join(dir, "index.md"))?.record.type;
+  const type = peekRecord(join(dir, "index.md"))?.type;
   if (typeof type !== "string" || !HOST_KINDS.includes(type)) throw new PlanError("not-found", `${raw} is not a workspace, project, experiment or run folder`);
   return { dir, host: toPosix(rel) || "." };
 }
@@ -111,7 +113,7 @@ export function defaultPlanHost(root: string, cwd: string): string {
   let current = resolve(cwd);
   const top = resolve(root);
   while (current === top || current.startsWith(`${top}${sep}`)) {
-    const type = readDoc(join(current, "index.md"))?.record.type;
+    const type = peekRecord(join(current, "index.md"))?.type;
     if (typeof type === "string" && HOST_KINDS.includes(type)) return toPosix(relative(top, current)) || ".";
     if (current === top) break;
     current = dirname(current);
@@ -154,8 +156,17 @@ export function planSegments(narrative: string): PlanSegment[] {
   return segments;
 }
 
+/** A Plan's file parsed; one that is no YAML document says so, with its place. */
+function docOf(root: string, path: string, text: string): Doc {
+  try {
+    return parseDoc(text);
+  } catch (error) {
+    throw new PlanError("bad-request", `the frontmatter of ${toPosix(relative(root, path))} cannot be read; repair the file: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 function view(root: string, path: string, text: string): PlanView {
-  const doc = readDoc(path)!;
+  const doc = docOf(root, path, text);
   const { narrative, links } = splitRelations(doc.body);
   const segmentList = planSegments(narrative);
   const host = toPosix(relative(root, dirname(dirname(path)))) || ".";
@@ -166,14 +177,28 @@ function view(root: string, path: string, text: string): PlanView {
   };
 }
 
-const isPlan = (path: string): boolean => readDoc(path)?.record.class === "Plan";
+const isPlan = (doc: Doc): boolean => doc.record.class === "Plan";
+
+/** One file of a `knowledges` folder for the list. A broken one that calls itself a Plan is listed with what is wrong, and hides no other. */
+function summaryOf(root: string, path: string): PlanSummary | undefined {
+  const text = readFileSync(path, "utf8");
+  try {
+    if (!isPlan(docOf(root, path, text))) return undefined;
+    const { segmentList: _segments, sources: _sources, ...summary } = view(root, path, text);
+    return summary;
+  } catch (error) {
+    if (!(error instanceof PlanError) || !/^class:\s*["']?Plan\b/mu.test(text)) return undefined;
+    return { name: basename(path, ".md"), path: toPosix(relative(root, path)), host: toPosix(relative(root, dirname(dirname(path)))) || ".", createdBy: "", createdAt: "", segments: 0, revision: revisionOf(text), problem: error.message };
+  }
+}
 
 /** Read the Plan `name` under `host`. */
 export function readPlan(root: string, locator: PlanLocator): PlanView {
   const { path } = planPath(root, locator);
   if (!existsSync(path)) throw new PlanError("not-found", `no Plan ${locator.name} under ${locator.host ?? "."}`);
-  if (!isPlan(path)) throw new PlanError("bad-request", `${toPosix(relative(root, path))} is a knowledge document, but not a Plan`);
-  return view(root, path, readFileSync(path, "utf8"));
+  const text = readFileSync(path, "utf8");
+  if (!isPlan(docOf(root, path, text))) throw new PlanError("bad-request", `${toPosix(relative(root, path))} is a knowledge document, but not a Plan`);
+  return view(root, path, text);
 }
 
 /** Every Plan in the workspace tree, by path. Skips dot folders and attempt records. */
@@ -192,10 +217,8 @@ export function listPlans(root: string): PlanSummary[] {
       const path = join(dir, name);
       if (name === "knowledges") {
         for (const file of readdirSync(path).sort()) {
-          const doc = join(path, file);
-          if (!file.endsWith(".md") || !isPlan(doc)) continue;
-          const { segmentList: _segments, sources: _sources, ...summary } = view(root, doc, readFileSync(doc, "utf8"));
-          found.push(summary);
+          const summary = file.endsWith(".md") ? summaryOf(root, join(path, file)) : undefined;
+          if (summary !== undefined) found.push(summary);
         }
       } else if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) walk(path, depth + 1);
     }
@@ -294,7 +317,7 @@ export function appendPlan(root: string, input: PlanAppend): PlanView {
   return locked(path, () => {
     if (!existsSync(path)) throw new PlanError("not-found", `no Plan ${input.name} under ${input.host ?? "."}; create it first`);
     const text = readFileSync(path, "utf8");
-    if (!isPlan(path)) throw new PlanError("bad-request", `${toPosix(relative(root, path))} is not a Plan`);
+    if (!isPlan(docOf(root, path, text))) throw new PlanError("bad-request", `${toPosix(relative(root, path))} is not a Plan`);
     const current = view(root, path, text);
     if (input.base !== undefined && input.base !== current.revision)
       throw new PlanError("conflict", `the Plan changed since revision ${input.base} (now ${current.revision}, ${current.segments} segments); read it and append again`, current);

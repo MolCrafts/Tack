@@ -1,0 +1,192 @@
+/* Agents over time, and what a merged item costs */
+.tv .ad-charts {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1.05fr 1.95fr;
+  gap: var(--s2);
+}
+.tv .ad-charts > :only-child {
+  grid-column: 1 / -1;
+}
+.tv .ad-river {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.tv .ad-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 8px;
+}
+.tv .ad-card-head b {
+  color: var(--tack-ink);
+  font: 700 0.875rem / 1.125rem var(--text);
+}
+.tv .ad-card-head b span {
+  margin-left: 2px;
+  color: var(--tack-muted);
+  font: 500 0.6875rem / 0.9375rem var(--text);
+}
+.tv .ad-river-box {
+  position: relative;
+  flex: 1;
+  min-height: 96px;
+}
+.tv .ad-river svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+}
+.tv .ad-river path {
+  vector-effect: non-scaling-stroke;
+}
+.tv .ad-river-top {
+  stop-color: var(--tack-partial-border);
+  stop-opacity: 0.34;
+}
+.tv .ad-river-foot {
+  stop-color: var(--tack-partial-border);
+  stop-opacity: 0.02;
+}
+.tv .ad-river-limit {
+  stroke: var(--tack-muted);
+  stroke-dasharray: 3 4;
+}
+.tv .ad-river-line {
+  fill: none;
+  stroke: var(--tack-partial-border);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tv .ad-river-cursor {
+  stroke: var(--tack-muted);
+}
+.tv .ad-river-merged {
+  fill: var(--tack-done-border);
+}
+.tv .ad-river-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 0.6875rem / 0.9375rem var(--text);
+  color: var(--tack-muted);
+}
+.tv .ad-river-axis > span:not(.ad-river-key) {
+  white-space: nowrap;
+}
+.tv .ad-river-key {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 9px;
+}
+.tv .ad-river-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.tv .ad-river-key i {
+  width: 10px;
+}
+.tv .ad-river-key [data-key="agents"] {
+  height: 2px;
+  background: var(--tack-partial-border);
+}
+.tv .ad-river-key [data-key="merged"] {
+  height: 8px;
+  border-radius: 2px;
+  background: var(--tack-done-border);
+}
+.tv .ad-river-key [data-key="limit"] {
+  border-top: 1.5px dashed var(--tack-muted);
+}
+.tv .ad-costs {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.tv .ad-cost {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tv .ad-bar-box {
+  position: relative;
+}
+.tv .ad-bar {
+  display: flex;
+  gap: 2px;
+  height: 16px;
+  border-radius: 3px;
+}
+.tv .ad-bar i {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 3px;
+  transition: opacity var(--motion-fast), transform var(--motion-fast);
+}
+.tv .ad-bar[data-reading] i:not([data-at]) {
+  opacity: 0.55;
+}
+.tv .ad-bar i[data-at] {
+  transform: scaleY(1.12);
+}
+@container ad-page (max-width: 58rem) {
+  .tv .ad-charts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+  }
+  .tv .ad-costs {
+    justify-content: space-evenly;
+  }
+  .tv .ad-bar {
+    height: 24px;
+  }
+  .tv .ad-river-axis {
+    flex-wrap: wrap;
+  }
+  .tv .ad-river-key {
+    order: 1;
+    flex: 1 0 100%;
+  }
+}
+/* One column: what the charts say in words over the time is in their tips. */
+@container ad-page (max-width: 34rem) {
+  .tv .ad-charts {
+    grid-template-rows: auto auto;
+    gap: 6px;
+  }
+  .tv .ad-river-box {
+    min-height: 44px;
+  }
+  .tv .ad-river {
+    padding: 8px 10px;
+  }
+  .tv .ad-river-axis {
+    justify-content: center;
+  }
+  .tv .ad-river-axis > span:not(.ad-river-key) {
+    display: none;
+  }
+  .tv .ad-costs {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .tv .ad-cost {
+    gap: 3px;
+  }
+  .tv .ad-bar {
+    height: 8px;
+  }
+}

@@ -69,7 +69,8 @@ export function assertChart(request: ChartRequest): void {
  * the page, so the page does not style it.
  */
 export function chartPage(title: string, spec: unknown): string {
-  const json = JSON.stringify(spec);
+  // A label may hold "</script>", which would end the element: no "<" is written as itself.
+  const json = JSON.stringify(spec).replace(/</g, "\\u003c");
   const label = escapeHtml(title);
   return `<!DOCTYPE html>
 <html lang="en">

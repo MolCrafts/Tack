@@ -8,7 +8,9 @@
  * until the agent's children finish, so ending the turn is the way to wait.
  * `job_output` with `wait: true` blocks on a job. An agent that sleeps in the
  * shell instead burns turns polling and can outwait the work without noticing
- * it finished. The refusal names what is running and how to wait. `sleep` with
+ * it finished. This guards DSH's own shell tool: a session whose agent runs on
+ * Codex or Claude Code uses that engine's shell, which no DSH tool rule reaches.
+ * The refusal names what is running and how to wait. `sleep` with
  * nothing running (waiting for a server to come up) is untouched.
  */
 export const name = "tack-job-wait";

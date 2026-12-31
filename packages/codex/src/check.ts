@@ -45,8 +45,11 @@ export async function checkCodex(options: CodexCheckOptions = {}): Promise<Codex
   child.stderr.on("data", (chunk: Buffer) => void (stderr = (stderr + chunk.toString()).slice(-2048)));
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(new Error(`no answer within ${Math.round((options.timeoutMs ?? 120_000) / 1000)} s`)), options.timeoutMs ?? 120_000);
-  const server = new CodexAppServer(child.stdout, child.stdin, "never");
-  const exited = new Promise<never>((_, reject) => child.once("exit", (code, signal) => reject(new Error(`codex app-server exited (code ${code ?? "none"}, signal ${signal ?? "none"})${stderr.trim() ? `: ${stderr.trim()}` : ""}`))));
+  const server = new CodexAppServer(child.stdout, child.stdin);
+  const exited = new Promise<never>((_, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => reject(new Error(`codex app-server exited (code ${code ?? "none"}, signal ${signal ?? "none"})${stderr.trim() ? `: ${stderr.trim()}` : ""}`)));
+  });
   exited.catch(() => {});
   const result: CodexCheck = { version: CODEX_VERSION, offered: [], ok: false, ms: 0 };
   try {

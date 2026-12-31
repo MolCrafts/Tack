@@ -15,7 +15,7 @@ documentation rules exist, and there is no site build.
 1. **Find the page.** `README.md` is the reference page (building,
    environment, example, capabilities, directory organization); the
    per-topic detail is in `docs/guide/` (design, usage, subagents, compute,
-   autodev, superagent, research, attach, runtime updates).
+   spur, rein, research, attach, runtime updates).
 2. **Edit it to match the code.** Commands and environment variables must
    be ones the code accepts; keep `docs/guide/runtime-updates.md` in step
    with AGENTS.md `## Runtime updates`.

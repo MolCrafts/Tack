@@ -7,8 +7,8 @@
  * no saved login answers (`@tack/devkit`, `discoverWeb`).
  */
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveTackHome } from "@tack/devkit";
 
 export const name = "tack-web-instance";
 
@@ -37,7 +37,7 @@ export function apply(root: Context, config: WebInstanceConfig = {}): void {
 }
 
 function serve(ctx: Services, config: WebInstanceConfig): void {
-  const home = config.home ?? (process.env.DSH_HOME?.trim() || process.env.TACK_HOME?.trim() || join(homedir(), ".tack"));
+  const home = config.home ?? resolveTackHome();
   const path = instancePath(home, process.pid);
   ctx.effect(() => {
     let timer: NodeJS.Timeout | undefined;

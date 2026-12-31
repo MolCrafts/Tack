@@ -41,6 +41,17 @@ export interface RoleSpec {
   model?: string;
 }
 
+/**
+ * What the agent's own tools may change. Every engine enforces the level, and
+ * refuses to run where it cannot; none runs wider than asked.
+ *
+ * - `read-only`: nothing. No native tool writes a file.
+ * - `workspace-write`: the working directory and the temporary directories.
+ * - `full`: no limit.
+ *
+ * The plugins' tools (`SessionSpec.toolsUrl`) are the host's: they work at every
+ * level, under the host's own policy.
+ */
 export type Permissions = "full" | "workspace-write" | "read-only";
 
 /**
@@ -76,27 +87,45 @@ export interface SessionSpec {
   account?: Account;
   /**
    * The session's record directory, laid out as Harbor's agent logs directory
-   * (`sessions/...`), so Harbor's own converter turns it into ATIF.
+   * (`sessions/...`), so Harbor's own converter turns it into ATIF. Absent: no
+   * copy, the conversation is in the harness's own session store only.
    */
-  record: string;
+  record?: string;
+  /** Nobody resumes this session: the harness keeps nothing of it either. */
+  ephemeral?: boolean;
 }
 
+/**
+ * How a turn ended: `completed`, the agent finished it; `interrupted`, it was
+ * stopped (`interrupt()` or the signal of `send`), whatever the engine calls
+ * that; `failed`, everything else.
+ */
 export type TurnStatus = "completed" | "interrupted" | "failed";
 
+/** What one turn used, counted the same for every engine. */
 export interface TurnUsage {
+  /** All input tokens, those read from and written to the prompt cache included. */
   inputTokens?: number;
+  /** The part of `inputTokens` read from the cache. */
   cachedInputTokens?: number;
+  /** The part of `inputTokens` written to the cache, where the engine tells. */
+  cacheWriteInputTokens?: number;
   outputTokens?: number;
 }
 
 export interface Turn {
   status: TurnStatus;
-  /** The agent's final message of the turn. */
+  /** The agent's final message of the turn; never the text of an error. */
   answer?: string;
+  /** Why a failed turn failed, in the engine's own words. */
   error?: string;
+  /** The engine's own code for the error (Codex's `codexErrorInfo`, Claude Code's message error or terminal reason), when it gives one. */
+  errorCode?: string;
+  /** What this turn alone used. */
   usage?: TurnUsage;
 }
 
+/** `failed`: the engine is gone; the session takes no more messages, and `Harness.resume` may continue it. */
 export type SessionStatus = "starting" | "idle" | "running" | "closed" | "failed";
 
 /** One thing that happened in a session, in harness-neutral terms. */
@@ -112,14 +141,18 @@ export type HarnessEvent =
 export interface Session {
   readonly id: string;
   readonly harness: string;
-  /** Send one user message; resolves when that turn ends. Messages queue while a turn runs. */
-  send(message: string): Promise<Turn>;
+  /**
+   * Send one user message; resolves when that turn ends. Messages queue while a
+   * turn runs. An abort of `signal` stops this message's turn whenever it comes:
+   * still queued, it never runs; running, it is interrupted.
+   */
+  send(message: string, signal?: AbortSignal): Promise<Turn>;
   interrupt(): Promise<void>;
   status(): SessionStatus;
   /** Subscribe to events; returns an unsubscribe function. */
   on(listener: (event: HarnessEvent) => void): () => void;
   /**
-   * Copy the harness's native transcript into the record directory and stop.
+   * Stop, and copy the harness's native transcript into the record directory, if there is one.
    * By default it waits for queued turns; `force` stops now (the harness's own
    * session store keeps the conversation for a later resume).
    */
@@ -179,6 +212,12 @@ export interface HeadlessLaunch {
 export interface Harness {
   readonly id: string;
   start(spec: SessionSpec): Promise<Session>;
+  /**
+   * Continue a session of an earlier process. Rejects when the engine no longer
+   * has the conversation, so the caller can start a new one. Both engines keep
+   * the instructions a conversation began with: changed `instructions` have to
+   * be told in a message too.
+   */
   resume(sessionId: string, spec: SessionSpec): Promise<Session>;
   headless(spec: HeadlessSpec): HeadlessLaunch;
 }

@@ -21,8 +21,8 @@ import {
 } from "@deepseek-ai/dsh-subagent";
 import type { SessionId } from "@deepseek-ai/dsh-session";
 import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
-import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.js";
-import type { JsonValue } from "./protocol/serde_json/JsonValue.js";
+import type { AgentOrder } from "@tack/devkit";
+import type { JsonValue, ThreadTokenUsage } from "@tack/harness/codex";
 import { appServerArgv, CODEX_VERSION } from "./binary.js";
 import { dropOptionalNulls, strictSchema } from "./strict-schema.js";
 import { CodexAppServer, describeTurnError, errorMessage, isTransient, type Activity, type PermissionMode, type ThreadOptions, type TurnOutcome } from "./wire.js";
@@ -38,10 +38,16 @@ const STDERR_TAIL_BYTES = 2048;
 export interface RunSpec extends ThreadOptions {
   env: Record<string, string>;
   disposeGraceMs: number;
+  /** What whoever started the agent wants of it. */
+  order?: AgentOrder;
+  /** Told of a wish that could not be met. */
+  onUnmet?(what: string): void;
   /** How often a turn that died on a rate limit, an overload or a lost connection is continued. */
   retries: number;
   /** Told before each such wait. */
   onRetry?(attempt: number, delayMs: number, reason: string): void;
+  /** Told of every model request: whether it was served. */
+  onRequest?(served: boolean): void;
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
   /** Told once per settled run: how it ended and what it used. */
   report(summary: {
@@ -126,6 +132,36 @@ export async function runPatiently(
   return outcome;
 }
 
+/** The efforts each model offers, as Codex said when first asked. */
+const offered = new Map<string, readonly string[] | undefined>();
+
+/** The effort the run thinks with: the one ordered where the model offers it, else the configured one. */
+async function effortOf(server: CodexAppServer, { effort, order, onUnmet }: RunSpec, signal: AbortSignal): Promise<RunSpec["effort"]> {
+  const { model } = server;
+  if (order?.effort === undefined) return effort;
+  if (model !== undefined && !offered.has(model)) {
+    offered.set(model, await server.effortsOf(model, signal).catch(() => undefined));
+    if (offered.get(model)?.includes(order.effort) === false) onUnmet?.(`${model} does not offer the effort "${order.effort}"; it thinks as configured`);
+  }
+  return model !== undefined && offered.get(model)?.includes(order.effort) === false ? effort : order.effort;
+}
+
+/** Open the run's thread: the one it is to go on in, else a new one. Returns what to say there. */
+async function openThread(server: CodexAppServer, spec: RunSpec, texts: string[], signal: AbortSignal): Promise<string[]> {
+  const resume = spec.order?.resume;
+  if (resume !== undefined) {
+    try {
+      await server.resumeThread(resume.conversation, spec);
+      return [resume.say];
+    } catch (error) {
+      signal.throwIfAborted();
+      spec.onUnmet?.(`the conversation that was cut off (${resume.conversation}) does not open: ${errorMessage(error)}; a new agent takes over`);
+    }
+  }
+  await server.startThread(spec, signal);
+  return texts;
+}
+
 /** Start one run; resolves once Codex has a thread, rejects with Codex's reason otherwise. */
 export async function startCodexRun(request: ResolvedSubagentStartRequest, spec: RunSpec): Promise<SubagentRun> {
   const texts = taskTexts(request.prompt);
@@ -147,7 +183,8 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
     stderr = (stderr + chunk.toString()).slice(-STDERR_TAIL_BYTES);
   });
   child.stderr?.on("error", () => {});
-  const server = new CodexAppServer(stdout, stdin, spec.permissionMode);
+  const runId = brandString<SessionId>(randomUUID());
+  const server = new CodexAppServer(stdout, stdin, runId, spec.onRequest, spec.order?.heard);
   const exited = child.done.then((outcome) => {
     throw new Error(`codex: app-server exited (code ${outcome.exitCode ?? "none"}, signal ${outcome.signal ?? "none"})`);
   });
@@ -164,15 +201,20 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
     await child.done.catch(() => {});
   };
 
+  let said: string[];
+  let effort: RunSpec["effort"];
   try {
     await Promise.race([server.initialize(ownManifest.version, request.signal), exited]);
-    await Promise.race([server.startThread(spec, request.signal), exited]);
+    said = await Promise.race([openThread(server, spec, texts, request.signal), exited]);
+    effort = await Promise.race([effortOf(server, spec, request.signal), exited]);
   } catch (error) {
     await teardown().catch(() => {});
     request.signal.throwIfAborted();
     const tail = stderr.trim();
     throw new Error(`codex ${CODEX_VERSION} could not start a thread: ${errorMessage(error)}${tail ? `\n${tail}` : ""}`, { cause: error });
   }
+
+  if (server.thread !== undefined && !spec.ephemeral) spec.order?.started?.(server.thread);
 
   // Listing hooks is diagnosis only: a Codex without the method still runs.
   const untrustedHooks = await server.untrustedHooks(request.signal).catch(() => [] as string[]);
@@ -181,12 +223,10 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
   const requestCancel = (): void => {
     if (cancel.signal.aborted) return;
     cancel.abort(new Error("codex: run cancelled"));
-    server.interrupt();
   };
   const onAbort = (): void => requestCancel();
   request.signal.addEventListener("abort", onAbort, { once: true });
   const wantsStructured = request.outputSchema !== undefined;
-  const runId = brandString<SessionId>(randomUUID());
   let usage: ThreadTokenUsage | undefined;
   let retries = 0;
   let diagnostic: string | undefined;
@@ -200,12 +240,12 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
               server.runTurn(
                 turn,
                 {
-                  ...(spec.effort !== undefined && { effort: spec.effort }),
+                  ...(effort !== undefined && { effort }),
                   ...(wantsStructured && { outputSchema: strictSchema(request.outputSchema) as unknown as JsonValue }),
                 },
                 cancel.signal,
               ),
-            texts,
+            said,
             {
               retries: spec.retries,
               signal: cancel.signal,
@@ -232,6 +272,8 @@ export async function startCodexRun(request: ResolvedSubagentStartRequest, spec:
     signal: request.signal,
     onAbort,
   }).then((settled) => {
+    // A thread that was gone on with counts from its start: what it used before it was cut off was counted nowhere.
+    if (usage !== undefined) spec.order?.spent?.({ input: usage.total.inputTokens, cached: usage.total.cachedInputTokens, output: usage.total.outputTokens });
     spec.report({
       runId,
       task: texts,

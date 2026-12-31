@@ -85,12 +85,13 @@ function runPath(at: RunLocator): string {
 }
 
 export class MolabClient {
-  readonly #url: string;
+  /** The server it asks. */
+  readonly url: string;
   readonly #token: string | undefined;
   readonly #fetch: typeof fetch;
 
   constructor(options: MolabClientOptions) {
-    this.#url = options.url.replace(/\/+$/, "");
+    this.url = options.url.replace(/\/+$/, "");
     this.#token = options.token;
     this.#fetch = options.fetch ?? fetch;
   }
@@ -102,14 +103,14 @@ export class MolabClient {
     const endpoint = `${method} ${path.split("?")[0]}`;
     let response: Response;
     try {
-      response = await this.#fetch(`${this.#url}${path}`, {
+      response = await this.#fetch(`${this.url}${path}`, {
         method,
         headers,
         ...(body !== undefined && { body: JSON.stringify(body) }),
         ...(signal !== undefined && { signal }),
       });
     } catch (error) {
-      throw new MolabError(0, `cannot reach molab at ${this.#url} (${error instanceof Error ? error.message : String(error)})`, endpoint);
+      throw new MolabError(0, `cannot reach molab at ${this.url} (${error instanceof Error ? error.message : String(error)})`, endpoint);
     }
     const text = await response.text();
     if (!response.ok) throw new MolabError(response.status, detailOf(text), endpoint);
@@ -127,7 +128,7 @@ export class MolabClient {
   // ── Structure ──────────────────────────────────────────────────────────────
   /** The served directory, without assembling an agent context for the canvas header. */
   scope() {
-    return this.#call(z.object({ name: z.string() }), "GET", "/api/workspace/scope");
+    return this.#call(z.object({ id: z.string().optional(), name: z.string() }), "GET", "/api/workspace/scope");
   }
 
   /** The structural snapshot molab builds for agents (projects, experiments, recent and failed runs, knowledge). */

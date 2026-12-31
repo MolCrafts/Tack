@@ -13,6 +13,9 @@ import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { FlowError, copySnapshot, fileSha256, listing, refuseLinks, removeTree, resolveInput, writeAtomic, type FileEntry } from "./files.js";
 import { Real, canonicalSha256, fileText, type Json } from "./json.js";
+import { verifySkillbank } from "./stage-inputs.js";
+import { checkedSources, indexSources } from "./sources.js";
+import { ANALYSIS_THRESHOLD, validationPlan } from "./validation.js";
 
 const MODES = ["author-only", "author-and-validate", "validate-only"] as const;
 const BRIEF_MODES = ["provided", "agent", "system"];
@@ -82,23 +85,17 @@ function parseRequest(raw: unknown): Request {
   if (!isNonEmpty(execution.question_type)) fail("execution.question_type must be a non-empty string");
   const profileRaw = execution.profile ?? "default";
   if (!isNonEmpty(profileRaw)) fail("execution.profile must be a non-empty string");
-  const requirementsRaw = raw.requirements ?? {};
-  if (!isObject(requirementsRaw)) fail("requirements must be an object");
-  const { require_author_oracle: _oracle, ...requirements } = requirementsRaw;
+  const requirements = raw.requirements ?? {};
+  if (!isObject(requirements)) fail("requirements must be an object");
   const validationRaw = raw.validation ?? {};
   if (!isObject(validationRaw)) fail("validation must be an object");
   const workflow = validationRaw.workflow ?? "research-loop-v2";
   if (workflow !== "research-loop-v2") fail("validation.workflow must be research-loop-v2");
-  const threshold = validationRaw.analysis_threshold ?? 0.6;
+  const threshold = validationRaw.analysis_threshold ?? ANALYSIS_THRESHOLD;
   if (typeof threshold !== "number" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) fail("validation.analysis_threshold must be finite and within [0,1]");
   const hint = validationRaw.hint_enabled ?? false;
   if (hint !== false) fail("research-loop-v2 requires hint_enabled=false");
-  const validation: Obj = { workflow, analysis_threshold: new Real(threshold), hint_enabled: false };
-  if ("max_blind_rounds" in validationRaw) {
-    const rounds = validationRaw.max_blind_rounds;
-    if (!isInteger(rounds) || rounds < 1) fail("validation.max_blind_rounds must be a positive integer");
-    validation.max_blind_rounds = rounds;
-  }
+  const validation: Obj = { workflow, analysis_threshold: new Real(threshold), hint_enabled: false, ...validationPlan(validationRaw, mode) };
   const researcherRaw = raw.researcher ?? {};
   if (!isObject(researcherRaw)) fail("researcher must be an object");
   const researcher: Obj = {};
@@ -209,7 +206,7 @@ export interface PrepareResult {
 }
 
 /** Stage01 prepare. */
-export function intakePrepare(raw: unknown): PrepareResult {
+export async function intakePrepare(raw: unknown): Promise<PrepareResult> {
   const request = parseRequest(raw);
   const root = resolveInput(request.artifactRoot);
   const taskId = request.taskId ?? randomUUID();
@@ -284,9 +281,11 @@ export function intakePrepare(raw: unknown): PrepareResult {
     researcher: request.researcher,
     brief: briefRecord,
     materials: materialEntries,
+    citation_index: await indexSources(task, request.execution.mode),
     source_package: packageRecord,
     skillbank: { root: "skillbank", manifest: "skillbank/manifest.json", sha256: fileSha256(skillManifest) },
   };
+  verifySkillbank(task, config);
   writeAtomic(configPath, fileText(config));
   for (const part of ["problems", "trace", "changelog"]) mkdirSync(join(task, "artifacts", questionId, "v1", part), { recursive: true });
   return { task_id: taskId, question_id: questionId, task_dir: task, prepared: true, ready: false, question_config: configPath, next: "agent must provide environment config, then call finalize" };
@@ -330,6 +329,8 @@ export function intakeFinalize(taskDir: string, rawEnvironment: unknown): Obj {
   const environmentPath = join(task, "inputs", "environment-config.json");
   writeAtomic(environmentPath, fileText(environment));
   const config = readJson(configPath) as Obj;
+  verifySkillbank(task, config);
+  checkedSources(task, config);
   const identity = { task_id: config.task_id, question_id: config.question_id, task_dir: task };
   if (environment.ready !== true) return { ...identity, ready: false };
   const skillManifest = join(task, "skillbank", "manifest.json");

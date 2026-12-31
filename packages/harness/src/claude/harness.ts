@@ -5,13 +5,16 @@
  * headless `claude -p` description for compute jobs.
  */
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { BRIDGE_SERVER_NAME } from "../bridge.js";
-import { claudeConfigDir, copyClaudeSession, writeSessionInfo } from "../record.js";
+import { claudeConfigDir, copyClaudeSession, hasClaudeSession, writeSessionInfo } from "../record.js";
 import { shellLine } from "../shell.js";
 import { claudeAccountEnv } from "../account.js";
 import type { Harness, HarnessEvent, HeadlessLaunch, HeadlessSpec, Session, SessionSpec, SessionStatus, Turn } from "../types.js";
+import { claudeAccess } from "./access.js";
+import { answers, turnOf } from "./result.js";
 
 export interface ClaudeHarnessOptions {
   /** The Claude Code CLI the SDK runs; default `claude` on `PATH`. */
@@ -52,10 +55,30 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
-function resolveBinary(binary: string): string {
+/** The CLI's path as a login shell finds it. */
+async function resolveBinary(binary: string): Promise<string> {
   if (binary.includes("/")) return binary;
-  return execFileSync("bash", ["-lc", `command -v ${binary}`], { encoding: "utf8" }).trim();
+  return (await promisify(execFile)("bash", ["-lc", `command -v ${binary}`])).stdout.trim();
 }
+
+/** The environment a session's CLI runs in; it also says where the CLI keeps its conversations. */
+function sessionEnv(spec: SessionSpec): Record<string, string | undefined> {
+  return { ...process.env, ...spec.env, ...(spec.account !== undefined && claudeAccountEnv(spec.account, spec.account.token)) };
+}
+
+/** The message in flight. */
+interface Sent {
+  uuid: ReturnType<typeof randomUUID>;
+  done: PromiseWithResolvers<Turn>;
+  /** An interrupt was asked for. */
+  stopped: boolean;
+  /** Claude Code's code for the error its last message reports. */
+  messageError?: string;
+}
+
+/** How long a closing session gets to end by itself, and then to stop. */
+const CLOSE_MS = 10_000;
+const STOP_MS = 5000;
 
 class ClaudeSession implements Session {
   readonly harness = "claude-code";
@@ -63,7 +86,7 @@ class ClaudeSession implements Session {
   private readonly listeners = new Set<(event: HarnessEvent) => void>();
   private readonly inbox = new Inbox();
   private queue: Promise<unknown> = Promise.resolve();
-  private turnDone?: PromiseWithResolvers<Turn>;
+  private sent?: Sent;
   private readonly stream: Query;
   private readonly openTools = new Map<string, { tool: string; subagent: boolean }>();
   private readonly pump: Promise<void>;
@@ -80,22 +103,19 @@ class ClaudeSession implements Session {
       ...(spec.effort !== undefined && { effort: spec.effort as Options["effort"] }),
       systemPrompt: { type: "preset", preset: "claude_code", append: spec.instructions },
       ...(spec.toolsUrl !== undefined && { mcpServers: { [BRIDGE_SERVER_NAME]: { type: "http", url: spec.toolsUrl } } }),
-      // Unattended: nobody answers a prompt. Through the SDK's own permission
-      // callback every tool call is allowed (as Codex's `never` + its sandbox
-      // level); read-only sessions stay in plan mode.
-      permissionMode: spec.permissions === "read-only" ? "plan" : "default",
-      ...(spec.permissions !== "read-only" && { canUseTool: async (_tool: string, input: Record<string, unknown>) => ({ behavior: "allow" as const, updatedInput: input }) }),
+      ...claudeAccess(spec.permissions, spec.cwd, PLUGIN_TOOL_PREFIX),
       ...(spec.roles !== undefined && spec.roles.length > 0 && {
         agents: Object.fromEntries(spec.roles.map((role) => [role.name, { description: role.description, prompt: role.instructions, ...(role.model !== undefined && { model: role.model }) }])),
       }),
       ...(resume ? { resume: id } : { sessionId: id }),
-      env: { ...(process.env as Record<string, string>), ...spec.env, ...(spec.account !== undefined && claudeAccountEnv(spec.account, spec.account.token)) },
+      ...(spec.ephemeral === true && { persistSession: false }),
+      env: sessionEnv(spec),
       pathToClaudeCodeExecutable: binary,
       settingSources: [],
     };
     this.stream = query({ prompt: this.inbox, options });
     this.pump = this.read();
-    writeSessionInfo(spec.record, { harness: "claude-code", session_id: id, cwd: spec.cwd, model: spec.model ?? null, account: spec.account?.id ?? null });
+    if (spec.record !== undefined) writeSessionInfo(spec.record, { harness: "claude-code", session_id: id, cwd: spec.cwd, model: spec.model ?? null, account: spec.account?.id ?? null });
   }
 
   status(): SessionStatus {
@@ -107,60 +127,81 @@ class ClaudeSession implements Session {
     return () => this.listeners.delete(listener);
   }
 
-  send(message: string): Promise<Turn> {
-    const run = this.queue.then(() => this.runTurn(message));
+  send(message: string, signal?: AbortSignal): Promise<Turn> {
+    const run = this.queue.then(() => this.runTurn(message, signal));
     this.queue = run.catch(() => undefined);
     return run;
   }
 
   async interrupt(): Promise<void> {
-    if (this.state === "running") await this.stream.interrupt().catch(() => undefined);
+    if (this.sent === undefined) return;
+    this.sent.stopped = true;
+    // It fails only when the CLI is gone, and then the stream's end settles the turn.
+    await this.stream.interrupt().catch(() => undefined);
   }
 
   async close(options: { force?: boolean } = {}): Promise<void> {
-    if (this.state === "closed") return;
     if (options.force !== true) await this.queue;
+    if (this.state === "closed") return;
     this.state = "closed";
     this.inbox.end();
-    if (options.force !== true) await Promise.race([this.pump, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+    if (options.force !== true) await this.ended(CLOSE_MS);
     this.stream.close();
-    copyClaudeSession(claudeConfigDir({ ...process.env, ...this.spec.env }), this.spec.cwd, this.id, this.spec.record);
+    await this.ended(STOP_MS);
+    if (this.spec.record !== undefined) await copyClaudeSession(claudeConfigDir(sessionEnv(this.spec)), this.spec.cwd, this.id, this.spec.record);
+  }
+
+  /** Wait for the stream to end, at most `ms`. */
+  private async ended(ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.pump, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
+    clearTimeout(timer);
   }
 
   private emit(event: HarnessEvent): void {
     for (const listener of this.listeners) listener(event);
   }
 
-  private runTurn(message: string): Promise<Turn> {
-    if (this.state === "closed" || this.state === "failed") return Promise.reject(new Error(`claude-code session ${this.id} is ${this.state}`));
+  private async runTurn(message: string, signal?: AbortSignal): Promise<Turn> {
+    if (this.state === "closed" || this.state === "failed") throw new Error(`claude-code session ${this.id} is ${this.state}`);
+    if (signal?.aborted) return { status: "interrupted" };
     this.state = "running";
-    this.turnDone = Promise.withResolvers<Turn>();
+    const sent: Sent = (this.sent = { uuid: randomUUID(), done: Promise.withResolvers<Turn>(), stopped: false });
     this.emit({ type: "turn.start", sessionId: this.id });
-    this.inbox.push({ type: "user", message: { role: "user", content: message }, parent_tool_use_id: null } as SDKUserMessage);
-    return this.turnDone.promise;
+    this.inbox.push({ type: "user", uuid: sent.uuid, message: { role: "user", content: message }, parent_tool_use_id: null });
+    const stop = (): void => void this.interrupt();
+    signal?.addEventListener("abort", stop, { once: true });
+    try {
+      return await sent.done.promise;
+    } finally {
+      signal?.removeEventListener("abort", stop);
+    }
   }
 
   private settle(turn: Turn): void {
     if (this.state === "running") this.state = "idle";
     this.emit({ type: "turn.end", sessionId: this.id, turn });
-    this.turnDone?.resolve(turn);
-    this.turnDone = undefined;
+    this.sent?.done.resolve(turn);
+    this.sent = undefined;
   }
 
+  /** Read the CLI's messages to their end. Whatever ends them, the session is over: a later send must not wait for an answer. */
   private async read(): Promise<void> {
+    let ending = "Claude Code ended the session";
     try {
       for await (const message of this.stream) this.observe(message);
-      if (this.turnDone !== undefined) this.settle({ status: "failed", error: "Claude Code ended the session" });
     } catch (error) {
-      this.state = "failed";
-      if (this.turnDone !== undefined) this.settle({ status: "failed", error: error instanceof Error ? error.message : String(error) });
+      ending = error instanceof Error ? error.message : String(error);
     }
+    if (this.state !== "closed") this.state = "failed";
+    if (this.sent !== undefined) this.settle(this.sent.stopped ? { status: "interrupted" } : { status: "failed", error: ending });
   }
 
   private observe(message: SDKMessage): void {
     switch (message.type) {
       case "assistant": {
         if (message.parent_tool_use_id !== null) return;
+        if (this.sent !== undefined) this.sent.messageError = message.error;
         for (const block of message.message.content) {
           if (block.type === "text" && block.text.trim() !== "") this.emit({ type: "message", sessionId: this.id, text: block.text });
           if (block.type !== "tool_use") continue;
@@ -184,10 +225,7 @@ class ClaudeSession implements Session {
         return;
       }
       case "result": {
-        const usage = message.usage as { input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number } | undefined;
-        const turnUsage = { inputTokens: usage?.input_tokens, cachedInputTokens: usage?.cache_read_input_tokens, outputTokens: usage?.output_tokens };
-        if (message.subtype === "success") this.settle({ status: message.is_error ? "failed" : "completed", answer: message.result, usage: turnUsage, ...(message.is_error && { error: message.result }) });
-        else this.settle({ status: message.stop_reason === "interrupted" ? "interrupted" : "failed", error: message.subtype, usage: turnUsage });
+        if (this.sent !== undefined && answers(message, this.sent.uuid)) this.settle(turnOf(message, this.sent));
         return;
       }
       default:
@@ -198,15 +236,25 @@ class ClaudeSession implements Session {
 
 export class ClaudeCodeHarness implements Harness {
   readonly id = "claude-code";
+  private found?: Promise<string>;
 
   constructor(private readonly options: ClaudeHarnessOptions = {}) {}
 
-  start(spec: SessionSpec): Promise<Session> {
-    return Promise.resolve(new ClaudeSession(randomUUID(), spec, resolveBinary(this.options.binary ?? "claude"), false));
+  async start(spec: SessionSpec): Promise<Session> {
+    return new ClaudeSession(randomUUID(), spec, await this.cli(), false);
   }
 
-  resume(sessionId: string, spec: SessionSpec): Promise<Session> {
-    return Promise.resolve(new ClaudeSession(sessionId, spec, resolveBinary(this.options.binary ?? "claude"), true));
+  async resume(sessionId: string, spec: SessionSpec): Promise<Session> {
+    // The CLI itself says so only once a message was sent.
+    if (!(await hasClaudeSession(claudeConfigDir(sessionEnv(spec)), sessionId))) throw new Error(`claude-code: no conversation ${sessionId}`);
+    return new ClaudeSession(sessionId, spec, await this.cli(), true);
+  }
+
+  /** Looked up once per harness; a failed lookup is tried again by the next session. */
+  private cli(): Promise<string> {
+    const found = (this.found ??= resolveBinary(this.options.binary ?? "claude"));
+    found.catch(() => (this.found = undefined));
+    return found;
   }
 
   /**

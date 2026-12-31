@@ -11,15 +11,17 @@ A plugin keeps no root of its own. `resolveWorkspaceRoot(cwd, hostWorkspaces)`
 takes the molab workspace enclosing the session's working directory (an
 `index.md` with `type: workspace.root`), else the deepest DSH workspace
 directory containing it, which `openWorkspace` then makes a workspace root.
+A directory whose `index.md` is the project's own is refused: nothing is
+written over that file.
 
 ## Mapping
 
 | molab | what a plugin puts there |
 |---|---|
-| project | the plugin's area (`taskforge`, `superagent`, …) |
+| project | the plugin's area (`taskforge`, `rein`, …) |
 | experiment | one kind of work (a question flow, a repository) |
 | run | one unit of work, named by its parameters (`batch=…_item=…`) |
-| execution `eNN` | one attempt: `execution.json` (status, `executor.dsh_session_id`), `workflow.json` (one journal task per stage), `run.log`, `alive` |
+| execution `eNN` | one attempt: `execution.json` (status, `executor.dsh_session_id`), `workflow.json` (one journal task per stage), `run.log`; its directory is touched while it goes on, which is molab's heartbeat |
 | asset | a produced file or directory, in its `<run>--<title>` slot |
 | knowledge | a document under `knowledges/` of the workspace, a project, an experiment or a run |
 
@@ -38,12 +40,21 @@ stop();
 
 ## Rules the writer keeps
 
-- Records are written once; reopening an entity by name reads its id.
+- Records are written once; reopening an entity by name reads its id. Two
+  names with the same slug are two entities: the later directory ends in a hash
+  of its name.
+- An asset is made whole beside its slot and then put in its place. The same
+  title replaces it and keeps its id; another title that gives the same slot
+  gets its own, `<slot>-<hash>` (molab itself refuses such a title, and
+  `molab check tree` reports the slot as `asset.slot`).
+- `knowledge()` writes no Plan and replaces none.
+- A checkout's own git ignores the records (`hideRecords`); a workspace whose
+  history molab keeps is left alone, since molab commits them there.
 - `execution.json` carries only molab's fields; anything else goes in
   `executor`. A sealed execution is never written again; a restart starts a
   new one (`mode: "resume"`, `basedOn`).
 - Every write is a temporary file and a rename.
-- The derived `index:` blocks are molab's: `molab validate` reports them as
+- The derived `index:` blocks are molab's: `molab check tree` reports them as
   drift until `molab index sync` rebuilds them.
 
 The protocol values (ids, hashes, directory names) are pinned in

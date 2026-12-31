@@ -9,19 +9,20 @@
  * `finish` binds the exact deliverables the final review inspected. Behaviour:
  * docs/specs/question-flow/research-live-inquiry.md.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { FlowError, bySegments, fileSha256, writeAtomic } from "./files.js";
+import { directoryDigest, stagePackageDigest } from "./digest.js";
+import { FlowError, fileSha256, writeAtomic } from "./files.js";
 import { canonicalSha256, fileText, sha256Hex } from "./json.js";
 import { PAGE_HEAD, PAGE_TAIL } from "./progress-template.js";
 import { guidanceRoot } from "../shared/guidance.js";
+import { withTaskLock } from "../shared/lock.js";
 
 export const PROTOCOL = "live-inquiry-v1";
 export const STAGES = ["brief", "author", "experience", "difficulty"] as const;
 const MODE = "native-turns-v1";
 const JOURNAL = "inputs/research-process/journal.json";
-const LOCK = "inputs/experience/.record.lock";
 const TURNS = "inputs/authoring-loop/execution/turns";
 const PAGE = "出题过程.html";
 const SPAWN = "collaboration.spawn_agent";
@@ -102,25 +103,6 @@ export function inside(task: string, path: string): string {
   return full;
 }
 
-/** Directory digest: files by path, each as "path\0bytes\0". */
-export function packageDigest(dir: string): string {
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) fail(`package directory is missing: ${dir}`);
-  const files: string[] = [];
-  const walk = (current: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const path = join(current, entry.name);
-      if (entry.isSymbolicLink()) fail(`package contains a symlink: ${path}`);
-      if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) files.push(relative(dir, path).split(sep).join("/"));
-    }
-  };
-  walk(dir);
-  const hash = (data: Buffer[]): string => sha256Hex(Buffer.concat(data));
-  const parts: Buffer[] = [];
-  for (const file of files.sort(bySegments)) parts.push(Buffer.from(file, "utf8"), Buffer.from([0]), readFileSync(join(dir, file)), Buffer.from([0]));
-  return hash(parts);
-}
-
 function eventDigest(event: Omit<Event, "sha256">): string {
   return canonicalSha256({ number: event.number, at: event.at, kind: event.kind, data: event.data, previous: event.previous });
 }
@@ -149,13 +131,6 @@ function writeJournal(task: string, journal: Journal): void {
   }
 }
 
-function withLock<T>(task: string, work: () => T): T {
-  const lock = join(task, LOCK);
-  mkdirSync(join(task, "inputs", "experience"), { recursive: true });
-  if (!existsSync(lock)) writeFileSync(lock, "");
-  return work();
-}
-
 function append(run: Run, kind: string, data: Obj): Event {
   const previous = run.events.at(-1)?.sha256 ?? null;
   const partial = { number: run.events.length + 1, at: now(), kind, data, previous };
@@ -170,17 +145,9 @@ function basisOf(task: string, inputs: Obj): Obj {
   return {
     inputs,
     config: fileSha256(join(task, "inputs", "question-config.json")),
-    skill: packageDigest(join(task, "skillbank")),
-    materials: existsSync(materials) ? packageDigest(materials) : null,
+    skill: directoryDigest(join(task, "skillbank")),
+    materials: existsSync(materials) ? directoryDigest(materials) : null,
   };
-}
-
-/** Whether a task runs live inquiry: its config says so, or a journal already exists. */
-export function inquiryRequired(task: string): boolean {
-  if (existsSync(join(task, JOURNAL))) return true;
-  const config = join(task, "inputs", "question-config.json");
-  if (!existsSync(config)) return false;
-  return (JSON.parse(readFileSync(config, "utf8")) as Obj).research_process === PROTOCOL;
 }
 
 function latestRun(journal: Journal, stage: string): Run | undefined {
@@ -189,8 +156,7 @@ function latestRun(journal: Journal, stage: string): Run | undefined {
 
 /** Called by a stage's prepare: open (or resume) the stage's research run on the current basis. */
 export function prepareInquiry(task: string, stage: string, inputs: Obj): Obj {
-  if (!inquiryRequired(task)) return { required: false, legacy: true };
-  return withLock(task, () => {
+  return withTaskLock(task, () => {
     const journal = readJournal(task);
     const basis = basisOf(task, inputs);
     let run = latestRun(journal, stage);
@@ -236,13 +202,13 @@ function text(value: unknown, name: string): string {
   return (value as string).trim();
 }
 
-/** `path`, `sha256`, `kind` of a deliverable as it is now. */
+/** `path`, `sha256`, `kind` of a deliverable as it is now; a directory without Python's caches, as its package is published. */
 function artifactOf(task: string, path: unknown): Obj {
   if (typeof path !== "string" || path.trim() === "") fail("artifacts must be paths");
   const full = inside(task, path as string);
   if (!existsSync(full)) fail(`artifact does not exist: ${String(path)}`);
   const directory = statSync(full).isDirectory();
-  return { path: relative(task, full).split(sep).join("/"), sha256: directory ? packageDigest(full) : fileSha256(full), kind: directory ? "directory" : "file" };
+  return { path: relative(task, full).split(sep).join("/"), sha256: directory ? stagePackageDigest(full) : fileSha256(full), kind: directory ? "directory" : "file" };
 }
 
 // ── dispatch evidence ────────────────────────────────────────────────────────
@@ -298,7 +264,7 @@ export function researchAction(taskDir: string, action: string, args: unknown): 
     // Checked after the common checks below; kept here for the field set.
   }
   if (!(action in FIELDS) || !isObject(args) || Object.keys(args).some((key) => !FIELDS[action]!.includes(key))) fail("unknown inquiry action/fields; use research help ACTION; one live action at a time");
-  return withLock(task, () => {
+  return withTaskLock(task, () => {
     const journal = readJournal(task);
     const stage = (args as Obj).stage;
     if (typeof stage !== "string" || !(STAGES as readonly string[]).includes(stage)) fail("inquiry stage must be brief, author, experience or difficulty");
@@ -478,7 +444,7 @@ function sortedObject(value: Obj): Obj {
 const LINE_BREAKS = new RegExp(String.raw`\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]`);
 
 /** Python-style line splitting (no line ends kept). */
-function splitLines(content: string): string[] {
+export function splitLines(content: string): string[] {
   const lines = content.split(LINE_BREAKS);
   if (lines.length > 0 && lines.at(-1) === "") lines.pop();
   return lines;
@@ -488,7 +454,7 @@ function splitLines(content: string): string[] {
 export function reopenInquiry(taskDir: string, args: unknown): Obj {
   const task = resolve(taskDir);
   const a = isObject(args) ? args : {};
-  return withLock(task, () => {
+  return withTaskLock(task, () => {
     const journal = readJournal(task);
     const reason = typeof a.reason === "string" ? a.reason.trim() : "";
     if (reason === "") fail("reopen requires a reason");
@@ -564,15 +530,14 @@ export function researchHelp(action?: string): Obj {
  * basis (with `inputs`, or the inputs the run recorded when `inputs` is
  * "recorded") and its finish bound these deliverables.
  */
-export function requireInquiry(task: string, stage: string, inputs: Obj | "recorded", deliverables: string[]): Obj | undefined {
-  if (!inquiryRequired(task)) return undefined;
+export function requireInquiry(task: string, stage: string, inputs: Obj | "recorded", deliverables: string[]): Obj {
   for (const path of deliverables) {
     const rel = relative(task, resolve(path));
     if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) fail("inquiry evidence and deliverables must be inside the task");
   }
   const journal = readJournal(task);
   const run = latestRun(journal, stage);
-  if (run === undefined || run.status !== "complete") fail(`${stage} requires live inquiry before handoff; Markdown or empty legacy interview is not evidence`);
+  if (run === undefined || run.status !== "complete") fail(`${stage} requires live inquiry before handoff; Markdown is not evidence`);
   if (run!.execution_mode !== MODE) fail("self-recorded historical inquiry cannot satisfy real-turn handoff; prepare and investigate again");
   const turns = run!.execution?.turns ?? [];
   for (const event of run!.events.filter((candidate) => candidate.kind === "answer")) {
@@ -594,7 +559,9 @@ export function requireInquiry(task: string, stage: string, inputs: Obj | "recor
   const delivered = finished.data.deliverables as Obj[];
   for (const path of deliverables) {
     const now = artifactOf(task, path);
-    if (!delivered.some((item) => item.sha256 === now.sha256 && item.kind === now.kind)) fail("deliverable changed after inquiry review; reopen and review the affected work");
+    // Earlier journals counted the caches of a directory.
+    const digests = now.kind === "directory" ? [now.sha256, directoryDigest(resolve(path))] : [now.sha256];
+    if (!delivered.some((item) => digests.includes(item.sha256) && item.kind === now.kind)) fail("deliverable changed after inquiry review; reopen and review the affected work");
   }
   return { protocol: PROTOCOL, stage, run_id: run!.id, journal: JOURNAL, head: run!.events.at(-1)!.sha256, finished_at: finished.at };
 }
