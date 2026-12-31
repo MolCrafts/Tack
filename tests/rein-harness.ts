@@ -14,7 +14,7 @@ import { FakeTracker, git, upstream, type Script } from "./rein-fakes.ts";
 export const REPO = "acme/demo";
 export const KEY = `${REPO}#1`;
 
-export const botConfig = (stateDir: string, bot: Record<string, unknown> = {}): BotConfig => parseConfig({ bot: { enabled: true, ...bot } }, stateDir).bot!;
+export const botConfig = (stateDir: string, bot: Record<string, unknown> = {}): BotConfig => parseConfig({ bot: { enabled: true, ...bot } }, stateDir)!;
 
 export function rein(script: Script, opts: { config?: Record<string, unknown>; store?: Store; stateDir?: string; tracker?: FakeTracker; root?: string } = {}) {
   const tracker = opts.tracker ?? new FakeTracker(upstream());

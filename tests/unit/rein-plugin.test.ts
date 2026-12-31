@@ -81,13 +81,12 @@ describe("plugin apply (fake DSH host)", () => {
     return { ctx, seen, ready: async () => { for (let i = 0; i < started.length; i++) await started[i]; } };
   }
 
-  it("does nothing on GitHub until the bot is switched on, and says where its settings go", async () => {
+  it("does nothing on GitHub until the bot is switched on", async () => {
     const { ctx, seen, ready } = host();
     apply(ctx as never, undefined);
-    apply(ctx as never, { repos: ["acme/demo"], auth: "app" });
+    apply(ctx as never, { bot: { repos: ["acme/demo"] } });
     await ready();
     expect(seen).toMatchObject({ tools: [], routes: [], web: [], opened: [], disposers: [] });
-    expect(seen.warned).toEqual([expect.stringMatching(/repos, auth are settings of the GitHub bot.*`bot:`.*the bot is off/)]);
   });
 
   it("opens its domain, registers tools, the owner API and the webhook route, and stops cleanly", async () => {

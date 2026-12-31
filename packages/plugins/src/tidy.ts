@@ -253,7 +253,6 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
     due.push(
       ...older(join(root, ".molq", "jobs"), now - 7 * DAY, (name) => open !== undefined && !open.has(name)),
       ...older(join(root, "tmp"), now - 2 * DAY),
-      ...older(join(project, ".molab", "spur"), now - 2 * DAY),
       ...deliveredLeftovers(project, now - 30 * DAY).map((path) => ({ path, before: Number.POSITIVE_INFINITY })),
     );
     for (const target of entries(join(root, "spur", "evidence"))) {

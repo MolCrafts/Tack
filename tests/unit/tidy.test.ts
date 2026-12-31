@@ -192,20 +192,15 @@ describe("tack-tidy", () => {
     expect(git("branch", "--list", "idle")).toContain("idle");
   });
 
-  it("reclaims idle pipeline .molab/spur directories and unregistered orphan worktree directories", async () => {
+  it("reclaims unregistered orphan worktree directories", async () => {
     const { home, project, tmp, work } = scene();
-    const oldPipe = dirname(put(project, ".molab/spur/run-old/task/request.json", 3));
-    const oldPipeRun = dirname(oldPipe);
-    const freshPipe = put(project, ".molab/spur/run-fresh/task/request.json", 1);
     const orphanEmpty = join(project, ".tack", "worktrees", "orphan-build");
     put(project, ".tack/worktrees/orphan-build/build/a.o", 9);
     const orphanUser = join(project, ".tack", "worktrees", "orphan-user");
     put(project, ".tack/worktrees/orphan-user/notes.txt", 9);
 
     const { removed, kept } = await tidy({ home, projects: [project], tmp, work, now });
-    expect(removed.sort()).toEqual([oldPipeRun, orphanEmpty].sort());
-    expect(existsSync(oldPipeRun)).toBe(false);
-    expect(existsSync(freshPipe)).toBe(true);
+    expect(removed).toEqual([orphanEmpty]);
     expect(existsSync(orphanEmpty)).toBe(false);
     expect(existsSync(orphanUser)).toBe(true);
     expect(kept).toEqual([{ path: orphanUser, reason: "not a git worktree and has files: notes.txt" }]);

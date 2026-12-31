@@ -49,11 +49,11 @@ export class AgentCommandError extends Error {
  */
 export const EXIT = { ok: 0, failed: 1, badRequest: 2, waiting: 3, notFound: 4, unavailable: 5, conflict: 6 } as const;
 
-/** The state of a Session as `attach.*` sends it; `outcome` is missing from a `tack web` older than it. */
+/** The state of a Session as `attach.*` sends it. */
 interface SessionState {
   status: string;
   cursor: number;
-  outcome?: string | null;
+  outcome: string | null;
   truncated?: boolean;
   entries: { kind: string; text?: string }[];
   interactions: { id: string; kind: string; intent?: string | null; toolName?: string; questions?: { question: string; detail?: string; options?: { label: string }[] }[] }[];

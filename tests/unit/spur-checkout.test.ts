@@ -168,11 +168,3 @@ describe("how many agents a run starts with", () => {
     expect(await most({ traffic: () => ({ served: 0, lost: 0 }) })).toBeLessThan(6);
   });
 });
-
-describe("the journal of an old run", () => {
-  it("is still read", () => {
-    const journal = Journal.open("old");
-    journal.write({ e: "closed", upto: 0, sightings: {}, proposed: [], regressions: [] });
-    expect(journal.past().owed).toEqual([]);
-  });
-});

@@ -51,47 +51,40 @@ export async function readRunView(root: string, project: string, experiment: str
 }) {
   const base = join(root, "projects", slugify(project), "experiments");
   if (!match.workflowRun && !match.parameters) return undefined;
-  // One directory by its name. Earlier versions gave a name without Latin letters several, at random.
-  const named = [];
-  if (slugify(experiment) === "") {
-    for (const entry of await entries(base)) if ((await document(join(base, entry, "index.md")))?.record.name === experiment) named.push(entry);
-  } else named.push(basename(entityDir(base, experiment)));
-  for (const name of named) {
-    const experimentDir = join(base, name);
-    const runs = join(experimentDir, "runs");
-    for (const run of await entries(runs)) {
-      const dir = join(runs, run);
-      if (match.parameters) {
-        const values = (await document(join(dir, "index.md")))?.record.parameters as Record<string, unknown> | undefined;
-        if (!Object.entries(match.parameters).every(([key, value]) => values?.[key] === value)) continue;
-      }
-      const executions = (await entries(join(dir, "executions"))).filter((id) => /^e\d+$/.test(id)).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
-      for (const id of executions) {
-        if (match.execution && id !== match.execution) continue;
-        const path = join(dir, "executions", id);
-        try {
-          const record = JSON.parse(await readFile(join(path, "execution.json"), "utf8")) as { run_id: string; executor: { plugin: string; workflow_run?: string }; status: string };
-          if (record.executor.plugin !== `@tack/${project}` || (match.workflowRun && record.executor.workflow_run !== match.workflowRun)) continue;
-          const journal = JSON.parse(await readFile(join(path, "workflow.json"), "utf8")) as { task_configs: Task[]; links: unknown[]; loops?: unknown[]; parallels?: unknown[] };
-          if (!Array.isArray(journal.task_configs)) continue;
-          const docs = [];
-          const notes = join(dir, "knowledges");
-          for (const file of await entries(notes, true)) {
-            if (!file.endsWith(".md")) continue;
-            const doc = await document(join(notes, file));
-            if (!doc) continue;
-            const { narrative, links } = splitRelations(doc.body);
-            docs.push({ file, cls: doc.record.class, links, body: narrative.slice(0, 65536) });
-          }
-          const assets = project === "taskforge" ? await runAssets(experimentDir, record.run_id) : [];
-          return {
-            workspace: basename(root), experiment: name, run, execution: id, status: record.status,
-            task_configs: journal.task_configs, links: journal.links, loops: journal.loops, parallels: journal.parallels, docs, assets,
-          };
-        } catch {
-          // A missing or incomplete attempt cannot stand in for this one.
-          if (match.parameters) return undefined;
+  const experimentDir = entityDir(base, experiment);
+  const runs = join(experimentDir, "runs");
+  for (const run of await entries(runs)) {
+    const dir = join(runs, run);
+    if (match.parameters) {
+      const values = (await document(join(dir, "index.md")))?.record.parameters as Record<string, unknown> | undefined;
+      if (!Object.entries(match.parameters).every(([key, value]) => values?.[key] === value)) continue;
+    }
+    const executions = (await entries(join(dir, "executions"))).filter((id) => /^e\d+$/.test(id)).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
+    for (const id of executions) {
+      if (match.execution && id !== match.execution) continue;
+      const path = join(dir, "executions", id);
+      try {
+        const record = JSON.parse(await readFile(join(path, "execution.json"), "utf8")) as { run_id: string; executor: { plugin: string; workflow_run?: string }; status: string };
+        if (record.executor.plugin !== `@tack/${project}` || (match.workflowRun && record.executor.workflow_run !== match.workflowRun)) continue;
+        const journal = JSON.parse(await readFile(join(path, "workflow.json"), "utf8")) as { task_configs: Task[]; links: unknown[]; loops?: unknown[]; parallels?: unknown[] };
+        if (!Array.isArray(journal.task_configs)) continue;
+        const docs = [];
+        const notes = join(dir, "knowledges");
+        for (const file of await entries(notes, true)) {
+          if (!file.endsWith(".md")) continue;
+          const doc = await document(join(notes, file));
+          if (!doc) continue;
+          const { narrative, links } = splitRelations(doc.body);
+          docs.push({ file, cls: doc.record.class, links, body: narrative.slice(0, 65536) });
         }
+        const assets = project === "taskforge" ? await runAssets(experimentDir, record.run_id) : [];
+        return {
+          workspace: basename(root), experiment: basename(experimentDir), run, execution: id, status: record.status,
+          task_configs: journal.task_configs, links: journal.links, loops: journal.loops, parallels: journal.parallels, docs, assets,
+        };
+      } catch {
+        // A missing or incomplete attempt cannot stand in for this one.
+        if (match.parameters) return undefined;
       }
     }
   }

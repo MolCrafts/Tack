@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { brokenTemplate, reconcileTemplateBundles, RETIRED_BUNDLES } from "../../packages/tack/src/profiles.js";
+import { brokenTemplate, reconcileTemplateBundles } from "../../packages/tack/src/profiles.js";
 import { HOST_PLANE, PROFILE_TEMPLATES } from "../../packages/tack/src/runtime/dsh.js";
 
 const template = ["runtime-base", "runtime-app", "@tack/base", "@tack/run"];
@@ -16,11 +16,6 @@ describe("reconcileTemplateBundles", () => {
   it("drops duplicates", () => {
     expect(reconcileTemplateBundles([...template, "a", "a"], template)).toEqual([...template, "a"]);
   });
-
-  it("drops the bundles Tack no longer ships, also from a profile without a template", () => {
-    expect(reconcileTemplateBundles([...template, "@tack/workflows", "a"], template)).toEqual([...template, "a"]);
-    expect(reconcileTemplateBundles(["a", "@tack/research-jobs"], [])).toEqual(["a"]);
-  });
 });
 
 describe("the template bundles", () => {
@@ -29,7 +24,6 @@ describe("the template bundles", () => {
   it("each say what they do in a host-plane boot, and nothing else does", () => {
     // A bundle missing here would start its services behind every `tack model` and `tack auth`.
     expect(Object.keys(HOST_PLANE).sort()).toEqual([...all].sort());
-    expect(RETIRED_BUNDLES.filter((name) => all.has(name))).toEqual([]);
   });
 
   it("must all load; a bundle the user added only warns", () => {

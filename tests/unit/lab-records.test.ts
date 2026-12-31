@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 import { recordTarget } from "../../packages/codex/src/record.js";
-import { createPlan, findWorkspaceRoot, hideRecords, listPlans, openWorkspace, readDoc, readPlan, readRunView } from "../../packages/lab/src/index.js";
+import { createPlan, findWorkspaceRoot, hideRecords, listPlans, openWorkspace, readPlan, readRunView } from "../../packages/lab/src/index.js";
 
 const temp = (): string => mkdtempSync(join(tmpdir(), "tack-lab-"));
 const software = { id: "tack", type: "software" as const };
@@ -25,7 +25,7 @@ describe("a project's own files", () => {
     expect(openWorkspace(empty).id).toBe(openWorkspace(empty).id);
   });
 
-  it("a checkout hides the records from git; a workspace whose history molab keeps does not, and loses what was hidden before", () => {
+  it("a checkout hides the records from git; a workspace whose history molab keeps does not", () => {
     const code = temp();
     git(code, "init", "-q");
     hideRecords(code);
@@ -52,10 +52,10 @@ describe("a project's own files", () => {
     for (const ignore of ["# molab workspace history.\n.molab/\n", "dist/\n\n# Added by molab: managed rules this file was missing.\n.molab/\n"]) {
       const lab = temp();
       git(lab, "init", "-q");
-      writeFileSync(join(lab, ".git", "info", "exclude"), "/projects/\n# mine\n*.swp\n# Tack records (molab workspace format)\n/index.md\n/projects/\n/other/\n");
+      writeFileSync(join(lab, ".git", "info", "exclude"), "# mine\n");
       writeFileSync(join(lab, ".gitignore"), ignore);
       hideRecords(lab);
-      expect(exclude(lab)).toBe("/projects/\n# mine\n*.swp\n/other/\n");
+      expect(exclude(lab)).toBe("# mine\n");
     }
   });
 });
@@ -75,12 +75,6 @@ describe("names", () => {
     const [flow, other] = [project.experiment("出题流程"), project.experiment("强场")];
     expect(flow.id).not.toBe(other.id);
     expect(project.experiment("出题流程").id).toBe(flow.id);
-    // As earlier versions named it.
-    const old = join(project.dir, "experiments", "0199aaaa");
-    mkdirSync(old);
-    writeFileSync(join(old, "index.md"), readFileSync(join(flow.dir, "index.md"), "utf8").replace(flow.id, "old-id").replace("出题流程", "旧名"));
-    expect(project.experiment("旧名").id).toBe("old-id");
-
     const run = b.run({ item: "a" });
     run.start({ createdBy: software, executor: { plugin: "@tack/p" }, workflowName: "w", tasks: [{ id: "t" }] });
     expect(await readRunView(ws.dir, "p", "foo-bar", { parameters: { item: "a" } })).toMatchObject({ experiment: basename(b.dir) });
@@ -146,15 +140,13 @@ describe("one broken file", () => {
   });
 });
 
-it("knowledge() writes no Plan and replaces none but its own writer's", () => {
+it("knowledge() writes no Plan and replaces none", () => {
   const root = temp();
   const ws = openWorkspace(root);
   writeFileSync(join(root, "goal.md"), "x");
   expect(() => ws.knowledge({ cls: "Plan", name: "x", body: "x", createdBy: "t" })).toThrow(/createPlan/);
   createPlan(root, { name: "Tg", body: "# Tg", sources: ["goal.md"], createdBy: "agent" });
   expect(() => ws.knowledge({ cls: "Note", name: "Tg", body: "x", createdBy: "t" })).toThrow(/appendPlan/);
-  ws.knowledge({ cls: "Report", name: "Tg", body: "x", createdBy: "agent" });
-  expect(readDoc(join(root, "knowledges", "tg.md"))!.record.class).toBe("Report");
 });
 
 it("the heartbeat goes on after a beat that failed, and ends with the attempt", async () => {

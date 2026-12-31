@@ -937,7 +937,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
   });
 });
 
-describe("Stop policies, live pause/unpause, and cross-version resume", () => {
+describe("Stop policies, live pause/unpause, and resume", () => {
   it("after_items completes active items through merge, preserves unstarted queue items, and resumes seamlessly", async () => {
     const dir = tempDir("spur-after-items-");
     const journal1 = Journal.open("r-items-1", { dir,  cwd: dir });
@@ -1083,13 +1083,12 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
   });
 
   it("a run the board has forgotten is carried on from its journal, once, with more waves", async () => {
-    const dir = tempDir("spur-upgrade-");
-    const j1 = Journal.open("old-v1", {
+    const dir = tempDir("spur-forgotten-");
+    const j1 = Journal.open("first", {
       dir,
-      
-      cwd: "/repo/old",
+      cwd: "/repo",
       provider: "codex",
-      sessionId: "legacy-session",
+      sessionId: "gone-session",
       args: { target: "lib", max_waves: 1, compute: { gpu_budget: 0 } },
     });
     j1.write({ e: "answer", key: "x/0/claim", value: { status: "ok" } });
@@ -1098,39 +1097,37 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     j1.write({ e: "stop_policy", policy: "after_items" });
     j1.close();
 
-    const j2 = Journal.open("new-v2", { dir, from: "old-v1",  cwd: "/repo/old", provider: "codex", sessionId: "legacy-session" });
+    const j2 = Journal.open("second", { dir, from: "first", cwd: "/repo", provider: "codex", sessionId: "gone-session" });
     expect(j2.answer("x/0/claim")).toBeDefined();
     expect(j2.cutOff("x/0/impl-x")).toBe(true);
     expect(j2.cutOffWorker("x/0/impl-x")).toEqual({ child: "stale-thread-99", engine: "codex" });
     j2.close();
 
-    expect(readJournalMeta(dir, "old-v1")).toMatchObject({
-      
-      cwd: "/repo/old",
+    expect(readJournalMeta(dir, "first")).toMatchObject({
+      cwd: "/repo",
       provider: "codex",
-      sessionId: "legacy-session",
+      sessionId: "gone-session",
       stopPolicy: "after_items",
     });
 
-    // Empty board (e.g. wiped/pruned during upgrade) + missing legacy session still resumes via journal fallback + openFallback + moreWaves!
     const emptyBoard = new RunBoard({ load: () => [], save: () => undefined });
     const started: Record<string, unknown>[] = [];
     const resumed = await resumeRun(
       emptyBoard,
-      { run: (req: Record<string, unknown>) => (started.push(req), { runId: "v2-run", result: Promise.resolve() }) } as never,
+      { run: (req: Record<string, unknown>) => (started.push(req), { runId: "third", result: Promise.resolve() }) } as never,
       async () => {
-        throw new Error("legacy session storage removed after upgrade");
+        throw new Error("the session is gone");
       },
-      "old-v1",
+      "first",
       { moreWaves: 2 },
       {
         journals: dir,
         openFallback: async (cwd) => ({ agent: { id: "fresh-agent", cwd } as never, sessionId: "fresh-session" }),
       },
     );
-    expect(resumed).toMatchObject({ runId: "v2-run", sessionId: "fresh-session" });
+    expect(resumed).toMatchObject({ runId: "third", sessionId: "fresh-session" });
     expect(started[0]).toMatchObject({
-      resume: "old-v1",
+      resume: "first",
       provider: "codex",
       args: { target: "lib", max_waves: 3 },
     });
@@ -1139,13 +1136,13 @@ describe("Stop policies, live pause/unpause, and cross-version resume", () => {
     await expect(
       resumeRun(
         emptyBoard,
-        { run: () => ({ runId: "v2-dup", result: Promise.resolve() }) } as never,
+        { run: () => ({ runId: "fourth", result: Promise.resolve() }) } as never,
         async () => ({}) as never,
-        "old-v1",
+        "first",
         {},
         { journals: dir },
       ),
-    ).rejects.toThrow("carried on as v2-run: name that one");
+    ).rejects.toThrow("carried on as third: name that one");
 
     // A run that stopped while paused is NOT treated as interrupted on restart (no surprise auto-resume), yet stays manually resumable.
     Journal.open("paused-1", { dir }).close();

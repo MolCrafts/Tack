@@ -101,7 +101,7 @@ export class Footage {
     this.whole(() => {
       const { user_version: version } = this.prepare("PRAGMA user_version").get() as { user_version: number };
       if (version === VERSION) return;
-      db.exec(`DROP TABLE IF EXISTS calls; ${SCHEMA} PRAGMA user_version = ${VERSION};`);
+      db.exec(`${SCHEMA} PRAGMA user_version = ${VERSION};`);
     });
     this.closeCut();
     this.prune();

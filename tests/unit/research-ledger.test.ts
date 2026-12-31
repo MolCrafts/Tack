@@ -7,7 +7,7 @@ import { runOfRef } from "../../packages/research/client/reference.ts";
 import { type SessionContext, bindSessions } from "../../packages/research/src/session/api.ts";
 import { KEPT, keyOf, type SessionExecution, SessionExecutions } from "../../packages/research/src/session/executions.ts";
 import { MolabClient, MolabError } from "../../packages/research/src/molab/client.ts";
-import { assetIdOf, canonicalRef, executionRef, experimentRef, isAssetRef, parseRef, projectRef, runRef } from "../../packages/research/src/molab/refs.ts";
+import { assetIdOf, executionRef, experimentRef, isAssetRef, parseRef, projectRef, runRef } from "../../packages/research/src/molab/refs.ts";
 import { ref } from "../../packages/lab/src/protocol.ts";
 import { startFakeMolab } from "../fake-molab.ts";
 
@@ -114,20 +114,16 @@ describe("the ledger", () => {
   /** Two processes over one directory, each with DSH's per-record files and its own memory. */
   it("a headless run and the web host write it without erasing each other; only the web host follows the other's", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tack-research-"));
-    const earlier: SessionExecution = { ...at, id: "p1/E1/R1/e07", execution: "e07", sessionId: "old", status: "running", startedAt: "2026-12-01T00:00:00Z", updatedAt: "" };
     const host = async (webApp: boolean) => {
       const asked: string[] = [];
       const undo: (() => unknown)[] = [];
       let hook!: (exec: object, result: unknown, next: () => Promise<unknown>) => Promise<unknown>;
       const ctx = {
         storageDomain: {
-          open: async (spec: { name: string; layout: string }) => {
+          open: async (spec: { layout: string }) => {
             const memory = new Table<SessionExecution>();
-            if (spec.name === "research") memory.map.set(earlier.id, earlier);
-            else {
-              expect(spec.layout).toBe("per-record");
-              for (const file of readdirSync(dir)) memory.map.set(file.slice(0, -5), JSON.parse(readFileSync(join(dir, file), "utf8")) as SessionExecution);
-            }
+            expect(spec.layout).toBe("per-record");
+            for (const file of readdirSync(dir)) memory.map.set(file.slice(0, -5), JSON.parse(readFileSync(join(dir, file), "utf8")) as SessionExecution);
             const put = async (key: string, value: SessionExecution) => {
               expect(key).toMatch(/^[a-zA-Z0-9_-]+$/);
               writeFileSync(join(dir, `${key}.json`), JSON.stringify(value));
@@ -159,16 +155,15 @@ describe("the ledger", () => {
     await new Promise((next) => setTimeout(next, 150));
     await Promise.all([web.close(), headless.close()]);
     const onDisk = readdirSync(dir).map((file) => (JSON.parse(readFileSync(join(dir, file), "utf8")) as SessionExecution).execution).sort();
-    // The one from the earlier single file was taken over too.
-    expect(onDisk).toEqual(["e01", "e02", "e07"]);
+    expect(onDisk).toEqual(["e01", "e02"]);
     expect(new Set(headless.asked)).toEqual(new Set(["e01"]));
-    expect(new Set(web.asked)).toEqual(new Set(["e02", "e07"]));
+    expect(new Set(web.asked)).toEqual(new Set(["e02"]));
   });
 });
 
 describe("molab refs", () => {
   // The kinds are what molab's own parse_ref answers for each.
-  const table = JSON.parse(readFileSync(new URL("./lab-refs.json", import.meta.url), "utf8")) as { ref: string; kind: string | null; was?: string }[];
+  const table = JSON.parse(readFileSync(new URL("./lab-refs.json", import.meta.url), "utf8")) as { ref: string; kind: string | null }[];
 
   it("are built alike by research and by lab, in molab's grammar", () => {
     const built = {
@@ -181,14 +176,13 @@ describe("molab refs", () => {
     for (const [kind, refs] of Object.entries(built)) for (const made of refs) expect(table.find((row) => row.ref === made)?.kind).toBe(kind);
   });
 
-  it("are read as molab reads them, and those Tack once wrote with the project in front as what they meant", () => {
+  it("are read as molab reads them", () => {
     for (const row of table) {
       const read = () => (isAssetRef(row.ref) ? { asset: assetIdOf(row.ref) } : parseRef(row.ref));
       if (row.kind !== null) expect(Object.keys(read()).at(-1)).toBe(row.kind);
-      else if (row.was !== undefined) expect([canonicalRef(row.ref), parseRef(row.ref)]).toEqual([row.was, parseRef(row.was)]);
       else expect(read).toThrow();
     }
-    expect(["molab:experiment/E/run/R", "molab:project/P/experiment/E/run/R", "molab:project/P/experiment/E/run/R/execution/e01", "molab:project/P"].map(runOfRef)).toEqual(["R", "R", "R", undefined]);
+    expect(["molab:experiment/E/run/R", "molab:experiment/E/run/R/execution/e01", "molab:project/P"].map(runOfRef)).toEqual(["R", "R", undefined]);
   });
 });
 

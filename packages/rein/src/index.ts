@@ -157,9 +157,8 @@ export function build(config: BotConfig, store: Store, secrets: SecretResolver, 
 }
 
 export function apply(ctx: Ctx, rawConfig: unknown): void {
-  const { bot, misplaced } = parseConfig(rawConfig, join(resolveTackHome(), "rein"));
+  const bot = parseConfig(rawConfig, join(resolveTackHome(), "rein"));
   const log: Log = (level, message) => (ctx.logger ? ctx.logger[level](message) : console[level === "info" ? "log" : level](`[rein] ${message}`));
-  if (misplaced.length > 0) log("warn", `rein: ${misplaced.join(", ")} ${misplaced.length === 1 ? "is a setting" : "are settings"} of the GitHub bot and must stand under \`bot:\`, next to \`enabled: true\`; ${bot === undefined ? "the bot is off" : "ignored"}`);
   if (bot !== undefined) ctx.inject(["storageDomain"], (inner) => inner.effect(() => start(inner, bot, log), "rein: GitHub bot"));
 }
 
