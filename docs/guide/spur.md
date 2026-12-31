@@ -420,6 +420,8 @@ such: the text is corrected, and nothing is verified or timed a second time. A p
 there after two repairs is attacked at its premise: a new agent first tests the
 assumption the two shared.
 
+Where the target branch has moved into conflict with the item, its author brings it in with the repair, before anything else, so that what is checked then is what will be merged.
+
 An item has 2 rounds for its code, whatever problem each was for. When they are used up the item is skipped, its branch is kept, and
 the next one is taken: no fresh agent begins it again. If its tests pass and only review problems are left, it is
 [decided](#deciding) whether the branch is good as it is. `max_repair_rounds` sets another number; left out, the

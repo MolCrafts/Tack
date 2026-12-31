@@ -189,6 +189,14 @@ export function itemSteps(deps: StepsDeps) {
     `Leave out what you could not show: without evidence it does not count. Set pre_existing where ${branch} has the same fault and this branch neither copied it nor made it reachable. An empty list is a good answer. Write a reproduction outside the worktree and change nothing in it. `;
   const asFault = (problem: Problem): Suggestion => ({ title: problem.title, area: "fault", when: "later", where: problem.where, problem: problem.evidence, change: problem.expected, benefit: `${branch} has this fault already` });
 
+  /** Where the target branch moved into conflict with this one, whoever works on it next brings it in first: what is checked after that is what will be merged. "" where it did not. */
+  const drift = async (slug: string, its: string | undefined, before: string): Promise<string> => {
+    const files = its === undefined ? [] : ((await wouldConflict?.(its).catch(() => undefined)) ?? []);
+    if (files.length === 0) return "";
+    log(`${slug}: branch already conflicts with ${branch} in ${files.join(", ")}: resolved ${before}`);
+    return `MERGE DRIFT: ${its} already conflicts with ${branch} in ${files.join(", ")}. Run \`git merge ${branch}\` in this worktree first, resolve the conflicts so that both sides still do what they did, and commit, before anything else. `;
+  };
+
   /** One round of repair, by the author of the code; by somebody else where the author's repairs did not help. */
   const repair = async (s: Work, round: string, phase: string, found: string, titles: readonly string[]): Promise<Stage & Pick<Work, "author">> => {
     const stubborn = titles.filter((title) => (s.tried?.[title] ?? 0) >= DOUBTFUL);
@@ -440,8 +448,8 @@ export function itemSteps(deps: StepsDeps) {
       const fixed = await mended(work, open, "Verify", turn, mark);
       work = fixed.work;
       if (fixed.stop) return work;
-      // Red tests outdate the verification: after their repair the whole branch is verified again.
-      whole = work.fault !== undefined;
+      // Red tests outdate the verification, and so does the target branch brought in: the whole branch is verified again.
+      whole = work.fault !== undefined || fixed.drifted === true;
     }
   };
 
@@ -451,7 +459,7 @@ export function itemSteps(deps: StepsDeps) {
     return now.length === 0 ? "" : ` The review also suggests, and holds nothing up for it: ${JSON.stringify(now)}. Take what is right and small and stays inside this diff, and say in the summary why not the others.`;
   };
   /** Repairs what a check found, or says that this attempt is over. */
-  const mended = async (s: Work, open: readonly Problem[], phase: string, turn: number, mark = ""): Promise<{ work: Work; stop: boolean }> => {
+  const mended = async (s: Work, open: readonly Problem[], phase: string, turn: number, mark = ""): Promise<{ work: Work; stop: boolean; drifted?: boolean }> => {
     const red = s.fault !== undefined;
     const titles = red ? [`failed: ${s.fault!.split(":")[0]}`] : open.map((problem) => problem.title);
     // A speed it missed is no fault of the code: the next attempt works on that alone.
@@ -463,9 +471,10 @@ export function itemSteps(deps: StepsDeps) {
     const counts = red || open.some(inCode);
     log(`${s.item.slug}: ${red ? s.fault : `${counts ? "to repair" : "to correct"}: ${titles.join("; ")}`}`);
     const report = s.verify && red && !s.fault!.startsWith("quick check") ? ` Its report: ${s.verify.summary || "none"}. Its commands: ${s.verify.test_commands || "none"}.` : "";
-    const fixed = await repair(s, `${phase === "Verify" ? "" : "review-"}${turn + 1}${mark}`, phase, `${red ? `A check failed: ${s.fault}.${report} ` : ""}${open.length > 0 ? asked(open) : ""}${offered(s)}`, titles);
+    const first = await drift(s.item.slug, s.impl?.branch, "with this repair");
+    const fixed = await repair(s, `${phase === "Verify" ? "" : "review-"}${turn + 1}${mark}`, phase, `${first}${red ? `A check failed: ${s.fault}.${report} ` : ""}${open.length > 0 ? asked(open) : ""}${offered(s)}`, titles);
     const work = { ...s, repairs: (s.repairs ?? 0) + (counts ? 1 : 0), fixes: (s.fixes ?? 0) + ((red ? !quickly(s) : wrong.some(inTime)) ? 1 : 0), tried: counted(s, titles), ...(titles.includes(SLOW) && { tuned: (s.tuned ?? 0) + 1 }), author: fixed.author, mended: fixed.summary };
-    return green(fixed) ? { work, stop: false } : { work: { ...work, ...held }, stop: true };
+    return green(fixed) ? { work, stop: false, drifted: first !== "" } : { work: { ...work, ...held }, stop: true };
   };
 
   /** The project's own quick check, by program: what a machine finds in minutes takes no agent's reading. What it finds is repaired. */
@@ -543,12 +552,14 @@ export function itemSteps(deps: StepsDeps) {
       const open = [...rule.open, ...slow];
       const suffix = `-r${turn + 1}`;
       const red = work.fault;
+      let drifted = false;
       if (red === undefined && open.length === 0) {
         if (owed === undefined) return work;
         // Its lead wants none of it changed: what the verifier owes is all that is left.
       } else {
         const fixed = await mended(work, open, "Verify", turn);
         work = fixed.work;
+        drifted = fixed.drifted === true;
         if (fixed.stop) return work;
         const looked = ["-review", "-verify"].some((mark) => begun(keyOf(work, `recheck-${s.item.slug}${mark}${suffix}`))) || begun(keyOf(work, `verify-${s.item.slug}${suffix}`));
         // Carried on behind this check, the worktree holds what a later step was doing.
@@ -564,7 +575,7 @@ export function itemSteps(deps: StepsDeps) {
       // Red tests outdate the verification: after their repair its report is made anew.
       const whole = red !== undefined || owed?.whole === true;
       // Its times and numbers are those of the code before the repair.
-      const outdated = owed !== undefined || (!plain(s) && rule.open.some(inTime));
+      const outdated = owed !== undefined || drifted || (!plain(s) && rule.open.some(inTime));
       const readAgain = async (now: Work) => (toRead.length === 0 ? undefined : rechecked(now, suffix, toRead, undefined, false, { finder: worker(keyOf(s, reads)), mark: "-review", by: "rein" }));
       const runAgain = async (now: Work): Promise<{ again?: Recheck; anew?: Awaited<ReturnType<typeof verified>> }> => {
         if (whole) return { anew: await verified(now, suffix, toRun, { again: verifier, beside: verifier === undefined }) };
@@ -613,12 +624,13 @@ export function itemSteps(deps: StepsDeps) {
       }
       if (s.research === null || s.research!.status !== "ok") return { ...s, impl: null };
       const cont = s.retry ?? (s.item.continue_branch ? { branch: s.item.continue_branch, why: s.item.continue_why ?? "see the ledger's in_progress entry", attempt: 0 } : undefined);
+      const first = cont === undefined ? "" : await drift(s.item.slug, cont.branch, "as it is continued");
       const impl = await run<Stage>(
         s,
         law +
           given(s.item) +
           (cont
-            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: an agent that had no part in it decides then how it goes on. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}`
+            ? `CONTINUE ${s.item.slug} (${s.item.kind}), attempt ${cont.attempt + 1}: check out the existing branch ${cont.branch} in ${cont.worktree ? `its worktree ${cont.worktree} (work there; if it is gone, add it again)` : `the worktree git worktree list shows for it; when it shows none, add one: git worktree add ${treeOf(s.item)} ${cont.branch}`} (never a new branch${check === undefined ? `; merge ${branch} into it first if it moved` : ""}). The last attempt stopped at: ${cont.why}. If the same thing stops you again, end at once with status=red or blocked and set same_obstacle: an agent that had no part in it decides then how it goes on. ${cont.why.startsWith("speed gate") ? `Tuning step by step did not reach it, so change what makes it slow: profile once, compare the hot part with what ${oracle} does there, and replace the algorithm, the data layout or the batching; time it again before you return. ` : "Fix exactly that first. "}${first}`
             : `LOOK FIRST, before you create or write anything: is everything this item builds on in ${base(s.item)} (the energy before its forces, the interface before its backends)? When something is missing that another item has to bring, stop there: no worktree, no branch, no code. Return status=blocked with waits_for naming that item, and leave branch out. This costs the item no attempt. What belongs to this item is no prerequisite. Else: IMPLEMENT ${s.item.slug} (${s.item.kind}), the CPU path with its tests and its documentation, on a new branch ${branchPrefix}${s.item.slug} from ${base(s.item)}. Create it in a worktree of its own: git worktree add -b ${branchPrefix}${s.item.slug} ${treeOf(s.item)} ${base(s.item)}. `) +
           (s.item.decision ? `DECISION: ${s.item.decision}. ` : "") +
           scopeOf(s.item) +
