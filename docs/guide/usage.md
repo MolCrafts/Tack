@@ -140,7 +140,7 @@ what Tack cannot read, a link, and another user's directory stay.
 | What | Kept |
 | --- | --- |
 | `.tack/.molq/jobs/` what a job itself wrote in its directory | 7 days, and never while Tack's compute ledger has the job open; molq removes its own files when the job ends |
-| `.tack/worktrees/` | 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count); `tack tidy` says which and why |
+| `.tack/worktrees/` | 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count), unless spur has freed it for its next item; `tack tidy` says which and why |
 | `.tack/spur/evidence/` | one archive per item after 2 idle days, removed after 30 |
 | `.tack/spur/backlog.git` ([a shared backlog](spur.md#backlog)) | kept: one small repository with who has which item; what others gave up goes from it with each run |
 | `.tack/spur/areas/` ([area briefs](spur.md#what-an-agent-knows)) | kept: one file per area, at most 10,000 characters |

@@ -58,7 +58,7 @@ describe("spur workflow", () => {
     expect(spec.execution).toEqual({ env: {}, cwd: "<worktree>", units: [{ id: "main", command: { kind: "argv", argv: ["bash", "-c", "<script>"] } }] });
     expect(prompt).toContain("job logs --ref");
     for (const one of run.calls) expect(one.prompt).not.toMatch(/tack compute|spur slot|run\.sh|<image>|digest-pinned/);
-    expect(prompt).toContain("builds, environments and scratch go in /tmp/tack-work/atomiverse-0a1b2c3d/<slug>/");
+    expect(prompt).toContain("Environments and scratch: /tmp/tack-work/atomiverse-0a1b2c3d/<slug>/");
     expect(prompt).toContain("REMOTE BACKENDS (molq jobs): cpu, cuda");
     expect(prompt).toContain("The oracle fixes the result and the tolerance, not the method");
     expect(run.calls.filter((c) => c.opts.readOnly).map((c) => c.label)).toEqual(["lead-atomiverse-1", "lead-atomiverse-2"]);
@@ -115,14 +115,13 @@ describe("spur workflow", () => {
     expect(internal.landed).toEqual([]);
   });
 
-  it("goes on with an item on its kept branch and in its worktree, up to max_item_attempts", async () => {
+  it("goes on with an item on its kept branch, up to max_item_attempts", async () => {
     const run = await runSpur({ max_waves: 1, max_item_attempts: 2 }, (prompt, label) => {
       const base = happy({ census: () => ({ gaps_remaining: 1, items: [ITEM], summary: "" }), review: () => ({ ...REVIEWED, status: "red", summary: "cuda NaN" }) });
       return label.startsWith("lead-") && prompt.includes("(stuck)") ? { rulings: [{ id: /MATTER (\S+)/.exec(prompt)![1], decision: "go_on", text: "use the stable recursion" }] } : base(prompt, label);
     });
     const [first, second] = run.calls.filter(({ label }) => label === "impl-df-mp2");
-    expect(first!.opts.worktree).toBe(true);
-    expect(second!.opts.worktree).toBe(false);
+    expect([first, second].map((one) => one!.opts.worktree)).toEqual([true, true]);
     expect(second!.prompt).toContain("GO ON WITH df-mp2 on its branch spur/df-mp2, in its worktree /w/df");
     expect(second!.prompt).toMatch(/The last attempt stopped at: .*cuda NaN \(after 2 repair rounds\)\. ITS LEAD: use the stable recursion/);
     expect(run.labels.filter((label) => label.startsWith("impl-"))).toHaveLength(2);
@@ -152,8 +151,6 @@ describe("spur workflow", () => {
     const run = await runSpur({ max_waves: 1 }, happy({}, [{ ...ITEM, continue_branch: "spur/old", continue_why: "SiC deck missing" } as typeof ITEM]));
     const { prompt } = run.calls.find((c) => c.label === "impl-df-mp2")!;
     expect(prompt).toContain("GO ON WITH df-mp2 on its branch spur/old");
-    expect(prompt).toContain("git worktree add <repo>/.tack/worktrees/df-mp2 spur/old");
-    expect(prompt).not.toContain("worktree add -b");
     expect(prompt).toContain("The last attempt stopped at: SiC deck missing");
     expect(run.value).toMatchObject({ landed: ["df-mp2"] });
   });

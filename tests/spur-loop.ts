@@ -38,6 +38,9 @@ export const NOTHING_LEFT: Finisher = {
   untracked: async () => new Set(),
   sweep: async () => ({ removed: [], left: [] }),
   kept: async () => [],
+  place: async () => "/w/df",
+  vacate: async () => undefined,
+  shrink: async () => [],
 };
 
 /** The settings of a run whose machine has a molq without a default cluster. */

@@ -28,6 +28,7 @@ export async function runHealthCheck(run: Run, last: Lastly, free = freeBytes): 
   if (disks.some(({ room }) => room < SOFT_FREE)) {
     log("health: disk space below soft threshold; proactively cleaning ended worktrees and builds");
     await last.finishItems("disk-low");
+    await deps.finisher.shrink(run.settings.workRoot);
   }
 
   // A merge under way moves it itself.

@@ -34,6 +34,9 @@ export interface StepsDeps extends Omit<Ground, "usableNames" | "remote"> {
   worker(key: string): Worker | undefined;
   /** The project's quick check of a worktree, where the run was given one. */
   check?(worktree: string): Promise<Ran>;
+  /** The worktree for this branch, which begins at `base` when it is new (./finish.ts). */
+  place(branch: string, base: string): Promise<string>;
+  vacate(branch: string): Promise<void>;
   /** Where a new branch starts: the last commit that passed every suite, or the target branch for work on something just merged. */
   base(item: Item): string;
   /** What a job of this kind should ask for, and where; "" where work runs here. */
@@ -76,7 +79,7 @@ const itemOf = ({ slug, kind, title, rationale, acceptance, oracle_ref, files, e
 const known = ({ builds, handover }: Work): string =>
   (builds ? `WHAT IT BUILDS ON, from those who made it: ${builds}\n\n` : "") + (handover ? `WHAT THE WORKER LEFT; it says where to look, not that it is right: ${handover}\n\n` : "");
 
-export function itemSteps({ settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, check, base, resourceHint, recordResources, log, low, advice, roundsOf }: StepsDeps) {
+export function itemSteps({ settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, check, place, vacate, base, resourceHint, recordResources, log, low, advice, roundsOf }: StepsDeps) {
   const { oracle, gpuMinSpeedup, branchPrefix, evidenceRoot, oracleSpeedup, minSpeedup } = settings;
   const forWorker = (s: Work) => `${law}\n${settings.writing}\n${settings.running}${STEP}${itemOf(s.item)}${briefs.text(s.item.area)}${known(s)}`;
   const forReviewer = (s: Work) => `${law}\n${settings.running}${STEP}${itemOf(s.item)}${briefs.text(s.item.area, true)}${known(s)}`;
@@ -135,16 +138,17 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
   const work = async (s: Work): Promise<Work> => {
     const { item, retry, order } = s;
     const { slug } = item;
-    const cont = retry ?? (item.continue_branch ? { branch: item.continue_branch, why: item.continue_why ?? "see its entry in the ledger", worktree: undefined } : undefined);
-    const tree = `<repo>/.tack/worktrees/${slug}`;
+    const cont = retry ?? (item.continue_branch ? { branch: item.continue_branch, why: item.continue_why ?? "see its entry in the ledger" } : undefined);
+    const branched = cont?.branch ?? `${branchPrefix}${slug}`;
+    const tree = await place(branched, base(item));
     const goOn = cont && `The last attempt stopped at: ${cont.why}. Do exactly what that asks for; where your lead changed the design, replace the old one.${check === undefined ? ` Merge ${branch} first if it moved.` : ""}`;
     const at: Record<string, string> = { local: "device on this host", remote: "as a molq job", "build-only": "no device: compile and link only, and say it is untested" };
     const others = usable.filter(({ name }) => devicesOf(s).includes(name)).map((one) => `${one.name} (${at[where(one)]})`).join(", ");
     const speed = speedOf(s);
     const step = [
       cont
-        ? `GO ON WITH ${slug} on its branch ${cont.branch}, in ${cont.worktree ? `its worktree ${cont.worktree}` : "the worktree git worktree list shows for it"} (none: git worktree add ${tree} ${cont.branch}). ${goOn}`
-        : `DO ${slug}: git worktree add -b ${branchPrefix}${slug} ${tree} ${base(item)}, and work there. When another item has to bring something first, return blocked with waits_for before you make a branch.`,
+        ? `GO ON WITH ${slug} on its branch ${branched}, in its worktree ${tree}. ${goOn}`
+        : `DO ${slug} in the worktree ${tree}, on its branch ${branched}, new from ${base(item)}. Needs it something of another item: return blocked with waits_for and no branch before you write.`,
       order?.text && `YOUR LEAD SAYS: ${order.text}`,
       "ALL OF IT IS YOURS: understand what is asked, look up how the reference or others do it where that decides what is right, design, write, test. How much of that it needs you judge yourself; a plain change needs the change and a test that fails without it. " +
         "Think of the input that comes in practice, not only of the one the item names. A demand nobody stated is none: refuse no input that worked before unless the item says so.",
@@ -159,10 +163,11 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
     const impl = await run<Stage>(
       s,
       forWorker(s) + step,
-      { label, phase: "Implement", schema: schemas.stage(asked(s)), worktree: !cont?.worktree, ...goingOn(retry?.author, `${goOn} Same branch, same form of answer.`) },
+      { label, phase: "Implement", schema: schemas.stage(asked(s)), worktree: true, ...goingOn(retry?.author, `${goOn} In ${tree}, on the same branch, same form of answer.`) },
       // It stopped for something that is there now.
       ({ status, branch: its, waits_for = [] }) => status !== "blocked" || Boolean(its) || waits_for.length === 0 || (item.decision === undefined && missing(waits_for).length > 0),
     );
+    if (impl?.status === "blocked" && !impl.branch && cont === undefined) await vacate(branched);
     return { ...s, impl, handover: impl?.handover || s.handover, author: worker(keyOf(s, label)) ?? retry?.author, reviewer: retry?.reviewer };
   };
 

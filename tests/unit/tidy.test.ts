@@ -166,12 +166,16 @@ describe("tack-tidy", () => {
     git(project, "worktree", "add", "-q", "-b", "built", tree("built"));
     for (const dir of ["node_modules/a", "src/__pycache__"]) mkdirSync(join(tree("built"), dir), { recursive: true });
     for (const file of ["node_modules/a/x", "src/__pycache__/m.pyc"]) writeFileSync(join(tree("built"), file), "x");
+    // Spur gave it back for its next item.
+    git(project, "worktree", "add", "-q", "--detach", tree("place-1"));
+    writeFileSync(join(tree("place-1"), "run.h5"), "data");
+    writeFileSync(git(tree("place-1"), "rev-parse", "--path-format=absolute", "--git-path", "tack-free").trim(), "");
     for (const name of ["lost", "held"]) git(project, "worktree", "add", "-q", "--detach", tree(name));
     git(tree("lost"), "commit", "-q", "--allow-empty", "-m", "only here");
     const at = { home, projects: [project], tmp, work, now: now + 8 * DAY };
     const dry = await tidy({ ...at, dryRun: true });
     const { removed, kept } = await tidy(at);
-    expect(removed.sort()).toEqual([tree("built"), tree("held")].sort());
+    expect(removed.sort()).toEqual([tree("built"), tree("held"), tree("place-1")].sort());
     expect(kept.map(({ path, reason }) => [path, reason]).sort()).toEqual([[tree("lost"), "its commits are on no branch"], [tree("results"), "it has files git ignores that no build makes again: run.h5"]]);
     expect([dry.removed.sort(), dry.kept.length]).toEqual([removed, 2]);
   });

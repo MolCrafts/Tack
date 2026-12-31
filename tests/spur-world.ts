@@ -40,7 +40,7 @@ export function world(files: Record<string, Record<string, string>>, answers: Re
     if (label.startsWith("impl-") && slug !== undefined) {
       if (!existsSync(treeOf(slug))) {
         mkdirSync(join(dir, ".tack", "wt"), { recursive: true });
-        git(dir, "worktree", "add", "-q", "-b", `spur/${slug}`, treeOf(slug), /git worktree add -b \S+ \S+ ([^\s,]+),/.exec(prompt)?.[1] ?? "dev");
+        git(dir, "worktree", "add", "-q", "-b", `spur/${slug}`, treeOf(slug), /new from (\S+)\. When/.exec(prompt)?.[1] ?? "dev");
         commit(slug, files[slug]!);
       }
       return { status: "green", summary: "", worktree_path: treeOf(slug), branch: `spur/${slug}` };

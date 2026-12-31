@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { repository } from "../../packages/spur/src/loop/git.ts";
 import { trunk, type Trunk } from "../../packages/spur/src/loop/trunk.ts";
-import { EVIDENCE, happy, ITEM, REVIEWED, runSpur } from "../spur-loop.ts";
+import { EVIDENCE, happy, ITEM, NOTHING_LEFT, REVIEWED, runSpur } from "../spur-loop.ts";
 import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -249,10 +249,8 @@ describe("carried on around a merge", () => {
     const dir = journalled();
     const asked: string[][] = [];
     const finisher = (stuck: boolean) => ({
+      ...NOTHING_LEFT,
       finish: async ({ items }: { items: readonly { slug: string }[] }) => (asked.push(items.map(({ slug }) => slug)), { done: [], left: stuck ? items.filter(({ slug }) => slug === "df-mp2").map(({ slug }) => ({ slug, why: "locked" })) : [] }),
-      untracked: async () => new Set<string>(),
-      sweep: async () => ({ removed: [], left: [] }),
-      kept: async () => [],
     });
     const args = { max_waves: 1 };
     const first = Journal.open("one", { dir });

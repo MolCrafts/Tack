@@ -152,12 +152,12 @@ time, and a free place takes the next one at once (see [Many agents at once](#ma
    sound as it is, or gives the item up.
 8. **Merge**, by program: see [Merging](#merging). With `"deliver": "pr"` the branches are pushed and PRs opened instead.
 9. **Clean-up**, by program: once an item is merged or blocked, Tack
-   cancels its molq jobs, and removes its worktree, its build
+   cancels its molq jobs, frees its worktree for the next item, and removes its scratch
    directories here and on the build machine, and its branch if the target
    branch holds it. A branch that is not merged stays; work never committed is
    kept as `leftover.patch` with the item's evidence. What cannot be removed is
    tried again with the next items. At the end of the run the merge queue's
-   worktree, the builds of unfinished items and profiler output in the checkout
+   worktree and profiler output in the checkout
    go too, as do Python's `__pycache__` and core dumps. No other directory is removed for
    its name, and a file called `core` only when it is a core dump. `left_on_disk` in the result lists what is still there, and why:
    also the branches and worktrees that stay because their items are not merged or not proven.
@@ -297,9 +297,9 @@ again. Unrelated later work stays in place. A conflict or refusal leaves the
 reversal pending. A reversal also takes effect at the next clean build and
 web start. The chief sees the outcome and numbers at subsequent looks.
 
-**On disk** a run stays inside the project: worktrees are in `.tack/worktrees/`,
+**On disk** a run stays inside the project: worktrees are in `.tack/worktrees/place-<n>` ([taken by turns](#builds)),
 evidence, ledgers and area briefs in `.tack/spur/`, job output in `.tack/.molq/jobs/`,
-builds and scratch files of an item in `/tmp/tack-work/<target>-<key>/<slug>/` (or
+builds outside a worktree in `/tmp/tack-work/<target>-<key>/place-<n>/`, and scratch files of an item in `<slug>/` beside it (or
 `.tack/tmp/<slug>/`), which the loop itself removes when the item ends, on this
 host and on the build machine. The key stands for the checkout: two checkouts never build in
 one directory, and a run that is carried on finds its builds again. Links there are not followed. Workers write one JSON Lines file, not a file per
@@ -340,9 +340,14 @@ when what the item adds takes most of the time, that time stands clear of noise,
 once. Both programs run by turns, and two pairs are enough when both lie clearly on the same side of the speed that is asked for. A limit in
 `benchmark_rule` (seconds, atoms) is a limit and no goal.
 
+<a id="builds"></a>
 **Builds and git.** An item keeps one branch, one worktree and one build directory
 per configuration from its first step to its merge, so each step compiles only what
-changed since the last. A `check` script must not point several worktrees at one cargo
+changed since the last. When it ends, Tack gives the worktree with all its builds to the next
+item and only switches the branch: a compiler knows a file by its path, and in a new directory it
+would start from nothing (molpy's core: 87 s instead of 26). There are as many
+as items were ever at work at once. They stay for the next run; Tack removes the free ones when the disk
+gets full, and `tack tidy` those idle for a week. A `check` script must not point several worktrees at one cargo
 target directory: cargo takes the build of another worktree for fresh and tests that
 code. What can be shared is a compiler cache such as `sccache`. Steps do not rebase, stash or switch branches: that rewrites
 files, and the build starts over. Times that are compared come from one job on one

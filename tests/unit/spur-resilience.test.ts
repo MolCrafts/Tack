@@ -479,6 +479,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
 
   it("H1 & H2: periodic health probe triggers disk cleanup, hard-floor halt, external head sync, and diverged greenAt reset", async () => {
     let cleaned = 0;
+    let shrunk = 0;
     let wakes = 0;
     const facts: Fact[] = [];
     const logs: string[] = [];
@@ -492,7 +493,8 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
         greenAt: "0000000000000000000000000000000000000000" as string | undefined,
         clusterLoad: new Map<string, ClusterStatus>(),
       },
-      deps: { cwd: tempDir("spur-health-"), clusterLoad: async () => ({ "gpu-a": { running: 1, queued: 2, open: true } }) },
+      settings: { workRoot: "/tmp/tack-work/none" },
+      deps: { cwd: tempDir("spur-health-"), finisher: { shrink: async () => void (shrunk += 1) }, clusterLoad: async () => ({ "gpu-a": { running: 1, queued: 2, open: true } }) },
       repository: {
         contains: async () => false,
         head: async () => "2222222222222222222222222222222222222222",
@@ -509,7 +511,7 @@ describe("Dynamic load balancing, periodic health checks, and branch alignment",
 
     // 1) Soft disk pressure triggers proactive cleanup + external head move + diverged greenAt clear + clusterLoad refresh.
     await runHealthCheck(baseRun as never, last as never, () => 3 * 1024 ** 3);
-    expect(cleaned).toBe(1);
+    expect([cleaned, shrunk]).toEqual([1, 1]);
     expect(broke).toEqual([]);
     expect(baseRun.state.head).toBe("2222222222222222222222222222222222222222");
     expect(baseRun.state.greenAt).toBeUndefined();
@@ -586,7 +588,7 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
         happy({
           census: () => ({ gaps_remaining: 0, items: [], summary: "" }),
           impl: (prompt) => {
-            const slug = /DO (\S+): git/.exec(prompt)![1]!;
+            const slug = /DO (\S+) in/.exec(prompt)![1]!;
             if (slug === secondSlug && looked++ === 0) return { status: "blocked", summary: "needs the energy first", waits_for: [firstSlug] };
             implOrder.push(slug);
             return { status: "green", summary: "", worktree_path: `/w/${slug}`, branch: `spur/${slug}` };
@@ -659,7 +661,7 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
           ],
         }),
         impl: async (prompt) => {
-          const slug = /DO (\S+): git/.exec(prompt)![1]!;
+          const slug = /DO (\S+) in/.exec(prompt)![1]!;
           if (slug === "item-a") {
             implEntered.resolve();
             await releaseImpl.promise;
@@ -702,16 +704,16 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
           })),
         }),
         impl: async (prompt) => {
-          if (prompt.includes("DO base-item: git")) {
+          if (prompt.includes("DO base-item in")) {
             return { status: "red", summary: "cannot build", worktree_path: "/w/base", branch: "spur/base-item" };
           }
           if (prompt.includes("ask-item")) {
             if (asked++ === 0) return { status: "blocked", summary: "A or B", waits_for: ["owner"] };
-            expect(prompt).toContain("DO ask-item: git");
+            expect(prompt).toContain("DO ask-item in");
             expect(prompt).toContain('"decision":"use approach B"');
             expect(prompt).not.toContain("branch undefined");
           }
-          const slug = /DO (\S+): git/.exec(prompt)![1]!;
+          const slug = /DO (\S+) in/.exec(prompt)![1]!;
           return { status: "green", summary: "", worktree_path: `/w/${slug}`, branch: `spur/${slug}` };
         },
         deliver: (prompt) => ({ status: "ok", summary: "", merged: [...prompt.matchAll(/"slug":"([^"]+)"/g)].map(([, s]) => s!), failed: [] }),

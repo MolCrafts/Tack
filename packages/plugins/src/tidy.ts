@@ -226,6 +226,8 @@ async function worked(tree: string, enough: number): Promise<number> {
 /** What a worktree holds that nothing else does, or undefined: its branch stays, all else goes with it. */
 async function onlyThere(tree: string): Promise<string | undefined> {
   const git = async (...args: string[]) => (await exec("git", ["-C", tree, ...args], { maxBuffer: 64 * 2 ** 20 })).stdout;
+  // Spur freed it for its next item and saved what was to be saved (packages/spur/src/loop/finish.ts).
+  if (existsSync((await git("rev-parse", "--path-format=absolute", "--git-path", "tack-free")).trim())) return undefined;
   const status = (await git("status", "--porcelain", "--ignored=matching", "-z")).split("\0").filter(Boolean);
   const ignored = status.filter((line) => line.startsWith("!! ")).map((line) => line.slice(3));
   if (ignored.length < status.length) return "it has uncommitted work";

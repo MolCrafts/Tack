@@ -190,8 +190,7 @@ describe("carrying a run on", () => {
     second.close();
     expect(rest.logs[0]).toMatch(/^target this repository, /);
     expect(rest.logs.find((line) => line.startsWith("carrying on"))).toBe("carrying on: 0 merged before, 1 items go on where they were: a");
-    expect(rest.calls[0]!.label).toBe("impl-a");
-    expect(rest.calls[0]!.prompt.startsWith(CUT_OFF)).toBe(true);
+    expect(rest.calls.find(({ label }) => label === "impl-a")!.prompt.startsWith(CUT_OFF)).toBe(true);
     expect(rest.calls.filter((call) => call.prompt.startsWith(CUT_OFF))).toHaveLength(1);
     expect(rest.value.landed).toEqual(["a"]);
     // The second run's journal holds everything: it can be cut off and carried on in its turn.

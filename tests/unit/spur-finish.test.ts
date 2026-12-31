@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Finish, finisher, type Finisher, ownerOf, remoteScript } from "../../packages/spur/src/loop/finish.ts";
-import { happy, ITEM, runSpur, settingsOf } from "../spur-loop.ts";
+import { happy, ITEM, NOTHING_LEFT, runSpur, settingsOf } from "../spur-loop.ts";
 
 const molq = { command: "molq", cluster: "lavas" };
 const NONE = JSON.stringify({ result: { snapshots: [] } });
@@ -34,13 +34,12 @@ function repo(merged: string[], open: string[] = []) {
 const ask = (items: Finish["items"], more: Partial<Finish> = {}): Finish => ({ items, root: "/tmp/tack-work/unit-test-none", target: "dev", others: [], keep: ["dev", "spur/merge-queue"], evidenceRoot: "<repo>/.tack/spur/evidence/x", clusters: [], ...more });
 
 describe("the last stage of an item", () => {
-  it("removes worktree, builds and branch of a merged item, and keeps the branch of one that is not", async () => {
+  it("frees the worktree of an ended item, removes the branch of a merged one, and keeps the branch of one that is not", async () => {
     const r = repo(["mp2"], ["ccsd", "other"]);
     const { left } = await finisher(r.dir, molq, async () => NONE).finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", worktree: r.tree("ccsd") }]));
     expect(left).toEqual([]);
-    expect(["mp2", "ccsd", "other"].map((slug) => existsSync(r.tree(slug)))).toEqual([false, false, true]);
     expect(r.branches()).toEqual(["dev", "spur/ccsd", "spur/other"]);
-    expect(r.git("worktree", "list").trim().split("\n")).toHaveLength(2);
+    expect(r.git("worktree", "list").match(/detached HEAD/g)).toHaveLength(2);
   });
 
   it("keeps uncommitted work as a patch, and the worktree of an item that may go on", async () => {
@@ -50,13 +49,42 @@ describe("the last stage of an item", () => {
     const it = finisher(r.dir, molq, async () => NONE);
     const { left, done } = await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }, { slug: "ccsd", branch: "spur/ccsd", unfinished: true }]));
     expect(await it.kept([{ slug: "mp2", branch: "spur/mp2" }, { slug: "ccsd", branch: "spur/ccsd" }])).toEqual([{ slug: "ccsd", why: `kept: branch spur/ccsd and worktree ${r.tree("ccsd")}` }]);
-    expect(existsSync(r.tree("mp2"))).toBe(false);
+    expect(existsSync(join(r.tree("mp2"), "note.txt"))).toBe(false);
     const patch = readFileSync(join(r.dir, ".tack/spur/evidence/x/mp2/leftover.patch"), "utf8");
     expect(patch).toContain("+not committed");
     expect(patch).not.toContain("huge.bin");
     expect(done.find((line) => line.startsWith("mp2: "))).toContain("huge.bin");
     expect(existsSync(join(r.tree("ccsd"), "note.txt"))).toBe(true);
     expect(left).toEqual([{ slug: "ccsd", why: `worktree ${r.tree("ccsd")} has uncommitted work and stays` }]);
+  });
+
+  it("gives the place of an ended item to the next one, with its builds, and one that is in use to nobody", async () => {
+    const r = repo(["mp2"], ["ccsd"]);
+    const it = finisher(r.dir, molq, async () => NONE);
+    writeFileSync(join(r.tree("mp2"), "scratch.txt"), "x");
+    await it.finish(ask([{ slug: "mp2", branch: "spur/mp2", merged: true }]));
+    // Its worker looks at an older commit for a moment.
+    r.git("-C", r.tree("ccsd"), "checkout", "-q", "--detach");
+    const [next, other] = await Promise.all([it.place("spur/next", "dev"), it.place("spur/other", "dev")]);
+    expect(next).toBe(r.tree("mp2"));
+    expect(r.git("-C", next, "log", "-1", "--format=%s %D").trim()).toBe("merge mp2 HEAD -> spur/next, spur/other, dev");
+    expect(["build/a.o", "mp2.txt", "scratch.txt"].map((file) => existsSync(join(next, file)))).toEqual([true, true, false]);
+    expect(other).toBe(r.tree("place-1"));
+    // Who goes on with a branch finds it where it is, and its commits where it is nowhere.
+    expect(await it.place("spur/next", "dev")).toBe(next);
+    expect(existsSync(join(await it.place("spur/ccsd", "dev"), "ccsd.txt"))).toBe(true);
+  });
+
+  it("frees the place of an item that has to wait, and removes free places when the disk gets full", async () => {
+    const r = repo([], ["ccsd"]);
+    const it = finisher(r.dir, molq, async () => NONE);
+    const path = await it.place("spur/next", "dev");
+    await it.vacate("spur/next");
+    expect(r.branches()).toEqual(["dev", "spur/ccsd"]);
+    const root = mkdtempSync(join(tmpdir(), "builds-"));
+    for (const name of ["place-1", "ccsd"]) mkdirSync(join(root, name));
+    expect(await it.shrink(root)).toEqual([path]);
+    expect([path, r.tree("ccsd"), join(root, "place-1"), join(root, "ccsd")].map((one) => existsSync(one))).toEqual([false, true, false, true]);
   });
 
   it("never touches the main checkout, a branch the target lacks, or a kept branch, whatever an agent reported", async () => {
@@ -191,7 +219,7 @@ describe("what a run left in the checkout", () => {
 describe("the last stage in the loop", () => {
   const recorder = (left: (request: Finish) => { slug: string; why: string }[] = () => []) => {
     const asked: Finish[] = [];
-    const it: Finisher = { finish: async (request) => (asked.push(request), { done: [], left: left(request) }), untracked: async () => new Set(), sweep: async () => ({ removed: [], left: [] }), kept: async () => [] };
+    const it: Finisher = { ...NOTHING_LEFT, finish: async (request) => (asked.push(request), { done: [], left: left(request) }) };
     return { it, asked };
   };
   const args = { max_waves: 1, target_branch: "dev", backends: ["cpu"], compute: { enabled: false }, build_slots: { cluster: "testbox" } };
@@ -205,7 +233,7 @@ describe("the last stage in the loop", () => {
     expect(asked[0]!.keep).toEqual(["dev", "spur/merge-queue", "spur/suite", "spur/green"]);
     expect(asked.at(-1)!.items.map(({ slug }) => slug)).toEqual(["merge-queue"]);
     const { prompt } = run.calls.find((c) => c.label.startsWith("impl-df-mp2"))!;
-    expect(prompt).toContain("scratch go in /tmp/tack-work/engine-0a1b2c3d/<slug>/, where the next step finds them");
+    expect(prompt).toContain("Environments and scratch: /tmp/tack-work/engine-0a1b2c3d/<slug>/");
     expect(prompt).toContain("Commit no logs, timings, host paths or job ids.");
   });
 
@@ -242,10 +270,9 @@ describe("the last stage in the loop", () => {
     let swept = 0;
     const asked: Finish[] = [];
     const it: Finisher = {
+      ...NOTHING_LEFT,
       finish: async (request) => (asked.push(request), { done: [], left: [] }),
-      untracked: async () => new Set(),
       sweep: async () => ((swept += 1), { removed: [], left: [] }),
-      kept: async () => [],
     };
     const abort = new AbortController();
     const base = happy({
