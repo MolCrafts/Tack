@@ -175,7 +175,7 @@ export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Chec
     !localOn && "NO LOCAL COMPUTE: on this host only edit, use git, submit jobs and read results. Never build, test, time or probe here, for any backend.",
   );
   const writing = lines(
-    "SCOPE: only what the item asks; tidy nothing else. Run the tests the change can reach; Tack runs the complete suite after the merge.",
+    "SCOPE: only what the item asks; tidy nothing else.",
     `REUSE: before you write a function, look for it in the file, the package, the workspace, the dependencies and the standard library, and call what fits directly. For a hard case: ${join(JUDICIOUS_ROOT, "skills")}/{reuse,critique,distill,perf}/SKILL.md.`,
     "GIT: merge the target branch in when you need it; never rebase, reset, stash, push, skip hooks, delete a branch or change git's configuration. Where git has no name to commit under, return blocked.",
     `OTHERS change this repository at the same time: a new parameter of a shared function gets a default.${sharedFiles.length ? ` In ${sharedFiles.join(", ")} only add your lines, next to related ones.` : ""}`,
@@ -205,6 +205,7 @@ export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Chec
     );
   };
   const running = lines(
+    "BUILD AND TEST ONLY WHAT CHANGES: its module's target and tests; the project's instructions or build files name them. Never all of it. Keep the build's options: others recompile all.",
     `FILES: builds outside the worktree, environments and scratch go in ${workRoot}/<slug>/, where the next step finds them${remoteOn ? `; what another machine must see, in ${jobRoot}/tmp/<slug>/` : ""}. Commit no logs, timings, host paths or job ids.`,
     "STUCK: what another item has to bring goes in waits_for; what you cannot settle in a few minutes goes in question, and your lead answers. Commit first. What you could not run is not green.",
     remoteOn && compute.cluster && remoteJobs(),

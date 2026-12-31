@@ -147,6 +147,8 @@ time, and a free place takes the next one at once (see [Many agents at once](#ma
    the reviewer looks at that again: [two rounds](#repair-rounds) at most.
 6. **The project's check** (`merge.check`) runs in the worktree, by program, once the reviewer has nothing more to say. Until then the worker runs only
    the tests of what it changed, and in a repair the ones that failed. What the check finds the worker mends.
+   Agents build and test one module, never the whole project. For that the project needs a target per module, and its AGENTS.md has to
+   name the command; a `merge.check` should build and test only the modules that changed since `TACK_BASE`.
 7. **The lead approves the merge**, or sends the branch back when the acceptance is not met or something that worked is broken.
    When worker and reviewer did not get there in their rounds, the lead names another way to do it, accepts what is
    sound as it is, or gives the item up.
