@@ -410,30 +410,27 @@ go into the target branch at once, with the complete tests after that:
 { "merge": { "check": "tools/quick.sh", "suites": ["tools/suite.sh cpu", "tools/suite.sh cuda"] } }
 ```
 
-- *In.* Tack itself merges the branches that are green on `spur/merge-queue`
-  and runs `check` there once for all of them: format and lint, the build, the
-  tests the change can reach. `TACK_BASE` is the commit the worktree left the
-  target branch at; `TACK_CPUS` and `TACK_MEMORY_GIB` are what a job of it should ask for. For spur to learn from it, its job
-  begins with `trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT` and the command prints those three lines. Exit code 0 lets them in. When it fails and its errors name files or
-  names that only one of the branches changed, that one goes by itself after the others;
-  else each half goes by itself. No agent takes part.
+- *Combined.* As branches become green, Tack puts each on the target branch's newest commit and combines them two by two, all pairs at
+  once, until one piece is left. This is git alone, in its own store: no worktree, no check, no agent. Each branch keeps a
+  merge commit of its own, so one can still be taken out later.
+- *Conflicts.* Where two conflict, the larger goes on, and an agent settles the smaller onto it where git stopped, in a worktree made for that. It builds and tests nothing, and no item is written or reviewed again for it. Git remembers how a conflict was settled
+  and settles the same one by itself the next time.
 - *Lists everybody adds to.* Where two branches only added lines at the same place of one of the
-  `shared_files`, Tack keeps both additions, and the quick check runs on the result. Anything
-  else in conflict goes to its worker.
+  `shared_files`, Tack keeps both additions without an agent.
+- *In.* What was combined goes into the target branch as one, after one run of `check` in the worktree of `spur/merge-queue`: format and lint, the build, the
+  tests the change can reach. Branches that become green meanwhile are combined for the next one. `TACK_BASE` is the commit the worktree left the
+  target branch at; `TACK_CPUS` and `TACK_MEMORY_GIB` are what a job of it should ask for. For spur to learn from it, its job
+  begins with `trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT` and the command prints those three lines. Exit code 0 lets it in.
+- *When the check fails*, an agent mends the cause on the combined piece, whoever brought it, and the check runs again. No branch goes back.
+- *When agents do not get there* three times in a row, each branch of the piece goes in by itself. Only one that fails three more times alone
+  goes back to its author.
 - *Not possible just then.* When git does not move the target branch (its checkout has changes
   in the way, say), or it moved during three checks in a row, merging pauses: the log and
   the waiting items say why. It is tried again when that checkout changes, and every 15
   minutes. No agent is asked to repair a branch for it. When nothing else is left to do for
   45 minutes, the run ends with status `merge_refused` and the branches kept, to be carried on.
-- *Conflicts.* A branch that conflicts, or fails the check alone, goes back to its worker
-  in its own worktree, beside everything else. The worker settles the merge and says in a
-  sentence what has to be checked again: nothing (only documents or lists were in
-  conflict), the quick check (both sides only added), the affected tests (an
-  interface or computing code was touched), or all of it (two items work on the same data: it is reviewed again). After three of these the item goes on as another attempt.
-- *One cause, many branches.* When the same failure of the quick check stops three items (a limit the
-  target branch has nearly reached, say), its cause becomes an item of its own, once, instead of
-  each branch working around it. No limit may be loosened for it.
-- *Not twice.* Where the merged tree is the one that just passed the quick check in its worktree, it is not checked again.
+- *Not twice.* Where the merged tree is the one that just passed the quick check in its worktree, it is not checked again. Where `suites` is the same
+  command as `check`, what passed it against the last green commit is green at once.
 - *Tested.* `suites` run on the target branch's newest commit in `spur/suite`,
   all at once and again after further merges. The last commit that passed them all is the branch
   `spur/green`. **Publish only that one.** New items start from it. The log says so when they

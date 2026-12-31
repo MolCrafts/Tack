@@ -30,138 +30,170 @@ describe("merging first and testing afterwards", () => {
     expect(existsSync(join(w.dir, "a"))).toBe(true);
   });
 
-  it("has an agent settle a conflict in the item's own worktree, and checks again what that agent says", async () => {
-    const settled = (rerun: string) => (tree: string) => {
-      const w = one;
-      try {
-        w.at(tree, "merge", "dev");
-      } catch {
-        w.commit(tree.at(-1)!, { list: "one\ntwo\nthree\n" }, "merge dev");
-      }
-      return { status: "green", summary: "", rerun, why: "only the list was in conflict", elsewhere: true };
-    };
-    // A fault that dev has besides holds up no conflict that was settled.
-    let one = world({ a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } }, { "merge-": settled("nothing") });
-    const run = await one.run({ merge_batch: 2 });
-    expect([...run.value.landed].sort()).toEqual(["a", "b"]);
-    const second = run.labels.find((l) => l.startsWith("merge-"))!.split("-")[1]!;
-    expect(run.calls.filter((c) => c.label.startsWith("merge-")).map((c) => c.prompt.includes("git merge conflicts in list."))).toEqual([true]);
-    expect(run.logs).toContain(`${second}: merge settled, to check again: nothing (only the list was in conflict)`);
-    expect(run.labels.filter((l) => l.startsWith("review-")).sort()).toEqual(["review-a", "review-b"]);
+  /** The worktree an agent was given for a merge. */
+  const benchOf = (prompt: string) => /(\/\S+\/\.tack\/tmp\/(?:join|mend)-[\w-]+)/.exec(prompt)![1]!;
+  /** Finished branches that all meet in one round: the census brings no more, and each is written before any is merged. */
+  const together = (count: number) => {
+    let here = 0;
+    const all = Promise.withResolvers<undefined>();
+    return () => ((here += 1) === count && all.resolve(undefined), all.promise);
+  };
 
-    one = world({ a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } }, { "merge-": settled("all") });
-    const whole = await one.run({ merge_batch: 2 });
-    expect(whole.labels.filter((l) => /^review-.-m1$/.test(l))).toHaveLength(1);
-    expect(whole.value.landed).toHaveLength(2);
+  it("combines all that is finished two by two, with one check for the whole, and keeps a merge of each", async () => {
+    const slugs = ["a", "b", "c", "d", "e"];
+    const w = world({});
+    for (const slug of slugs) {
+      w.git("worktree", "add", "-q", "-b", `spur/${slug}`, w.treeOf(slug), "dev");
+      w.commit(slug, { [slug]: "1" });
+    }
+    let checks = 0;
+    const own = { ...w.trunk, check: (tree?: string) => ((checks += tree === undefined ? 1 : 0), w.trunk.check(tree)) };
+    const verified = slugs.map((slug) => ({ slug, commit: w.git("rev-parse", `spur/${slug}`) }));
+    const run = await w.run({ verified }, { trunk: own });
+    expect([...run.value.landed].sort()).toEqual(slugs);
+    expect(checks).toBe(1);
+    expect(w.inDev()).toEqual(expect.arrayContaining(slugs));
+    const subjects = w.git("log", "--format=%s", "--merges", "dev").split("\n");
+    for (const slug of slugs) expect(subjects).toContain(`Merge branch 'spur/${slug}' into dev`);
+    expect(run.labels.filter((label) => /^(merge|mend|impl|review)-/.test(label))).toEqual([]);
+    // One of them can still be taken out by itself.
+    const c = (await w.trunk.mergeOf("spur/c"))!;
+    expect(await w.trunk.revert(c)).toBeUndefined();
+    await w.trunk.land();
+    expect(w.inDev()).not.toContain("c");
+    expect(w.inDev()).toEqual(expect.arrayContaining(["a", "b", "d", "e"]));
   });
 
-  it("has a conflict settled only once the rest of its set is in the target branch", async () => {
-    let there: boolean | undefined;
-    const w = world({ first: { c: "1" }, a: { list: "one\ntwo\n" }, b: { list: "one\nthree\n" } }, { "merge-": (tree) => {
-      there ??= /two|three/.test(w.at(tree, "show", "dev:list"));
-      try {
-        w.at(tree, "merge", "dev");
-      } catch {
-        w.commit(tree.at(-1)!, { list: "one\ntwo\nthree\n" }, "merge dev");
-      }
-      return { status: "green", summary: "", rerun: "nothing", why: "" };
-    } });
-    // Slow: a and b are both ready while the first is checked, and an agent called too early is there before a is in.
-    const check = async () => {
-      await new Promise((done) => setTimeout(done, 1_000));
-      return w.trunk.check();
-    };
-    const run = await w.run({ merge_batch: 2 }, { trunk: { ...w.trunk, check } });
-    expect(there).toBe(true);
-    expect(run.labels.filter((l) => l.startsWith("merge-"))).toHaveLength(1);
-  });
-
-  it("finds in halves which of a set fails the quick check, and merges the rest", async () => {
-    const w = world({ a: { left: "1" }, b: { right: "1" }, c: { c: "1" } }, { "merge-": (tree) => {
-      // Whichever of the two came second.
-      const [slug, name] = tree.endsWith("a") ? ["a", "left"] : ["b", "right"];
-      w.at(tree, "merge", "-q", "--no-edit", "dev");
-      w.at(tree, "mv", name!, `${name}2`);
-      w.commit(slug!, {}, "rename");
-      return { status: "green", summary: "", rerun: "quick", why: "one file renamed" };
-    } });
-    const run = await w.run();
-    expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
-    expect(run.calls.filter((c) => c.label.startsWith("merge-")).map((c) => c.prompt.includes("left and right clash"))).toEqual([true]);
-    expect(w.inDev().filter((name) => name.endsWith("2"))).toHaveLength(1);
-  });
-
-  it("checks every branch of a set that failed, also one whose settled merge needed no check", async () => {
-    // Both are written before dev moves, and both merges are settled at the same time: they come back as one set.
-    const meet = () => {
-      let here = 0;
-      let open!: () => void;
-      const both = new Promise<void>((resolve) => { open = resolve; });
-      return () => { if ((here += 1) === 2) open(); return both; };
-    };
-    const [written, settled] = [meet(), meet()];
-    const w = world({ b: {}, c: {} }, {
+  it("has an agent settle a conflict where git stopped: nothing is written, reviewed or checked again for it", async () => {
+    const wait = together(3);
+    const w = world({ a: {}, b: {}, c: {} }, {
       "impl-": async (tree) => {
         const slug = tree.at(-1)!;
         w.git("worktree", "add", "-q", "-b", `spur/${slug}`, tree, "dev");
-        w.commit(slug, slug === "b" ? { one: "b", right: "1" } : { two: "c" });
-        await written();
-        if (slug === "b") {
-          for (const name of ["one", "two"]) writeFileSync(join(w.dir, name), "dev");
-          w.git("add", "one", "two");
-          w.git("commit", "-qm", "dev moves");
-        }
+        w.commit(slug, slug === "c" ? { c: "1" } : { list: `one\n${slug}\n` });
+        await wait();
         return { status: "green", summary: "", worktree_path: tree, branch: `spur/${slug}` };
       },
-      "merge-": async (tree, prompt) => {
-        const slug = tree.at(-1)!;
-        if (prompt.includes("quick check fails")) {
-          w.at(tree, "rm", "-q", "left");
-          w.commit(slug, {}, "repair");
-          return { status: "green", summary: "", rerun: "quick", why: "left is gone" };
-        }
-        expect(() => w.at(tree, "merge", "dev")).toThrow();
-        w.commit(slug, slug === "b" ? { one: "both", left: "1" } : { two: "both" }, "merge dev");
-        const head_sha = w.git("rev-parse", `spur/${slug}`);
-        await settled();
-        return { status: "green", summary: "", rerun: slug === "b" ? "nothing" : "quick", why: "both kept", head_sha };
+      "merge-": (_tree, prompt) => {
+        writeFileSync(join(benchOf(prompt), "list"), "one\na\nb\n");
+        w.at(benchOf(prompt), "add", "list");
+        return { status: "green", summary: "both lines are kept" };
       },
     });
     const run = await w.run();
-    expect([...run.value.landed].sort()).toEqual(["b", "c"]);
-    expect(run.logs.some((line) => line.includes("each half by itself"))).toBe(true);
-    expect(run.calls.some((c) => c.label.startsWith("merge-b") && c.prompt.includes("left and right clash"))).toBe(true);
-    expect(w.inDev()).not.toContain("left");
+    expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
+    const asked = run.calls.filter((c) => c.label.startsWith("merge-"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.prompt).toContain("git merge conflicts in list");
+    expect(asked[0]!.prompt).toContain("run no test and no check");
+    expect(run.logs.some((line) => line.endsWith("merge settled: both lines are kept"))).toBe(true);
+    expect(run.labels.filter((l) => /^(impl|review|repair)-/.test(l)).sort()).toEqual(["impl-a", "impl-b", "impl-c", "review-a", "review-b", "review-c"]);
+    expect(w.git("show", "dev:list")).toBe("one\na\nb");
+    // Nothing of it is left behind.
+    expect(w.git("branch", "--list", "spur/join-*")).toBe("");
   });
 
-  it("puts aside the branch that the errors of a failed set name, and merges the others together", async () => {
-    // Right alone, wrong beside a.
-    const check = "! { test -f broken.txt && test -f a; } || { echo 'FAILED Images.ForEachTranslates'; exit 1; }";
-    const w = world({ a: { a: "1" }, b: { b: "1" }, c: { "broken.txt": "TEST(Images, ForEachTranslates)" }, d: { d: "1" } }, {
-      "merge-": (tree) => {
-        w.at(tree, "merge", "-q", "--no-edit", "dev");
-        w.at(tree, "mv", "broken.txt", "sound.txt");
-        w.commit(tree.at(-1)!, {}, "repair");
-        return { status: "green", summary: "", rerun: "quick", why: "repaired" };
+  it("says at every moment where a finished branch is on its way in, without its wait starting anew", async () => {
+    const w = world({ a: { a: "1" } });
+    const seen: unknown[] = [];
+    const run = await w.run({}, { onFact: (fact) => void (fact.fact === "item" && fact.merge !== undefined && seen.push([fact.merge, fact.state])) });
+    expect(run.value.landed).toEqual(["a"]);
+    expect(seen).toEqual([["combining", undefined], ["ready", undefined], ["checking", undefined]]);
+    expect(run.facts.items.a!.merge).toBeUndefined();
+  });
+
+  it("mends on the piece what the check finds, and sends nobody back", async () => {
+    const wait = together(3);
+    const w = world({ a: {}, b: {}, c: {} }, {
+      "impl-": async (tree) => {
+        const slug = tree.at(-1)!;
+        w.git("worktree", "add", "-q", "-b", `spur/${slug}`, tree, "dev");
+        w.commit(slug, slug === "a" ? { left: "1" } : slug === "b" ? { right: "1" } : { c: "1" });
+        await wait();
+        return { status: "green", summary: "", worktree_path: tree, branch: `spur/${slug}` };
       },
-    }, { ...MERGE, check });
-    for (const slug of ["a", "b", "c", "d"]) {
+      "merge-": (_tree, prompt) => {
+        expect(prompt).toContain("left and right clash");
+        w.at(benchOf(prompt), "mv", "right", "right2");
+        return { status: "green", summary: "right is right2 now" };
+      },
+    });
+    const run = await w.run();
+    expect([...run.value.landed].sort()).toEqual(["a", "b", "c"]);
+    expect(run.labels.filter((l) => l.startsWith("merge-"))).toHaveLength(1);
+    expect(run.labels.filter((l) => /^(impl|review|repair)-/.test(l))).toHaveLength(6);
+    expect(w.inDev()).toEqual(expect.arrayContaining(["left", "right2", "c"]));
+  });
+
+  it("does not take a merge that still has a conflict in it, and gives only that branch back when nobody settles it", async () => {
+    const wait = together(2);
+    let given = 0;
+    const w = world({ a: {}, b: {} }, {
+      "impl-": async (tree, prompt) => {
+        const slug = tree.at(-1)!;
+        if (!prompt.includes("GO ON WITH")) {
+          w.git("worktree", "add", "-q", "-b", `spur/${slug}`, tree, "dev");
+          w.commit(slug, { list: `one\n${slug}\n` });
+          await wait();
+        } else given += 1;
+        return { status: "green", summary: "", worktree_path: tree, branch: `spur/${slug}` };
+      },
+      // It says that it is done, and it is not.
+      "merge-": () => ({ status: "green", summary: "done" }),
+    });
+    const run = await w.run({ max_item_attempts: 1 });
+    // One of them is in as it is; the other conflicts with it, and is the only one that did not get in.
+    expect(run.value.landed).toHaveLength(1);
+    expect(given).toBe(0);
+    expect(w.git("show", "dev:list")).not.toContain("<<<<");
+    expect(run.labels.filter((l) => l.startsWith("merge-"))).toHaveLength(3);
+  });
+
+  it("brings the others in while a conflict is being settled", async () => {
+    const slugs = ["a", "b", "c", "d"];
+    const inside = Promise.withResolvers<undefined>();
+    const w = world({}, {
+      "merge-": async (_tree, prompt) => {
+        // It answers only once the others are in the target branch.
+        await inside.promise;
+        writeFileSync(join(benchOf(prompt), "list"), "one\nboth\n");
+        return { status: "green", summary: "both" };
+      },
+    });
+    for (const slug of slugs) {
       w.git("worktree", "add", "-q", "-b", `spur/${slug}`, w.treeOf(slug), "dev");
-      w.commit(slug, slug === "c" ? { "broken.txt": "TEST(Images, ForEachTranslates)" } : { [slug]: "1" });
+      w.commit(slug, slug === "a" || slug === "d" ? { list: `one\n${slug}\n` } : { [slug]: "1" });
     }
-    const { merged } = await w.trunk.gather(["spur/a", "spur/b", "spur/c", "spur/d"]);
-    const ran = await w.trunk.check();
-    expect(ran.ok).toBe(false);
-    const commits = merged.map(({ commit }) => commit);
-    expect(await w.trunk.suspect(ran.output, commits)).toBe(commits[2]);
-    // Words that two of them brought, or none, say nothing.
-    expect(await w.trunk.suspect("error: something else", commits)).toBeUndefined();
-    const run = await w.run({ agents: 8 });
-    expect([...run.value.landed].sort()).toEqual(["a", "b", "c", "d"]);
-    // Whichever of a and c came second is settled.
-    expect(run.calls.filter((c) => c.label.startsWith("merge-"))).toHaveLength(1);
-    // The errors name what c brought: every failed set that has it puts it aside.
-    for (const line of run.logs.filter((one) => /fails for .*\bc\b.* together/.test(one))) expect(line).toContain("name what only c has");
+    const verified = slugs.map((slug) => ({ slug, commit: w.git("rev-parse", `spur/${slug}`) }));
+    const landed: number[] = [];
+    const land = async () => {
+      const result = await w.trunk.land();
+      landed.push(["b", "c"].filter((name) => w.inDev().includes(name)).length);
+      inside.resolve(undefined);
+      return result;
+    };
+    const run = await w.run({ verified }, { trunk: { ...w.trunk, land } });
+    expect([...run.value.landed].sort()).toEqual(slugs);
+    expect(run.labels.filter((l) => l.startsWith("merge-"))).toHaveLength(1);
+    expect(landed.length).toBeGreaterThan(1);
+    expect(w.git("show", "dev:list")).toBe("one\nboth");
+  });
+
+  it("keeps how a conflict was settled: git settles the same one again without an agent", async () => {
+    const w = world({ a: { list: "one\na\n" }, b: { list: "one\nb\n" } });
+    for (const slug of ["a", "b"]) {
+      w.git("worktree", "add", "-q", "-b", `spur/${slug}`, w.treeOf(slug), "dev");
+      w.commit(slug, { list: `one\n${slug}\n` });
+    }
+    expect(await w.trunk.combine("spur/a", "spur/b", "both")).toBeUndefined();
+    const first = await w.trunk.open("spur/a", "spur/b", "both");
+    if (!("dir" in first)) throw new Error("it has to stop");
+    writeFileSync(join(first.dir, "list"), "one\na\nb\n");
+    const sealed = await w.trunk.seal(first.dir, "both", first.files, ["spur/a", "spur/b"]);
+    expect(w.git("show", `${sealed}:list`)).toBe("one\na\nb");
+    const second = await w.trunk.open("spur/a", "spur/b", "both again");
+    if (!("commit" in second)) throw new Error("git knows it already");
+    expect(w.git("show", `${second.commit}:list`)).toBe("one\na\nb");
   });
 
   it("tests a commit that somebody made on the target branch before it looks for who broke the one before", async () => {
@@ -220,18 +252,14 @@ describe("merging first and testing afterwards", () => {
     const run = await w.run({ merge_batch: 2, shared_files: ["list"] });
     expect([...run.value.landed].sort()).toEqual(["a", "b"]);
     expect(run.labels.filter((label) => label.startsWith("merge-"))).toEqual([]);
-    expect(run.logs.some((line) => line.endsWith("both sides only added to list: both kept"))).toBe(true);
+    expect(run.logs.some((line) => line.endsWith("merge settled: both sides only added to list: both kept"))).toBe(true);
     expect(w.git("show", "dev:list").split("\n").sort()).toEqual(["one", "three", "two"]);
-    expect(w.git("log", "--format=%s", "--merges", "dev").split("\n").sort()).toEqual(["Merge branch 'spur/a' into dev", "Merge branch 'spur/b' into dev"]);
+    expect(w.git("log", "--format=%s", "--merges", "dev").split("\n").sort()).toEqual(expect.arrayContaining(["Merge branch 'spur/a' into dev", "Merge branch 'spur/b' into dev"]));
 
     // What the program joined and the check refuses goes to an agent.
-    const strict = world(files, { "merge-": (tree) => {
-      try {
-        strict.at(tree, "merge", "dev");
-      } catch {
-        strict.commit(tree.at(-1)!, { list: "one\nboth\n" }, "merge dev");
-      }
-      return { status: "green", summary: "", rerun: "quick", why: "one line for both" };
+    const strict = world(files, { "merge-": (_tree, prompt) => {
+      writeFileSync(join(benchOf(prompt), "list"), "one\nboth\n");
+      return { status: "green", summary: "one line for both" };
     } }, { ...MERGE, check: "test $(wc -l < list) -le 2" }, ["list"]);
     const other = await strict.run({ merge_batch: 2, shared_files: ["list"] });
     expect([...other.value.landed].sort()).toEqual(["a", "b"]);
@@ -256,22 +284,6 @@ describe("merging first and testing afterwards", () => {
     expect(run.facts.outside).toEqual(theirs);
     expect(run.value).toMatchObject({ outside: theirs });
     expect(run.logs.filter((line) => line.includes("this run did not make"))).toHaveLength(1);
-  });
-
-  it("makes one item of a failure that stops one branch after another", async () => {
-    // Right by itself, every feature after the first fails the check once it is merged, until it has its own way around the cause.
-    const slugs = ["a", "b", "c", "d"];
-    const w = world(Object.fromEntries(slugs.map((slug) => [slug, { [`f_${slug}`]: "1" }])), {
-      "merge-": (tree) => {
-        w.at(tree, "merge", "-q", "--no-edit", "dev");
-        w.commit(tree.at(-1)!, { [`ok_${tree.at(-1)!}`]: "1" }, "around it");
-        return { status: "green", summary: "", rerun: "quick", why: "split its own part" };
-      },
-    }, { ...MERGE, check: "set -- f_*; f=$#; set -- ok_*; [ -e $1 ] || shift; [ $f -le $(($# + 1)) ] || { echo 'failing: bind_potentials is too complex'; exit 1; }" });
-    const run = await w.run({ merge_batch: 1 });
-    expect(run.logs.filter((line) => line.includes("its cause is repaired once"))).toHaveLength(1);
-    expect(run.facts.items["cause-bind-potentials-is-too-complex"]).toBeDefined();
-    expect(run.calls.find(({ label }) => label === "impl-cause-bind-potentials-is-too-complex")!.prompt).toContain("no limit, check or test is loosened");
   });
 
   it("says so when the complete suites take much longer than at first", async () => {
@@ -515,14 +527,9 @@ describe("merging first and testing afterwards", () => {
 describe("what keeps branches from meeting", () => {
   it("splits a file that branches conflict in again and again", async () => {
     const files = { a: { list: "one\n2\n" }, b: { list: "one\n3\n" }, c: { list: "one\n4\n" } };
-    const w = world(files, { "merge-": (tree) => {
-      try {
-        w.at(tree, "merge", "dev");
-      } catch {
-        w.at(tree, "checkout", "--theirs", "list");
-        w.at(tree, "commit", "-qam", "merge dev");
-      }
-      return { status: "green", summary: "", rerun: "quick", why: "both added" };
+    const w = world(files, { "merge-": (_tree, prompt) => {
+      writeFileSync(join(/(\/\S+\/\.tack\/tmp\/join-[\w-]+)/.exec(prompt)![1]!, "list"), "one\nmore\n");
+      return { status: "green", summary: "both added" };
     } });
     const run = await w.run({ split_after: 2 });
     expect(run.logs).toContain("list was in conflict 2 times: it is split");
@@ -535,8 +542,7 @@ describe("what keeps branches from meeting", () => {
     w.commit("a", { list: "one\n2\n" });
     w.git("rm", "-q", "list");
     w.git("commit", "-qm", "split the list");
-    const { refused } = await w.trunk.gather(["spur/a"]);
-    expect(refused).toMatchObject([{ files: ["list"], standing: [] }]);
+    expect(await w.trunk.open("dev", "spur/a", "a")).toMatchObject({ files: ["list"], standing: [] });
   });
 
   /** Three that meet in one file, and others that a free place can go to while one of them waits. */

@@ -256,7 +256,8 @@ describe("a prompt", () => {
     const run = await runSpur({ ...ONE, compute: { enabled: false } }, team());
     const size = (label: string) => {
       const { prompt, opts } = at(run, label);
-      return workerPrompt({ ...opts, prompt }).length + JSON.stringify(opts.schema).length;
+      // Where Tack is checked out is in it, and says nothing about its length.
+      return workerPrompt({ ...opts, prompt }).replaceAll(process.cwd(), "/tack").length + JSON.stringify(opts.schema).length;
     };
     const sizes = Object.fromEntries(["census-w1", "lead-app-1", "impl-df-mp2", "review-df-mp2"].map((label) => [label, size(label)]));
     for (const [label, most] of Object.entries({ "census-w1": 5_500, "lead-app-1": 3_700, "impl-df-mp2": 4_800, "review-df-mp2": 4_600 })) expect([label, sizes[label], sizes[label]! <= most]).toEqual([label, sizes[label], true]);

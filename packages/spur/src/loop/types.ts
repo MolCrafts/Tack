@@ -23,6 +23,8 @@ export type Problem = Review["problems"][number];
 export type Suggestion = Review["suggestions"][number];
 /** What the agent that settled a merge says. */
 export type Merged = Answer<Schemas["merged"]>;
+/** What the agent says that settled a conflict between finished branches, or mended them once combined. */
+export type Settling = Answer<Schemas["settling"]>;
 export type Culprits = Answer<Schemas["culprits"]>;
 export type Deliver = Answer<Schemas["deliver"]>;
 export type Rulings = Answer<Schemas["rulings"]>;
@@ -156,8 +158,6 @@ export interface Task {
   /** The files it edits as far as known; its real diff is added once there is one. `rewrites`: those it restructures, which nobody else may edit meanwhile. */
   touches: string[];
   rewrites: string[];
-  /** How often its merge was settled by an agent. */
-  merges?: number;
   retry?: Retry;
   /** Its writing began before the run was cut off: it goes first. */
   begun?: boolean;
