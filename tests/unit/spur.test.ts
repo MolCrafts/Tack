@@ -399,7 +399,7 @@ describe("spur workflow", () => {
 
   const RED = { status: "red", summary: "cuda NaN", test_commands: "ctest -R dfmp2", backends: [] };
 
-  it("repairs a red verify and has it verified afresh, up to max_repair_rounds in one attempt; then a fresh agent goes on", async () => {
+  it("repairs a red verify and has it verified afresh, up to max_repair_rounds; then the item is skipped", async () => {
     let n = 0;
     const base = happy();
     const reply: Reply = (prompt, label) => (label.startsWith("verify-") && n++ === 0 ? RED : base(prompt, label));
@@ -412,10 +412,10 @@ describe("spur workflow", () => {
     const red = await runSpur({ optimize_rounds: 0, max_waves: 1, max_item_attempts: 1 }, happy({ "verify-": () => RED }));
     expect(red.labels.filter((l) => l.startsWith("repair-"))).toHaveLength(2);
     expect(red.labels.filter((l) => l.startsWith("verify-"))).toHaveLength(3);
-    expect(red.value.blocked[0]!.why).toBe("verify: cuda NaN (after 2 repair rounds)");
-    // Its rounds are used, not its attempts.
+    expect(red.value.blocked[0]!.why).toBe("verify: cuda NaN (after 2 repair rounds). Its 2 repair rounds are used up: skipped");
+    // Attempts that are left are for what stops it otherwise.
     const more = await runSpur({ optimize_rounds: 0, max_item_attempts: 2 }, happy({ "verify-": () => RED }));
-    expect(more.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(2);
+    expect(more.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(1);
     expect(more.value.blocked).toHaveLength(1);
 
     const once = { optimize_rounds: 0, max_waves: 1, max_repair_rounds: 0, max_item_attempts: 1 };
@@ -581,32 +581,30 @@ describe("spur workflow", () => {
     expect(red.value.blocked[0]!.why).toContain("H2 fails");
   });
 
-  it("gives each problem the rounds the census gave the item, each attempt anew, and only then has it decided", async () => {
+  it("skips an item after the rounds the run gives it, and has decided whether a branch is good as it is", async () => {
     const still = { review: reviewOf(problem("odd electrons")), recheck: () => ({ status: "green", summary: "", problems: [problem("odd electrons")], full_check: false }) };
     const verified = { "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: [problem("odd electrons")] }), recheck: still.recheck };
-    const rounds = async (n: number | undefined, args: object = {}, reply: Parameters<typeof happy>[0] = still) => runSpur({ ...QUICK, max_item_attempts: 1, ...args }, happy(reply, [{ ...ITEM, ...(n !== undefined && { rounds: n }) } as typeof ITEM]));
-    // The one that goes with the simplification counts too.
+    const rounds = async (n: number | undefined, args: object = {}, reply: Parameters<typeof happy>[0] = still) => runSpur({ ...QUICK, max_item_attempts: 1, ...(n !== undefined && { max_repair_rounds: n }), ...args }, happy(reply));
     const repairs = (run: { labels: string[] }) => run.labels.filter((l) => l.startsWith("repair-")).length;
-    expect([repairs(await rounds(1)), repairs(await rounds(undefined)), repairs(await rounds(3))]).toEqual([0, 1, 2]);
+    expect([repairs(await rounds(1)), repairs(await rounds(undefined)), repairs(await rounds(3))]).toEqual([1, 2, 3]);
     const hard = await rounds(3, {}, verified);
     expect(repairs(hard)).toBe(3);
     expect(hard.calls.filter((c) => c.prompt.includes("ATTACK THE PREMISE")).map((c) => c.label)).toEqual(["repair-df-mp2-3"]);
     expect(hard.calls.find((c) => c.label === "decide-df-mp2")!.prompt).toContain("review: [bug] odd electrons (src/mp2.cpp:10) (after 3 repair rounds)");
     expect(hard.value).toMatchObject({ landed: [], unfinished: [], handed_over: [], blocked: [{ slug: "df-mp2", branch: "spur/df-mp2" }] });
-    expect(hard.calls.find((c) => c.label === "census-w1")!.prompt).toContain("Set rounds on each item");
-    // A fresh agent first, the decision after the last attempt: then only whether the branch is good as it is.
+    // No fresh agent, whatever attempts are left: only whether the branch is good as it is.
     const two = await rounds(1, { max_item_attempts: 2, max_waves: 3 }, verified);
-    expect(two.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(2);
+    expect(two.labels.filter((l) => l.startsWith("impl-"))).toHaveLength(1);
     expect(two.calls.find((c) => c.label === "decide-df-mp2")!.opts.schema).toMatchObject({ properties: { decision: { enum: ["accept", "give_up"] } } });
     const pr = await rounds(1, { deliver: "pr" }, { ...verified, decide: () => ({ decision: "accept", text: "the problem is not in this branch" }) });
     expect(pr.calls.find((c) => c.label === "deliver-w1")!.prompt).toContain("the problem is not in this branch");
     expect(pr.value).toMatchObject({ landed: ["df-mp2"], audit: [{ decision: "the problem is not in this branch" }] });
   });
 
-  it("gives a problem found late its own rounds, whatever an earlier one used up", async () => {
+  it("counts the rounds of an item together, whatever problem each was for", async () => {
     let n = 0;
     const found = [[problem("odd electrons")], [problem("zero field")], []];
-    const run = await runSpur(QUICK, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: found[n++] }), recheck: () => ({ status: "green", summary: "", problems: found[n++], full_check: false }) }, [{ ...ITEM, rounds: 1 } as typeof ITEM]));
+    const run = await runSpur(QUICK, happy({ "verify-": () => ({ ...(happy()("", "verify-df-mp2") as object), problems: found[n++] }), recheck: () => ({ status: "green", summary: "", problems: found[n++], full_check: false }) }));
     expect(checks(run.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-r1", "repair-df-mp2-2", "recheck-df-mp2-r2"]);
     expect(run.value.landed).toEqual(["df-mp2"]);
   });

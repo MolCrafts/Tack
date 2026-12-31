@@ -5,6 +5,7 @@
  */
 import type { AgentProfile } from "@tack/devkit";
 import type { AgentCall } from "../core/engine.js";
+import type { Effort } from "../core/effort.js";
 import { classifyError, errorText, FatalRunError } from "./errors.js";
 import type { Journal, Kept } from "./journal.js";
 import { type Places, rankOf } from "./places.js";
@@ -25,6 +26,8 @@ export interface CallsDeps {
   /** Waits, and rejects when the run is cancelled. */
   wait(ms: number): Promise<void>;
   signal: AbortSignal;
+  /** How hard this agent is to think; undefined: as the run's args say. */
+  effort?(label: string, phase: string): Effort | undefined;
   /** An item's step finds no free place and waits for one. */
   queued?(slug: string, phase: string): void;
   /** Whether this item goes before all others: the target branch is red until it is done. */
@@ -155,7 +158,8 @@ export class Calls {
         begun = true;
         this.used += 1;
         journal.write({ e: "begin", key });
-        const answer = ((await this.deps.call({ ...call, prompt, started: (worker) => journal.write({ e: "agent", key, worker }), profiled: (one) => (profile = one) })) ?? null) as T | null;
+        const effort = this.deps.effort?.(call.label, call.phase);
+        const answer = ((await this.deps.call({ ...call, prompt, ...(effort !== undefined && { effort }), started: (worker) => journal.write({ e: "agent", key, worker }), profiled: (one) => (profile = one) })) ?? null) as T | null;
         // An answer that came in as the run was cut off is an answer: it is kept, and the step is not asked again.
         if (answer === null) signal.throwIfAborted();
         this.silent = answer === null ? this.silent + 1 : 0;

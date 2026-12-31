@@ -59,6 +59,8 @@ export interface StepsDeps {
   log(message: string): void;
   /** The run can hardly pay for the items in flight: no further rounds. */
   low(): boolean;
+  /** How often the code of this item may be repaired before it is skipped. */
+  roundsOf(item: Item): number;
   /** What the chief tells every agent of the step with this label, "" for nothing. */
   advice(item: Item, label: string): string;
 }
@@ -75,7 +77,7 @@ const SLOW = "slower than it must be";
 const QUESTIONS = 3;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, handovers, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low, advice } = deps;
+  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, handovers, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low, advice, roundsOf } = deps;
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
   const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary.${STEP}`;
   const clusterNote = (slug: string, taskClass: ResourceClass = "custom", backend?: string): string => {
@@ -84,7 +86,7 @@ export function itemSteps(deps: StepsDeps) {
     const picked = clusterFor?.(slug, taskClass, backend);
     return picked === undefined ? "" : ` ASSIGNED CLUSTER: use cluster ${picked} for every molq job of this item (chosen by lowest queue load; sticky so incremental builds are reused). `;
   };
-  const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, speedBeside, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
+  const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, speedBeside, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
   const run = async <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, task: string, asked: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean): Promise<T | null> => {
@@ -136,14 +138,19 @@ export function itemSteps(deps: StepsDeps) {
   /** The same for an agent that judges: where things are, and nothing of what the authors thought. */
   const factsOf = (item: Item): string => briefs.text(item.area, true);
 
-  /** How often one attempt may work on the same problem: as often as the census gave it, up to the run's own limit. */
-  const roundsOf = (item: Item): number => Math.min(Math.max(Math.round(item.rounds ?? 2), 1), maxRepairRounds);
-  /** One of these was worked on as often as it may: a fresh agent goes on with the item. */
-  const usedUp = (s: Work, titles: readonly string[]): boolean => titles.some((title) => (title === SLOW ? (s.tuned ?? 0) >= maxOptimizeRounds : (s.tried?.[title] ?? 0) >= roundsOf(s.item)));
   /** A wrong text costs a small check; wrong code costs a repair round. */
   const inCode = (problem: Problem): boolean => problem.kind === "bug" || problem.kind === "gate";
   /** Its repair may change what a timing said: wrong code, and code that breaks a rule, such as one against allocating in a loop. */
   const inTime = (problem: Problem): boolean => inCode(problem) || (problem.kind === "rule" && !/\.(?:md|rst|adoc|txt)\b/i.test(problem.where));
+  /** What a program finds in seconds is no finding about the branch: such a slip has rounds of its own. */
+  const quickly = (s: Work): boolean => s.fault?.startsWith("quick check") === true;
+  /** The item was worked on as often as it may be: for its code all rounds count, whatever they were for; a text that stays wrong, and a slip, count by themselves. */
+  const usedUp = (s: Work, open: readonly Problem[], titles: readonly string[]): boolean => {
+    const most = roundsOf(s.item);
+    const again = (title: string) => (s.tried?.[title] ?? 0) >= most;
+    if (s.fault !== undefined) return quickly(s) ? titles.some(again) : (s.fixes ?? 0) >= most;
+    return open.some((problem) => (problem.title === SLOW ? (s.tuned ?? 0) >= maxOptimizeRounds : inTime(problem) ? (s.fixes ?? 0) >= most : again(problem.title)));
+  };
   const testsOf = (s: Work): string => s.verify?.test_commands || s.simplify?.test_commands || s.impl?.test_commands || "the tests this branch added or changed, and those of what it touches";
   /**
    * Nothing holds this item to a speed: no step shapes its code for that, so it is read and verified at once as soon as it is
@@ -269,7 +276,7 @@ export function itemSteps(deps: StepsDeps) {
     if (left.length + elsewhere.length === 0) return { work: { ...s, guidance: undefined }, open: [], stop: false };
     const ruling = await lead(s.item, { kind: "report", key: stepKey(s.item.slug, s.retry, `report-${by}`), pass: s.pass, text: `${s.item.slug}, in worktree ${s.impl!.worktree_path}, branch ${s.impl!.branch}, against ${branch}. Found: ${JSON.stringify(left)}${elsewhere.length > 0 ? `. ${branch} HAS THESE TOO, and they are not repaired here unless you take them: ${JSON.stringify(elsewhere)}` : ""}` });
     if (ruling === null) return { work: { ...s, guidance: undefined }, open: left, stop: false };
-    if (ruling.decision === "give_up") return { work: { ...s, spent: true, unresolved: left, guidance: ruling.text }, open: left, stop: true };
+    if (ruling.decision === "give_up") return { work: { ...s, unresolved: left, guidance: ruling.text }, open: left, stop: true };
     const no = (ruling.refused ?? []).filter(({ title, why }) => why.trim() !== "" && left.some((problem) => problem.title === title));
     const taken = elsewhere.filter(({ title }) => ruling.take?.includes(title));
     if (taken.length > 0) log(`${s.item.slug}: its lead has it repair as well: ${taken.map(({ title }) => title).join("; ")}`);
@@ -450,14 +457,14 @@ export function itemSteps(deps: StepsDeps) {
     // A speed it missed is no fault of the code: the next attempt works on that alone.
     const wrong = open.filter(({ title }) => title !== SLOW);
     const held = { ...(!red && wrong.length > 0 && { unresolved: wrong }) };
-    const spent = usedUp(s, titles) || turn >= TURNS;
+    const spent = usedUp(s, open, titles) || turn >= TURNS;
     if (spent || low()) return { work: { ...s, spent, ...held }, stop: true };
     // Words alone use up no repair round.
     const counts = red || open.some(inCode);
     log(`${s.item.slug}: ${red ? s.fault : `${counts ? "to repair" : "to correct"}: ${titles.join("; ")}`}`);
     const report = s.verify && red && !s.fault!.startsWith("quick check") ? ` Its report: ${s.verify.summary || "none"}. Its commands: ${s.verify.test_commands || "none"}.` : "";
     const fixed = await repair(s, `${phase === "Verify" ? "" : "review-"}${turn + 1}${mark}`, phase, `${red ? `A check failed: ${s.fault}.${report} ` : ""}${open.length > 0 ? asked(open) : ""}${offered(s)}`, titles);
-    const work = { ...s, repairs: (s.repairs ?? 0) + (counts ? 1 : 0), tried: counted(s, titles), ...(titles.includes(SLOW) && { tuned: (s.tuned ?? 0) + 1 }), author: fixed.author, mended: fixed.summary };
+    const work = { ...s, repairs: (s.repairs ?? 0) + (counts ? 1 : 0), fixes: (s.fixes ?? 0) + ((red ? !quickly(s) : wrong.some(inTime)) ? 1 : 0), tried: counted(s, titles), ...(titles.includes(SLOW) && { tuned: (s.tuned ?? 0) + 1 }), author: fixed.author, mended: fixed.summary };
     return green(fixed) ? { work, stop: false } : { work: { ...work, ...held }, stop: true };
   };
 

@@ -227,8 +227,10 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   const evidenceRoot = a.evidence_root ?? `<repo>/.tack/spur/evidence/${targetSlug}`;
   const verifiers = Math.min(Math.max(a.verifiers ?? 1, 1), 3);
   const reviewOn = a.review !== false;
-  // One round repairs a branch and has it checked again; a census gives every item its own number, up to this one.
-  const maxRepairRounds = Math.min(Math.max(a.max_repair_rounds ?? 3, 0), 5);
+  // One round repairs the code of a branch and has it checked again. An item that is not right after so many is skipped.
+  const maxRepairRounds = Math.min(Math.max(a.max_repair_rounds ?? 2, 0), 5);
+  // What a person said here holds; what is left open the chief of staff sets.
+  const said = { effort: a.effort?.code !== undefined, rounds: a.max_repair_rounds !== undefined };
   const auditSample = Math.max(a.audit_sample ?? 3, 0);
   // The outer loop: issues, PR reviews and documents the census reads besides the oracle.
   const feedback = a.feedback === undefined ? [] : [a.feedback].flat().map((f) => (typeof f === "string" ? f : JSON.stringify(f)));
@@ -389,6 +391,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     verifiers,
     reviewOn,
     maxRepairRounds,
+    said,
     auditSample,
     feedback,
     law,

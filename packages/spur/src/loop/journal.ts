@@ -16,7 +16,7 @@ import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import type { Handed, Handover } from "./handover.js";
 import type { ResourceObservation } from "./pareto.js";
-import type { Advice } from "./tuning.js";
+import type { Tuned } from "./tuning.js";
 import { decided, type Done, type Item, OWNER, type Report, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
@@ -40,8 +40,8 @@ export type Entry =
   | { e: "answer"; key: string; value: unknown }
   /** The chief looked at everything settled up to here; what it left in force; its reports cover the first `covered`. */
   | { e: "chief"; upto: number; covered: number; shares: Record<string, number>; first: string[]; holdNew: boolean; words: { area: string; text: string }[]; /** What no report has told yet. */ decided?: string[]; report?: Report }
-  /** All the advice there was, each time that changes. */
-  | { e: "advice"; list: Advice[] }
+  /** What the chief set for the agents, all of it, each time that changes. */
+  | ({ e: "tuned" } & Tuned)
   /** A part of an area has a lead of its own from here on. */
   | ({ e: "area" } & NewArea)
   /** Verified green item waiting in the merge queue, restorable directly on restart. */
@@ -90,8 +90,8 @@ export interface Past {
   chief?: Omit<Extract<Entry, { e: "chief" }>, "e">;
   /** Areas the chief set up. */
   areas: NewArea[];
-  /** What the chief told the agents of a step. */
-  advice?: Advice[];
+  /** What the chief set for the agents. */
+  tuned?: Tuned;
   /** How many of `settled` the ledger already has. */
   closed: number;
   rounds: Record<Office, number>;
@@ -346,7 +346,7 @@ export class Journal {
         past.areas.push(area);
         for (const slug of area.slugs)
           for (const one of [items.get(slug), past.taken[slug]]) if (one !== undefined) one.item = { ...one.item, area: area.id };
-      } else if (entry.e === "advice") past.advice = entry.list;
+      } else if (entry.e === "tuned") past.tuned = { advice: entry.advice, effort: entry.effort, rounds: entry.rounds };
       else if (entry.e === "round") past.rounds[entry.office] = entry.round;
       else if (entry.e === "settled") {
         const { slug } = entry.settled;

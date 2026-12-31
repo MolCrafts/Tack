@@ -9,11 +9,11 @@ const MIN = 60_000;
 const READ: NewAdvice = { step: "verify", text: "Read the diff before any whole file.", measure: "tokens" };
 
 /** A journal on a clock of its own, and what the agents in it cost. */
-function world() {
+function world(said = { effort: false, rounds: false }) {
   rs.useFakeTimers({ toFake: ["Date"], now: 0 });
   const journal = Journal.open("r");
   const over = new Set<string>();
-  const tuning = new Tuning({ journal, areaOf: (slug) => slug[0]!.toUpperCase(), ended: (slug) => over.has(slug) }, []);
+  const tuning = new Tuning({ journal, areaOf: (slug) => slug[0]!.toUpperCase(), ended: (slug) => over.has(slug), said, usualRounds: 2 });
   const spent = (label: string, item: string | undefined, tokens = 1000) => {
     rs.setSystemTime(Date.now() + 2 * MIN);
     journal.write({ e: "spent", key: label, label, phase: "Verify", ...(item && { item }), answered: true, ms: MIN, waitMs: 0, prompt: 1, profile: { ms: MIN, toolMs: 0, requests: 1, lost: 0, tokens: { input: tokens, cached: 0, output: 0 }, first: tokens, peak: tokens, tools: {} } });
@@ -86,6 +86,37 @@ describe("advice", () => {
   });
 });
 
+describe("effort and repair rounds", () => {
+  afterEach(() => void rs.useRealTimers());
+
+  it("are set for all or for one step or item, and only as far as the args leave them open", () => {
+    const { tuning, journal } = world();
+    expect([tuning.effortOf("impl-a", "Implement"), tuning.roundsOf("a")]).toEqual([undefined, 2]);
+    expect(tuning.set({ effort: [{ step: "review", effort: "high" }, { step: "all", effort: "medium" }], rounds: [{ item: "a", rounds: 3 }] }).refused).toEqual([]);
+    expect(["impl-a", "review-a", "lead-t-1"].map((label) => tuning.effortOf(label, "Implement"))).toEqual(["medium", "high", "medium"]);
+    // What leads the run thinks as the args say.
+    expect(tuning.effortOf("census-w1", "Census")).toBeUndefined();
+    expect([tuning.roundsOf("a"), tuning.roundsOf("b")]).toEqual([3, 2]);
+    expect(tuning.set({ effort: [{ step: "review", effort: "low" }], rounds: [{ item: "all", rounds: 9 }] })).toMatchObject({ done: [], refused: [expect.stringContaining("low"), expect.stringContaining("9")] });
+    expect(journal.past().tuned).toMatchObject({ effort: { all: "medium", review: "high" }, rounds: { a: 3 } });
+
+    const { tuning: fixed } = world({ effort: true, rounds: true });
+    expect(fixed.set({ effort: [{ step: "all", effort: "xhigh" }], rounds: [{ item: "a", rounds: 5 }] }).refused).toHaveLength(2);
+    expect([fixed.effortOf("impl-a", "Implement"), fixed.roundsOf("a")]).toEqual([undefined, 2]);
+  });
+
+  it("do not change for all while advice is compared, and agents under another effort are no comparison", () => {
+    const { tuning, verified } = world();
+    verified(5, 1000);
+    tuning.put(READ);
+    expect(tuning.set({ effort: [{ step: "all", effort: "medium" }], rounds: [{ item: "a", rounds: 3 }] })).toMatchObject({ done: ["repair rounds of a: 3"], refused: [expect.stringContaining("on trial")] });
+    tuning.drop(1);
+    rs.setSystemTime(Date.now() + MIN);
+    tuning.set({ effort: [{ step: "all", effort: "medium" }] });
+    expect(tuning.put(READ)).toContain("too little to compare it with");
+  });
+});
+
 describe("in a run", () => {
   const ARGS = { target: "T", optimize_rounds: 0, max_waves: 1, backends: ["cpu"], chief_every: 0 };
   const list = [
@@ -95,7 +126,7 @@ describe("in a run", () => {
 
   it("goes on in force when the run is carried on, and reaches the agents of its step alone", async () => {
     const journal = Journal.open("r");
-    journal.write({ e: "advice", list });
+    journal.write({ e: "tuned", advice: list, effort: {}, rounds: {} });
     const run = await runSpur(ARGS, happy(), { journal });
     const hears = (text: string) => run.calls.filter(({ prompt }) => prompt.includes(`HOW TO GO ABOUT IT, from the chief of staff, learnt from the items before this one:\n- ${text}`)).map(({ label }) => label.split("-")[0]);
     expect(new Set(hears(READ.text))).toEqual(new Set(["verify"]));
@@ -104,10 +135,37 @@ describe("in a run", () => {
 
   it("is said again to an agent that goes on in its conversation", async () => {
     const journal = Journal.open("r");
-    journal.write({ e: "advice", list: [{ ...list[0]!, step: "repair" }] });
+    journal.write({ e: "tuned", advice: [{ ...list[0]!, step: "repair" }], effort: {}, rounds: {} });
     const problem = { title: "p", kind: "bug", where: "src/a.py:10", evidence: "$ a\nnan", expected: "E", pre_existing: false };
     const run = await runSpur({ ...ARGS, require_perf: false }, happy({ review: () => ({ summary: "", problems: [problem], suggestions: [] }), recheck: () => ({ status: "green", summary: "", problems: [], full_check: false }) }), { journal, conversations: true });
     expect(run.calls.find(({ label }) => label.startsWith("repair-"))!.opts.resume!.say).toContain(READ.text);
+  });
+
+  it("has the chief choose the effort at the opening, unless the person said it", async () => {
+    const opening = { why: "a small Python package", effort: [{ step: "all", effort: "medium" }], rounds: [] };
+    const chief = (prompt: string) => (prompt.includes("OPENING: the run begins") ? opening : { summary: "s", findings: [], report: "r" });
+    const open = await runSpur({ ...ARGS, effort: { lead: "medium" } }, happy({ chief }));
+    const first = open.calls.find(({ label }) => label === "chief-1")!;
+    expect(first.prompt).toContain("medium for a project of usual application code");
+    expect(open.logs).toContain("chief: effort of all steps: medium");
+    expect(open.calls.find(({ label }) => label === "verify-df-mp2")!.opts.effort).toBe("medium");
+    expect(open.calls.findLast(({ label }) => label.startsWith("chief-"))!.prompt).toContain("Why: a small Python package");
+    const said = await runSpur({ ...ARGS, effort: { code: "high" } }, happy({ chief }));
+    expect(said.calls.some(({ prompt }) => prompt.includes("OPENING: the run begins"))).toBe(false);
+    expect(said.calls.find(({ label }) => label === "verify-df-mp2")!.opts.effort).toBeUndefined();
+  });
+
+  it("skips an item whose code is not right after two rounds, whatever each was for, and takes no second attempt", async () => {
+    let n = 0;
+    const next = () => ({ title: `p${++n}`, kind: "bug", where: "src/a.py:10", evidence: "$ a\nnan", expected: "E", pre_existing: false });
+    const run = await runSpur({ ...ARGS, require_perf: false }, happy({ review: () => ({ summary: "", problems: [next()], suggestions: [] }), recheck: () => ({ status: "red", summary: "", problems: [next()], full_check: false }) }), { conversations: true });
+    expect(run.labels.filter((label) => label.startsWith("repair-"))).toHaveLength(2);
+    expect(run.labels.filter((label) => label.startsWith("impl-"))).toHaveLength(1);
+    expect(run.value.landed).toEqual([]);
+    expect(run.logs.some((line) => line.includes("Its 2 repair rounds are used up: skipped"))).toBe(true);
+    // Its tests pass: whether it is merged all the same is decided, and going on is no choice.
+    const decide = run.calls.find(({ label }) => label.startsWith("decide-"))!;
+    expect(JSON.stringify(decide.opts.schema)).toContain('"accept","give_up"');
   });
 
   it("is asked of the chief with the profile before it, and what it may not be is said", async () => {
@@ -121,7 +179,7 @@ describe("in a run", () => {
   it("wakes the chief when items are repaired again and again, or looking costs more than writing", () => {
     const calm = { now: 0, places: 10, used: Array(LOOKS).fill(9), waiting: 5, green: 0, greenFor: 0, leads: [], outcomes: [], files: {}, areas: [] };
     const keys = (more: object) => signalsOf({ ...calm, ...more }).map(({ key }) => key);
-    expect(keys({ repairs: { a: 3, b: 2 }, read: { impl: { agents: 5, tokens: 9 }, repair: { agents: 5, tokens: 8 } } })).toEqual([]);
+    expect(keys({ repairs: { a: 3, b: 1 }, read: { impl: { agents: 5, tokens: 9 }, repair: { agents: 5, tokens: 8 } } })).toEqual([]);
     expect(keys({ repairs: { a: 3, b: 5 } })).toEqual(["repairs"]);
     expect(keys({ read: { impl: { agents: 5, tokens: 9 }, repair: { agents: 5, tokens: 27 } } })).toEqual(["cost:repair"]);
     expect(keys({ read: { impl: { agents: 2, tokens: 9 }, repair: { agents: 5, tokens: 27 } } })).toEqual([]);

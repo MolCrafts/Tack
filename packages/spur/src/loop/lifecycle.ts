@@ -14,7 +14,7 @@ import { DECIDED, decided, type Decision, type Done, type Item, type Message, ty
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, chiefTalk, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, resting, there, wake, spawn, demand } = run;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, chiefTalk, office, journal, repository, signal, log, item, pool, ready, researching, writing, approving, mergeQueue, parked, deciding, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, isSplit, resting, there, wake, spawn, demand, knownRed, tuning } = run;
   const { agents, cpuFirst, newItems, maxItemAttempts, maxOptimizeRounds, deliver } = settings;
 
   /**
@@ -141,7 +141,7 @@ export function lifecycle(run: Run) {
     const question = why ?? (gone.length > 0 ? gone.join("; ") : (retry?.why ?? "how it is to go on"));
     tell(slug, { state: "parked", note: question, asks: true });
     // An attempt that is left, or verified work that was cut off before this was decided.
-    const choices: Decision["decision"][] = [...((retry?.attempt ?? 0) < maxItemAttempts || verified === undefined ? (["go_on"] as const) : []), ...(verified ? (["accept"] as const) : []), "give_up"];
+    const choices: Decision["decision"][] = [...(verified === undefined || ((retry?.attempt ?? 0) < maxItemAttempts && !skipped(verified.work)) ? (["go_on"] as const) : []), ...(verified ? (["accept"] as const) : []), "give_up"];
     const kept = retry?.branch ?? task.item.continue_branch;
     const moved = kept === undefined ? undefined : await repository.changed(kept, branch);
     let tried = 0;
@@ -343,6 +343,9 @@ export function lifecycle(run: Run) {
   /** Its code passed every check, and only its speed did not. */
   const tooSlow = (work: Work): boolean => failure(work) !== undefined && !work.earlier && work.crashed === undefined && work.fault === undefined && work.unresolved === undefined && green(work.impl) && (work.simplify === undefined || green(work.simplify)) && Boolean(work.verify) && work.speed?.ok === false;
 
+  /** Its repair rounds are used up; with none at all, a fresh agent does what a repair would. The target branch is red until an item in knownRed is right, so that one goes on. */
+  const skipped = (work: Work): boolean => work.spent === true && tuning.roundsOf(work.item.slug) > 0 && !knownRed.has(work.item.slug);
+
   /** Another attempt would end like this one and the last: how to go on is decided first. The last attempt an item may have ends it anyway. */
   function stuck({ retry }: Task, work: Work, why: string): boolean {
     if (retry === undefined || retry.attempt + 1 >= maxItemAttempts || !work.impl?.branch) return false;
@@ -374,6 +377,7 @@ export function lifecycle(run: Run) {
       if (step !== undefined) return again(task, work, step);
       // The speed asked for stays as it is: an item that was worked on for it as often as it may is given up.
       if (tooSlow(work) && maxOptimizeRounds > 0 && (work.tuned ?? 0) >= maxOptimizeRounds) return giveBack(task, work, `${why}, after ${work.tuned} rounds of work on its speed`, true);
+      if (skipped(work)) return giveBack(task, work, `${why}. Its ${tuning.roundsOf(slug)} repair rounds are used up: skipped`, true);
       if (stuck(task, work, why)) return park(task, work, `${why}. That stopped it twice in a row`, [OWNER], { attempt: (task.retry?.attempt ?? 0) + 1 });
       return giveBack(task, work, why);
     }

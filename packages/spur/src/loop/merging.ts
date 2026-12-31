@@ -201,7 +201,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
       const slug = `split-${file.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
       if (!newItems || clashes[file] < splitAfter || taken.has(slug) || gates.claimOf([file]).length === 0) continue;
       log(`${file} was in conflict ${clashes[file]} times: it is split`);
-      take({ item: { slug, kind: "refactor", title: `Split ${file} by what each part does`, rationale: `branches conflicted in it ${clashes[file]} times`, files: file, backends: ["cpu"], rounds: 1, acceptance: `${file} is several files, one per capability or responsibility, so that new work adds a file instead of editing this one; names, interfaces, results and speed unchanged; code is moved, not rewritten` }, round: rounds.census, touches: [], rewrites: [] }, true);
+      take({ item: { slug, kind: "refactor", title: `Split ${file} by what each part does`, rationale: `branches conflicted in it ${clashes[file]} times`, files: file, backends: ["cpu"], acceptance: `${file} is several files, one per capability or responsibility, so that new work adds a file instead of editing this one; names, interfaces, results and speed unchanged; code is moved, not rewritten` }, round: rounds.census, touches: [], rewrites: [] }, true);
     }
   }
 
@@ -218,7 +218,7 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { land,
     for (const cause of common) causesTaken.add(cause);
     const met = [...tripped.get(common[0]!)!];
     log(`the same failure of the quick check stopped ${met.join(", ")}: its cause is repaired once: ${firstLine(common[0]!)}`);
-    take({ item: { slug: `cause-${id}`, kind: "refactor", title: "Repair once what stops one branch after another at its merge", rationale: `the quick check failed in the same way when ${met.join(", ")} were merged: ${common.slice(0, 5).join("; ")}`, backends: ["cpu"], rounds: 1, acceptance: `find why ${branch} is so close to this failure that work which is right by itself meets it, and repair that there, so that further items of this kind pass; no limit, check or test is loosened; names, interfaces, results and speed unchanged. If the cause is no longer in ${branch}, say so and change nothing` }, round: rounds.census, touches: [], rewrites: [] }, true);
+    take({ item: { slug: `cause-${id}`, kind: "refactor", title: "Repair once what stops one branch after another at its merge", rationale: `the quick check failed in the same way when ${met.join(", ")} were merged: ${common.slice(0, 5).join("; ")}`, backends: ["cpu"], acceptance: `find why ${branch} is so close to this failure that work which is right by itself meets it, and repair that there, so that further items of this kind pass; no limit, check or test is loosened; names, interfaces, results and speed unchanged. If the cause is no longer in ${branch}, say so and change nothing` }, round: rounds.census, touches: [], rewrites: [] }, true);
   }
   const causesTaken = new Set<string>();
 

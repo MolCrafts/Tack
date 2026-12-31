@@ -1,6 +1,7 @@
 /** What each agent has to answer, in the JSON Schema subset the engine accepts. */
 
-import { ADVISED, MEASURES } from "./tuning.js";
+import { SETTABLE } from "../core/effort.js";
+import { ADVISED, ALL, MEASURES } from "./tuning.js";
 import type { Decision } from "./types.js";
 
 export type Schemas = ReturnType<typeof schemas>;
@@ -66,7 +67,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
   };
   const itemSchema = {
     type: "object",
-    required: ["slug", "kind", "title", "acceptance", "rounds", "theory", "after", ...(areas.length ? ["area"] : [])],
+    required: ["slug", "kind", "title", "acceptance", "theory", "after", ...(areas.length ? ["area"] : [])],
     properties: {
       ...(areas.length ? { area: { type: "string", enum: areas.map(({ id }) => id), description: "the area this item moves forward" } } : {}),
       slug: { type: "string", description: "kebab-case id, stable across waves" },
@@ -82,7 +83,6 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       irreversible: { type: "string", description: "effects a git revert would not undo (data migration, published format, external writes); '' when none" },
       acceptance: { type: "string", description: "observable + tolerance (absolute or relative; a relative one with the absolute floor under which it does not count), and the benchmark + target speedup" },
       benchmark: { type: "string", description: "what is timed against the oracle: the kind of system, the smallest size that answers the question (SIZE in BENCHMARK) with why it is large enough, and the command" },
-      rounds: { type: "integer", description: "1 to 3: how often its branch may be repaired and checked again. 1 small change, clear reference; 2 usual; 3 new algorithm, several backends or a changed public interface" },
       continue_branch: { type: "string", description: "set for unfinished work from an earlier run (ledger ## in_progress, or a kept branch): the branch to continue" },
       continue_why: { type: "string", description: "with continue_branch: where the last attempt stopped" },
       theory: { type: "boolean", description: "false when what to change is clear from this item and the code (a rule to enforce, a wrong bound, a missing check): the worker who writes then begins at once, so acceptance, rationale and files must say all it needs. true when an algorithm has to be understood, derived or designed first" },
@@ -415,6 +415,20 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       regressions: { type: "array", items: { type: "string" }, description: "what the product did before and no longer does" },
     },
   };
+  /** What the chief sets for the agents: at the opening of a run, and at every look. */
+  const settingsOfAgents = {
+    effort: {
+      type: "array",
+      description: "how hard the agents think from now on; [] leaves it as it is",
+      items: { type: "object", required: ["step", "effort"], properties: { step: { type: "string", enum: [ALL, ...ADVISED] }, effort: { type: "string", enum: [...SETTABLE] } } },
+    },
+    rounds: {
+      type: "array",
+      description: "how often the code of an item may be repaired before the item is skipped, 1 to 5; [] leaves it as it is",
+      items: { type: "object", required: ["item", "rounds"], properties: { item: { type: "string", description: `slug of the item, or ${ALL}` }, rounds: { type: "integer" } } },
+    },
+  };
+  const openingSchema = { type: "object", required: ["why", "effort", "rounds"], properties: { why: { type: "string", description: "one or two sentences" }, ...settingsOfAgents } };
   const steeringSchema = {
     type: "object",
     required: ["summary", "findings", "report"],
@@ -440,6 +454,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
           measure: { type: "string", enum: [...MEASURES], description: "what it is to lower: repairs of each item, or tokens or minutes of each agent of the step" },
         },
       },
+      ...settingsOfAgents,
       drop_advice: { type: "array", items: { type: "integer" }, description: "numbers of advice you take back; [] usually" },
       items: { type: "array", items: itemSchema, description: "new items, at most three; [] usually" },
       areas: {
@@ -541,6 +556,7 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     merged: mergedSchema,
     culprits: culpritsSchema,
     steering: steeringSchema,
+    opening: openingSchema,
     deliver: deliverSchema,
     decision: decisionSchema,
     simple: simpleSchema,

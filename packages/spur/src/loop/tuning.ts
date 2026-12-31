@@ -1,10 +1,16 @@
 /**
+ * What the chief sets for the agents while the run goes.
+ *
+ * Effort and repair rounds: only what the args of the run leave open; what a
+ * person said there holds.
+ *
  * Advice: what the chief tells every agent of one step from now on, and
  * whether it helped. It says how to work, never what is good enough: the
  * agents are told so with it. One at a time is on trial. It is compared with
  * the agents before it, by the measure the chief chose; when nothing got
  * clearly better, Tack withdraws it by itself.
  */
+import { type Effort, leads, SETTABLE } from "../core/effort.js";
 import { type Call, callsOf } from "../profile.js";
 import type { Journal } from "./journal.js";
 
@@ -35,6 +41,25 @@ export interface Advice extends NewAdvice {
   after?: Measured;
 }
 
+/** All that is set: what is in the journal. */
+export interface Tuned {
+  advice: Advice[];
+  /** By step, ALL for those without one of their own. */
+  effort: Record<string, Effort>;
+  /** By item, ALL for those without a number of their own. */
+  rounds: Record<string, number>;
+}
+
+/** What the chief wants changed. */
+export interface Wanted {
+  effort?: { step: string; effort: string }[];
+  rounds?: { item: string; rounds: number }[];
+}
+
+export const ALL = "all";
+/** More rounds than this never made a branch right that was not. */
+const MOST_ROUNDS = 5;
+
 /** Every agent of the step reads it, so it is short, and so is the list. */
 const LONGEST = 400;
 const MOST = 3;
@@ -56,18 +81,62 @@ export interface TuningDeps {
   areaOf(slug: string): string | undefined;
   /** Whether nobody works on the item any more. */
   ended(slug: string): boolean;
+  /** What the args of the run say, which holds; and the rounds where nobody said any. */
+  said: { effort: boolean; rounds: boolean };
+  usualRounds: number;
 }
 
 export class Tuning {
   private list: Advice[];
+  private effort: Record<string, Effort>;
+  private rounds: Record<string, number>;
+  /** Since when the agents work under the same settings: only those can be compared. */
+  private since = 0;
   /** Why the last one was not taken, for the chief's next look. */
   private refusal: string | undefined;
 
   constructor(
     private readonly deps: TuningDeps,
-    past: readonly Advice[] = [],
+    past?: Tuned,
   ) {
-    this.list = [...past];
+    this.list = [...(past?.advice ?? [])];
+    this.effort = { ...past?.effort };
+    this.rounds = { ...past?.rounds };
+  }
+
+  /** How hard an agent is to think; undefined: as the args of the run say. */
+  readonly effortOf = (label: string, phase: string): Effort | undefined => (this.deps.said.effort || leads(phase) ? undefined : (this.effort[label.split("-")[0]!] ?? this.effort[ALL]));
+
+  /** How often the code of an item may be repaired before the item is skipped. */
+  readonly roundsOf = (slug: string): number => (this.deps.said.rounds ? this.deps.usualRounds : (this.rounds[slug] ?? this.rounds[ALL] ?? this.deps.usualRounds));
+
+  /** Sets effort and rounds; says what changed, and what was not taken. What it changes for all would spoil the comparison of advice on trial. */
+  set({ effort = [], rounds = [] }: Wanted): { done: string[]; refused: string[] } {
+    const [done, refused]: [string[], string[]] = [[], []];
+    const trial = this.list.find(({ state }) => state === "trial");
+    const waits = trial && `advice ${trial.id} is on trial: take it back first, or wait`;
+    // For all first: a step named beside it keeps its own.
+    for (const { step, effort: level } of effort.toSorted((a, b) => Number(b.step === ALL) - Number(a.step === ALL))) {
+      const known = SETTABLE.find((one) => one === level);
+      const no = this.deps.said.effort ? "the person who started the run set the effort" : known === undefined || !(step === ALL || (ADVISED as readonly string[]).includes(step)) ? "no such step or level" : waits;
+      if (no !== undefined || known === undefined) refused.push(`effort ${level} for ${step}: ${no}`);
+      else if (this.effort[step] !== known) {
+        this.effort = { ...(step === ALL ? {} : this.effort), [step]: known };
+        this.since = Date.now();
+        done.push(`effort of ${step === ALL ? "all steps" : step}: ${known}`);
+      }
+    }
+    for (const { item, rounds: times } of rounds) {
+      const no = this.deps.said.rounds ? "the person who started the run set the rounds" : !Number.isInteger(times) || times < 1 || times > MOST_ROUNDS ? `not from 1 to ${MOST_ROUNDS}` : item === ALL ? waits : undefined;
+      if (no !== undefined) refused.push(`${times} repair rounds for ${item}: ${no}`);
+      else if (this.roundsOf(item) !== times) {
+        this.rounds = { ...this.rounds, [item]: times };
+        done.push(`repair rounds of ${item === ALL ? "every item" : item}: ${times}`);
+      }
+    }
+    // Also when nothing changed: that it was looked at is known when the run is carried on.
+    this.save(this.list);
+    return { done, refused };
   }
 
   /** What an agent of this step hears beside its task; "" when there is nothing. */
@@ -111,7 +180,15 @@ export class Tuning {
     return this.change(one, { after, state: after.value <= one.before.value * (1 - CLEAR) ? "kept" : "withdrawn" });
   }
 
-  /** For the chief: all there was, so that nothing is tried twice. */
+  /** For the chief: what is set now. */
+  now(): string {
+    const { said, usualRounds } = this.deps;
+    const effort = said.effort ? "set by the person, not yours to change" : Object.entries(this.effort).map(([step, level]) => `${step} ${level}`).join(", ") || "all high";
+    const rounds = said.rounds ? `${usualRounds}, set by the person, not yours to change` : Object.entries({ [ALL]: usualRounds, ...this.rounds }).map(([item, times]) => `${item} ${times}`).join(", ");
+    return `effort: ${effort}; repair rounds before an item is skipped: ${rounds}`;
+  }
+
+  /** For the chief: all the advice there was, so that nothing is tried twice. */
   lines(): string[] {
     return [...this.list.map(describeAdvice), ...(this.refusal === undefined ? [] : [`your last one was not taken: ${this.refusal}`])];
   }
@@ -128,17 +205,17 @@ export class Tuning {
     return this.inForce().length >= MOST ? `${MOST} are in force: take one back first` : undefined;
   }
 
-  /** Without `since`, over all so far; with it, over what began after it. */
+  /** Without `since`, over all so far that worked under the settings of now; with it, over what began after it. */
   private measure({ step, area, measure }: Pick<Advice, "step" | "area" | "measure">, since?: number): Measured {
     const its = callsOf(this.deps.journal.written()).done.filter(({ item, label }) => area === undefined || (item === undefined ? label.startsWith(`lead-${area}-`) : this.deps.areaOf(item) === area));
     if (measure !== "repairs") {
-      const of = its.filter((call) => call.step === step && call.from >= (since ?? 0) && (measure === "minutes" || call.profile !== undefined));
+      const of = its.filter((call) => call.step === step && call.from >= (since ?? this.since) && (measure === "minutes" || call.profile !== undefined));
       return mean(of, (call) => (measure === "minutes" ? call.ms / 60_000 : call.profile!.tokens.input + call.profile!.tokens.output));
     }
     // An item counts for the time in which it was looked at first; after the advice only when no repair can follow any more.
     const items = [...Map.groupBy(its.filter(({ item }) => item !== undefined), ({ item }) => item!)].filter(([slug, of]) => {
       const looked = of.filter((call) => call.step === "review" || call.step === "verify").map(({ from }) => from);
-      return looked.length > 0 && (since === undefined || (Math.min(...looked) >= since && this.deps.ended(slug)));
+      return looked.length > 0 && Math.min(...looked) >= (since ?? this.since) && (since === undefined || this.deps.ended(slug));
     });
     return mean(items, ([, of]) => repairsOf(of));
   }
@@ -151,7 +228,7 @@ export class Tuning {
 
   private save(list: Advice[]): void {
     this.list = list;
-    this.deps.journal.write({ e: "advice", list });
+    this.deps.journal.write({ e: "tuned", advice: list, effort: this.effort, rounds: this.rounds });
   }
 }
 

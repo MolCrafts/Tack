@@ -59,6 +59,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
   });
   cancelled.catch(() => undefined);
+  run.spawn(chief.open());
   const steady = pace(run);
   const healthy = monitorHealth(run, last);
   const minding = chief.mind();

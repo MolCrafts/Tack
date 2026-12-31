@@ -8,7 +8,7 @@ import type { Speed } from "../facts.js";
 import type { BriefChange } from "./briefs.js";
 import type { Pass } from "./calls.js";
 import type { Handover } from "./handover.js";
-import type { NewAdvice } from "./tuning.js";
+import type { NewAdvice, Wanted } from "./tuning.js";
 
 export interface Item {
   slug: string;
@@ -25,8 +25,6 @@ export interface Item {
   closes?: string[];
   irreversible?: string;
   benchmark?: string;
-  /** How often its branch may be repaired and checked again: the census judges how hard it is. */
-  rounds?: number;
   /** Unfinished work of an earlier run: the branch to go on with, and where it stopped. */
   continue_branch?: string;
   continue_why?: string;
@@ -359,6 +357,8 @@ export interface Steering extends Retro {
   hold_new?: boolean;
   advice?: NewAdvice;
   drop_advice?: number[];
+  effort?: Wanted["effort"];
+  rounds?: Wanted["rounds"];
   items?: Item[];
   areas?: { id: string; name: string; from: string; items: string[] }[];
   words?: { area: string; text: string }[];
@@ -440,7 +440,9 @@ export interface Work {
   mended?: string;
   /** Repair rounds used on code, by whatever check asked for them. */
   repairs?: number;
-  /** A problem was worked on as often as it may be in one attempt. */
+  /** Of these, the rounds on what a check of the branch found, its speed aside: they are what the item has only so many of. */
+  fixes?: number;
+  /** Its rounds are used up: the item is skipped. */
   spent?: boolean;
   /** Its tests pass and these problems of a review are still there. */
   unresolved?: Problem[];

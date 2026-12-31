@@ -13,7 +13,7 @@ import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
 import { type Call, callsOf, profileOf, stepTable } from "../profile.js";
 import { type Look, LOOKS, type Signal, signalsOf } from "./signals.js";
-import { describeAdvice, repairsOf } from "./tuning.js";
+import { ALL, describeAdvice, repairsOf, type Wanted } from "./tuning.js";
 import type { Item, Settled, Steering } from "./types.js";
 
 /** A signal that is still there after so many minutes is told again. */
@@ -79,6 +79,30 @@ export function chief(run: Run, { take }: Lifecycle) {
     state.decided.push(text);
   }
 
+  /** Before the first item is written: how hard its agents are to think and how often they may repair, for this project. Until it has answered, the usual holds. */
+  async function open(): Promise<void> {
+    if (settings.said.effort || past.tuned !== undefined) return;
+    phase("Chief");
+    const task =
+      "OPENING: the run begins, and the census is at work beside you. Look at the project for a few minutes, no longer: its size and languages, how its tests show that something is right, how long they take, and what the goal asks for. Then set two things. " +
+      "effort, how hard every agent that writes or checks code thinks: it is paid in time and tokens by each of them. medium for a project of usual application code (an API, a command line, files, records, a web page), where tests say quickly whether it is right; high where being right is hard to see from a passing test, or speed is asked for: numerical methods, parallel or GPU code, algorithms of its own; xhigh only for a single step that cannot be done otherwise. Name a step only where it needs another level than the rest. " +
+      `rounds, how often the code of an item may be repaired after its checks before the item is skipped and the next one is taken: now ${tuning.roundsOf(ALL)}. Leave that unless the project gives a reason. `;
+    const answer = await chiefTalk.turn<Wanted & { why?: string }>(ground.law + STEP + ROLE + task, () => task, { phase: "Chief", schema: schemas.opening, readOnly: true });
+    if (answer !== null) decide(adjust(answer), answer.why);
+  }
+
+  /** Sets what the chief wants for the agents; what was done. */
+  function adjust(wanted: Wanted): string[] {
+    const { done, refused } = tuning.set(wanted);
+    for (const line of done) log(`chief: ${line}`);
+    for (const line of refused) log(`chief: not taken: ${line}`);
+    return done;
+  }
+
+  const decide = (done: readonly string[], why: string | undefined): void => {
+    if (done.length > 0) state.decided.push(`${done.join("; ")}${why?.trim() ? `. Why: ${why.trim()}` : ""}`);
+  };
+
   /** Once a minute: whether something is wrong that was not told, or a report is due. */
   function watch(): void {
     if (state.paused || state.draining || state.halt !== undefined) return;
@@ -117,13 +141,14 @@ export function chief(run: Run, { take }: Lifecycle) {
         `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. Find the cause in what follows and in the repository before you act: a signal is a symptom.\n` : ""}` +
         `${deps.measures?.() ? `NUMBERS: ${deps.measures()}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
         `WHERE THE TIME AND THE TOKENS WENT so far, by step (min, model and tools are minutes of the agents):\n${stepTable(profileOf(journal.written()))}\n` +
+        `SET for the agents: ${tuning.now()}.\n` +
         `ADVICE to the agents of a step so far: ${tuning.lines().map((line) => `\n  - ${line}`).join("") || "none"}\n` +
         `AREAS and their items now:\n${lines.join("\n")}\n` +
         `LEVERS in force: ${state.holdNew ? "no new item begins; " : ""}first: ${state.first.join(", ") || "none"}.\n` +
         `${state.decided.length > 0 ? `YOU DECIDED, and no report has told it yet: ${state.decided.join(" | ")}\n` : ""}` +
         `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
         office.findings(look, proposed) +
-        "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others, and do not wait until another item is done with a function both change), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines; it hears them at its next turn, so they start nothing by themselves), advice (to every agent of one step that begins from now on: how to work, such as what to read first, what to leave unread, what to look for all at once). " +
+        "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others, and do not wait until another item is done with a function both change), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines; it hears them at its next turn, so they start nothing by themselves), advice (to every agent of one step that begins from now on: how to work, such as what to read first, what to leave unread, what to look for all at once), effort (how hard the agents of a step, or of all, think: medium for usual application code, high where being right is hard to see from a passing test, xhigh for a single step that cannot be done otherwise; lower it where the work is plain, raise it where repairs show that something was not thought through), rounds (how often the code of an item may be repaired before the item is skipped: raise it for one that is nearly right and that others wait for, lower it where repairs do not help). " +
         "ADVICE needs a cause you found in what the agents did, not only a number: read what several of them did or were sent back for, and say in why what you expect. It is about the way of working only. Never let it say what counts as a problem, what may pass, which check may be left out, or anything about the acceptance, tolerances, speeds, permissions or the budget; a reviewer or verifier that finds less is no gain. One is on trial at a time: Tack compares the measure you name with the agents before it, and withdraws it when that is not clearly lower. What would have to change in Tack's own prompts or steps goes in your report as a proposal, for a person to decide. " +
         (report
           ? "REPORT: write in report, for the person who started this run and reads nothing else, in the language the goal is written in: what was merged and what it means for the goal, what limits the run now, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
@@ -193,6 +218,7 @@ export function chief(run: Run, { take }: Lifecycle) {
       const one = tuning.drop(id);
       if (one !== undefined) did(`advice taken back: ${describeAdvice(one)}`);
     }
+    if (answer.effort?.length || answer.rounds?.length) done.push(...adjust(answer));
     if (answer.advice?.text.trim()) {
       const one = tuning.put(answer.advice);
       if (typeof one === "string") log(`chief: its advice is not taken: ${one}`);
@@ -216,7 +242,7 @@ export function chief(run: Run, { take }: Lifecycle) {
       if (open) take({ item: durable, round: rounds.census, touches: [], rewrites: [] }, true);
       did(`${durable.shared_cause} recurs, ${durable.slug} ${open ? "queued" : "proposed"}`);
     }
-    if (done.length > 0) state.decided.push(`${done.join("; ")}${answer.why?.trim() ? `. Why: ${answer.why.trim()}` : ""}`);
+    decide(done, answer.why);
     return durable;
   }
 
@@ -238,5 +264,5 @@ export function chief(run: Run, { take }: Lifecycle) {
     if (report !== undefined) state.report = report;
   }
 
-  return { round, watch, mind: () => every(1, () => Promise.resolve(watch())) };
+  return { open, round, watch, mind: () => every(1, () => Promise.resolve(watch())) };
 }

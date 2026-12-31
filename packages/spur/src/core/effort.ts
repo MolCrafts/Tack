@@ -12,6 +12,9 @@ export interface Efforts {
   code: Effort;
 }
 
+/** What the chief may set while the run goes: whoever judges code thinks at least this hard, and the dearest are for a person to choose. */
+export const SETTABLE = ["medium", "high", "xhigh"] as const satisfies readonly Effort[];
+
 const LEAD = new Set(["Bootstrap", "Census", "Chief", "Ledger"]);
 const DEFAULT: Efforts = { lead: "medium", code: "high" };
 
@@ -23,4 +26,5 @@ export function effortsOf(args: unknown): Efforts {
   return { ...DEFAULT, ...said };
 }
 
+export const leads = (phase: string): boolean => LEAD.has(phase);
 export const effortFor = (phase: string, efforts: Efforts): Effort => (LEAD.has(phase) ? efforts.lead : efforts.code);

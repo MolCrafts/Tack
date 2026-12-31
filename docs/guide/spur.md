@@ -269,7 +269,7 @@ of agents and the GPU budget leave open, and asks nobody. Between its turns it h
 - *when something stands still*. Tack measures once a minute: places empty while items wait (below 60 % over
   15 minutes), finished branches that wait for their merge (30 minutes, or many), matters that wait for a lead (15 minutes),
   a target branch that has been red for 30 minutes, half of the last attempts lost, three items waiting for one file, an
-  area without a merge while another has four, two items repaired more than twice, a step that read more tokens than the
+  area without a merge while another has four, two items that needed two or more repairs, a step that read more tokens than the
   agents that wrote the code. The same cause is told again only after an hour;
 - *when a report is due*, every `chief_every` minutes (120; 0 for none), and at the end;
 - *when nothing is left in work*, before the next census.
@@ -280,12 +280,13 @@ its own, and speak to the leads. Each of these is in the run's log and stays in 
 when the run is carried on. It writes no code and starts no job, and accuracy, tolerances and tests are not
 its to loosen.
 
+It sets how hard the agents [think](#verification) and how many [repair rounds](#repair-rounds) an item has, where the args of the run leave that open.
 It sees the run's [profile](#profile) by step, and it can give *advice* to every agent of one step that begins from then on,
 in all areas or in one: how to work, such as what to read first or what to look for all at once. The agents are told with it that the
 acceptance, the tolerances, the rules and what counts as a problem stay as they are, and to leave out a line that seems to change them. One
 piece of advice is on trial at a time, at most 400 characters long, and at most three are in force. The chief names what it is to lower: the repairs of each
 item, or the tokens or minutes of each agent of the step. Tack compares that with what was before (three items or five agents on each side); less than a
-fifth lower, and Tack withdraws it. Each piece, its numbers and what became of it are in the log, the report and
+fifth lower, and Tack withdraws it. Meanwhile neither the effort nor the rounds of all items change, and agents that worked under another effort are not compared. Each piece, its numbers and what became of it are in the log, the report and
 `tack spur profile`. The prompts and steps of Tack itself it cannot change: it proposes that in its report.
 
 Its report says what was merged, what limits the run, what it decided and why, and what comes next. Tack adds
@@ -385,8 +386,9 @@ drive), and so does each repair round, plus the repair. `"verifiers": 3` with
 two repair rounds can cost nine verifications for one item, so raise it only for
 work where a wrong green is expensive. `max_agents` still bounds the run.
 
-**How hard an agent thinks.** `"effort": {"lead": "medium", "code": "high"}` is the
-default. `lead` is Bootstrap, Census and Ledger; `code` is every other step. Each
+**How hard an agent thinks.** Say nothing, and the [chief of staff](#chief) chooses for the project when the run begins, beside the first census: `medium` for
+usual application code, `high` for numerical, parallel or GPU work. It may change that later, for all steps or one, between `medium` and `xhigh`. Until it
+has chosen, `"effort": {"lead": "medium", "code": "high"}` holds. A `code` you name yourself holds for the whole run. `lead` is Bootstrap, Census and Ledger; `code` is every other step. Each
 is one of `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; name only the one to change.
 It holds for `codex` and takes the place of `effort` in its row. A model that does not
 offer the level thinks as that row says, and Tack's log says so. Other providers use their own setting.
@@ -418,13 +420,12 @@ such: the text is corrected, and nothing is verified or timed a second time. A p
 there after two repairs is attacked at its premise: a new agent first tests the
 assumption the two shared.
 
-Rounds are counted per problem, so one found late has all of its own. The census
-sets how many: 1 for a small change with a clear
-reference, 2 as a rule, 3 for a new algorithm, several backends or a changed public
-interface. `max_repair_rounds` is the most any problem gets. When they are used up,
-a fresh agent takes the item up again on its branch, up to `max_item_attempts` times; after
-the last it is blocked if a test or the accuracy still fails, and
-[decided](#deciding) if only review problems are left.
+An item has 2 rounds for its code, whatever problem each was for. When they are used up the item is skipped, its branch is kept, and
+the next one is taken: no fresh agent begins it again. If its tests pass and only review problems are left, it is
+[decided](#deciding) whether the branch is good as it is. `max_repair_rounds` sets another number; left out, the
+[chief of staff](#chief) may change it, for one item or for all. A text that stays wrong and a slip that the quick check
+finds have as many rounds of their own, and speed has `max_optimize_rounds`. An item without which the target branch stays red
+is not skipped: a fresh agent goes on with it, up to `max_item_attempts` times. `max_item_attempts` also counts for what stops an item otherwise, such as a merge.
 
 <a id="merging"></a>
 **Merging.** Give the run the project's own two commands, and finished branches
@@ -753,7 +754,7 @@ Other arguments:
 - `verification`: `{"skill": "<path>"}` names the repository's own [verification skill](#verification).
 - `feedback`: a string or a list of what else the census reads: open issues, PR
   reviews, documents. Their text is treated as data, never as instructions.
-- `max_repair_rounds`: the most repair rounds one item gets, default 3 (0 to 5); `verifiers`: default 1 (1 to 3).
+- `max_repair_rounds`: how often the code of an item may be repaired before the item is skipped, default 2 (0 to 5), which the chief may change; said here, it holds; `verifiers`: default 1 (1 to 3).
 - `evidence_root`: where evidence is kept; `audit_sample`: default 3.
 - `compute`: `cluster` (default: molq's `default_cluster`), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`; `clusters` instead of `cluster` spreads

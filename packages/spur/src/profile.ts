@@ -170,7 +170,7 @@ export function profileOf(entries: readonly Written[]): Profile {
       runMin: of.reduce((sum, sample) => sum + (sample.runS ?? 0), 0) / 60,
     })), (row) => row.runMin),
     heaviest: by(told.map((call) => part(call.label, [call])), (row) => row.tokens.input).slice(0, 8),
-    advice: entries.findLast((entry) => entry.e === "advice")?.list ?? [],
+    advice: entries.findLast((entry) => entry.e === "tuned")?.advice ?? [],
   };
 }
 

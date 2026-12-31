@@ -27,6 +27,7 @@ export interface Value {
   agents_used: number;
 }
 
+/** The effort is said unless a test leaves it open: then the chief looks at the project first. */
 export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher, trunk, receive, traffic, clusterLoad, impatient = false }: { conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
@@ -55,7 +56,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
     },
     {
       // Most tests are about the steps of the long way, or do not care; spur-short.test.ts has the way that is taken by default.
-      settings: readSettings({ speed_beside: false, ...args }, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
+      settings: readSettings({ speed_beside: false, effort: { code: "high" }, ...args }, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
       ...(cwd !== undefined && { cwd }),
       repository,

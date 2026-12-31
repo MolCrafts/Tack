@@ -100,7 +100,6 @@ export function gates({ forbidden, allowBuildOnly, sharedFiles, areas, gpuMinSpe
         same.closes = [...new Set([...(same.closes ?? []), item.slug, ...(item.closes ?? [])])];
         same.backends = same.backends && item.backends ? [...new Set([...same.backends, ...item.backends])] : undefined;
         same.acceptance = `${same.acceptance}; and ${item.slug}: ${item.acceptance}`;
-        same.rounds = Math.max(same.rounds ?? 2, item.rounds ?? 2);
         same.irreversible = [same.irreversible, item.irreversible].filter(Boolean).join("; ");
       }
     }

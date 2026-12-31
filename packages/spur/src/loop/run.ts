@@ -231,6 +231,10 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     pauseWaiters.clear();
   };
 
+  const tuning = new Tuning(
+    { journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id, ended: (slug) => settled.some((one) => one.slug === slug) && !held().some(({ item }) => item.slug === slug), said: settings.said, usualRounds: settings.maxRepairRounds },
+    past.tuned,
+  );
   const calls = new Calls({
     call: steps.call,
     places,
@@ -240,6 +244,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     wait: callWait,
     queued: (slug, phase) => fact({ fact: "next", slug, phase }),
     first: (slug) => knownRed.has(slug),
+    effort: (label, phase) => tuning.effortOf(label, phase),
     onFatal: (error) => onFatal(error),
     waitIfPaused,
     isDraining: () => liveControl.state?.draining === true,
@@ -258,10 +263,6 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   if (places.size < agents) fact({ fact: "places", size: places.size });
   const briefs = new Briefs(settings.fields, deps.cwd === undefined ? undefined : projectDir(deps.cwd, "spur", "areas"));
   const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), advice: (area) => tuning.for("lead", area), log, fact });
-  const tuning = new Tuning(
-    { journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id, ended: (slug) => settled.some((one) => one.slug === slug) && !held().some(({ item }) => item.slug === slug) },
-    past.advice,
-  );
   /** The chief of staff: its looks at the run and its decisions are one conversation. */
   const chiefTalk = new Talk("chief", { calls, journal });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
@@ -492,6 +493,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     recordResources,
     log,
     low: () => budgetLeft() <= writing.size * 3,
+    roundsOf: ({ slug }) => tuning.roundsOf(slug),
     advice: ({ slug }, label) => tuning.for(label, areaOf.get(slug) ?? settings.fields[0]!.id),
   });
 

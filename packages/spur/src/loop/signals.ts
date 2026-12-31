@@ -52,8 +52,8 @@ export function signalsOf(look: Look): Signal[] {
   for (const [path, items] of Object.entries(look.files)) if (items >= 3) say(`file:${path}`, `${items} items wait for others that change ${path}`);
   const most = Math.max(...look.areas.map(({ merged }) => merged), 0);
   for (const { id, open, merged } of look.areas) if (most >= 4 && open > 0 && merged === 0) say(`area:${id}`, `nothing of area ${id} was merged yet, while another area has ${most}`);
-  const often = Object.entries(look.repairs ?? {}).filter(([, times]) => times > 2);
-  if (often.length >= 2) say("repairs", `${often.length} items were repaired more than twice: ${often.map(([slug, times]) => `${slug} ${times}`).join(", ")}`);
+  const often = Object.entries(look.repairs ?? {}).filter(([, times]) => times >= 2);
+  if (often.length >= 2) say("repairs", `${often.length} items needed two or more repairs: ${often.map(([slug, times]) => `${slug} ${times}`).join(", ")}`);
   const { impl, ...others } = look.read ?? {};
   if (impl !== undefined && impl.agents >= 3)
     for (const [step, { tokens }] of Object.entries(others)) if (tokens > impl.tokens) say(`cost:${step}`, `the ${step} agents read ${(tokens / impl.tokens).toFixed(1)} times as many tokens as those that wrote the code`);

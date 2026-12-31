@@ -6,7 +6,7 @@ import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
 import type { Message } from "../loop/types.js";
 import type { WorkflowEvents } from "../runs.js";
-import { effortFor, effortsOf } from "./effort.js";
+import { type Effort, effortFor, effortsOf } from "./effort.js";
 import type { Decide } from "./pipeline.js";
 import { workerPrompt } from "./prompt.js";
 
@@ -52,6 +52,8 @@ export interface AgentCall {
   item?: string;
   prompt: string;
   schema: Record<string, unknown>;
+  /** How hard it thinks, where the chief set it. */
+  effort?: Effort;
   /** It inspects and changes nothing. */
   readOnly?: boolean;
   /** Rein, who reviews, does it (the subagent provider of that name), and not an agent of Spur. */
@@ -176,7 +178,7 @@ export class SeriesEvents {
             seq,
             ...(step.item !== undefined && { item: step.item }),
             order: {
-              effort: effortFor(step.phase, efforts),
+              effort: step.effort ?? effortFor(step.phase, efforts),
               ...((step.readOnly === true || step.by === "rein") && { readOnly: this.sandboxReaders || ("unsandboxed" as const) }),
               // Another provider cannot open the conversation.
               ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: step.resume.say ?? GO_ON, ...(step.resume.say !== undefined && { counted: true as const }) } }),
