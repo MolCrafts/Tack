@@ -8,7 +8,7 @@
 # remote elsewhere is a test's own and may do as it likes.
 real=${TACK_GIT:-/usr/bin/git}
 
-dir=. gitdir= sub= want= naming= author= write= first= second= everywhere=
+dir=. gitdir="" sub="" want="" naming="" author="" write="" first="" second="" everywhere=""
 is_name() {
   case $1 in
     [Uu][Ss][Ee][Rr].[Nn][Aa][Mm][Ee]* | [Uu][Ss][Ee][Rr].[Ee][Mm][Aa][Ii][Ll]*) ;;
@@ -70,6 +70,7 @@ scratch() {
   ask config --get-regexp '^remote\..*\.url$' 2>/dev/null | while read -r _ url; do temporary "${url#file://}" || exit 1; done
 }
 stop() {
+  # shellcheck disable=SC2015 # the plain pwd is meant for either failure
   cat >&2 <<END
 tack: STOP. $1
 Commits bear the name git is configured with on this machine, and only its owner sets it. Do not make one up, copy one from the log, or go around this in another way.
