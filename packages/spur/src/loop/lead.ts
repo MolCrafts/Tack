@@ -58,6 +58,8 @@ export interface LeadsDeps {
   briefs: Briefs;
   /** Where every item of an area stands, a line each. */
   standing(area: string): string[];
+  /** What the chief tells every lead of this area, "" for nothing. */
+  advice(area: string): string;
   log(message: string): void;
   fact(fact: Fact): void;
 }
@@ -201,7 +203,8 @@ export class Leads {
       `${words.length > 0 ? `THE CHIEF OF STAFF SAYS, and it holds from now on: ${words.join("; ")}\n\n` : ""}` +
       `${kinds.map((kind) => HOW[kind]).join("\n")}\nTHE ITEMS OF YOUR AREA now:\n${this.deps.standing(area).map((line) => `- ${line}`).join("\n") || "- none"}\n\n` +
       `${matters.map(({ id, kind, text }) => `MATTER ${id} (${kind}): ${text}`).join("\n\n")}\n\n` +
-      "Return one ruling for every matter, under its id. A text is complete in itself: whoever reads it sees nothing else of yours. In briefs return only what coming items of the area need and the brief lacks or has wrong.";
+      "Return one ruling for every matter, under its id. A text is complete in itself: whoever reads it sees nothing else of yours. In briefs return only what coming items of the area need and the brief lacks or has wrong." +
+      this.deps.advice(area);
     const role =
       `You are the LEAD of the area ${area} (${this.deps.areas.find(({ id }) => id === area)!.name}) in this run. Workers do the work, one step each; you see to it that each has what it needs, and you answer for what goes into the target branch. ` +
       "What waits for you is below as matters. Look into the code, the diff or the evidence where a ruling rests on it, and only so far: workers wait. You change no file, commit nothing and start no job. PROJECT LAW stands: accuracy, tolerances and tests are not yours to loosen. An acceptance that no program can meet may be brought to the nearest limit that can be met and still catches a wrong result, shown with numbers. ";

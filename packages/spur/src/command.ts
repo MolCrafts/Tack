@@ -21,6 +21,7 @@ import { gpuBudget, withGpus } from "./gpus.js";
 import { loadDirectory, readLoad, sampleHost } from "./load.js";
 import { latest, readJournal } from "./loop/journal.js";
 import { journalDirectory } from "./persist.js";
+import { describeAdvice } from "./loop/tuning.js";
 import { profileOf, renderProfile } from "./profile.js";
 import { renderReport, runReport } from "./report.js";
 import { renderStats, runStats, together } from "./stats.js";
@@ -267,7 +268,7 @@ export async function run(argv: string[], ctx: CommandContext, overrides: Partia
         throw new CommandError(`no journal of run ${id}: ${error instanceof Error ? error.message : String(error)}`);
       }
       const profile = profileOf(entries);
-      ctx.out(json ? `${JSON.stringify(profile, null, 2)}\n` : renderProfile(profile));
+      ctx.out(json ? `${JSON.stringify(profile, null, 2)}\n` : `${renderProfile(profile)}${profile.advice.length > 0 ? `\nadvice of the chief:\n${profile.advice.map(describeAdvice).join("\n")}\n` : ""}`);
       return 0;
     }
     if (!["run", "stats", "report"].includes(command) && target === undefined) throw new CommandError(`${command} needs a run id`);

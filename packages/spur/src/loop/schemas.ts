@@ -1,5 +1,6 @@
 /** What each agent has to answer, in the JSON Schema subset the engine accepts. */
 
+import { ADVISED, MEASURES } from "./tuning.js";
 import type { Decision } from "./types.js";
 
 export type Schemas = ReturnType<typeof schemas>;
@@ -428,6 +429,18 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
       },
       first: { type: "array", items: { type: "string" }, description: "slugs of items that go before all others; the whole list, which replaces the last one" },
       hold_new: { type: "boolean", description: "true: nothing new is begun until you say otherwise" },
+      advice: {
+        type: "object",
+        description: "how all agents of one step are to work from now on; left out usually",
+        required: ["step", "text", "measure"],
+        properties: {
+          step: { type: "string", enum: [...ADVISED] },
+          area: { type: "string", description: "only for the agents of this area; '' for all" },
+          text: { type: "string", description: "at most 400 characters, complete in itself; '' for no advice" },
+          measure: { type: "string", enum: [...MEASURES], description: "what it is to lower: repairs of each item, or tokens or minutes of each agent of the step" },
+        },
+      },
+      drop_advice: { type: "array", items: { type: "integer" }, description: "numbers of advice you take back; [] usually" },
       items: { type: "array", items: itemSchema, description: "new items, at most three; [] usually" },
       areas: {
         type: "array",

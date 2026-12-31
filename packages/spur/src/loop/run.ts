@@ -31,6 +31,7 @@ import { itemSteps } from "./steps.js";
 import { Talk } from "./talk.js";
 import { type ClusterStatus, firstSize, look, type Traffic } from "./throttle.js";
 import type { Direct, JobSizes, Trunk } from "./trunk.js";
+import { Tuning } from "./tuning.js";
 import { type Done, type Item, type Needed, type Outcome, OWNER, type PauseMode, type Report, type ResourceLogEntry, type Settled, type StopPolicy, type Task, type Work } from "./types.js";
 
 export interface LoopDeps {
@@ -256,7 +257,11 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   fact({ fact: "setup", backends: usable.map((b) => ({ name: b.name, where: where(b) })), areas, ...(maxWaves !== Infinity && { maxRounds: maxWaves }) });
   if (places.size < agents) fact({ fact: "places", size: places.size });
   const briefs = new Briefs(settings.fields, deps.cwd === undefined ? undefined : projectDir(deps.cwd, "spur", "areas"));
-  const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), log, fact });
+  const leads = new Leads({ areas: settings.fields, law: ground.law, schemas, calls, journal, briefs, standing: (area) => standing(area), advice: (area) => tuning.for("lead", area), log, fact });
+  const tuning = new Tuning(
+    { journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id, ended: (slug) => settled.some((one) => one.slug === slug) && !held().some(({ item }) => item.slug === slug) },
+    past.advice,
+  );
   /** The chief of staff: its looks at the run and its decisions are one conversation. */
   const chiefTalk = new Talk("chief", { calls, journal });
   const office = officeOf({ settings, schemas, ground, serve: calls.serve, briefs });
@@ -487,6 +492,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     recordResources,
     log,
     low: () => budgetLeft() <= writing.size * 3,
+    advice: ({ slug }, label) => tuning.for(label, areaOf.get(slug) ?? settings.fields[0]!.id),
   });
 
   const running = new Set<Promise<void>>();
@@ -549,7 +555,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
 
   return {
     state, deps, settings, past, journal, repository, signal, log, phase, fact, wait, onFatal, pareto,
-    ground, schemas, chiefTalk, addArea, standing, branch, usable, usableNames, where, verifyFp,
+    ground, schemas, chiefTalk, tuning, addArea, standing, branch, usable, usableNames, where, verifyFp,
     gates, places, calls, office, briefs, leads, trunk, item, demand,
     pool, ready, researching, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits, deciding,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,

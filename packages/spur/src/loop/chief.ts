@@ -11,7 +11,9 @@ import { STEP } from "../core/prompt.js";
 import { every } from "../pulse.js";
 import type { Lifecycle } from "./lifecycle.js";
 import type { Run } from "./run.js";
+import { type Call, callsOf, profileOf, stepTable } from "../profile.js";
 import { type Look, LOOKS, type Signal, signalsOf } from "./signals.js";
+import { describeAdvice, repairsOf } from "./tuning.js";
 import type { Item, Settled, Steering } from "./types.js";
 
 /** A signal that is still there after so many minutes is told again. */
@@ -24,7 +26,7 @@ export type Chief = ReturnType<typeof chief>;
 const minutes = (ms: number) => ms / 60_000;
 
 export function chief(run: Run, { take }: Lifecycle) {
-  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, ready, researching, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake } = run;
+  const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, ready, researching, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake, tuning } = run;
   const { maxWaves, tooling, chiefEvery } = settings;
   const used: number[] = [];
   const told = new Map<string, number>();
@@ -49,6 +51,8 @@ export function chief(run: Run, { take }: Lifecycle) {
       const path = waits.has(task.item.slug) ? run.conflict(task)?.path : undefined;
       if (path !== undefined) files[path] = (files[path] ?? 0) + 1;
     }
+    const { done } = callsOf(journal.written());
+    const by = (of: (call: Call) => string | undefined) => [...Map.groupBy(done, of)].flatMap(([name, calls]) => (name === undefined ? [] : [[name, calls] as const]));
     return {
       now,
       places: places.size,
@@ -61,12 +65,24 @@ export function chief(run: Run, { take }: Lifecycle) {
       outcomes: settled.map(({ outcome }) => outcome),
       files,
       areas: settings.areas.map(({ id }) => ({ id, open: held().filter(({ item }) => item.area === id).length, merged: landed().filter((slug) => areaOf.get(slug) === id).length })),
+      repairs: Object.fromEntries(by(({ item }) => item).map(([slug, calls]) => [slug, repairsOf(calls)])),
+      read: Object.fromEntries(by(({ step }) => step).map(([step, calls]) => [step, { agents: calls.length, tokens: calls.reduce((sum, { profile }) => sum + (profile?.tokens.input ?? 0), 0) }])),
     };
+  }
+
+  /** Advice that was tried long enough stays or goes, by the numbers alone; the next report says which. */
+  function judged(): void {
+    const one = tuning.judge();
+    if (one === undefined) return;
+    const text = `advice ${one.state === "kept" ? "helped and stays" : "did not clearly help and is withdrawn"}: ${describeAdvice(one)}`;
+    log(text);
+    state.decided.push(text);
   }
 
   /** Once a minute: whether something is wrong that was not told, or a report is due. */
   function watch(): void {
     if (state.paused || state.draining || state.halt !== undefined) return;
+    judged();
     const now = Date.now();
     const signals = signalsOf(look());
     for (const key of told.keys()) if (!signals.some((one) => one.key === key)) told.delete(key);
@@ -89,6 +105,7 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   async function once(signals: readonly Signal[], report: boolean): Promise<Item | undefined> {
     const look = begin("chief");
+    judged();
     const from = state.reviewed;
     const upto = settled.length;
     const batch = settled.slice(from, upto);
@@ -99,12 +116,15 @@ export function chief(run: Run, { take }: Lifecycle) {
       const now =
         `${signals.length > 0 ? `SIGNALS, measured by Tack: ${signals.map(({ text }) => text).join("; ")}. Find the cause in what follows and in the repository before you act: a signal is a symptom.\n` : ""}` +
         `${deps.measures?.() ? `NUMBERS: ${deps.measures()}\n` : ""}${resources ? `RESOURCES: ${resources}\n` : ""}` +
+        `WHERE THE TIME AND THE TOKENS WENT so far, by step (min, model and tools are minutes of the agents):\n${stepTable(profileOf(journal.written()))}\n` +
+        `ADVICE to the agents of a step so far: ${tuning.lines().map((line) => `\n  - ${line}`).join("") || "none"}\n` +
         `AREAS and their items now:\n${lines.join("\n")}\n` +
         `LEVERS in force: ${state.holdNew ? "no new item begins; " : ""}first: ${state.first.join(", ") || "none"}.\n` +
         `${state.decided.length > 0 ? `YOU DECIDED, and no report has told it yet: ${state.decided.join(" | ")}\n` : ""}` +
         `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
         office.findings(look, proposed) +
-        "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others, and do not wait until another item is done with a function both change), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines; it hears them at its next turn, so they start nothing by themselves). " +
+        "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others, and do not wait until another item is done with a function both change), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines; it hears them at its next turn, so they start nothing by themselves), advice (to every agent of one step that begins from now on: how to work, such as what to read first, what to leave unread, what to look for all at once). " +
+        "ADVICE needs a cause you found in what the agents did, not only a number: read what several of them did or were sent back for, and say in why what you expect. It is about the way of working only. Never let it say what counts as a problem, what may pass, which check may be left out, or anything about the acceptance, tolerances, speeds, permissions or the budget; a reviewer or verifier that finds less is no gain. One is on trial at a time: Tack compares the measure you name with the agents before it, and withdraws it when that is not clearly lower. What would have to change in Tack's own prompts or steps goes in your report as a proposal, for a person to decide. " +
         (report
           ? "REPORT: write in report, for the person who started this run and reads nothing else, in the language the goal is written in: what was merged and what it means for the goal, what limits the run now, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
           : "Leave report empty: none is due. ");
@@ -169,6 +189,15 @@ export function chief(run: Run, { take }: Lifecycle) {
         leads.tell(area, text);
         did(`to the lead of ${area}: ${text}`);
       }
+    for (const id of answer.drop_advice ?? []) {
+      const one = tuning.drop(id);
+      if (one !== undefined) did(`advice taken back: ${describeAdvice(one)}`);
+    }
+    if (answer.advice?.text.trim()) {
+      const one = tuning.put(answer.advice);
+      if (typeof one === "string") log(`chief: its advice is not taken: ${one}`);
+      else did(`advice ${describeAdvice(one)}`);
+    }
     // Winding down, nothing new begins: what it wants is in its report and, as findings, in the ledger.
     const open = state.dry === undefined && rounds.census < maxWaves;
     for (const item of (answer.items ?? []).slice(0, MOST_ITEMS)) {

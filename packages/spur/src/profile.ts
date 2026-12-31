@@ -10,12 +10,14 @@
  */
 import type { AgentProfile, Tokens, ToolUse } from "@tack/devkit";
 import type { Written } from "./loop/journal.js";
+import type { Advice } from "./loop/tuning.js";
 import { table } from "./report.js";
 
 /** Following a compute job, as `detailOf` names it. */
 const JOB_WAIT = "molq job wait";
 
-interface Call {
+/** One agent that ended. */
+export interface Call {
   label: string;
   step: string;
   item?: string;
@@ -73,11 +75,13 @@ export interface Profile {
   jobs: JobPart[];
   /** The agents that read the most. */
   heaviest: Part[];
+  /** What the chief told the agents of a step while the run went, and whether it helped. */
+  advice: Advice[];
 }
 
 const MIN = 60_000;
 
-function calls(entries: readonly Written[]): { done: Call[]; going: string[] } {
+export function callsOf(entries: readonly Written[]): { done: Call[]; going: string[] } {
   const open = new Map<string, number>();
   const done: Call[] = [];
   for (const entry of entries) {
@@ -131,7 +135,7 @@ function busy(of: readonly Call[]): number {
 }
 
 export function profileOf(entries: readonly Written[]): Profile {
-  const { done, going } = calls(entries);
+  const { done, going } = callsOf(entries);
   const told = done.filter((call) => call.profile !== undefined);
   const outcome = new Map(entries.flatMap((entry) => (entry.e === "settled" ? [[entry.settled.slug, entry.retry === undefined ? entry.settled.outcome : "goes on"] as const] : [])));
   const tools = new Map<string, ToolUse>();
@@ -166,6 +170,7 @@ export function profileOf(entries: readonly Written[]): Profile {
       runMin: of.reduce((sum, sample) => sum + (sample.runS ?? 0), 0) / 60,
     })), (row) => row.runMin),
     heaviest: by(told.map((call) => part(call.label, [call])), (row) => row.tokens.input).slice(0, 8),
+    advice: entries.findLast((entry) => entry.e === "advice")?.list ?? [],
   };
 }
 
@@ -173,14 +178,18 @@ const n = (value: number | undefined): string => (value === undefined ? "-" : va
 const count = (value: number): string => (value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : value >= 1000 ? `${Math.round(value / 1000)}k` : String(value));
 const share = (value: number, of: number): string => (of === 0 ? "-" : `${Math.round((100 * value) / of)}%`);
 
+const HEAD = ["agents", "min", "model", "tools", "of it jobs", "for a place", "requests", "read", "cached", "written", "largest"];
+const cells = (row: Part): string[] => [
+  `${row.agents}${row.unanswered > 0 ? ` (${row.unanswered} lost)` : ""}`, n(row.minutes), n(row.modelMin), n(row.toolMin), n(row.jobMin), n(row.waitMin),
+  String(row.requests), count(row.tokens.input), share(row.tokens.cached, row.tokens.input), count(row.tokens.output), count(row.peak),
+];
+
+/** The steps, the dearest first. */
+export const stepTable = (p: Profile): string => table(["step", ...HEAD], p.steps.map((row) => [row.name, ...cells(row)]));
+
 export function renderProfile(p: Profile): string {
   const { whole } = p;
   const inside = whole.toolMin === undefined || whole.modelMin === undefined || whole.jobMin === undefined ? undefined : { tool: whole.toolMin, model: whole.modelMin, job: whole.jobMin };
-  const cells = (row: Part): string[] => [
-    `${row.agents}${row.unanswered > 0 ? ` (${row.unanswered} lost)` : ""}`, n(row.minutes), n(row.modelMin), n(row.toolMin), n(row.jobMin), n(row.waitMin),
-    String(row.requests), count(row.tokens.input), share(row.tokens.cached, row.tokens.input), count(row.tokens.output), count(row.peak),
-  ];
-  const head = ["agents", "min", "model", "tools", "of it jobs", "for a place", "requests", "read", "cached", "written", "largest"];
   const merged = p.items.filter((item) => item.outcome === "merged").length;
   return [
     `${n(p.wallMin)} min from first to last entry; ${whole.agents} agents worked ${n(whole.minutes)} min${merged > 0 ? `, ${n(whole.minutes / merged)} for each of the ${merged} merged items` : ""}`,
@@ -189,11 +198,11 @@ export function renderProfile(p: Profile): string {
     ...(p.untold > 0 ? [`${p.untold} of the agents did not say what they did inside: an older Tack or another provider; only their times count here`] : []),
     ...(p.going.length > 0 ? [`still at work, not counted: ${p.going.join(", ")}`] : []),
     "",
-    table(["step", ...head], p.steps.map((row) => [row.name, ...cells(row)])),
-    ...(p.items.length === 0 ? [] : ["", table(["item", "ended", "first to last", "nobody on it", ...head], p.items.map((row) => [row.name, row.outcome ?? "-", n(row.wallMin), n(row.idleMin), ...cells(row)]))]),
+    stepTable(p),
+    ...(p.items.length === 0 ? [] : ["", table(["item", "ended", "first to last", "nobody on it", ...HEAD], p.items.map((row) => [row.name, row.outcome ?? "-", n(row.wallMin), n(row.idleMin), ...cells(row)]))]),
     ...(p.tools.length === 0 ? [] : ["", table(["command or tool", "calls", "failed", "min", "printed"], p.tools.slice(0, 25).map((row) => [row.name, String(row.calls), String(row.failed), n(row.ms / MIN), count(row.chars)]))]),
     ...(p.jobs.length === 0 ? [] : ["", table(["compute jobs", "jobs", "failed", "queued min", "ran min"], p.jobs.map((row) => [row.kind, String(row.jobs), String(row.failed), n(row.queueMin), n(row.runMin)]))]),
-    ...(p.heaviest.length === 0 ? [] : ["", table(["agents that read most", ...head], p.heaviest.map((row) => [row.name, ...cells(row)]))]),
+    ...(p.heaviest.length === 0 ? [] : ["", table(["agents that read most", ...HEAD], p.heaviest.map((row) => [row.name, ...cells(row)]))]),
     "",
   ].join("\n");
 }

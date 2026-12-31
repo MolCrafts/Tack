@@ -59,6 +59,8 @@ export interface StepsDeps {
   log(message: string): void;
   /** The run can hardly pay for the items in flight: no further rounds. */
   low(): boolean;
+  /** What the chief tells every agent of the step with this label, "" for nothing. */
+  advice(item: Item, label: string): string;
 }
 
 /** As many problems of other branches an author is told of, the latest ones. */
@@ -73,7 +75,7 @@ const SLOW = "slower than it must be";
 const QUESTIONS = 3;
 
 export function itemSteps(deps: StepsDeps) {
-  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, handovers, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low } = deps;
+  const { settings, schemas, gates, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, handovers, check, begun, prepareStep, base, wouldConflict, clusterFor, resourceHint, recordResources, log, low, advice } = deps;
   // The rounds that keep the ledger write it one at a time; an item's agents run side by side.
   const law = `${deps.law}The ledger is kept by Tack: never edit the ledger; what belongs in it goes in your summary.${STEP}`;
   const clusterNote = (slug: string, taskClass: ResourceClass = "custom", backend?: string): string => {
@@ -85,7 +87,11 @@ export function itemSteps(deps: StepsDeps) {
   const { oracle, gpuMinSpeedup, optimizeRounds, maxOptimizeRounds, speedBeside, branchPrefix, localOn, evidenceRoot, verifiers, reviewOn, maxRepairRounds, oracleSpeedup } = settings;
   const { usedForbidden, evidenceVerdict, verifyFault, againstOracle, blocking, pace, roundKept } = gates;
   const usableNames = usable.map((b) => b.name);
-  const run = async <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, prompt: string, call: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean): Promise<T | null> => {
+  const run = async <T>({ item, retry, pass }: Pick<Work, "item" | "retry" | "pass">, task: string, asked: Omit<AgentCall, "prompt">, reuse?: (kept: T) => boolean): Promise<T | null> => {
+    // Said in both: an agent that goes on in its conversation hears only `say`.
+    const told = advice(item, asked.label);
+    const prompt = task + told;
+    const call = told === "" || asked.resume === undefined ? asked : { ...asked, resume: { ...asked.resume, say: asked.resume.say + told } };
     const key = stepKey(item.slug, retry, call.label);
     let answer: T | null = await ask<T>(prompt, { ...call, item: item.slug }, key, pass, reuse);
     // Whoever asks has given up its place; answered, it goes on where it was.

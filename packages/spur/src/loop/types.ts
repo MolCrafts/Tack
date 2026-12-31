@@ -8,6 +8,7 @@ import type { Speed } from "../facts.js";
 import type { BriefChange } from "./briefs.js";
 import type { Pass } from "./calls.js";
 import type { Handover } from "./handover.js";
+import type { NewAdvice } from "./tuning.js";
 
 export interface Item {
   slug: string;
@@ -356,6 +357,8 @@ export interface Steering extends Retro {
   shares?: { area: string; share: number }[];
   first?: string[];
   hold_new?: boolean;
+  advice?: NewAdvice;
+  drop_advice?: number[];
   items?: Item[];
   areas?: { id: string; name: string; from: string; items: string[] }[];
   words?: { area: string; text: string }[];

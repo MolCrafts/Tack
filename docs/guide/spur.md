@@ -269,7 +269,8 @@ of agents and the GPU budget leave open, and asks nobody. Between its turns it h
 - *when something stands still*. Tack measures once a minute: places empty while items wait (below 60 % over
   15 minutes), finished branches that wait for their merge (30 minutes, or many), matters that wait for a lead (15 minutes),
   a target branch that has been red for 30 minutes, half of the last attempts lost, three items waiting for one file, an
-  area without a merge while another has four. The same cause is told again only after an hour;
+  area without a merge while another has four, two items repaired more than twice, a step that read more tokens than the
+  agents that wrote the code. The same cause is told again only after an hour;
 - *when a report is due*, every `chief_every` minutes (120; 0 for none), and at the end;
 - *when nothing is left in work*, before the next census.
 
@@ -278,6 +279,14 @@ through, add items that make the coming work cheaper (a refactor, a file to spli
 its own, and speak to the leads. Each of these is in the run's log and stays in force
 when the run is carried on. It writes no code and starts no job, and accuracy, tolerances and tests are not
 its to loosen.
+
+It sees the run's [profile](#profile) by step, and it can give *advice* to every agent of one step that begins from then on,
+in all areas or in one: how to work, such as what to read first or what to look for all at once. The agents are told with it that the
+acceptance, the tolerances, the rules and what counts as a problem stay as they are, and to leave out a line that seems to change them. One
+piece of advice is on trial at a time, at most 400 characters long, and at most three are in force. The chief names what it is to lower: the repairs of each
+item, or the tokens or minutes of each agent of the step. Tack compares that with what was before (three items or five agents on each side); less than a
+fifth lower, and Tack withdraws it. Each piece, its numbers and what became of it are in the log, the report and
+`tack spur profile`. The prompts and steps of Tack itself it cannot change: it proposes that in its report.
 
 Its report says what was merged, what limits the run, what it decided and why, and what comes next. Tack adds
 what the chief did since the last report, as it was carried out and with the reason, and every branch that was merged although something was held against it, with the reason. The report is in the log of the run's
@@ -545,6 +554,7 @@ these a run is waiting for: agents at once (whole run and last hour), the agent
 time each merged feature took with every attempt and the average over them, time
 and deaths per step, and the waits for files and the merge queue.
 
+<a id="profile"></a>
 `tack spur profile <run-id>` shows where the time and the tokens went, per step, item, command and compute job. The journal of a
 run has a line for every agent that ended, also one that was cut off: how long it waited for a place, how long the model was asked and how
 long commands ran, the requests and tokens, how large the conversation became, and for each kind of command ("uv run pytest",

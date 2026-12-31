@@ -16,6 +16,7 @@ import type { Worker } from "../core/engine.js";
 import type { Ended } from "./finish.js";
 import type { Handed, Handover } from "./handover.js";
 import type { ResourceObservation } from "./pareto.js";
+import type { Advice } from "./tuning.js";
 import { decided, type Done, type Item, OWNER, type Report, type Retry, type Ruling, type Settled, type StopPolicy } from "./types.js";
 
 export const JOURNAL_VERSION = 1;
@@ -39,6 +40,8 @@ export type Entry =
   | { e: "answer"; key: string; value: unknown }
   /** The chief looked at everything settled up to here; what it left in force; its reports cover the first `covered`. */
   | { e: "chief"; upto: number; covered: number; shares: Record<string, number>; first: string[]; holdNew: boolean; words: { area: string; text: string }[]; /** What no report has told yet. */ decided?: string[]; report?: Report }
+  /** All the advice there was, each time that changes. */
+  | { e: "advice"; list: Advice[] }
   /** A part of an area has a lead of its own from here on. */
   | ({ e: "area" } & NewArea)
   /** Verified green item waiting in the merge queue, restorable directly on restart. */
@@ -87,6 +90,8 @@ export interface Past {
   chief?: Omit<Extract<Entry, { e: "chief" }>, "e">;
   /** Areas the chief set up. */
   areas: NewArea[];
+  /** What the chief told the agents of a step. */
+  advice?: Advice[];
   /** How many of `settled` the ledger already has. */
   closed: number;
   rounds: Record<Office, number>;
@@ -178,7 +183,7 @@ export class Journal {
   private readonly bases = new Map<string, string>();
 
   private constructor(
-    private readonly entries: Entry[],
+    private readonly entries: Written[],
     private file: number | undefined,
     private readonly versionUpgrade?: { from: string; to: string },
   ) {
@@ -230,8 +235,14 @@ export class Journal {
   }
 
   write(entry: Entry): void {
-    this.index(entry, this.entries.push(entry) - 1);
-    if (this.file !== undefined) appendFileSync(this.file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+    const written: Written = { at: new Date().toISOString(), ...entry };
+    this.index(entry, this.entries.push(written) - 1);
+    if (this.file !== undefined) appendFileSync(this.file, `${JSON.stringify(written)}\n`);
+  }
+
+  /** All there is, that of the runs this one carries on included. */
+  written(): readonly Written[] {
+    return this.entries;
   }
 
   answer(key: string): Kept | undefined {
@@ -328,14 +339,15 @@ export class Journal {
       else if (entry.e === "refused") past.calls -= 1;
       else if (entry.e === "census") [past.rounds.census, past.gaps] = [entry.round, entry.gaps];
       else if (entry.e === "chief") {
-        const { e: _, ...chief } = entry;
+        const { e: _, at: _at, ...chief } = entry;
         past.chief = chief;
       } else if (entry.e === "area") {
-        const { e: _, ...area } = entry;
+        const { e: _, at: _at, ...area } = entry;
         past.areas.push(area);
         for (const slug of area.slugs)
           for (const one of [items.get(slug), past.taken[slug]]) if (one !== undefined) one.item = { ...one.item, area: area.id };
-      } else if (entry.e === "round") past.rounds[entry.office] = entry.round;
+      } else if (entry.e === "advice") past.advice = entry.list;
+      else if (entry.e === "round") past.rounds[entry.office] = entry.round;
       else if (entry.e === "settled") {
         const { slug } = entry.settled;
         past.settled.push(entry.settled);
