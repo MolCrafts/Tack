@@ -258,10 +258,8 @@ export interface Recheck {
   t_oracle_s?: number;
   oracle_threads?: number;
   backends?: BackendResult[];
-  /** The repair changed behaviour or much code: verify and review the whole branch again. */
+  /** The repair changed behaviour or much code: verify the whole branch again. */
   full_check: boolean;
-  /** It was decided that its speed is accepted as it is. */
-  perf_exempt?: boolean;
   resource_logs?: ResourceLogEntry[];
 }
 
@@ -398,6 +396,8 @@ export interface Retry {
   reverted?: boolean;
   /** How often this attempt was set aside for another item: its steps are asked anew after each. */
   waited?: number;
+  /** Rounds of work on its speed in all attempts so far. */
+  tuned?: number;
   /** The last attempt was right and only too slow: this one works on the speed alone. */
   tune?: Tune;
   /** The last attempt was verified and its lead asks for something more before the merge: this one does that, and only that is checked. */
@@ -453,6 +453,8 @@ export interface Work {
   guidance?: string;
   /** Suggestions the branch did not take, with the reason. */
   left?: Suggestion[];
+  /** Rounds of work on its speed, those of earlier attempts included. */
+  tuned?: number;
   /** How often each problem, by title, was worked on. */
   tried?: Record<string, number>;
   /** The last commit somebody other than its author checked. */

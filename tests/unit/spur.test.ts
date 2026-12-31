@@ -215,14 +215,16 @@ describe("spur workflow", () => {
     expect(far.labels.filter((label) => label.startsWith("retime-"))).toEqual([]);
   });
 
-  it("has it decided when another attempt at the speed gained nothing, and takes the speed where that is accepted", async () => {
-    const slow = happy({ simplify: () => pair(2), "optimize-df-mp2": () => round(2, 2, false), "verify-df-mp2": () => pair(2), recheck: (prompt) => ({ ...pair(2), perf_exempt: prompt.includes("Set perf_exempt when it was DECIDED") }), decide: () => ({ decision: "go_on", text: "this speed is accepted as it is" }) }, cpuOnly);
+  it("gives an item up that was worked on for its speed as often as it may, whatever attempts are left; no speed is accepted instead", async () => {
+    const slow = happy({ simplify: () => pair(2), "optimize-df-mp2": () => round(2, 2, false), "verify-df-mp2": () => pair(2), }, cpuOnly);
     const run = await runSpur({ max_waves: 3 }, slow);
-    // Nothing had changed, so nothing was checked before that.
-    expect(run.labels.filter((label) => /^(impl|verify|recheck|decide)-/.test(label))).toEqual(["impl-df-mp2", "verify-df-mp2", "decide-df-mp2", "recheck-df-mp2"]);
-    expect(run.calls.find(({ label }) => label === "decide-df-mp2")!.prompt).toContain("twice in a row");
-    expect(run.calls.filter(({ label }) => label.startsWith("optimize-df-mp2-1")).at(-1)!.prompt).toContain("DECIDED by an independent agent: this speed is accepted as it is");
-    expect(run.value.landed).toEqual(["df-mp2"]);
+    expect(run.labels.filter((label) => /^(impl|optimize|verify|recheck|decide)-/.test(label))).toEqual(["impl-df-mp2", "optimize-df-mp2-1", "optimize-df-mp2-2", "optimize-df-mp2-3", "verify-df-mp2"]);
+    expect(run.value).toMatchObject({ landed: [], unfinished: [], blocked: [{ slug: "df-mp2", why: expect.stringMatching(/^speed gate: cpu 2\.00x slower than oracle.*after 3 rounds of work on its speed$/) }] });
+    // Rounds of an earlier attempt count: one that kept a gain leaves two.
+    let n = 0;
+    const twice = await runSpur({ max_waves: 3 }, happy({ simplify: () => pair(2), "optimize-df-mp2": () => (n++ === 0 ? round(2, 0.5) : round(2, 1.5)), "verify-df-mp2": () => pair(2), recheck: () => pair(1.5) }, cpuOnly));
+    expect(twice.labels.filter((label) => /^(optimize|verify|recheck|decide)-/.test(label))).toEqual(["optimize-df-mp2-1", "verify-df-mp2", "optimize-df-mp2-1", "optimize-df-mp2-2", "recheck-df-mp2"]);
+    expect(twice.value.landed).toEqual([]);
   });
 
   it("has it decided when the same thing stops the writing twice", async () => {
@@ -322,7 +324,7 @@ describe("spur workflow", () => {
     expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("<repo>/.tack/spur/ledgers/");
     expect(run.calls.find((c) => c.label === "census-w1")!.prompt).toContain("commit nothing in this step");
     expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("Never commit run logs, Tack job ids");
-    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("BENCHMARK: every speed number comes from a representative benchmark");
+    expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("BENCHMARK: every speed number comes from an input that stands for real use");
     expect(run.calls.find((c) => c.label === "bootstrap")!.prompt).toContain("every optimization must hold on the general path");
     expect(run.value).toMatchObject({ blocked: [], unfinished: [] });
 
@@ -565,12 +567,13 @@ describe("spur workflow", () => {
     expect(ledger).not.toContain("might overflow");
   });
 
-  it("looks at the whole branch again when a repair changed more than the problem, and stops at a test it broke", async () => {
+  it("has the branch read as a whole once: whoever looks at a repair reads all of it, and stops at a test it broke", async () => {
     let n = 0;
     const once = () => (n++ === 0 ? reviewOf(problem("odd electrons"))() : reviewOf()());
     const big = await runSpur(QUICK, happy({ review: once, recheck: () => ({ status: "green", summary: "", problems: [], full_check: true }) }));
-    expect(checks(big.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "recheck-df-mp2", "review-df-mp2-r1", "verify-df-mp2"]);
-    expect(big.calls.find((c) => c.label === "review-df-mp2-r1")!.prompt).toContain("said to be fixed");
+    expect(checks(big.labels)).toEqual(["review-df-mp2", "simplify-df-mp2", "recheck-df-mp2", "verify-df-mp2"]);
+    expect(big.calls.find((c) => c.label === "review-df-mp2")!.prompt).toContain("THIS IS THE ONE FULL READING");
+    expect(big.calls.find((c) => c.label === "recheck-df-mp2")!.prompt).toContain("Nobody reads the branch as a whole again");
     expect(big.value.landed).toEqual(["df-mp2"]);
     n = 0;
     const red = await runSpur({ ...QUICK, max_item_attempts: 1 }, happy({ review: once, recheck: () => ({ status: "red", summary: "H2 fails", problems: [], full_check: false }) }));
@@ -734,7 +737,7 @@ describe("spur workflow", () => {
   it("asks for a representative benchmark also when speed is no gate", async () => {
     const run = await runSpur({ require_perf: false, max_waves: 1, benchmark_rule: "about 50,000 atoms" }, happy());
     const prompt = run.calls.find((c) => c.label === "verify-df-mp2")!.prompt;
-    expect(prompt).toContain("BENCHMARK: every speed number comes from a representative benchmark: about 50,000 atoms.");
+    expect(prompt).toContain("BENCHMARK: every speed number comes from an input that stands for real use, which here is: about 50,000 atoms. SIZE: take the SMALLEST input that answers the question");
     expect(prompt).not.toContain("ACCEPTANCE: correct is not enough");
   });
 

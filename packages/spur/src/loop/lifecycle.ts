@@ -341,7 +341,7 @@ export function lifecycle(run: Run) {
   }
 
   /** Its code passed every check, and only its speed did not. */
-  const tooSlow = (work: Work): boolean => failure(work) !== undefined && !work.earlier && work.crashed === undefined && work.fault === undefined && work.unresolved === undefined && green(work.impl) && green(work.simplify) && Boolean(work.verify) && work.speed?.ok === false;
+  const tooSlow = (work: Work): boolean => failure(work) !== undefined && !work.earlier && work.crashed === undefined && work.fault === undefined && work.unresolved === undefined && green(work.impl) && (work.simplify === undefined || green(work.simplify)) && Boolean(work.verify) && work.speed?.ok === false;
 
   /** Another attempt would end like this one and the last: how to go on is decided first. The last attempt an item may have ends it anyway. */
   function stuck({ retry }: Task, work: Work, why: string): boolean {
@@ -372,6 +372,8 @@ export function lifecycle(run: Run) {
       if (on.length > 0) return park(task, work, why, on);
       const step = silentStep(work);
       if (step !== undefined) return again(task, work, step);
+      // The speed asked for stays as it is: an item that was worked on for it as often as it may is given up.
+      if (tooSlow(work) && maxOptimizeRounds > 0 && (work.tuned ?? 0) >= maxOptimizeRounds) return giveBack(task, work, `${why}, after ${work.tuned} rounds of work on its speed`, true);
       if (stuck(task, work, why)) return park(task, work, `${why}. That stopped it twice in a row`, [OWNER], { attempt: (task.retry?.attempt ?? 0) + 1 });
       return giveBack(task, work, why);
     }
@@ -458,7 +460,7 @@ export function lifecycle(run: Run) {
     const tune = tooSlow(work) && maxOptimizeRounds > 0 ? { impl: work.impl!, verify: work.timed ?? work.verify!, speed: work.speed!, evidence: work.evidence, checked: work.checked, faults: work.faults } : undefined;
     // Verified, and its lead asks for something more: its author does that, and nothing else is done again.
     const amend = work.sentBack && !work.earlier && work.impl && work.verify ? { impl: work.impl, verify: work.timed ?? work.verify, speed: work.speed, evidence: work.evidence, checked: work.checked, faults: work.faults, author: work.author, reviewed: work.reviewed, refused: work.refused } : undefined;
-    const next: Retry = { ...retry, ...(worktree !== undefined && { worktree }), ...(tune !== undefined && { tune }), ...(amend !== undefined && { amend }) };
+    const next: Retry = { ...retry, ...(work.tuned && { tuned: work.tuned }), ...(worktree !== undefined && { worktree }), ...(tune !== undefined && { tune }), ...(amend !== undefined && { amend }) };
     return { ...task, retry: next, silent: 0, carried: next.reverted === true, merges: undefined, work: { item: task.item, retry: next, required: work.required, research: work.research } };
   }
 

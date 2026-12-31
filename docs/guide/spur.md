@@ -157,16 +157,16 @@ and a free place takes the next one at once (see
    what fits this branch goes to the next two steps; larger ideas and those turned
    down with a reason go to the ledger as items a later census may pick.
    `"review": false` leaves the whole step out.
-   An item that nothing holds to a speed takes [the short way](#short-way) from here: it is
-   reviewed and verified at the same time, and steps 8 and 9 are left out.
+   Items take [the short way](#short-way) from here: steps 8 and 9 are left out. Only with
+   `"speed_beside": false` do those that are held to a speed go through them.
 8. **Simplify**: repair what the review showed to be wrong, apply its design
    suggestions that are right and fit this diff, say why for the others, and
    shrink the diff. Repaired code is looked at by another agent at once. It ends
    with timings of every backend and the oracle; what Implement or Port timed and
    no change since then touches is taken over, and where it changes no code it runs no test.
 9. **Optimize**: starts from those timings and the review's speed suggestions,
-   one round each within `max_optimize_rounds`: profile, make one change per
-   round, and keep it only if accuracy holds and it gains `min_round_gain`
+   within `max_optimize_rounds`: profile, change in one round all that the profile
+   shows to cost too much, and keep it only if accuracy holds and it gains `min_round_gain`
    (default 1.03×). Otherwise it is reverted.
 10. **Verify**, once, on the code as it will be merged, by an agent that did not
     write it: CPU against the pin, every other backend against CPU and the pin,
@@ -197,28 +197,42 @@ and a free place takes the next one at once (see
     commit run logs, job ids or timing tables; those go in their summaries.
 
 <a id="short-way"></a>
-**The short way.** Simplify, Optimize and the timings are there for speed. Where nothing asks for speed,
-an item goes from its author straight to two agents at once: Rein reads the code while a verifier
+**The short way.** An item goes from its author straight to two agents at once: Rein reads the code while a verifier
 runs it, breaks it on purpose and drives the public entry point. They find different things, so neither replaces the
 other. When both find nothing the item is finished. Otherwise the lead gets both reports at once, the author repairs in
 its own conversation, the project's quick check runs again, and whoever found a problem looks at it again. Suggestions
 cause no round of their own: the author gets them with a repair, else they go to the ledger. The verifier does not run
 again what the author and the quick check ran on the same commit.
 
-This way take tooling, refactors, and with `"require_perf": false` every item except performance work, as long as
-`optimize_rounds` is 0 and no GPU has to beat the CPU (`gpu_min_speedup`). With `"speed_beside": true` (default
-false, being measured) an item held to a speed takes it too: its author answers for the speed from the first version. Here Rein reads first, which takes
+An item held to a speed differs in this: its author answers for the speed from the first version. Rein reads first, which takes
 minutes, and the verifier runs and times the code once Rein has nothing more against it: times of code that is about to change are worth nothing.
-A speed it misses goes back to the author like any other problem, up to `max_optimize_rounds`
-times. The lead has no say in that one. What was repaired is timed again before the merge.
+A speed it misses goes back to the author like any other problem. The lead has no say in that one. What was repaired is timed again before the merge.
+After `max_optimize_rounds` rounds of work on its speed (3, over all attempts) an item that still misses it is given up and its branch kept:
+the speed asked for is never lowered, and nobody is asked to accept less.
+With `"speed_beside": false` such items go through Simplify and Optimize instead. Items are held to a speed unless they are tooling or refactors, or the
+run has `"require_perf": false`, `optimize_rounds` 0 and no `gpu_min_speedup`; performance work always is.
+
+**Large steps.** Waiting and starting over cost more than computing, so each round does as much as it can:
+
+- *Items are large.* Each costs a reading of the code, a review, a verification and a merge, whatever its size. The census makes one item of all
+  that one agent can finish in one go on the same files, and splits off only what needs an algorithm of its own or what others wait for.
+- *One full reading.* Rein goes through the diff, and the code it runs, once for each rule the project has, and names every place at once. Whoever looks at a repair
+  reads all of it; the branch is not read as a whole again.
+- *One repair for everything.* The author mends all that was found in one round, and the same kind of mistake wherever the change makes it or runs into it.
+- *One job for all checks.* Build, tests and linters run in one job that goes on past a failed part and prints every finding.
 
 **What is timed** is what the item adds. Where that is only a part of a longer calculation, the part is timed alone on both sides:
 a ratio of whole runs would hide a slow part behind work nobody changed. The benchmark itself compares its result with the
 reference program's: a fast wrong answer is no speed.
 
+**How large a benchmark is.** The smallest input that answers the question, never the largest that still ends. It is large enough
+when what the item adds takes most of the compared time, the time stands clear of noise, and set-up no longer decides it.
+Whoever writes the benchmark finds that size once and enters it in the project's own list; everybody after that times this size and no other, without a scaling
+study. How the cost grows with size is for the reviewer to read from the algorithm. A limit in `benchmark_rule` (seconds, atoms) is a limit and no goal.
+
 **How much is timed.** Both programs run by turns, pair by pair, and the timing stops as soon as every pair gives the
 same answer by more than the pairs differ from each other. Only a result near the speed that is asked for takes more, up
-to the repeats the project sets. The author times a small case, and the reference program once per case; the whole
+to the repeats the project sets. The author runs each program once, and the reference program once per case; the whole
 benchmark is timed by the verifier. Before it returns, the author reads its own diff beside the project's rules, and it
 is told what the reviews of other branches of this run found.
 
@@ -316,7 +330,7 @@ for every backend, or one per backend, since CPU and GPU paths differ, e.g.
 `{"cpu": 1.2, "cuda": 3, "default": 1.2}`. The default is 1.2× for each. Speed never fails a step (Implement, Port, Verify, Simplify): an item that builds,
 passes and holds accuracy goes on to Optimize. Below the target, or
 while a GPU path misses its speed target against CPU, Optimize keeps going past
-`optimize_rounds`, up to `max_optimize_rounds` (default 8), and stops after
+`optimize_rounds`, up to `max_optimize_rounds` (default 3), and stops after
 three rounds without a kept gain. Performance work must beat the target branch
 by `min_speedup` (default 1.05×). A GPU path must reach `gpu_min_speedup`
 (default 2.0) against CPU. GPU paths may use device-specific algorithms
@@ -530,14 +544,14 @@ these a run is waiting for: agents at once (whole run and last hour), the agent
 time each merged feature took with every attempt and the average over them, time
 and deaths per step, and the waits for files and the merge queue. Raise `agents` while the merged items per hour still rise.
 
-**Representative benchmarks.** Speed is measured on a system of the size and
-shape real users run, never on the small decks that pin correctness
-(`benchmark_rule` describes it for the target). A fast path, dispatch gate or
+**Representative benchmarks.** Speed is measured on input of the kind real users run
+(`benchmark_rule` describes it for the target), in the smallest size that answers the question,
+and never on the tiny decks that pin correctness. A fast path, dispatch gate or
 tuning that only applies to the benchmark's size, shape or component count is
 rejected: every optimization must hold on the general path.
 
 **Unfinished work keeps iterating.** An item that missed a gate but left a
-kept branch (too slow, a failed implement, port or merge) is not blocked:
+kept branch (a failed implement, port or merge, or too slow with rounds for its speed left) is not blocked:
 it takes the next free place on that branch and in its worktree, reusing its
 research, and the worker is told where the last attempt stopped. The ledger lists it under `## in_progress`. After
 `max_item_attempts` attempts (default 4) it is blocked. An item that says it
@@ -706,8 +720,9 @@ Other arguments:
 - `mode`: `capability`, `perf` or `both`.
 - `law`: rules added to every prompt. The repository's own CLAUDE.md and
   AGENTS.md are always read first.
-- `optimize_rounds`: default 2, and 0 with `"require_perf": false`; `max_optimize_rounds`: default 8 (rounds while
-  below the oracle target or while a GPU path misses its target against CPU).
+- `optimize_rounds`: default 2, and 0 with `"require_perf": false`; `max_optimize_rounds`: default 3 (rounds of work on the speed of one item that is
+  below the oracle target, or whose GPU path misses its target against CPU, over all its attempts; then it is given up).
+- `speed_beside`: default true; false sends items held to a speed through Simplify and Optimize.
 - `min_oracle_speedup`: a number, or numbers per backend. Default 1.2.
 - `gpu_min_speedup`: minimum GPU speedup against CPU. Default 2.0, or no floor
   with `require_perf: false`, which records speed without judging it.
@@ -734,7 +749,8 @@ Other arguments:
 - `intermediates`: file names (`*` allowed) that Finish removes from the checkout
   when they are new and git does not track them; default: common profiler output. They
   name files only, never directories or links.
-- `benchmark_rule`: what a representative speed benchmark is for this target.
+- `benchmark_rule`: what stands for real use on this target when speed is measured: the kind of system. Leave the size to the rule above, or name one; do not
+  ask for the largest that still runs.
 - `max_agents`: agent calls in the whole run, no limit unless set. A run that nears
   it takes fewer and fewer items.
 - `deliver`, `require_perf`, `ledger`,

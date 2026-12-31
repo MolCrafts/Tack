@@ -54,7 +54,8 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
       },
     },
     {
-      settings: readSettings(args, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
+      // Most tests are about the steps of the long way, or do not care; spur-short.test.ts has the way that is taken by default.
+      settings: readSettings({ speed_beside: false, ...args }, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
       ...(cwd !== undefined && { cwd }),
       repository,

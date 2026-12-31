@@ -60,7 +60,7 @@ export interface Args {
   gpu_min_speedup?: number;
   optimize_rounds?: number;
   max_optimize_rounds?: number;
-  /** An item held to a speed goes the short way too: verified and timed while it is read, and made faster by its author. */
+  /** false: an item held to a speed goes through Simplify and Optimize, instead of the short way in which its author answers for the speed. */
   speed_beside?: boolean;
   min_round_gain?: number;
   stall_waves?: number;
@@ -183,7 +183,8 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   // Without the speed gate a GPU timing is recorded, not judged, unless the caller names a floor.
   const gpuMinSpeedup = a.gpu_min_speedup ?? (requirePerf ? 2.0 : 0);
   const optimizeRounds = Math.min(Math.max(a.optimize_rounds ?? (requirePerf ? 2 : 0), 0), 6);
-  const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 8, optimizeRounds), 12);
+  // Rounds of work on the speed of one item, over all its attempts: one that still misses its speed then is given up, and the speed asked for stays.
+  const maxOptimizeRounds = Math.min(Math.max(a.max_optimize_rounds ?? 3, optimizeRounds), 12);
   const minRoundGain = a.min_round_gain ?? 1.03;
   const stallWaves = a.stall_waves ?? 2;
   const maxFailWaves = a.max_fail_waves ?? 3;
@@ -245,11 +246,15 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law += "Read the repository's own agent rules first (CLAUDE.md, AGENTS.md, .claude/specs/INDEX.md when present) and follow them over anything here. ";
   if (a.law) law += `PROJECT LAW: ${a.law} `;
   if (requirePerf && mode !== "perf")
-    law += `ACCEPTANCE: correct is not enough. An item that adds a capability or a backend is delivered only if, on the same benchmark, threads and input, its CPU path runs at least ${oracleSpeedup("cpu")}x faster than ${oracle} (t_oracle / t_cpu), and every GPU backend that ran beats the CPU path and runs at least its own target faster than ${oracle} (${gpuTargets}). Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. The workflow judges speed after Verify and spends the Optimize rounds on closing any gap: no step's status depends on speed (Implement, Port, Verify, Optimize and Simplify alike): set status from build, tests and accuracy alone and report the timings in the summary; only the workflow's own speed gate judges speed. `;
+    law += `ACCEPTANCE: correct is not enough. An item that adds a capability or a backend is delivered only if, on the same benchmark, threads and input, its CPU path runs at least ${oracleSpeedup("cpu")}x faster than ${oracle} (t_oracle / t_cpu), and every GPU backend that ran beats the CPU path and runs at least its own target faster than ${oracle} (${gpuTargets}). Research and implement for that from the start (algorithm, data layout, library calls, threading). Write speed as "N.NNx faster than" or "N.NNx slower than", never a bare ratio. Tack judges speed, by the times that Verify takes: no step's status depends on speed, so set status from build, tests and accuracy alone and report the times.${maxOptimizeRounds > 0 ? ` An item gets at most ${maxOptimizeRounds} round${maxOptimizeRounds === 1 ? "" : "s"} of work on its speed; one that misses it then is given up, and the speed asked for is never lowered.` : ""} `;
   // Speed is judged on a representative system; small correctness decks only prove accuracy.
-  const benchmarkRule = a.benchmark_rule ?? "a system of the size and shape real users run (not the small decks that pin correctness), exercising the item's feature";
+  const benchmarkRule = a.benchmark_rule ?? "an input of the shape real users run (no toy case), exercising the item's feature";
   // Also where speed decides nothing: the numbers are reported and read.
-  law += `BENCHMARK: every speed number comes from a representative benchmark: ${benchmarkRule}. Correctness decks may be tiny; speed decks may not. Give the system size with every number. No fast path, dispatch gate or tuning may apply only to the benchmark's size, shape or component count (e.g. "at most 128 plane waves", "exactly 5 components", "Γ only with one k-point"): every optimization must hold on the general path the feature runs on, or it is rejected. `;
+  law +=
+    `BENCHMARK: every speed number comes from an input that stands for real use, which here is: ${benchmarkRule}. ` +
+    "SIZE: take the SMALLEST input that answers the question, never the largest that still ends. It is large enough as soon as three things hold: what the item adds takes most of the time that is compared; that time stands clear of noise (two runs of one program lie much closer together than the two programs do); and start-up, set-up and special small cases no longer decide it. Begin small with one run of each program, go up only while one of the three is missing, and stop at the first size that has them all. A size the project names is the size; a range or a limit (of seconds, of atoms) is a limit and no goal: take its lower end. " +
+    "The size is found ONCE, by whoever writes the benchmark, and stands in the project's entry for it: everybody after that times this size and no other. No second size, no scaling study, no search for the largest case, unless the acceptance asks for one: how the cost grows is read from the algorithm. Where one timing takes longer than the build and the tests of the item together, the input is too large: whoever writes the benchmark looks for a smaller one before going on. Give the size with every number; the tiny decks that pin correctness are no benchmark. " +
+    `No fast path, dispatch gate or tuning may apply only to the benchmark's size, shape or component count (e.g. "at most 128 plane waves", "exactly 5 components", "Γ only with one k-point"): every optimization must hold on the general path the feature runs on, or it is rejected. `;
   law +=
     "WHAT IS TIMED is what the item adds. Where the new code is a part of a longer calculation (one force term in a step, one stage of a solver), measure how much of the timed run it takes and say so. When most of the run is work the item did not write (neighbour lists, set-up, the other terms, input and output), a ratio of whole runs hides a slow part behind it and passes nothing: time the part alone on both sides, with the project's own timer for a component and the oracle's own breakdown, and judge that. The benchmark itself compares what it computed with the oracle's numbers for that input and fails when they differ by more than the tolerance: a time without that says nothing, and a new benchmark that lacks it is a problem of kind gate. " +
     "TIMING: a ratio is valid only between times taken in one job on one machine, in alternation, with the same threads, input and convergence thresholds; say how loaded the machine was. HOW OFTEN: run pairs, one run of each program, and look after every pair from the second on. Stop as soon as every pair lies on the same side of the speed that is asked for and further from it than the pairs lie from each other: more runs cannot change that answer. Only a result near that speed needs more pairs, up to the number the project sets; its default number of repeats is that limit, not a duty, so run its benchmark with one repeat at a time. Leave out a first pair that is slower only because it was cold. Report the best time of each program and how many pairs you ran. SAME THREADS: many programs stay on one thread until an option of their own says otherwise, whatever the environment asks for. Switch the oracle's threading on, look how many threads really compute in each program (its own report, or its busy threads) and report them in threads and oracle_threads; times on different numbers are no comparison and do not pass. When the oracle cannot run where the device is, time the CPU path in both places and scale the device's time by the two CPU times. ";
@@ -262,6 +267,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
   law +=
     "Never commit run logs, Tack job ids, host paths, timing tables, speed verdicts or the spur ledger to the repository: evidence kept in the repo follows the project's own rules for where results, runners and benchmarks live (put timings and job ids in your summary instead). ";
   law +=
+    "WORK IN LARGE STEPS: what costs time here is waiting and starting over, not computing. Write the whole change before you check the whole of it: code, tests, benchmark, documentation. Then ONE job builds it, runs its tests and the project's linters over everything you changed, goes on past a part that failed, and prints every finding of every part. Mend all of them together, and with each the same kind of mistake in your whole diff, not only in the line that was named; then run that job again. Another build for one more finding of a kind you have already seen is what to avoid. Only a first version may be built and timed before that, once, to see whether the design holds. Submit jobs that do not need each other's results at the same moment. A timing is a job of its own. " +
     "TESTS OF A STEP: run only the tests the change can reach: its own, and those of code that includes or calls what changed. The complete suite runs " + (merge ? "on the target branch after the merges, by Tack," : "once per merge round") + " and in no other step. " +
     (merge ? "THE CHECK BEFORE A MERGE, whatever command or script the project's rules name for it, is run by Tack itself on this machine: no step has to, whoever those rules ask to, and none is blocked because it cannot; to repair what it found, run the part of it that failed. " : "");
   law +=
@@ -359,7 +365,7 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     minSpeedup,
     gpuMinSpeedup,
     optimizeRounds,
-    speedBeside: a.speed_beside ?? false,
+    speedBeside: a.speed_beside ?? true,
     maxOptimizeRounds,
     minRoundGain,
     stallWaves,

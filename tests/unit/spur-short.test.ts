@@ -1,5 +1,6 @@
 /** Items nobody holds to a speed: read and verified at once, repaired by their author, looked at again by whoever found it. */
 import { afterEach, describe, expect, it } from "@rstest/core";
+import { readSettings } from "../../packages/spur/src/loop/settings.ts";
 import { drive, happy, ITEM, type Reply, runSpur as runLoop } from "../spur-loop.ts";
 import { clearWorlds, world } from "../spur-world.ts";
 
@@ -168,7 +169,11 @@ describe("an item nobody holds to a speed", () => {
   });
 });
 
-describe("an item held to a speed, with speed_beside", () => {
+describe("an item held to a speed", () => {
+  it("takes the short way unless the run says otherwise", () => {
+    expect([readSettings().speedBeside, readSettings({ speed_beside: false }).speedBeside]).toEqual([true, false]);
+  });
+
   const FAST = { ...PLAIN, require_perf: true, speed_beside: true, max_optimize_rounds: 3, max_item_attempts: 1 };
   const timed = (t_s: number, more: object = {}) => ({ ...verdict(more), backends: [{ backend: "cpu", built: true, ran: true, tests_ok: true, accuracy_ok: true, t_s, threads: 8 }], t_oracle_s: 1, oracle_threads: 8 });
   const times = (t_s: number, more: object = {}) => ({ ...good(more), backends: [{ backend: "cpu", ran: true, t_s, threads: 8 }], t_oracle_s: 1, oracle_threads: 8, evidence: [drive("cpu")] });
@@ -182,6 +187,9 @@ describe("an item held to a speed, with speed_beside", () => {
     expect(prompt("verify-df-mp2")).toContain("decide the speed gate");
     // How often is decided by what the pairs say: no step asks for a number of runs.
     expect(prompt("impl-df-mp2")).toContain("The whole benchmark is timed by Verify, not here");
+    // The one who writes the benchmark finds its size; nobody looks for another.
+    expect(prompt("impl-df-mp2")).toContain("now is when its size is found (SIZE in BENCHMARK)");
+    expect(prompt("verify-df-mp2")).toContain("at the size its entry names and no other");
     for (const label of ["impl-df-mp2", "verify-df-mp2"]) {
       expect(prompt(label)).toContain("Stop as soon as every pair lies on the same side of the speed that is asked for");
       expect(prompt(label)).not.toMatch(/best of \d/);
@@ -231,18 +239,21 @@ describe("an item held to a speed, with speed_beside", () => {
   });
 
   it("is not merged when it stays too slow, after as many repairs as the run allows", async () => {
-    const run = await runSpur(FAST, happy({ verify: () => timed(4), recheck: () => times(4) }));
-    expect(run.value.landed).toEqual([]);
-    expect(run.labels.filter((label) => label.startsWith("repair-"))).toHaveLength(3);
+    const run = await runSpur({ ...FAST, max_optimize_rounds: undefined, max_item_attempts: 4 }, happy({ verify: () => timed(4), recheck: () => times(4) }));
+    expect(run.value).toMatchObject({ landed: [], unfinished: [], blocked: [{ slug: "df-mp2", why: expect.stringContaining("after 3 rounds of work on its speed") }] });
+    // No attempt begins anew behind that, and nobody is asked to accept the speed.
+    expect(steps(run.labels).filter((label) => !label.startsWith("recheck-"))).toEqual(["impl-df-mp2", "review-df-mp2", "verify-df-mp2", "repair-df-mp2-1", "repair-df-mp2-2", "repair-df-mp2-3"]);
+    expect(run.labels.filter((label) => label.startsWith("decide-"))).toEqual([]);
+    expect(run.calls.find((call) => call.label === "repair-df-mp2-2")!.prompt).toContain("This is round 2 of 3 for its speed");
   });
 
   it("is timed once, when its reader has nothing more against the code", async () => {
     const found = (...problems: object[]) => ({ summary: "", problems, suggestions: [] });
     const first = problem("allocates in the loop", { kind: "rule", where: "src/a.cpp:10" });
     const second = problem("null entries");
-    const run = await runSpur(FAST, happy({ review: inTurn(found(first), found(second)), verify: () => timed(0.5), recheck: inTurn(good({ full_check: true }), good()) }));
+    const run = await runSpur(FAST, happy({ review: () => found(first), verify: () => timed(0.5), recheck: inTurn(good({ full_check: true, problems: [second] }), good()) }));
     expect(run.value.landed).toEqual(["df-mp2"]);
-    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-review-r1", "review-df-mp2-r1", "repair-df-mp2-2", "recheck-df-mp2-review-r2", "verify-df-mp2-r2"]);
+    expect(steps(run.labels)).toEqual(["impl-df-mp2", "review-df-mp2", "repair-df-mp2-1", "recheck-df-mp2-review-r1", "repair-df-mp2-2", "recheck-df-mp2-review-r2", "verify-df-mp2-r2"]);
     expect(run.calls.find((call) => call.label === "review-df-mp2")!.prompt).toContain("Name every place at once");
     expect(run.value).toMatchObject({ audit: [{ speed: expect.stringContaining("2.00x") }] });
   });
@@ -269,7 +280,7 @@ describe("an item held to a speed, with speed_beside", () => {
     expect(refused.value.landed).toEqual(["df-mp2"]);
   });
 
-  it("goes on as before without the setting", async () => {
+  it("goes through Simplify and Optimize with speed_beside false", async () => {
     const run = await runSpur({ ...FAST, speed_beside: false }, happy({ verify: () => timed(0.5) }));
     expect(run.labels).toContain("simplify-df-mp2");
   });
