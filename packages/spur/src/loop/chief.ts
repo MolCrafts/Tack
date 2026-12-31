@@ -91,11 +91,17 @@ export function chief(run: Run, { take }: Lifecycle) {
     if (answer !== null) decide(adjust(answer), answer.why);
   }
 
+  /** Its report was written before it could know: what Tack did not take is told with it. */
+  function refuse(what: string): void {
+    log(`chief: not taken: ${what}`);
+    state.decided.push(`not taken by Tack, whatever is said above: ${what}`);
+  }
+
   /** Sets what the chief wants for the agents; what was done. */
   function adjust(wanted: Wanted): string[] {
     const { done, refused } = tuning.set(wanted);
     for (const line of done) log(`chief: ${line}`);
-    for (const line of refused) log(`chief: not taken: ${line}`);
+    for (const line of refused) refuse(line);
     return done;
   }
 
@@ -221,7 +227,7 @@ export function chief(run: Run, { take }: Lifecycle) {
     if (answer.effort?.length || answer.rounds?.length) done.push(...adjust(answer));
     if (answer.advice?.text.trim()) {
       const one = tuning.put(answer.advice);
-      if (typeof one === "string") log(`chief: its advice is not taken: ${one}`);
+      if (typeof one === "string") refuse(`advice to ${answer.advice.step}: ${one}`);
       else did(`advice ${describeAdvice(one)}`);
     }
     // Winding down, nothing new begins: what it wants is in its report and, as findings, in the ledger.

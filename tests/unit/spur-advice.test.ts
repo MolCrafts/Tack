@@ -173,7 +173,8 @@ describe("in a run", () => {
     const asked = run.calls.find(({ label }) => label === "chief-1")!.prompt;
     expect(asked).toContain("WHERE THE TIME AND THE TOKENS WENT so far, by step");
     expect(asked).toContain("Never let it say what counts as a problem");
-    expect(run.logs.some((line) => line.startsWith("chief: its advice is not taken: there is too little to compare it with"))).toBe(true);
+    expect(run.logs.some((line) => line.startsWith("chief: not taken: advice to verify: there is too little to compare it with"))).toBe(true);
+    expect(run.value.report).toContain("not taken by Tack, whatever is said above: advice to verify");
   });
 
   it("wakes the chief when items are repaired again and again, or looking costs more than writing", () => {
