@@ -3,16 +3,16 @@
  * commits passed everything. Git and the project's own two commands
  * (`merge.check` and `merge.suites`) do it; no agent does.
  *
- * Merging and testing are apart. A branch goes in after the quick check of the
- * merged result; the complete suites follow on the target branch itself, one
- * commit at a time, while more branches go in. The last commit that passed them
+ * Merging and testing are apart. Branches are combined two by two, all pairs at
+ * once and without a check; what comes of it goes in after one quick check, and
+ * the complete suites follow on the target branch itself, one commit at a time,
+ * while more branches are combined. The last commit that passed them
  * is the branch `<prefix>green`: new work starts there, and only it may be published.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runProcess } from "@tack/devkit";
 import { joinAdditions } from "./additions.js";
-import { namesIn, pathsIn } from "./complaints.js";
 import { git, must, repository, worktrees } from "./git.js";
 import type { ResourcePoint } from "./pareto.js";
 
@@ -24,20 +24,23 @@ export interface Ran {
   failing?: string[];
 }
 
-/** A branch that did not go in: the files in conflict, or what git said. */
+/** Git did not combine two commits: the files in conflict, or what git said. */
 export interface Refused {
-  branch: string;
   files: string[];
   /** Those of them the target branch still has: a file it split or removed conflicts once more with every older branch. */
   standing: string[];
   output: string;
 }
 
-/** A branch merged on trial. `joined`: shared files in which both sides only added, and both additions were kept. */
-export interface Joined {
-  branch: string;
+/** Two commits combined. `joined`: shared files in which both sides only added, and both additions were kept. */
+export interface Combined {
   commit: string;
   joined: string[];
+}
+
+/** Two commits that do not combine by themselves: the merge waits in a worktree of its own, `dir`, for somebody to settle it. */
+export interface Stopped extends Refused {
+  dir: string;
 }
 
 /** A commit on the target branch that this run did not bring there. */
@@ -106,10 +109,32 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
     return { ok: false, output, ...(failing.length > 0 && { failing }) };
   };
 
-  const refusal = async (dir: string, branch: string, output: string): Promise<Refused> => {
+  const refusal = async (dir: string, output: string): Promise<Refused> => {
     const files = rows(await must(dir, "diff", "--name-only", "--diff-filter=U"));
-    const standing = files.length === 0 ? [] : rows(await must(dir, "ls-tree", "-r", "--name-only", "HEAD", "--", ...files));
-    return { branch, files, standing, output: output.slice(-TAIL) };
+    const standing = files.length === 0 ? [] : rows(await must(cwd, "ls-tree", "-r", "--name-only", target, "--", ...files));
+    return { files, standing, output: output.slice(-TAIL) };
+  };
+
+  /** A worktree for one step of an agent, on this commit; `cleared` takes it away. */
+  const scratchAt = async (name: string, commit: string): Promise<string> => {
+    const dir = await own(name);
+    await must(dir, "reset", "--hard", commit);
+    return dir;
+  };
+  const cleared = async (dir: string): Promise<void> => {
+    const branch = (await present()).find(({ path }) => path === realpathSync(dir))?.branch;
+    await git(cwd, "worktree", "remove", "--force", dir);
+    // Not `branch -D`: that locks the config, and several of these are cleared at once.
+    if (branch !== undefined) await git(cwd, "update-ref", "-d", `refs/heads/${branch}`);
+  };
+  /** How an agent settled a conflict is kept by git, and used where the same one comes again. */
+  const REMEMBER = ["-c", "merge.conflictStyle=diff3", "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true"];
+  /** What is staged there becomes a commit, and the commit checked out is said. The project's hooks are its check's business. */
+  const commitIn = async (dir: string, message: string): Promise<string> => {
+    const merging = (await git(dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")).code === 0;
+    if (merging) await must(dir, ...REMEMBER, "commit", "--no-verify", "--no-edit");
+    else if ((await git(dir, "diff", "--cached", "--quiet")).code !== 0) await must(dir, "commit", "--no-verify", "-m", message);
+    return must(dir, "rev-parse", "HEAD");
   };
 
   /** Settle a merge that stopped, where all that is in conflict are shared files and both sides only added to them. */
@@ -122,8 +147,11 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
     if (settled.includes(undefined)) return undefined;
     files.forEach((path, i) => writeFileSync(join(dir, path), settled[i]!));
     await must(dir, "add", "--", ...files);
-    return (await git(dir, "commit", "--no-edit")).code === 0 ? files : undefined;
+    return files;
   };
+
+  /** What a check of this commit looked at: its files, and those it was compared with. */
+  const compared = (commit: string, base: string, dir = cwd) => must(dir, "rev-parse", `${commit}^{tree}`, `${base}^{tree}`);
 
   /** The newest commit of the target branch. */
   const head = () => must(cwd, "rev-parse", target);
@@ -143,27 +171,47 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
     green,
     undone,
 
-    /** Put the merge worktree on the target branch and merge these into it, one after another. `inside` were in it before. */
-    async gather(branches: readonly string[]): Promise<{ merged: Joined[]; inside: string[]; refused: Refused[] }> {
-      const dir = await queue();
-      await must(dir, "reset", "--hard", target);
-      const start = await must(dir, "rev-parse", "HEAD");
-      const [merged, inside, refused]: [Joined[], string[], Refused[]] = [[], [], []];
-      for (const branch of branches) {
-        if (await contains(start, branch)) {
-          inside.push(branch);
-          continue;
-        }
-        const before = await must(dir, "rev-parse", "HEAD");
-        const { code, out } = await git(dir, "-c", "merge.conflictStyle=diff3", "merge", "--no-ff", "-m", `Merge branch '${branch}' into ${target}`, branch);
-        const joined = code === 0 ? [] : await join3(dir);
-        if (joined !== undefined) merged.push({ branch, commit: await must(dir, "rev-parse", "HEAD"), joined });
-        else {
-          refused.push(await refusal(dir, branch, out));
-          await must(dir, "reset", "--hard", before);
-        }
+    /** Combine two commits, in git's store: no worktree, no check, and as many at once as wanted. Undefined when they conflict. */
+    async combine(left: string, right: string, message: string): Promise<string | undefined> {
+      const { code, out } = await git(cwd, "merge-tree", "--write-tree", "--name-only", "--no-messages", left, right);
+      return code === 0 ? must(cwd, "commit-tree", rows(out)[0]!, "-p", left, "-p", right, "-m", message) : undefined;
+    },
+
+    /** Two commits that conflict, merged in a worktree of their own: what git still settles there by itself, or where it stopped. */
+    async open(left: string, right: string, message: string): Promise<Combined | Stopped> {
+      const [one, two] = [await must(cwd, "rev-parse", left), await must(cwd, "rev-parse", right)];
+      const dir = await scratchAt(`join-${one.slice(0, 9)}-${two.slice(0, 9)}`, one);
+      const said = await git(dir, ...REMEMBER, "merge", "--no-ff", "--no-commit", "-m", message, two);
+      const joined = await join3(dir);
+      const settled = joined !== undefined || rows(await must(dir, "ls-files", "-u")).length === 0;
+      if (!settled) return { dir, ...(await refusal(dir, said.out)) };
+      // Not even begun: git names no file, and there is nothing to settle.
+      if ((await git(dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")).code !== 0) throw new Error(`git merge ${two} (in ${dir}): ${said.out.trim().slice(-TAIL)}`);
+      const commit = await commitIn(dir, message);
+      await cleared(dir);
+      return { commit, joined: joined ?? [] };
+    },
+
+    /** A worktree in which an agent mends this commit. */
+    bench: (commit: string) => scratchAt(`mend-${commit.slice(0, 9)}`, commit),
+
+    /** What an agent left there as a commit that holds all of these; undefined when something is still in conflict or was left out. The worktree goes. */
+    async seal(dir: string, message: string, files: readonly string[], holds: readonly string[]): Promise<string | undefined> {
+      try {
+        await must(dir, "add", "-u");
+        const marked = files.length > 0 && (await git(dir, "grep", "--cached", "-lE", "^(<{7}|[|]{7}|>{7})( |$)", "--", ...files)).code === 0;
+        if (marked) return undefined;
+        const commit = await commitIn(dir, message);
+        for (const one of holds) if (!(await contains(commit, one))) return undefined;
+        return commit;
+      } finally {
+        await cleared(dir);
       }
-      return { merged, inside, refused };
+    },
+
+    /** Put the merge worktree on this commit: it is what `check` looks at and `land` brings. */
+    async stand(commit: string): Promise<void> {
+      await must(await queue(), "reset", "--hard", commit);
     },
 
     /** Undo this merge on top of the target branch, in the merge worktree; a refusal leaves nothing. */
@@ -172,7 +220,7 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
       await must(dir, "reset", "--hard", target);
       const { code, out } = await git(dir, "revert", "--no-edit", "-m", "1", merge);
       if (code === 0) return undefined;
-      const refused = await refusal(dir, merge, out);
+      const refused = await refusal(dir, out);
       await must(dir, "reset", "--hard", target);
       // Taken out before: there was nothing left to undo.
       return refused.files.length === 0 && (await undone(merge)) !== undefined ? undefined : refused;
@@ -183,29 +231,11 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
       const dir = worktree ?? (await queue());
       const base = await must(dir, "merge-base", target, "HEAD");
       const clean = (await must(dir, "status", "--porcelain")) === "";
-      const same = await must(dir, "rev-parse", "HEAD^{tree}", `${base}^{tree}`);
+      const same = await compared("HEAD", base, dir);
       if (clean && passed.has(same)) return { ok: true, output: "" };
       const ran = await run("build", commands.check, dir, base, worktree === undefined ? "merge-check" : `check-${worktree.replace(/[^\w.-]+/g, "-").slice(-80)}`);
       if (ran.ok && clean) passed.add(same);
       return ran;
-    },
-
-    /** Which one of these merges a failed check speaks of: most of the files and names in its errors are in no other. */
-    async suspect(output: string, merges: readonly string[]): Promise<string | undefined> {
-      const brought = await Promise.all(
-        merges.map(async (merge) => {
-          const added = rows(await must(cwd, "diff", "-U0", `${merge}^1`, merge)).filter((line) => line.startsWith("+")).join("\n");
-          return { merge, votes: 0, files: rows(await must(cwd, "diff", "--name-only", `${merge}^1`, merge)), words: new Set(added.match(/\w{8,}/g)) };
-        }),
-      );
-      const vote = (has: (one: (typeof brought)[number]) => boolean) => {
-        const [one, ...more] = brought.filter(has);
-        if (one !== undefined && more.length === 0) one.votes += 1;
-      };
-      for (const path of pathsIn(output)) vote(({ files }) => files.some((file) => path === file || path.endsWith(`/${file}`)));
-      for (const name of namesIn(output)) vote(({ words }) => words.has(name));
-      const [first, second] = brought.sort((a, b) => b.votes - a.votes);
-      return first!.votes > second!.votes ? first!.merge : undefined;
     },
 
     /** What others put on the target branch since this commit, newest first. */
@@ -218,7 +248,8 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
     async mergeOf(branch: string): Promise<string | undefined> {
       const tip = await headOf(branch);
       if (tip === undefined) return undefined;
-      const merges = rows(await must(cwd, "rev-list", "--merges", "--first-parent", "--parents", `${tip}..${target}`));
+      // Oldest first: it was put on the target branch itself before anything else was combined with it.
+      const merges = rows(await must(cwd, "rev-list", "--reverse", "--topo-order", "--merges", "--parents", `${tip}..${target}`));
       return merges.map((line) => line.split(" ")).find(([, , ...others]) => others.includes(tip))?.[0];
     },
 
@@ -249,7 +280,9 @@ export function trunk(cwd: string, commands: MergeCommands, { target, prefix, sh
       const dir = await own("suite");
       await must(dir, "reset", "--hard", commit);
       const base = (await green()) ?? commit;
-      const red = (await Promise.all(commands.suites.map((command, i) => run("test", command, dir, base, `suite-${i + 1}`)))).filter(({ ok }) => !ok);
+      // Where the suites are the quick check, what just passed that against the last green commit has passed them.
+      const known = commands.suites.every((one) => one === commands.check) && passed.has(await compared(commit, base));
+      const red = known ? [] : (await Promise.all(commands.suites.map((command, i) => run("test", command, dir, base, `suite-${i + 1}`)))).filter(({ ok }) => !ok);
       if (red.length === 0) await must(cwd, "update-ref", `refs/heads/${prefix}green`, commit);
       const failing = red.every((one) => one.failing !== undefined) ? red.flatMap((one) => one.failing!) : undefined;
       return { ok: red.length === 0, output: red.map((one) => one.output).join("\n\n"), failing };

@@ -44,10 +44,13 @@ describe("moving the target branch", () => {
   it("tells apart that it moved from that git would not move it", async () => {
     const w = world({ a: {} });
     branch(w, "a", { a: "1" });
-    await w.trunk.gather(["spur/a"]);
+    const bring = async () => {
+      await w.trunk.stand((await w.trunk.combine("dev", "spur/a", "a"))!);
+    };
+    await bring();
     w.git("commit", "-q", "--allow-empty", "-m", "somebody else");
     expect(await w.trunk.land()).toBe("moved");
-    await w.trunk.gather(["spur/a"]);
+    await bring();
     writeFileSync(join(w.dir, "a"), "not in git");
     const refused = await w.trunk.land();
     expect(refused).toMatchObject({ refused: expect.stringContaining("would be overwritten") });

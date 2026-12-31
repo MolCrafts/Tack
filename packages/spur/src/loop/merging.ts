@@ -1,16 +1,19 @@
 /**
- * Merging by program, testing afterwards: finished branches go into the target
- * branch after a quick check, the complete suites follow there, and what
- * breaks them is taken out again and goes back to its author.
+ * Merging by program, testing afterwards. Finished branches are combined two by
+ * two as they come, all pairs at once and without a check; an agent settles a
+ * conflict on the spot while the others go on. What came of it is one piece: it
+ * goes into the target branch after one quick check, and what that finds is
+ * mended on the piece, so no item is written again for a merge. The complete
+ * suites follow on the target branch, and what breaks them is taken out again.
  */
+import type { MergeStep } from "../facts.js";
 import { firstLine, LONGEST_PAUSE } from "./calls.js";
-import { causesOf } from "./complaints.js";
 import type { Lastly } from "./lastly.js";
 import type { Lifecycle } from "./lifecycle.js";
 import { type Landings, unlessFatal } from "./merged.js";
-import { type Breaker, MERGE_TRIES, type Queued, type Run } from "./run.js";
+import { type Breaker, MERGE_TRIES, type Piece, type Queued, type Run } from "./run.js";
 import type { Direct, Landing, Ran, Trunk } from "./trunk.js";
-import type { Culprits, Item, Task } from "./types.js";
+import type { Culprits, Item, Settling, Task } from "./types.js";
 
 /** Between two looks at whether git would move the target branch now. */
 const LOOK = 30_000;
@@ -18,16 +21,14 @@ const LOOK = 30_000;
 const REFUSED_FOR = 45 * 60_000;
 /** Complete suites that fail on one commit without anybody being found who broke it, before they wait for the next merge. */
 const RED_TRIES = 3;
-/** Items one and the same failure of the quick check may stop before its cause is an item of its own. */
-const SAME_FAILURE = 3;
 /** The complete suites have become slow when they take this many times what they took at first, and minutes more. */
 const SLOWER = { times: 1.5, minutes: 5 };
 
 export type Merging = ReturnType<typeof merging>;
 
-export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round, land, movedOn, takenOut }: Landings, { owed, keepOwed, finishItems }: Lastly) {
-  const { state, settings, past, branch, verifyFp, gates, journal, repository, office, signal, log, fact, tell, spawn, item, writing, mergeQueue, reconciling, breakers, knownRed, untested, clashes, settled, taken, rounds, inHand, inFlight, wait, wake } = run;
-  const { mergeBatch, newItems, splitAfter } = settings;
+export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, movedOn, takenOut }: Landings, { owed, keepOwed, finishItems }: Lastly) {
+  const { state, settings, past, branch, gates, journal, repository, office, signal, log, fact, tell, spawn, item, writing, mergeQueue, reconciling, breakers, knownRed, untested, clashes, settled, taken, rounds, inHand, inFlight, wait, wake } = run;
+  const { newItems, splitAfter } = settings;
 
   /** The last red suites led to a test of a newer commit, not to a search. */
   let retested = false;
@@ -35,7 +36,6 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
   let found: { failing: string[]; answer: Culprits } | undefined;
   /** Where the target branch was when this part of the run began. */
   const began = state.head!;
-  const tripped = new Map(Object.entries(past.tripped).map(([cause, slugs]) => [cause, new Set(slugs)]));
   let suiteMinutes = { first: past.suiteMinutes, said: 0 };
 
   /** Says once what others committed to the target branch themselves: nothing here has checked it. */
@@ -48,11 +48,76 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
   }
   const named = (commits: readonly Direct[]) => `${commits.slice(0, 5).map(({ commit, author, subject }) => `${commit.slice(0, 9)} (${author}: ${subject})`).join(", ")}${commits.length > 5 ? ` and ${commits.length - 5} more` : ""}`;
 
-  /** Those that may go in now, repairs of the target branch first: what failed on its own newest commit waits for another. */
-  const mergeable = () => mergeQueue.filter((entry) => entry.notOn !== state.head).sort((a, b) => Number(knownRed.has(b.done.slug)) - Number(knownRed.has(a.done.slug)));
+  /** What was combined so far: each piece once. */
+  const pieces = (): Piece[] => [...new Set(mergeQueue.flatMap(({ piece }) => piece ?? []))];
+  const inPiece = (piece: Piece) => mergeQueue.filter((entry) => entry.piece === piece);
+  const slugsOf = (entries: readonly Queued[]) => entries.map(({ done }) => done.slug);
+  const names = (entries: readonly Queued[]) => slugsOf(entries).join(", ");
+  /** What the panel shows of them on their way in. Without a state: how long they wait for the merge counts from when they were green. */
+  const said = (entries: readonly Queued[], merge: MergeStep, note: string) => {
+    for (const { done } of entries) tell(done.slug, { merge, note });
+  };
+  const beside = (entries: readonly Queued[]) => (entries.length > 1 ? ` with ${entries.length - 1} others` : "");
+  const drop = (entry: Queued) => void mergeQueue.splice(mergeQueue.indexOf(entry), 1);
 
-  function gatherRound(own: Trunk): Promise<void> {
-    const batch = mergeable().slice(0, mergeBatch);
+  /** Whether something waits to be combined, and whether something combined waits to go in. */
+  const joinable = () => mergeQueue.some(({ piece }) => piece === undefined) || pieces().filter(({ alone }) => !alone).length > 1;
+  const landable = () => breakers.length > 0 || (mergeQueue.length > 0 && !joinable());
+
+  /** Every new branch onto the target branch, then two by two until one piece is left: git alone, no check. What conflicts is settled beside it. */
+  async function joinRound(own: Trunk): Promise<void> {
+    state.joining = true;
+    try {
+      const at = await own.head();
+      state.head = at;
+      const all = [...mergeQueue];
+      said(all, "combining", `is being combined${beside(all)}`);
+      const fresh = await Promise.all(mergeQueue.filter(({ piece }) => piece === undefined).map(async (entry) => {
+        if (await repository.contains(at, entry.done.branch!)) return void (drop(entry), await arrived(own, entry, rounds.merge));
+        if (await movedOn(entry)) return void drop(entry);
+        const piece = await unite(own, [entry], at, entry.done.branch!, `Merge branch '${entry.done.branch}' into ${branch}`, entry);
+        if (piece !== undefined) entry.merge = piece.commit;
+      }));
+      let level = pieces().filter(({ alone }) => !alone);
+      if (fresh.length + level.length > 1) log(`${mergeQueue.length} branches are combined two by two`);
+      while (level.length > 1) {
+        const pairs = level.flatMap((left, i) => (i % 2 === 0 ? [[left, level[i + 1]] as const] : []));
+        level = await Promise.all(pairs.map(([left, right]) => (right === undefined ? left : pair(own, left, right))));
+      }
+      for (const piece of pieces()) said(inPiece(piece), "ready", `combined${beside(inPiece(piece))}: next into ${branch}`);
+    } finally {
+      state.joining = false;
+      wake();
+    }
+  }
+
+  /** Two pieces become one. When they conflict the larger goes on as it is, and the smaller is settled onto it beside the others. */
+  async function pair(own: Trunk, left: Piece, right: Piece): Promise<Piece> {
+    const [more, fewer] = inPiece(right).length > inPiece(left).length ? [right, left] : [left, right];
+    const [most, rest] = [inPiece(more), inPiece(fewer)];
+    const message = `Merge ${names(rest)} with ${names(most)}`;
+    const commit = await own.combine(more.commit, fewer.commit, message);
+    if (commit !== undefined) return together([...most, ...rest], { commit, tries: Math.max(more.tries, fewer.tries) });
+    spawn(settleMerge(own, rest, fewer, more.commit, fewer.commit, message));
+    return more;
+  }
+
+  function together(entries: readonly Queued[], piece: Piece): Piece {
+    for (const entry of entries) entry.piece = piece;
+    return piece;
+  }
+
+  /** These come onto the target branch as one piece. Undefined when they conflict with it: that is settled beside the others. */
+  async function unite(own: Trunk, entries: readonly Queued[], left: string, right: string, message: string, { tries = 0, alone }: Partial<Omit<Piece, "commit">>): Promise<Piece | undefined> {
+    const commit = await own.combine(left, right, message);
+    if (commit === undefined) return void spawn(settleMerge(own, entries, { tries, alone }, left, right, message));
+    return together(entries, { commit, tries, alone });
+  }
+
+  /** One check of the piece, then the target branch takes all of it. */
+  function landRound(own: Trunk): Promise<void> {
+    const piece = pieces()[0];
+    const batch = piece === undefined ? [] : inPiece(piece);
     return round(batch, async (number) => {
       await lookOutside(own);
       // Taken out first: what goes in now is checked without them.
@@ -60,11 +125,96 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
         if (!(await takeOut(own, breakers[0]!))) return void mergeQueue.unshift(...batch);
         breakers.shift();
       }
-      const asVerified: Queued[] = [];
-      for (const entry of batch) if (!(await movedOn(entry))) asVerified.push(entry);
-      state.merging = asVerified;
-      await admit(own, asVerified, number);
+      if (piece === undefined) return;
+      const at = await own.head();
+      state.head = at;
+      let whole = piece;
+      if (!(await repository.contains(piece.commit, at))) {
+        const made = await unite(own, batch, at, piece.commit, `Merge ${names(batch)} into ${branch}`, piece);
+        if (made === undefined) return;
+        whole = made;
+      }
+      said(batch, "checking", `the check runs${batch.length > 1 ? `, once for ${batch.length} branches` : ""}, then into ${branch}`);
+      await own.stand(whole.commit);
+      const ran = await own.check();
+      signal.throwIfAborted();
+      if (!ran.ok) {
+        log(`merge round ${number}: the quick check fails for ${names(batch)}: ${firstLine(ran.output)}`);
+        if (whole.tries < MERGE_TRIES) return void spawn(mendPiece(own, batch, whole, ran));
+        // Several agents mended it and it still fails.
+        for (const entry of batch) reconciling.set(entry.done.slug, entry);
+        again(batch, whole.tries, firstLine(ran.output));
+        return void mergeQueue.push(...batch.filter(({ done }) => reconciling.delete(done.slug)));
+      }
+      const moved = landing(own, await own.land());
+      state.head = await own.head();
+      if (!moved) return void mergeQueue.unshift(...batch);
+      for (const entry of batch) {
+        const one: Queued = { ...entry, done: { ...entry.done, merge: entry.merge }, piece: undefined };
+        untested.set(one.done.slug, one);
+        land(one, number);
+      }
     });
+  }
+
+  /** Git settles what it knows or may join; an agent settles the rest where git stopped, and what it leaves is their piece. */
+  function settleMerge(own: Trunk, entries: readonly Queued[], piece: Omit<Piece, "commit">, left: string, right: string, message: string): Promise<void> {
+    return byAgent(entries, piece, piece.tries, "conflict", "its merge conflicts", async () => {
+      const result = await own.open(left, right, message);
+      if ("commit" in result) {
+        const how = result.joined.length > 0 ? `both sides only added to ${result.joined.join(", ")}: both kept` : "git knows this conflict: settled as before";
+        return { answer: { status: "green", summary: how }, commit: result.commit };
+      }
+      const { dir, files, output } = result;
+      count(result.standing);
+      const found = files.length > 0 ? `git merge conflicts in ${files.join(", ")}` : `git merge failed: ${output}`;
+      log(`${names(entries)}: ${firstLine(found)}: an agent settles it`);
+      said(entries, "conflict", `an agent settles the conflict in ${files.join(", ") || "its merge"}`);
+      const answer = await unlessFatal(office.settleMerge({ slugs: slugsOf(entries), dir, found, turn: piece.tries }));
+      return { answer, commit: await own.seal(dir, message, files, [left, right]) };
+    });
+  }
+
+  /** The quick check fails on this piece: an agent mends it there. */
+  function mendPiece(own: Trunk, entries: readonly Queued[], piece: Piece, ran: Ran): Promise<void> {
+    return byAgent(entries, piece, piece.tries + 1, "mending", `an agent mends what the check found: ${firstLine(ran.output)}`, async () => {
+      const dir = await own.bench(piece.commit);
+      const answer = await unlessFatal(office.mendMerge({ slugs: slugsOf(entries), dir, output: ran.output, turn: piece.tries }));
+      return { answer, commit: await own.seal(dir, `Mend what the merge of ${names(entries)} broke`, [], [piece.commit]) };
+    });
+  }
+
+  /** These are being settled or mended beside the others. They come back as one piece, or as they were when nobody got there. */
+  async function byAgent(entries: readonly Queued[], { tries, alone }: Omit<Piece, "commit">, after: number, step: MergeStep, note: string, work: () => Promise<{ answer: Settling | null | undefined; commit?: string }>): Promise<void> {
+    for (const entry of entries) {
+      if (mergeQueue.includes(entry)) drop(entry);
+      reconciling.set(entry.done.slug, entry);
+    }
+    said(entries, step, note);
+    try {
+      const { answer, commit } = await work();
+      if (answer?.status === "green" && commit !== undefined) {
+        log(`${names(entries)}: merge settled: ${firstLine(answer.summary)}`);
+        // Not on the target branch before: this commit is its merge.
+        for (const entry of entries) if (entry.piece === undefined) entry.merge = commit;
+        together(entries, { commit, tries: after, alone });
+      } else if (answer !== undefined) again(entries, tries + 1, firstLine(answer?.summary ?? "no answer"));
+    } finally {
+      for (const entry of entries) if (reconciling.delete(entry.done.slug)) mergeQueue.push(entry);
+      wake();
+    }
+  }
+
+  /** It is not settled: another agent tries, then each of them goes in by itself, and only one that fails so as well goes back to its author. */
+  function again(entries: readonly Queued[], tries: number, why: string): void {
+    log(`${names(entries)}: the merge is not settled (${tries}/${MERGE_TRIES}): ${why}`);
+    const [only, ...more] = entries;
+    if (tries < MERGE_TRIES) for (const entry of entries) Object.assign(entry.piece ?? entry, { tries });
+    else if (more.length > 0) for (const entry of entries) Object.assign(entry, { piece: undefined, merge: undefined, tries: 0, alone: true });
+    else {
+      reconciling.delete(only!.done.slug);
+      giveBack(only!.task, only!.work, `${MERGE_TRIES} agents did not settle its merge: ${why}`);
+    }
   }
 
   /** What became of moving the target branch; when it was not moved, whether merging pauses. */
@@ -100,57 +250,6 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
     if (now.waited >= REFUSED_FOR && inFlight() === 0 && reconciling.size === 0) {
       state.gaveUp = true;
       state.halt ??= "merge_refused";
-    }
-  }
-
-  /** Merge these and run the quick check once for all; when it fails, the one its errors name goes by itself, else each half. */
-  async function admit(own: Trunk, batch: readonly Queued[], round: number): Promise<void> {
-    if (batch.length === 0) return;
-    // The other half met a target branch that git does not move.
-    if (state.refusal?.due === false) return void mergeQueue.unshift(...batch);
-    const { merged, inside, refused } = await own.gather(batch.map(({ done }) => done.branch!));
-    const byBranch = (name: string) => batch.find(({ done }) => done.branch === name)!;
-    for (const name of inside) await arrived(own, byBranch(name), round);
-    for (const one of refused) count(one.standing);
-    if (merged.length > 0) await enter(own, merged.map(({ branch: name, ...rest }) => ({ entry: byBranch(name), ...rest })), round);
-    // Only now: before the others are in, whoever settles the conflict merges a target branch that does not have it yet.
-    for (const one of refused) spawn(reconcile(byBranch(one.branch), one.files.length > 0 ? `git merge conflicts in ${one.files.join(", ")}.` : `git merge failed: ${one.output}.`));
-  }
-
-  /** What was merged on trial, checked together and moved into the target branch. */
-  async function enter(own: Trunk, going: readonly { entry: Queued; commit: string; joined: string[] }[], round: number): Promise<void> {
-    for (const { entry, joined } of going) if (joined.length > 0) log(`${entry.done.slug}: both sides only added to ${joined.join(", ")}: both kept`);
-    // What was joined by program has been read by nobody.
-    const ran: Ran = going.every(({ entry, joined }) => entry.unchecked && joined.length === 0) ? { ok: true, output: "" } : await own.check();
-    signal.throwIfAborted();
-    if (ran.ok) {
-      const moved = landing(own, await own.land());
-      state.head = await own.head();
-      if (!moved) return void mergeQueue.unshift(...going.map(({ entry }) => entry));
-      for (const { entry, commit } of going) {
-        const one = { ...entry, done: { ...entry.done, merge: commit } };
-        untested.set(one.done.slug, one);
-        land(one, round);
-      }
-    } else if (going.length === 1) {
-      const { entry } = going[0]!;
-      countCauses(entry.done.slug, ran);
-      spawn(reconcile(entry, `merged into ${branch} at ${state.head!.slice(0, 9)}, the project's quick check fails: ${ran.output}`, true));
-    } else {
-      // One of them fails, whatever an agent said about it before.
-      const each = going.map(({ entry }) => ({ ...entry, unchecked: false }));
-      const together = `merge round ${round}: the quick check fails for ${each.map(({ done }) => done.slug).join(", ")} together`;
-      const spoken = await own.suspect(ran.output, going.map(({ commit }) => commit));
-      const suspect = each[going.findIndex(({ commit }) => commit === spoken)];
-      if (suspect !== undefined) {
-        log(`${together}: its errors name what only ${suspect.done.slug} has: that one by itself, after the others`);
-        await admit(own, each.filter((one) => one !== suspect), round);
-        return admit(own, [suspect], round);
-      }
-      log(`${together}: each half by itself`);
-      const half = Math.ceil(each.length / 2);
-      await admit(own, each.slice(0, half), round);
-      await admit(own, each.slice(half), round);
     }
   }
 
@@ -192,67 +291,6 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
     if (!newItems || taken.has(item.slug)) return;
     log(why);
     take({ item: { kind: "refactor", backends: ["cpu"], ...item }, round: rounds.census, touches: [], rewrites: [] }, true);
-  }
-
-  /** One failure that stops one item after another has one cause: over the limit, repairing that on the target branch becomes the next item. */
-  function countCauses(slug: string, ran: Ran): void {
-    const over = causesOf(ran);
-    if (over.length === 0) return;
-    journal.write({ e: "tripped", slug, over });
-    for (const cause of over) tripped.set(cause, (tripped.get(cause) ?? new Set()).add(slug));
-    // One output names one cause in several lines: one item for all of them.
-    const common = over.filter((cause) => tripped.get(cause)!.size >= SAME_FAILURE);
-    const id = common[0]?.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
-    if (!id || common.some((cause) => causesTaken.has(cause))) return;
-    for (const cause of common) causesTaken.add(cause);
-    const met = [...tripped.get(common[0]!)!];
-    next(`the same failure of the quick check stopped ${met.join(", ")}: its cause is repaired once: ${firstLine(common[0]!)}`, { slug: `cause-${id}`, title: "Repair once what stops one branch after another at its merge", rationale: `the quick check failed in the same way when ${met.join(", ")} were merged: ${common.slice(0, 5).join("; ")}`, acceptance: `find why ${branch} is so close to this failure that work which is right by itself meets it, and repair that there, so that further items of this kind pass; no limit, check or test is loosened; names, interfaces, results and speed unchanged. If the cause is no longer in ${branch}, say so and change nothing` });
-  }
-  const causesTaken = new Set<string>();
-
-  /** One agent settles a merge in the item's own worktree, beside everything else, and says what has to be checked again. */
-  async function reconcile(entry: Queued, found: string, checkFailed = false): Promise<void> {
-    const { task, work, done } = entry;
-    const { slug } = done;
-    const times = (entry.settledTimes ?? 0) + 1;
-    log(`${slug}: ${firstLine(found)}`);
-    if (times > MERGE_TRIES) return giveBack(task, work, `merge failed ${MERGE_TRIES} times: ${found}`);
-    reconciling.set(slug, entry);
-    tell(slug, { state: "green", note: `merge to settle: ${firstLine(found)}` });
-    const at = state.head!;
-    const answer = await unlessFatal(item.reconcile(work, found, times, at)).finally(() => {
-      reconciling.delete(slug);
-      wake();
-    });
-    if (answer === undefined) return void mergeQueue.push(entry);
-    if (answer === null) return giveBack(task, work, `merge failed and nobody settled it: ${found}`);
-    // Only a check can fail without this branch as well: another fault of the target branch holds up no merge that was settled.
-    if (answer.elsewhere && checkFailed) {
-      log(`${slug}: ${branch} fails without it as well: it waits for the next commit there`);
-      return void mergeQueue.push({ ...entry, notOn: at });
-    }
-    if (answer.status !== "green") return giveBack(task, work, `merge failed: ${answer.summary}`);
-    log(`${slug}: merge settled, to check again: ${answer.rerun} (${answer.why})`);
-    if (answer.rerun !== "all" || entry.mends) {
-      const unchecked = answer.rerun === "nothing";
-      const nextDone = await asLeft(done, answer.head_sha);
-      journal.write({ e: "verified", slug, fp: verifyFp, done: nextDone, settledTimes: times, unchecked });
-      return void mergeQueue.push({ ...entry, done: nextDone, settledTimes: times, unchecked, notOn: undefined });
-    }
-    const again: Task = { ...task, merges: times };
-    writing.set(slug, again);
-    tell(slug, { state: "writing", note: `verified again after a merge: ${answer.why}` });
-    const checked = await unlessFatal(item.checkAgain({ ...work, pass: undefined, fault: undefined }, times))
-      .catch((error: unknown) => {
-        signal.throwIfAborted();
-        return { ...work, crashed: firstLine(error) };
-      })
-      .finally(() => {
-        writing.delete(slug);
-        wake();
-      });
-    if (checked === undefined) return void mergeQueue.push(entry);
-    settle(again, checked);
   }
 
   /** Verified as an agent has just left its branch; where the agent names no commit, git does. */
@@ -389,5 +427,5 @@ export function merging(run: Run, { take, settle, giveBack }: Lifecycle, { round
     return true;
   }
 
-  return { mergeable, gatherRound, suiteRound, mend };
+  return { joinable, landable, joinRound, landRound, suiteRound, mend };
 }

@@ -62,10 +62,19 @@ export interface LoopDeps {
   wait(ms: number, signal: AbortSignal): Promise<void>;
 }
 
-/** Merge rounds that may go wrong in a row, before the branches are merged one at a time to find the one that breaks them. */
+/** How often in a row a merge may go wrong, before its branches go in one at a time. */
 export const MERGE_TRIES = 3;
 /** Attempts at one item that may end because a step got no answer, before it is given up. */
 export const SILENT_ATTEMPTS = 4;
+
+/** Finished branches combined in one commit, on its way into the target branch. */
+export interface Piece {
+  commit: string;
+  /** How many agents worked on it without getting it in. */
+  tries: number;
+  /** It is not combined with others: with them it failed again and again. */
+  alone?: boolean;
+}
 
 export interface Queued {
   task: Task;
@@ -73,11 +82,12 @@ export interface Queued {
   done: Done;
   /** Rounds that called it merged while the target branch does not hold it. */
   doubted?: number;
-  /** How often an agent settled its merge, and what it said has to be checked again. */
-  settledTimes?: number;
-  unchecked?: boolean;
-  /** The target branch itself failed the quick check at this commit: it waits for another one. */
-  notOn?: string;
+  /** The commit that brought it onto the target branch's, and the piece it is part of since. */
+  merge?: string;
+  piece?: Piece;
+  /** Agents that did not settle its merge onto the target branch, and whether it goes in without the others. */
+  tries?: number;
+  alone?: boolean;
   /** It repairs what its merge broke, and why it is reviewed and verified again after it went in, if it is. */
   mends?: { again?: string };
 }
@@ -94,6 +104,8 @@ export const stateOf = ({ outcome, note }: Settled): ItemState => (outcome !== "
 
 /** What changes while the run goes. */
 class State {
+  /** Branches are being combined, by git alone. */
+  joining = false;
   /** What the merge round under way took from the queue. */
   merging: readonly Queued[] = [];
   /** How many ended attempts the bookkeeping has. */

@@ -22,7 +22,7 @@ export interface Rounds {
   closeRound(look: boolean, last: boolean): Promise<void>;
 }
 
-export function dispatcher(run: Run, { setAside, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { mergeable, gatherRound, suiteRound }, mergeRound, closeRound }: Rounds) {
+export function dispatcher(run: Run, { setAside, writeTask, undecided, decide }: Lifecycle, { census: { censusRound, more, backlog, room }, merging: { joinable, landable, joinRound, landRound, suiteRound }, mergeRound, closeRound }: Rounds) {
   const { state, settings, gates, places, calls, trunk, log, fact, tell, busy, spawn, pool, writing, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, claims, waits, settled, rounds, isTooling, plain, placed, resting, conflict, crowd, there, inFlight, affordable, wait, wake } = run;
   const { agents, ahead, mergeBatch, maxFailWaves, maxWaves, clusters, localOn } = settings;
 
@@ -56,15 +56,16 @@ export function dispatcher(run: Run, { setAside, writeTask, undecided, decide }:
     if (calls.silent >= Math.max(agents, 4) * 3) state.halt ??= "no_answers";
     if (state.halt === "fatal_env" || state.paused || state.draining) return;
     if (trunk !== undefined) {
-      if (!busy.merge && state.refusal?.due !== false && !state.gaveUp && (mergeable().length > 0 || breakers.length > 0)) spawn(gatherRound(trunk));
+      if (!state.joining && !state.gaveUp && joinable()) spawn(joinRound(trunk));
+      if (!busy.merge && !state.joining && state.refusal?.due !== false && !state.gaveUp && landable()) spawn(landRound(trunk));
       // Known to be red until those are out: testing it again would only find them again.
       if (!state.testing && breakers.length === 0 && state.head !== state.tested) {
         state.testing = true;
         spawn(suiteRound(trunk));
       }
     } else if (!busy.merge && mergeQueue.length > 0 && state.halt !== "no_answers") spawn(mergeRound());
-    const ready = trunk !== undefined ? mergeable().length : mergeQueue.length;
-    const quiet = inFlight() === 0 && !busy.merge && reconciling.size === 0 && (state.gaveUp || (ready === 0 && breakers.length === 0));
+    const ready = mergeQueue.length;
+    const quiet = inFlight() === 0 && !busy.merge && !state.joining && reconciling.size === 0 && (state.gaveUp || (ready === 0 && breakers.length === 0));
     if (!busy.close && state.halt !== "no_answers" && settled.length > state.booked && (quiet || settled.length - state.booked >= Math.max(Math.ceil(agents / 6), CLOSE_AT))) spawn(closeRound(quiet, quiet && (state.dry !== undefined || !more())));
     if (state.halt !== undefined || state.refusal?.due === false) return;
     // Only what is held back is left, and nothing goes on that could wake the chief to let it go: it begins.

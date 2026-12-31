@@ -157,8 +157,10 @@ const review = (asked: Asked) =>
 
 const merged = object(
   { status: oneOf(STATUS), summary: text(), rerun: oneOf(["nothing", "quick", "affected", "all"]), why: text("one sentence: what makes that enough") },
-  { elsewhere: flag("the check fails in the same way on the target branch alone"), head_sha: text() },
+  { head_sha: text() },
 );
+
+const settling = object({ status: oneOf(STATUS), summary: text("one sentence: how both sides were kept, or what was mended") });
 
 const culprits = object({
   cause: oneOf(["branches", "machine", "older"], "branches: merged ones broke it; machine: the code is right and the run was not (disk, a killed job, load: the test passes when repeated); older: it failed before any of them"),
@@ -267,5 +269,5 @@ export type Schemas = ReturnType<typeof schemas>;
 /** `change`: the chief may propose a change of Spur itself. */
 export function schemas(areas: readonly { id: string }[], change: boolean) {
   const item = itemIn(areas);
-  return { census: census(item), stage, review, merged, culprits, steering: steering(item, change), opening, deliver, rulings };
+  return { census: census(item), stage, review, merged, settling, culprits, steering: steering(item, change), opening, deliver, rulings };
 }

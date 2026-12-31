@@ -249,15 +249,6 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
     ask<Merged>(forWorker(s) + step, { label, phase: "Deliver", schema: schemas.merged, item: s.item.slug, ...goingOn(s.author, step) }, keyOf(s, `${label}-${commit.slice(0, 9)}`));
   const treeOf = ({ impl }: Work): string => (impl!.worktree_path ? `the worktree ${impl!.worktree_path}` : "the item's worktree");
 
-  /** A finished branch does not go into the target branch as it is. */
-  const reconcile = (s: Work, found: string, turn: number, head: string) =>
-    settle(s, `merge-${s.item.slug}-${turn}`, head,
-      `MERGE ${s.item.slug}: its branch ${s.impl!.branch} is finished and does not go into ${branch}: ${found} In ${treeOf(s)} (add it again if it is gone): git merge ${branch}. ` +
-      "Combine both sides so that each still does what it did; never drop the other side's change or loosen a test. " +
-      `Where the check fails in the same way on ${branch} alone, change nothing and set elsewhere. Commit. ` +
-      "rerun: nothing (only texts, registries or lists were in conflict), quick (both sides only added), affected (an interface or computing code was touched: run the tests of what uses it), all (two items work on the same data now). " +
-      `red: the two contradict each other; say what has to change.${remoteNote}`);
-
   /** Its merge broke the target branch and later ones build on it: just that is repaired on top, and it goes in at once. */
   const mend = (s: Work, found: string, tests: readonly string[], merge: string) =>
     settle(s, `mend-${s.item.slug}`, merge,
@@ -265,5 +256,5 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       `In ${treeOf(s)} on its branch ${s.impl!.branch} (add it again if it is gone): git merge ${branch}, mend the cause, run the failing tests, commit. Loosen no test, remove no feature. ` +
       `rerun: all when code that computes was changed, else affected. red: the failing tests do not pass; say why.${remoteNote}`);
 
-  return { write: [work, settled] as ((s: Work) => Promise<Work>)[], reconcile, mend, checkAgain: (s: Work, turn: number) => settled({ ...s, repairs: 0, mended: `${branch} was merged into it and the conflict settled` }, `-m${turn}`) };
+  return { write: [work, settled] as ((s: Work) => Promise<Work>)[], mend };
 }

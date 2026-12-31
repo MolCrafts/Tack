@@ -7,7 +7,7 @@ import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
 import type { Backlog } from "../packages/spur/src/backlog/backlog.ts";
 import { local } from "../packages/spur/src/backlog/local.ts";
 import type { AgentCall } from "../packages/spur/src/core/engine.ts";
-import { apply, noFacts } from "../packages/spur/src/facts.ts";
+import { apply, type Fact, noFacts } from "../packages/spur/src/facts.ts";
 import type { Repository } from "../packages/spur/src/loop/git.ts";
 import { Journal } from "../packages/spur/src/loop/journal.ts";
 import type { LoopDeps } from "../packages/spur/src/loop/run.ts";
@@ -46,7 +46,7 @@ export const NOTHING_LEFT: Finisher = {
 export const settingsOf = (args?: Args, checkout = { name: "engine", key: "0a1b2c3d" }) => readSettings(args, { command: "molq" }, checkout);
 
 /** The effort is said unless a test leaves it open: then the chief looks at the project first. */
-export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher = NOTHING_LEFT, trunk, receive, traffic, clusterLoad, runtime, onCall, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher = NOTHING_LEFT, trunk, receive, traffic, clusterLoad, runtime, onCall, onFact, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; onFact?(fact: Fact): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -62,7 +62,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
       receive: (listener) => void receive?.(listener),
       phase: () => undefined,
       log: (line) => void logs.push(line),
-      fact: (fact) => apply(facts, fact, new Date((clock += 1000)).toISOString()),
+      fact: (fact) => (onFact?.(fact), apply(facts, fact, new Date((clock += 1000)).toISOString())),
       call: async (request) => {
         calls.push({ label: request.label, prompt: request.prompt, opts: request });
         // An agent that goes on in a conversation stays in it.

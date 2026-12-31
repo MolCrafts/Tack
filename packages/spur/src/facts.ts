@@ -15,6 +15,9 @@ export interface Speed {
 /** `again`: it goes on from its kept branch. `parked`: it waits for another item or a decision. `later`: this run does not begin it. */
 export type ItemState = "queued" | "writing" | "green" | "merged" | "handed_over" | "blocked" | "again" | "parked" | "later";
 
+/** Where a green item is on its way into the target branch: combined with others, a conflict being settled, combined and next, in the check, or what the check found being mended. */
+export type MergeStep = "combining" | "conflict" | "ready" | "checking" | "mending";
+
 /** Why an item is worked on again: it was too slow, or a step failed. */
 export type Redo = "slow" | "failed";
 
@@ -35,6 +38,8 @@ export interface ItemFact {
   redo?: Redo;
   /** Why it is in this state. */
   note?: string;
+  /** Set while it is being merged; green without it waits for that. */
+  merge?: MergeStep;
   /** An agent that had no part in it decides how it goes on, and `note` says what there is to decide. */
   asks?: boolean;
   /** What was decided last. */
@@ -181,6 +186,7 @@ export function apply(facts: RunFacts, said: Fact, at: string): void {
       facts.items[slug] = item;
       if (change.state === undefined) return;
       item.since = at;
+      if (change.merge === undefined) delete item.merge;
       // Taken out of the target branch again: it is not merged any more.
       if (change.state !== "merged") delete item.mergedAt;
       // Moving off `parked` without explicitly asking again clears any prior question flag.

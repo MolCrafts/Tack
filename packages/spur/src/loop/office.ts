@@ -3,13 +3,14 @@
  * gaps to take next, merge these branches, what was learnt, keep the
  * ledger. When to ask, and what to do with the answer, is ./loop.ts's.
  */
+import { basename } from "node:path";
 import { STEP } from "../core/prompt.js";
 import type { Briefs } from "./briefs.js";
 import type { Calls } from "./calls.js";
 import type { Schemas } from "./schemas.js";
 import type { Settings } from "./settings.js";
 import type { Ground } from "./setup.js";
-import type { Census, Culprits, Deliver, Done, Needed, Task } from "./types.js";
+import type { Census, Culprits, Deliver, Done, Needed, Settling, Task } from "./types.js";
 
 export function office({ settings, schemas, ground, serve, briefs }: { settings: Settings; schemas: Schemas; ground: Ground; serve: Calls["serve"]; briefs: Briefs }) {
   const { oracle, mode, areas, deliver, ledger, branchPrefix, feedback } = settings;
@@ -98,6 +99,27 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
               `Fix no product code: what is left out goes in failed, with the conflict or the failing test in reasons, precise enough for its author. Push nothing unless PROJECT LAW says how ${branch} reaches its remote, change no git configuration, skip no hook, and leave the items' worktrees.`
             : `OPEN PULL REQUESTS, round ${round}: for each of ${JSON.stringify(greens)} push its branch to origin (never ${branch}, and rebase nothing) and open a PR into ${branch} with gh. Its body has the accuracy and speed given here, the backends that are build-only, and, where an entry has a decision, what was held against the branch and why it is delivered all the same. Slugs go in merged and URLs in prs; what would not push or open goes in failed.`),
         { label: `deliver-w${round}`, phase: "Deliver", schema: schemas.deliver },
+      ),
+
+    /** Finished branches conflict: nothing but the text is to be settled, everything is checked once it is combined. */
+    settleMerge: ({ slugs, dir, found, turn }: { slugs: readonly string[]; dir: string; found: string; turn: number }) =>
+      serve<Settling>(
+        law +
+          `SETTLE A MERGE of ${slugs.join(", ")}. All of them are finished and reviewed; ${dir} is yours, and a git merge stopped there: ${found}. ` +
+          "Combine both sides in every file in conflict, so that each still does what it did: git log --merge -p and the middle part of each conflict say what either changed. Never drop a side's change or loosen a test; where two do the same thing, keep one that serves both. Look also at what one side renamed or moved and the other still uses. " +
+          "This is editing only: build nothing, run no test and no check, the whole is checked once afterwards. git add what you settled; commit nothing, abort nothing, change no other worktree or branch. " +
+          "status: green once nothing is in conflict; red only when the two cannot both hold, and say why.",
+        { label: `merge-${slugs.length === 1 ? slugs[0] : `${slugs.length}-together`}-${basename(dir)}-${turn}`, phase: "Deliver", schema: schemas.settling },
+      ),
+
+    /** They are combined, and the project's check fails on the whole. */
+    mendMerge: ({ slugs, dir, output, turn }: { slugs: readonly string[]; dir: string; output: string; turn: number }) =>
+      serve<Settling>(
+        running +
+          `MEND A MERGE. ${dir} is yours and holds ${branch} with ${slugs.join(", ")} merged into it, each finished and reviewed. The project's check fails there: ${output}\n` +
+          `Mend the cause there, whoever brought it and also when ${branch} itself has it (a test that fails now and then: its race). Take no feature out, loosen no test, limit or check. ` +
+          "Run only what failed; Tack runs the check again. git add what you changed; commit nothing, change no other worktree or branch. status: red when what failed still fails, and say why.",
+        { label: `merge-${slugs.length === 1 ? slugs[0] : `${slugs.length}-together`}-${basename(dir)}-${turn}`, phase: "Deliver", schema: schemas.settling },
       ),
 
     /** The target branch is red: which of the merges since the last green commit did it? */

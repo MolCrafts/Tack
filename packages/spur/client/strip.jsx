@@ -37,7 +37,7 @@ function Gates({ met, measured, live }) {
   );
 }
 
-function Trunk({ name, suite, waiting, live }) {
+function Trunk({ name, suite, waiting, merging, live }) {
   return (
     <span className="ad-figure">
       {suite && (
@@ -51,6 +51,11 @@ function Trunk({ name, suite, waiting, live }) {
       <span>
         <b>{waiting}</b> to merge
       </span>
+      {merging > 0 && (
+        <span>
+          <b>{merging}</b> merging
+        </span>
+      )}
     </span>
   );
 }
@@ -88,12 +93,13 @@ export function LastReport({ reports, onOpen }) {
 export function Telemetry({ run, model, live, facet, onFacet, area, onArea }) {
   const { pace } = run;
   const { counts, gates, stages, trunk } = model;
+  const at = (stage) => stages.find(({ name }) => name === stage).items.length;
   return (
     <div className="ad-card ad-telemetry">
       <div className="ad-figures">
         <Slots agents={pace.agents} />
         {gates.measured > 0 && <Gates {...gates} live={live} />}
-        <Trunk {...trunk} waiting={stages.find(({ name }) => name === "To merge").items.length} live={live} />
+        <Trunk {...trunk} waiting={at("To merge")} merging={at("Merging")} live={live} />
         <span className="ad-figure">
           <span>
             <b>{pace.merged.perHour}</b> merged/h
