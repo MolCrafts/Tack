@@ -1,7 +1,7 @@
 /** One real local ref transaction and its next process, with scripted agents. */
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentCall } from "../../packages/spur/src/core/engine.ts";
@@ -78,7 +78,7 @@ function fixture() {
   let round = 0;
   async function run(options: {
     revision?: string | null; process?: string; from?: string; rows?: readonly (readonly [number, number, number])[];
-    args?: Args; decision?: boolean; fault?: string; worker?: boolean; effort?: "medium"; agents?: number;
+    args?: Args; decision?: boolean; fault?: string; worker?: "check" | "review"; effort?: "medium"; agents?: number;
   } = {}) {
     const { fault, worker, from, rows = repairs, revision = original, agents = 4 } = options;
     const name = "run" + ++round;
@@ -129,7 +129,7 @@ function fixture() {
         const sha = git(tree, "rev-parse", "HEAD");
         sequence.push("review begins");
         reviewing.resolve();
-        if (worker) await finished.promise;
+        if (worker === "review") await finished.promise;
         if (fault === "cancel") abort.abort(new Error("stop now"));
         if (fault === "dirty") put(tree, source, "changed after check");
         if (fault === "moved") local("update-ref", "refs/heads/trial", local("commit-tree", "HEAD^{tree}", "-p", original, "-m", "other"), original);
@@ -149,7 +149,21 @@ function fixture() {
         sequence.push("item resumes");
         finished.resolve();
       }
-      if (worker && label === "impl-other") {
+      if (worker === "check" && label === "impl-other") {
+        const checking = join(checkout, ".git", "checking");
+        await new Promise<void>((resolve) => {
+          const watcher = watch(join(checkout, ".git"), ready);
+          function ready() {
+            if (!existsSync(checking)) return;
+            watcher.close();
+            resolve();
+          }
+          ready();
+        });
+        sequence.push("worker completes during check");
+        put(checkout, ".git/finished", "done");
+      }
+      if (worker === "review" && label === "impl-other") {
         await reviewing.promise;
         sequence.push("worker completes");
         finished.resolve();
@@ -184,7 +198,7 @@ describe("chief local changes", () => {
   it("uses the measured cohort, checks one exact commit and lets project dispatch progress during independent review", async () => {
     const w = fixture();
     expect([0, 1, 2].map((i) => repairs.reduce((sum, row) => sum + row[i]!, 0))).toEqual([61735786, 205274, 6238989]);
-    const first = await w.run({ worker: true });
+    const first = await w.run({ worker: "review" });
     expect(first.sequence).toEqual(["review begins", "worker completes", "review ends"]);
     expect(first.events).toEqual(success);
     expect(first.changes.map(({ seq }) => seq)).toEqual([1, 2, 3, 4, 5, 6]);
@@ -217,6 +231,21 @@ describe("chief local changes", () => {
     const kept = await w.run({ revision, from: sample.name, rows: [[2477642, 0, 100], [2477643, 0, 100], [2477643, 0, 100]] });
     expect(kept.last).toMatchObject({ id: first.last!.id, event: "kept", after: { n: 5, value: 2477642.4 } });
     expect(w.head()).toBe(revision);
+  });
+
+  it("lets project work finish while the configured check is running", async () => {
+    const w = fixture();
+    // The check cannot pass until the independent worker acknowledges it.
+    w.target.check += ` && node -e '
+      const fs = require("node:fs");
+      const dir = require("node:child_process").execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
+      const watcher = fs.watch(dir, () => { if (fs.existsSync(dir + "/finished")) watcher.close() });
+      fs.writeFileSync(dir + "/checking", "ready");
+    '`;
+    const result = await w.run({ worker: "check" });
+    expect(result.sequence).toEqual(["worker completes during check", "review begins", "review ends"]);
+    expect(result.events).toEqual(success);
+    expect(result.value.landed).toContain("other");
   });
 
   it("resumes a parked project item through a fresh decision reader during the edit", async () => {
@@ -294,7 +323,7 @@ describe("chief local changes", () => {
     expect(completed.last?.event).toBe("landed");
   });
 
-  for (const failure of ["resolve", "release"]) {
+  for (const failure of ["resolve", "unlink", "release"]) {
     it(`recovers a terminal decision after an interrupted ${failure} with the earlier journal expired`, async () => {
       const w = fixture();
       const first = await w.run();
@@ -311,7 +340,7 @@ describe("chief local changes", () => {
           data=$(git cat-file blob "$new")
           echo "$data" | grep -q '"last":"run2"' || continue
           if echo "$data" | grep -q '"pid":0,'; then op=release; else op=resolve; fi
-          test "$op" = ${failure} || continue
+          test "$op" = ${failure === "resolve" ? "resolve" : "release"} || continue
           if test -f "${pin}"; then echo pinned; else echo unpinned; fi > "${w.dir}/boundary"
           exit 1
         done`);
@@ -321,10 +350,12 @@ describe("chief local changes", () => {
       w.hook("reference-transaction", "exit 0");
       const old = w.local("rev-parse", ref);
       const receipt = JSON.parse(w.local("cat-file", "blob", old));
-      if (failure === "release") {
+      if (failure !== "resolve") {
         expect(receipt.last).toBe("run2");
         expect(receipt.landed).toBeUndefined();
-        // The process died after unlinking but before releasing.
+        // Model a process death on either side of the unlink, with
+        // the same committed receipt and no release.
+        if (failure === "unlink") linkSync(join(w.dir, "run2.jsonl"), pin);
         put(w.dir, "dead", JSON.stringify({ ...receipt, pid: 2147483647 }));
         w.local("update-ref", ref, w.local("hash-object", "-w", join(w.dir, "dead")), old);
       } else {
@@ -358,6 +389,10 @@ describe("chief local changes", () => {
     w.local("update-ref", "refs/heads/trial", later, revision);
     const blocked = await w.run({ revision, fault: "weaker" });
     expect(blocked.events).toEqual(["landed", "active", "reverse", "reverting", "candidate", "checked", "reverse_failed"]);
+    expect(w.head()).toBe(later);
+    const mismatch = await w.run({ revision, args: { speed_beside: true } });
+    expect(mismatch.events).toEqual(["reverse_failed"]);
+    expect(mismatch.reviews).toHaveLength(0);
     expect(w.head()).toBe(later);
     const reversed = await w.run({ revision });
     expect(reversed.events).toEqual(["reverse_failed", "reverting", "candidate", "checked", "approved", "intent", "landed"]);
@@ -443,7 +478,7 @@ describe("chief local changes", () => {
       call: async ({ label }) => label.startsWith("culprits-")
         ? { cause: "branches", summary: "bad", culprits: [{ slug: "c", why: "repair it" }] }
         : { branch: "dev" },
-    }, { settings: readSettings({ merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk });
+    }, { settings: readSettings({ merge: { check: "quick", suites: ["full"] } }), repository: NO_GIT, journal, trunk: () => trunk, wait: async () => {} });
     if ("stopped" in run) throw Error("setup failed");
     const items = lifecycle(run);
     const merges = merging(run, items, landings(run, items), lastly(run));

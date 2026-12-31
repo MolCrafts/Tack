@@ -316,6 +316,8 @@ git -C "$HOME/Tack" branch chief-trial HEAD
 tack spur run --provider codex --args "$(node -e '
   console.log(JSON.stringify({
     goal: "Reduce unnecessary work while preserving all checks",
+    compute: { enabled: false },
+    backends: ["cpu"],
     chief_change: {
       checkout: process.env.HOME + "/Tack",
       branch: "chief-trial",
@@ -331,8 +333,8 @@ commit cannot land. The chief gets one editing turn
 for a single commit in Spur TypeScript, a regression test and any needed
 Spur guide update. Steering turns still work in the project. Project dispatch
 continues during the change. While the chief edits, a fresh read-only agent
-can decide a parked item under the same rules. The edit and review use spare agent capacity and
-the existing budget. A single place leaves no capacity for a change.
+can decide a parked item under the same rules. The edit and review use spare
+agent capacity and the existing budget. A single place leaves no capacity for a change.
 
 Tack checks the exact commit and asks a fresh Rein reader whether it does what
 it claims and preserves every correctness, testing, permission, approval,
@@ -352,7 +354,8 @@ rules, and no advice on trial. Changed conditions leave the trial pending.
 Tack compares mean input plus output tokens or minutes per agent (at least
 five measured calls), or repairs per completed item (at least three). Calls
 without recorded token usage do not count toward a token comparison. Items
-awaiting complete suites or repair still count as unfinished. It keeps a decrease of at least 20%. Otherwise it checks and asks Rein
+awaiting complete suites or repair still count as unfinished. Tack keeps a
+decrease of at least 20%. Otherwise it checks and asks Rein
 to review the exact inverse of its own commit before advancing the branch
 again. Unrelated later work stays in place. A conflict or refusal leaves the
 reversal pending. A reversal also takes effect at the next clean build and
