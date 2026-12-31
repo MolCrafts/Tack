@@ -140,13 +140,13 @@ time, and a free place takes the next one at once (see [Many agents at once](#ma
    uses what is new once as a user would, and reads its own diff against the item. How much of that an item needs is its own
    judgment. Further backends come after the CPU path, and each is compared with it. With a [speed](#gates) to meet, the worker answers for that
    from its first version.
-5. **The quick check** of the project (`merge.check`) runs in the worktree, by program. What it finds the worker mends before anybody reads the code.
-   The worker does not run that check itself, only the tests of what it changed.
-6. **The reviewer reads the diff** once, with fresh eyes, and runs only what settles a suspicion, the tests on further
+5. **The reviewer reads the diff** once, with fresh eyes, and runs only what settles a suspicion, the tests on further
    backends, and the times where a speed is asked for.
    What it holds against the branch it commits there as a test that fails: the wrong input together with its neighbours, those the same rule
    has to refuse and those it still has to take. The worker gets the findings with these tests in its own conversation and makes them pass; a test that asks for something wrong it takes out and says why;
    the reviewer looks at that again: [two rounds](#repair-rounds) at most.
+6. **The project's check** (`merge.check`) runs in the worktree, by program, once the reviewer has nothing more to say. Until then the worker runs only
+   the tests of what it changed, and in a repair the ones that failed. What the check finds the worker mends.
 7. **The lead approves the merge**, or sends the branch back when the acceptance is not met or something that worked is broken.
    When worker and reviewer did not get there in their rounds, the lead names another way to do it, accepts what is
    sound as it is, or gives the item up.

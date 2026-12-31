@@ -402,7 +402,6 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     missing: (slugs) => slugs.filter((slug) => !there().has(slug)),
     worker: (key) => journal.worker(key),
     ...(trunk && { check: (worktree) => trunk.check(worktree) }),
-    begun: (key) => journal.begun(key),
     // Work on something that was merged a moment ago starts from the target branch: the green commit may not have it yet.
     base: (one) => (state.greenAt === undefined || one.after?.length ? branch : `${branchPrefix}green`),
     resourceHint: (slug, taskClass, backend) => {

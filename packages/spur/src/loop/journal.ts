@@ -245,11 +245,6 @@ export class Journal {
     return last !== undefined && last.at < this.from && last.at > this.started.get(key)! && this.cutOff(key) ? last.worker : undefined;
   }
 
-  /** An agent was asked for this step, whether it answered or not. */
-  begun(key: string): boolean {
-    return this.started.has(key) || this.answers.has(key);
-  }
-
   close(): void {
     if (this.file !== undefined) closeSync(this.file);
     this.file = undefined;

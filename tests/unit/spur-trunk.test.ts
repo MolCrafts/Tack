@@ -464,10 +464,10 @@ describe("merging first and testing afterwards", () => {
     expect(await w.trunk.green()).toBe(w.git("rev-parse", "dev~1"));
   });
 
-  it("runs the quick check before anybody reads the code, and has its author repair what it finds", async () => {
+  it("runs the check once the reviewer is through, has the author repair what it finds, and the reviewer look at that", async () => {
     const w = world({ a: { left: "1", right: "1" } }, { "repair-a": (tree) => (w.at(tree, "rm", "-q", "right"), w.commit("a", {}, "fix"), { status: "green", summary: "" }) });
     const run = await w.run();
-    expect(run.labels.filter((l) => l.includes("-a"))).toEqual(["impl-a", "repair-a-quick1", "review-a"]);
+    expect(run.labels.filter((l) => l.includes("-a"))).toEqual(["impl-a", "review-a", "repair-a-r1", "review-a-r1"]);
     expect(run.value.landed).toEqual(["a"]);
   });
 

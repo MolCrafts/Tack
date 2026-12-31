@@ -1,7 +1,7 @@
 /**
  * Resilience, fail-fast, minimal-rework, and race-condition regression suite for Spur:
  * R1 (culprits snapshot), R2 (draining & merge safety), R3 (sync board flush),
- * F1 (fatal env errors), F2 (stall watchdog), F3 (quick check before the review),
+ * F1 (fatal env errors), F2 (stall watchdog), F3 (a check that is not repaired),
  * F4 (host preflight + merge-refusal backpressure),
  * M1 (verified mergeQueue restore), M3 (suite cache), M4 (finished steps kept when the ledger's name changes).
  */
@@ -341,11 +341,11 @@ describe("P1 & P2: preflight, backpressure, minimal rework, and idempotent ancho
     expect(dirty.value).toMatchObject({ status: "blocked", summary: expect.stringContaining("MERGE_HEAD") });
   });
 
-  it("F3: a quick check that is not repaired stops an item before anybody reviews it or submits a job for that", async () => {
+  it("F3: a check that is not repaired stops an item before its merge", async () => {
     const w = world({ a: { left: "1", right: "1" } }, { "repair-a": () => ({ status: "red", summary: "still broken" }) });
     const run = await w.run({ backends: ["cpu", "cuda"], max_item_attempts: 1, max_repair_rounds: 1 });
     expect(run.labels).toContain("impl-a");
-    expect(run.labels.filter((label) => label.startsWith("review-"))).toEqual([]);
+    expect(run.value.landed).toEqual([]);
     expect(run.value.blocked).toMatchObject([{ slug: "a" }]);
   });
 

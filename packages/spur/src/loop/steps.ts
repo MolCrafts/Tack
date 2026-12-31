@@ -34,8 +34,6 @@ export interface StepsDeps extends Omit<Ground, "usableNames" | "remote"> {
   worker(key: string): Worker | undefined;
   /** The project's quick check of a worktree, where the run was given one. */
   check?(worktree: string): Promise<Ran>;
-  /** An agent was asked for this step before, in this run or the one it carries on. */
-  begun(key: string): boolean;
   /** Where a new branch starts: the last commit that passed every suite, or the target branch for work on something just merged. */
   base(item: Item): string;
   /** What a job of this kind should ask for, and where; "" where work runs here. */
@@ -53,7 +51,7 @@ export interface StepsDeps extends Omit<Ground, "usableNames" | "remote"> {
 
 /** Questions one step may put to its lead. */
 const QUESTIONS = 3;
-/** Slips the quick check may find in a row; a program finds them in moments, so they cost no round. */
+/** How often the project's check may fail; it costs no round of the reviewer. */
 const SLIPS = 3;
 /** The title of a speed an item missed, among what its worker repairs. */
 const SLOW = "slower than it must be";
@@ -63,7 +61,7 @@ const TIMING =
 const HOLDS =
   "PROBLEMS are only two things. acceptance: the branch does not do what the item asks; quote the words. broken: something that worked no longer does, or a test, tolerance or benchmark was loosened. Each with evidence: what you ran and what it printed, or the lines. " +
   "Everything else, however right, goes in suggestions, at most five, and is not repaired here. None is a good answer.\n" +
-  "A PROBLEM IS A TEST: commit one on the branch, where the project keeps such tests, that fails now and passes once the problem is mended; test names it with its command. One wrong input is seldom alone: try the others that the same rule decides, those it has to refuse and those it still has to take, and put them all in it, with what the item demands for each. The worker is to see the whole rule at once, not a case a round. Commit nothing else.";
+  "A PROBLEM IS A TEST: commit one on the branch, where the project keeps such tests, in the innermost layer that shows it, so that it runs without building the rest. It fails now and passes once the problem is mended; test names it with its command. One wrong input is seldom alone: try the others that the same rule decides, those it has to refuse and those it still has to take, and put them all in it, with what the item demands for each. The worker is to see the whole rule at once, not a case a round. Commit nothing else.";
 
 /** Goes on in a conversation that knows the matter; where it cannot be opened, a new agent gets the whole prompt. */
 const goingOn = (who: Worker | undefined, say: string): Pick<AgentCall, "resume"> => ({ resume: who && { ...who, say } });
@@ -78,12 +76,12 @@ const itemOf = ({ slug, kind, title, rationale, acceptance, oracle_ref, files, e
 const known = ({ builds, handover }: Work): string =>
   (builds ? `WHAT IT BUILDS ON, from those who made it: ${builds}\n\n` : "") + (handover ? `WHAT THE WORKER LEFT; it says where to look, not that it is right: ${handover}\n\n` : "");
 
-export function itemSteps({ settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, check, begun, base, resourceHint, recordResources, log, low, advice, roundsOf }: StepsDeps) {
+export function itemSteps({ settings, schemas, gates, law, branch, usable, where, runnable, remoteNote, ask, briefs, lead, missing, worker, check, base, resourceHint, recordResources, log, low, advice, roundsOf }: StepsDeps) {
   const { oracle, gpuMinSpeedup, branchPrefix, evidenceRoot, oracleSpeedup, minSpeedup } = settings;
   const forWorker = (s: Work) => `${law}\n${settings.writing}\n${settings.running}${STEP}${itemOf(s.item)}${briefs.text(s.item.area)}${known(s)}`;
   const forReviewer = (s: Work) => `${law}\n${settings.running}${STEP}${itemOf(s.item)}${briefs.text(s.item.area, true)}${known(s)}`;
-  /** The program checks every commit of a worker: nobody runs that twice. */
-  const checked = check === undefined ? "" : ` Tack runs \`${settings.merge!.check}\` on your commit right after you: do not run it, nor the complete suite.`;
+  /** The complete check is run by program, once the reviewer has nothing more to say. */
+  const checked = check === undefined ? "" : ` Tack runs \`${settings.merge!.check}\` when the reviewer is through: do not run it, nor the complete suite.`;
   const jobNote = ({ slug }: Item, taskClass: ResourceClass, backend = "cpu"): string => `${remoteNote} ${resourceHint(slug, taskClass, backend)}`;
 
   /** The speed the item is held to, "" for none. */
@@ -165,30 +163,16 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       // It stopped for something that is there now.
       ({ status, branch: its, waits_for = [] }) => status !== "blocked" || Boolean(its) || waits_for.length === 0 || (item.decision === undefined && missing(waits_for).length > 0),
     );
-    const done: Work = { ...s, impl, handover: impl?.handover || s.handover, author: worker(keyOf(s, label)) ?? retry?.author, reviewer: retry?.reviewer };
-    // Carried on behind this check, the worktree holds what a later step was doing.
-    return !green(impl) || !impl.worktree_path || begun(keyOf(s, `review-${slug}`)) ? done : quick(done, "");
+    return { ...s, impl, handover: impl?.handover || s.handover, author: worker(keyOf(s, label)) ?? retry?.author, reviewer: retry?.reviewer };
   };
 
   /** The worker repairs what was found, in its own conversation. */
   const repair = async (s: Work, mark: string, found: string): Promise<Work> => {
     const label = `repair-${s.item.slug}${mark}`;
-    const step = `REPAIR ${s.item.slug} in ${s.impl!.worktree_path} (branch ${s.impl!.branch}). ${found} Mend the cause, also where this change repeats it, and nothing else; loosen no test, tolerance or benchmark. Where a finding is wrong, leave the code and show why in summary. Run the tests named and those of what you touched, commit.${checked}${jobNote(s.item, "test")} green: mended, or shown to be wrong.`;
+    const step = `REPAIR ${s.item.slug} in ${s.impl!.worktree_path} (branch ${s.impl!.branch}). ${found} Mend the cause, also where this change repeats it, and nothing else; loosen no test, tolerance or benchmark. Where a finding is wrong, leave the code and show why in summary. While you work run only the tests named, at the end once those of what you touched; commit.${checked}${jobNote(s.item, "test")} green: mended, or shown to be wrong.`;
     const fixed = await run<Stage>(s, forWorker(s) + step, { label, phase: "Implement", schema: schemas.stage(asked(s)), ...goingOn(s.author, step) });
     if (fixed === null) throw new Error("no answer at repair");
     return { ...s, mended: fixed.summary, handover: fixed.handover || s.handover, author: worker(keyOf(s, label)) ?? s.author, fault: green(fixed) ? undefined : `repair: ${fixed.summary}` };
-  };
-
-  /** The project's own quick check, by program; what it finds the worker mends. */
-  const quick = async (s: Work, mark: string): Promise<Work> => {
-    let now = s;
-    for (let slip = 1; check !== undefined && now.fault === undefined; slip += 1) {
-      const ran = await check(now.impl!.worktree_path!);
-      if (ran.ok) break;
-      if (slip > SLIPS || low()) return { ...now, fault: `quick check: ${ran.output}` };
-      now = await repair(now, `${mark}-quick${slip}`, `The project's quick check fails: ${ran.output}`);
-    }
-    return now;
   };
 
   /** The reviewer looks at the branch as it is now; `open` is what it held against it last time, `again` why it looks at the same code once more. */
@@ -202,7 +186,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       `SPEED: ${speed}. The worker measured ${JSON.stringify({ backends: impl.backends, t_oracle_s: impl.t_oracle_s, oracle_threads: impl.oracle_threads })}. Time it on ${benchmarkOf(item)} at that size${item.kind === "perf" ? `, and ${branch} too (t_before_s)` : ""}; a slow time never makes the status red, Tack judges it. ${TIMING}`;
     const step = [
       `REVIEW ${item.slug} in ${impl.worktree_path} (branch ${impl.branch}, against ${branch}). You wrote none of it, and mend none of it. The worker's summary: ${impl.summary || "none"}`,
-      `Read the diff and what it touches, once, and look for what is wrong: a demand of the item that is not met, input from practice that goes wrong, something that worked and no longer does. Run what settles a suspicion${devicesOf(s).some((name) => runnable.includes(name)) ? `, and its tests on ${required.filter((name) => runnable.includes(name)).join(" and ")}` : ""}, not what the worker ran already: ${JSON.stringify(impl.test_commands ?? "nothing it named")}${check === undefined ? "" : ", nor the project's quick check, which passed on this commit"}.`,
+      `Read the diff and what it touches, once, and look for what is wrong: a demand of the item that is not met, input from practice that goes wrong, something that worked and no longer does. Run what settles a suspicion${devicesOf(s).some((name) => runnable.includes(name)) ? `, and its tests on ${required.filter((name) => runnable.includes(name)).join(" and ")}` : ""}, not what the worker ran already: ${JSON.stringify(impl.test_commands ?? "nothing it named")}${check === undefined ? "" : ", nor the project's check, which Tack runs after you"}.`,
       times,
       HOLDS,
       `green: nothing you ran failed; red: a test or the accuracy fails, as problems says.${jobNote(item, "verify", devicesOf(s)[0])}`,
@@ -214,12 +198,13 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
     return { ...s, review, reviewer: worker(keyOf(s, label)) ?? s.reviewer, checked: review?.head_sha ?? s.checked, ...(review && { fault: gates.reviewFault(required, review), speed: gates.speedVerdict(item, required, review) }) };
   };
 
-  /** Worker and reviewer, back and forth, until nothing holds the branch up or its rounds are used up. */
+  /** Worker and reviewer, back and forth, until nothing holds the branch up or its rounds are used up; then the project's whole check, once. */
   const settled = async (start: Work, tag = ""): Promise<Work> => {
     if (!green(start.impl) || start.fault !== undefined) return start;
     const { item } = start;
     let now = await reviewed(start, tag, []);
     let timedAgain = false;
+    let slips = 0;
     for (let round = 1; ; round += 1) {
       const { review, fault, speed, repairs = 0 } = now;
       if (!review || review.status === "blocked" || gates.usedForbidden(review.test_commands)) return now;
@@ -235,12 +220,22 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
       }
       const open: Problem[] = ok || unfair ? shown : [...shown, { title: SLOW, kind: "acceptance", where: benchmarkOf(item), evidence: note, expected: speedOf(now), test: "" }];
       now = { ...now, open };
-      if ((fault === undefined && open.length === 0) || repairs >= roundsOf(item) || low()) return now;
-      log(`${item.slug}: to repair: ${[fault, ...open.map(({ title }) => title)].filter(Boolean).join("; ")}`);
-      const mended = await repair({ ...now, repairs: repairs + 1 }, mark, `The reviewer found: ${fault ? `${fault}. ` : ""}${open.length > 0 ? `${JSON.stringify(open)} Its tests are on your branch and say all that is wanted: make them pass and weaken none. One that asks for something wrong you take out, and show in summary why.` : ""}`);
-      const passed = begun(keyOf(now, `review-${item.slug}${mark}`)) ? mended : await quick(mended, mark);
-      if (passed.fault !== undefined) return passed;
-      now = await reviewed(passed, mark, open);
+      const held = fault !== undefined || open.length > 0;
+      let found: string;
+      if (held) {
+        if (repairs >= roundsOf(item) || low()) return now;
+        log(`${item.slug}: to repair: ${[fault, ...open.map(({ title }) => title)].filter(Boolean).join("; ")}`);
+        found = `The reviewer found: ${fault ? `${fault}. ` : ""}${open.length > 0 ? `${JSON.stringify(open)} Its tests are on your branch and say all that is wanted: make them pass and weaken none. One that asks for something wrong you take out, and show in summary why.` : ""}`;
+      } else {
+        const ran = await check?.(now.impl!.worktree_path!);
+        if (ran === undefined || ran.ok) return now;
+        slips += 1;
+        if (slips > SLIPS || low()) return { ...now, fault: `the project's check: ${ran.output}` };
+        found = `The project's check fails: ${ran.output}`;
+      }
+      const mended = await repair({ ...now, repairs: held ? repairs + 1 : repairs }, mark, found);
+      if (mended.fault !== undefined) return mended;
+      now = await reviewed(mended, mark, open);
     }
   };
 
