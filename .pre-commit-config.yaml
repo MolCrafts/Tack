@@ -1,17 +1,24 @@
-# Layered, speed-budgeted git hooks for Tack (mirrors .githooks/ and CI).
-# - pre-commit / pre-merge-commit (<= 5s): fast static checks scoped to touched files.
-# - pre-push (<= 45s): affected-only workspace build + affected unit test subset (never full suite / browser).
-# Evolution rule: promote a CI failure here only after >= 2 occurrences AND only if deterministic and < 2s;
-# prefer enabling an existing linter rule over adding a new hook process, and retire stale hooks regularly.
+# On commit and merge: hygiene, lint and types of the staged files. On push: the same,
+# then every check of .github/ci.toml. GitHub repeats them.
 default_install_hook_types: [pre-commit, pre-merge-commit, pre-push]
-default_stages: [pre-commit, pre-merge-commit]
+default_stages: [pre-commit, pre-merge-commit, pre-push]
+
+# The fixtures are files as other tools write them.
+exclude: ^tests/fixtures/
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c
+    rev: v6.0.0
     hooks:
       - id: check-merge-conflict
+      - id: check-toml
+      - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: detect-private-key
+      - id: mixed-line-ending
       - id: check-yaml
+        args: [--unsafe]  # cordis reads the tag !!js
       - id: check-json
       - id: check-added-large-files
         args: [--maxkb=1024]
@@ -20,6 +27,16 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
         exclude: '^package-lock\.json$'
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.12.0.1
+    hooks:
+      - id: shellcheck
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
 
   - repo: local
     hooks:
@@ -43,10 +60,11 @@ repos:
         pass_filenames: false
         files: '\.(?:ts|tsx|js|jsx|mjs)$|^tsconfig.*\.json$'
 
-      - id: affected-tests
-        name: affected packages build & unit tests
-        entry: node scripts/check-affected.ts
+      - id: molci
+        name: molci push
+        entry: molci push
         language: system
         pass_filenames: false
         always_run: true
+        verbose: true
         stages: [pre-push]

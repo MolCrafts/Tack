@@ -1,7 +1,0 @@
-#!/bin/sh
-# Every commit, a merge included, passes fast staged hygiene, linter and type check (<= 5s).
-# `npm run setup` turns this on; by hand: git config core.hooksPath .githooks
-node scripts/check-hygiene.ts --staged || exit $?
-npm run -s lint & lint=$!
-npm run -s typecheck; types=$?
-wait $lint && exit $types
