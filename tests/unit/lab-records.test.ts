@@ -40,6 +40,15 @@ describe("a project's own files", () => {
     writeFileSync(join(target.dir, "run.jsonl"), "{}\n");
     expect(git(code, "status", "--porcelain")).toBe("");
 
+    // A worktree has a file where a checkout has its .git directory.
+    git(code, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first");
+    writeFileSync(join(code, ".git", "info", "exclude"), "");
+    const tree = join(temp(), "tree");
+    git(code, "worktree", "add", "-q", tree);
+    hideRecords(tree);
+    openWorkspace(tree).project("p");
+    expect(git(tree, "status", "--porcelain")).toBe("");
+
     for (const ignore of ["# molab workspace history.\n.molab/\n", "dist/\n\n# Added by molab: managed rules this file was missing.\n.molab/\n"]) {
       const lab = temp();
       git(lab, "init", "-q");
