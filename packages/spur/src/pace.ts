@@ -3,60 +3,34 @@
  * what was merged and when, and what the open items wait for. A run that was
  * stopped and carried on counts as one, from its first start.
  */
-import { noFacts, type ItemFact } from "./facts.js";
-import type { RunBoard, RunView } from "./runs.js";
+import { type ItemFact, noFacts } from "./facts.js";
 import { placesOf } from "./limit.js";
-import { runStats, together } from "./stats.js";
+import type { RunBoard, RunView } from "./runs.js";
+import { atOnce, endOf, mergesOf, MIN, round, spansOf, sum } from "./stats.js";
 
-const MIN = 60_000;
 /** Minutes one bar may stand for. */
 const STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
 const MOST_SLICES = 48;
 
-export interface Waiting {
-  why: string;
-  items: { slug: string; since: string; for?: string }[];
-}
-
-export interface Pace {
-  from: number;
-  to: number;
-  /** How often it was carried on. */
-  restarts: number;
-  /** `lastHour`: at the same time, on average. */
-  agents: { now: number; places: number; lastHour: number };
-  /** `perHour`: over the hours the run was going. */
-  merged: { total: number; lastHour: number; perHour: number; hours: number };
-  sliceMin: number;
-  /** Agents at work on average, and items merged, in each `sliceMin` from `from` on. */
-  slices: { agents: number; merged: number }[];
-  /** The most first. Of a run that ended: where its open items stood. */
-  waiting: Waiting[];
-}
+export type Pace = ReturnType<typeof pace>;
 
 /** The run with those it carries on, oldest first. */
 export function chainOf(board: Pick<RunBoard, "list">, run: RunView): RunView[] {
-  const before = new Map(board.list().flatMap((one) => (one.resumedAs === undefined ? [] : [[one.resumedAs, one] as const])));
-  const chain = [run];
-  for (let one = before.get(run.id); one !== undefined && !chain.includes(one); one = before.get(one.id)) chain.unshift(one);
-  return chain;
+  const before = board.list().find((one) => one.resumedAs === run.id);
+  return before === undefined ? [run] : [...chainOf(board, before), run];
 }
 
 /** Since when an item is in its state: a restart says every state anew, so as far back as the runs before ended in the same one. */
 function sinceOf(chain: readonly RunView[], { slug, state, since }: ItemFact): string {
-  let first = since;
-  for (const one of chain.slice(0, -1).reverse()) {
-    const before = one.facts?.items[slug];
-    if (before?.state !== state) break;
-    first = before.since;
-  }
-  return first;
+  const before = chain.slice(0, -1).map((run) => run.facts?.items[slug]);
+  return before[before.findLastIndex((item) => item?.state !== state) + 1]?.since ?? since;
 }
 
-function waitingOf(chain: readonly RunView[]): Waiting[] {
+/** What the open items wait for, the most first. Of a run that ended: where they stood. */
+function waitingOf(chain: readonly RunView[]) {
   const run = chain.at(-1)!;
   const { items, waits } = run.facts ?? noFacts();
-  const files = new Map(waits.flatMap((wait) => (wait.kind === "file" && wait.to === undefined ? [[wait.slug, wait.path!] as const] : [])));
+  const files = new Map(waits.flatMap((wait) => (wait.kind === "file" && wait.to === undefined ? [[wait.slug, wait.path] as const] : [])));
   const busy = new Set(run.agents.flatMap((agent) => (agent.outcome === "running" ? [agent.item] : [])));
   const why = ({ slug, state, asks }: ItemFact): string | undefined => {
     if (state === "queued") return files.has(slug) ? "A file another item is changing" : "A free agent";
@@ -66,51 +40,34 @@ function waitingOf(chain: readonly RunView[]): Waiting[] {
     if (state === "parked") return asks ? "A decision" : "Another item";
     return undefined;
   };
-  const known = Object.values(items);
-  return [...Map.groupBy(known, why)]
-    .flatMap(([reason, own]) => (reason === undefined ? [] : [{ why: reason, items: own.map((item) => ({ slug: item.slug, since: sinceOf(chain, item), ...(item.state === "queued" && files.has(item.slug) && { for: files.get(item.slug)! }) })).sort((a, b) => a.since.localeCompare(b.since)) }]))
+  return [...Map.groupBy(Object.values(items), why)]
+    .flatMap(([reason, own]) => (reason === undefined ? [] : [{ why: reason, items: own.map((item) => ({ slug: item.slug, since: sinceOf(chain, item), for: item.state === "queued" ? files.get(item.slug) : undefined })).sort((a, b) => a.since.localeCompare(b.since)) }]))
     .sort((a, b) => b.items.length - a.items.length);
 }
 
-/** When each item was merged. One that an earlier part merged and a later one took out again does not count. */
-export function mergesOf(chain: readonly RunView[]): Map<string, number> {
-  const last = chain.at(-1)!.facts?.items ?? {};
-  return new Map(chain.flatMap((one) => Object.values(one.facts?.items ?? {})).flatMap(({ slug, mergedAt: at }) => (at === undefined || (last[slug] ?? { state: "merged" }).state !== "merged" ? [] : [[slug, Date.parse(at)] as const])));
-}
-
-export function pace(chain: readonly RunView[], now: number = Date.now()): Pace {
+export function pace(chain: readonly RunView[], now: number = Date.now()) {
   const run = chain.at(-1)!;
-  const endOf = (one: RunView) => (one.endedAt === undefined ? now : Date.parse(one.endedAt));
   const from = Date.parse(chain[0]!.startedAt);
-  const to = Math.max(endOf(run), from + 1);
-
+  const to = Math.max(endOf(run, now), from + 1);
+  const spans = chain.flatMap((one) => spansOf(one, now));
   const merges = [...mergesOf(chain).values()];
-  const hours = chain.reduce((sum, one) => sum + endOf(one) - Date.parse(one.startedAt), 0) / (60 * MIN);
-  const round = (value: number) => Math.round(value * 10) / 10;
+  /** The time the run was going. */
+  const hours = sum(chain, (one) => endOf(one, now) - Date.parse(one.startedAt)) / (60 * MIN);
 
-  const sliceMin = STEPS.find((step) => (to - from) / (step * MIN) <= MOST_SLICES) ?? Math.ceil((to - from) / MOST_SLICES / MIN);
+  const sliceMin = STEPS.find((step) => (to - from) / (step * MIN) <= MOST_SLICES) ?? STEPS.at(-1)!;
   const size = sliceMin * MIN;
-  const slices = Array.from({ length: Math.ceil((to - from) / size) }, () => ({ agents: 0, merged: 0 }));
-  const at = (time: number) => Math.min(slices.length - 1, Math.max(0, Math.floor((time - from) / size)));
-  for (const time of merges) slices[at(time)]!.merged += 1;
-  for (const one of chain) {
-    for (const agent of one.agents) {
-      const [start, end] = [Date.parse(agent.startedAt), agent.endedAt === undefined ? endOf(one) : Date.parse(agent.endedAt)];
-      for (let i = at(start); i <= at(end); i += 1) {
-        const [low, high] = [from + i * size, Math.min(to, from + (i + 1) * size)];
-        slices[i]!.agents += Math.max(0, Math.min(end, high) - Math.max(start, low)) / Math.max(high - low, 1);
-      }
-    }
-  }
-  const { agents } = runStats(together(chain), now);
+  const slices = Array.from({ length: Math.ceil((to - from) / size) }, (_, i) => ({ agents: round(atOnce(spans, from + i * size, Math.min(to, from + (i + 1) * size))), merged: 0 }));
+  for (const time of merges) slices[Math.min(slices.length - 1, Math.floor((time - from) / size))]!.merged += 1;
   return {
     from,
     to,
-    restarts: chain.length - 1,
-    agents: { now: agents.now, places: placesOf(run), lastHour: agents.lastHour },
+    /** `lastHour`: at the same time, on average. */
+    agents: { now: run.agents.filter(({ outcome }) => outcome === "running").length, places: placesOf(run), lastHour: round(atOnce(spans, Math.max(from, to - 60 * MIN), to)) },
+    /** `perHour`: over the hours the run was going. */
     merged: { total: merges.length, lastHour: merges.filter((time) => time >= to - 60 * MIN).length, perHour: round(merges.length / Math.max(hours, 1 / 60)), hours: round(hours) },
     sliceMin,
-    slices: slices.map((slice) => ({ ...slice, agents: round(slice.agents) })),
+    /** Agents at work on average, and items merged, in each `sliceMin` from `from` on. */
+    slices,
     waiting: waitingOf(chain),
   };
 }

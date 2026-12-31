@@ -91,8 +91,6 @@ export interface RunFacts {
   reports?: { at: string; text: string }[];
   /** When a further attempt at an item began. */
   retries: string[];
-  /** Live dynamic dependency graph (`slug -> prerequisite slugs`), present once dependencies exist. */
-  deps?: Record<string, string[]>;
   /** Live control state for pause/unpause and stop policies. */
   paused?: boolean;
   pauseMode?: PauseMode;
@@ -137,64 +135,56 @@ const RULING_CHARS = 600;
 
 export const noFacts = (): RunFacts => ({ backends: [], areas: [], round: 0, items: {}, waits: [], retries: [] });
 
+const appended = <T>(list: readonly T[] | undefined, one: T, most = Infinity): T[] => [...(list ?? []), one].slice(-most);
+const short = (text: string) => (text.length > RULING_CHARS ? `${text.slice(0, RULING_CHARS)}…` : text);
+
 export function apply(facts: RunFacts, said: Fact, at: string): void {
   switch (said.fact) {
-    case "setup": {
-      const { fact: _, ...setup } = said;
-      Object.assign(facts, setup);
+    case "setup":
+    case "census":
+    case "areas":
+    case "control": {
+      const { fact, ...change } = said;
+      Object.assign(facts, fact === "control" && { pauseMode: undefined }, change);
       return;
     }
-    case "census":
-      facts.round = said.round;
-      return;
-    case "areas":
-      facts.areas = said.areas;
-      return;
     case "report":
-      facts.reports = [...(facts.reports ?? []), { at, text: said.text }].slice(-REPORTS);
+      facts.reports = appended(facts.reports, { at, text: said.text }, REPORTS);
       return;
     case "ruling": {
       const { fact: _, ...ruling } = said;
-      const short = (text: string) => (text.length > RULING_CHARS ? `${text.slice(0, RULING_CHARS)}…` : text);
-      facts.rulings = [...(facts.rulings ?? []), { ...ruling, at, text: short(ruling.text), ...(ruling.asked !== undefined && { asked: short(ruling.asked) }) }].slice(-RULINGS);
+      facts.rulings = appended(facts.rulings, { ...ruling, at, text: short(ruling.text), asked: ruling.asked && short(ruling.asked) }, RULINGS);
       return;
     }
-    case "control":
-      if (said.paused !== undefined) facts.paused = said.paused;
-      if (said.pauseMode !== undefined) facts.pauseMode = said.pauseMode;
-      else if (said.paused === false) delete facts.pauseMode;
-      if (said.stopPolicy !== undefined) facts.stopPolicy = said.stopPolicy;
-      return;
     case "suite":
-      facts.suite = { commit: said.commit, ok: said.ok, at, ...(said.minutes !== undefined && { minutes: said.minutes }) };
+      facts.suite = { commit: said.commit, ok: said.ok, at, minutes: said.minutes };
       return;
     case "outside":
       facts.outside = [...(facts.outside ?? []), ...said.commits];
       return;
     case "places":
-      facts.places = [...(facts.places ?? []), { at, size: said.size }];
+      facts.places = appended(facts.places, { at, size: said.size });
       return;
     case "jobs": {
+      const { running, queued } = said;
       const last = facts.jobs?.at(-1);
-      if (last?.running !== said.running || last.queued !== said.queued) facts.jobs = [...(facts.jobs ?? []), { at, running: said.running, queued: said.queued }].slice(-JOB_SAMPLES);
+      if (last?.running !== running || last.queued !== queued) facts.jobs = appended(facts.jobs, { at, running, queued }, JOB_SAMPLES);
       return;
     }
     case "waiting":
       facts.waits.push({ kind: "file", slug: said.slug, path: said.path, from: at });
       return;
     case "item": {
-      const { fact: _, slug, earlier = false, ...change } = said;
+      const { fact: _, slug, earlier, ...change } = said;
       const old = facts.items[slug] ?? { slug, backends: [], round: 0, state: "queued", since: at, attempt: 1, speeds: [], needs: {} };
-      const item: ItemFact = { ...old, ...change, ...(change.state !== undefined && { since: at }) };
-      // Taken out of the target branch again: it is not merged any more.
-      if (change.state !== undefined && change.state !== "merged") delete item.mergedAt;
-      // Moving off `parked` without explicitly asking again clears any prior question flag.
-      if (change.state !== undefined && change.state !== "parked" && change.asks === undefined) delete item.asks;
+      const item: ItemFact = { ...old, ...change };
       facts.items[slug] = item;
-      if (change.after !== undefined) {
-        if (change.after.length > 0) (facts.deps ??= {})[slug] = [...change.after];
-        else if (facts.deps !== undefined) delete facts.deps[slug];
-      }
+      if (change.state === undefined) return;
+      item.since = at;
+      // Taken out of the target branch again: it is not merged any more.
+      if (change.state !== "merged") delete item.mergedAt;
+      // Moving off `parked` without explicitly asking again clears any prior question flag.
+      if (change.state !== "parked" && change.asks === undefined) delete item.asks;
       if (change.state === "writing") {
         const wait = facts.waits.findLast((one) => one.kind === "file" && one.slug === slug && one.to === undefined);
         if (wait !== undefined) wait.to = at;

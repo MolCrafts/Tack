@@ -609,7 +609,7 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
       // Prerequisite `firstSlug` must be implemented and merged before `secondSlug`.
       expect(implOrder).toEqual([firstSlug, secondSlug]);
       expect(run.value.landed).toEqual([firstSlug, secondSlug]);
-      expect(run.facts.deps?.[secondSlug]).toEqual([firstSlug]);
+      expect(run.facts.items[secondSlug]!.after).toEqual([firstSlug]);
       expect((run.value as unknown as { dependencies?: Record<string, string[]> }).dependencies).toEqual({ [secondSlug]: [firstSlug] });
 
       // Verify external card details on GitHub / Plane explicitly name the prerequisite + its tracker ref AND preserve human prose.
@@ -736,7 +736,8 @@ describe("Dynamic dependency graph and external card prerequisite sync", () => {
 
 describe("Pareto resource brain and log-driven allocation", () => {
   const defaults = { cpus: 16, memoryGib: 64, gpus: 1, timeLimit: 7200 };
-  const defaultPoint = { cpus: 16, memory_gib: 64, gpus: 1, time_limit_seconds: 7200 };
+  /** A question of the loop where nothing is known of any machine. */
+  const query = { slug: "a", taskClass: "build" as const, backend: "cpu", clusters: [], clusterLoad: new Map<string, ClusterStatus>(), items: 0, defaults };
 
   it("parses raw molq status JSON, GNU time metrics, OOM, and GPU idle logs accurately", () => {
     const oom = parseResourceLog(
@@ -754,7 +755,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
           ended_at: "2026-12-30T00:02:15Z",
         }),
       },
-      { slug: "df-mp2", phase: "Implement", backend: "cpu", cluster: "gpu-a", defaults: defaultPoint },
+      { slug: "df-mp2", phase: "Implement", cluster: "gpu-a", defaults },
     );
     expect(oom.outcome).toBe("oom");
     expect(oom.queueS).toBe(45);
@@ -768,7 +769,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
         gpus: 1,
         raw_log_excerpt: "Maximum resident set size (kbytes): 10485760\nPercent of CPU this job got: 18%\ngpu_util=0% watchdog verdict: idle",
       },
-      { slug: "df-mp2", phase: "Review", backend: "cpu", cluster: "gpu-a", defaults: defaultPoint },
+      { slug: "df-mp2", phase: "Review", cluster: "gpu-a", defaults },
     );
     expect(gnu.peakRssGib).toBe(10);
     expect(gnu.cpuUtilPct).toBe(18);
@@ -781,20 +782,20 @@ describe("Pareto resource brain and log-driven allocation", () => {
 
     // 1. Nothing measured: a job gets its share of the machine, as many as work there now or will.
     const free = new Map<string, ClusterStatus>([["c1", { running: 0, queued: 0, open: true, cpus: 120, memoryGib: 240 }]]);
-    const cold = (items: number) => alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], clusterLoad: free, items, defaults });
+    const cold = (items: number) => alloc.recommend({ ...query, clusters: ["c1"], clusterLoad: free, items });
     expect(cold(1)).toMatchObject({ basis: "share", point: { cpus: 120, memory_gib: 240, gpus: 0 } });
     expect(cold(5).point).toMatchObject({ cpus: 24, memory_gib: 48 });
 
     // 2. OOM at 16 GiB: half of what is left up to the 64 GiB there are is added.
-    alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 8, memory_gib: 16, gpus: 0, exit_code: 137, raw_log_excerpt: "oom-kill" }], defaults);
-    const afterOom = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], defaults });
+    alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 8, memory_gib: 16, gpus: 0, raw_log_excerpt: "oom-kill" }], defaults);
+    const afterOom = alloc.recommend({ ...query, clusters: ["c1"] });
     expect(afterOom.basis).toBe("oom_recovery");
     expect(afterOom.minMemoryGib).toBe(40);
     expect(afterOom.point.memory_gib).toBeGreaterThanOrEqual(40);
 
     // 3. A run that says how busy its cores were gives the size at the knee (100 s on one core, 322 core s that divide), and keeps the memory floor.
-    alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 16, memory_gib: 32, gpus: 0, queue_s: 5, run_s: 120, peak_rss_gib: 18, cpu_util_pct: 22, outcome: "ok" }], defaults);
-    const downsize = alloc.recommend({ slug: "s1", taskClass: "build", backend: "cpu", clusters: ["c1"], defaults });
+    alloc.ingestStep("s1", "Implement", [{ task_class: "build", backend: "cpu", cluster: "c1", cpus: 16, memory_gib: 32, gpus: 0, queue_s: 5, run_s: 120, peak_rss_gib: 18, raw_log_excerpt: "cpu_util=22%", outcome: "ok" }], defaults);
+    const downsize = alloc.recommend({ ...query, clusters: ["c1"] });
     expect(downsize.basis).toBe("scaling");
     expect(downsize.point.cpus).toBe(3);
     expect(downsize.point.memory_gib).toBeGreaterThanOrEqual(40);
@@ -808,8 +809,8 @@ describe("Pareto resource brain and log-driven allocation", () => {
 
     // 5. GPU idle sheds GPU for non-GPU task classes; cluster choice avoids bad/slow cluster.
     const alloc2 = new ParetoAllocator();
-    alloc2.ingestStep("s3", "Implement", [{ task_class: "test", backend: "cpu", cluster: "gpu-slow", cpus: 8, memory_gib: 16, gpus: 1, run_s: 60, gpu_util_pct: 0, outcome: "gpu_idle" }], defaults);
-    expect(alloc2.recommend({ slug: "s3", taskClass: "test", backend: "cpu", defaults }).point.gpus).toBe(0);
+    alloc2.ingestStep("s3", "Implement", [{ task_class: "test", backend: "cpu", cluster: "gpu-slow", cpus: 8, memory_gib: 16, gpus: 1, run_s: 60, raw_log_excerpt: "gpu_util=0%" }], defaults);
+    expect(alloc2.recommend({ ...query, taskClass: "test", backend: undefined }).point.gpus).toBe(0);
 
     const load = new Map<string, ClusterStatus>([
       ["cluster-a", { running: 2, queued: 1, open: true }],
@@ -837,11 +838,11 @@ describe("Pareto resource brain and log-driven allocation", () => {
 
   it("works out from wall and CPU time how many cores pay, one that nobody tried included, within the machine's share", () => {
     // Ordinary logs only, and the whole project's: what one item's build said sizes the next one's.
-    const report = (slug: string, cpus: number, wall: number, cpu: string) => ({ slug, entry: { task_class: "build" as const, backend: "cpu", cluster: "m", cpus, memory_gib: 24, gpus: 0, exit_code: 0, raw_log_excerpt: `SPUR_USE wall_s=${wall}\n0m0.004s 0m0.002s\n${cpu}` } });
+    const report = (slug: string, cpus: number, wall: number, cpu: string) => ({ slug, entry: { task_class: "build" as const, backend: "cpu", cluster: "m", cpus, memory_gib: 24, gpus: 0, raw_log_excerpt: `SPUR_USE wall_s=${wall}\n0m0.004s 0m0.002s\n${cpu}` } });
     const recommend = (one: ReturnType<typeof report>, live: Partial<ClusterStatus> = {}, taskClass: "build" | "bench" = "build") => {
       const alloc = new ParetoAllocator();
       alloc.ingestStep(one.slug, "Implement", [{ ...one.entry, task_class: taskClass }], defaults);
-      return alloc.recommend({ slug: "another", taskClass, backend: "cpu", clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400, ...live }]]), defaults });
+      return alloc.recommend({ ...query, taskClass, clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400, ...live }]]) });
     };
     // 8 cores for 110 s used 810 core seconds: 10 s on one core and 800 that divide, the knee is at 80. Nobody waits: the whole share, the fastest.
     const wide = report("wide", 8, 110, "13m0.000s 0m30.000s");
@@ -855,12 +856,12 @@ describe("Pareto resource brain and log-driven allocation", () => {
     // A job that kept its one core busy asks for more the next time: one core is no dead end.
     expect(recommend(report("full", 1, 7000, "115m0.000s 1m0.000s"), { running: 5, queued: 2 }).point.cpus).toBeGreaterThan(20);
     // A timing takes the threads the project sets for its benchmark: no number of ours stands in its place.
-    const words = new ParetoAllocator().promptBlock({ slug: "a", taskClass: "bench", backend: "cpu", defaults });
+    const words = new ParetoAllocator().promptBlock({ ...query, taskClass: "bench" });
     expect(words).toContain("cpus=<the threads the project sets for the benchmark>");
     // It holds its place for long: the memory of its threads, not a share of the machine.
     expect(words).toContain("memory_gib=<4 for each of its threads>");
     // A verifier times too.
-    const verifier = (taskClass: "verify" | "bench") => new ParetoAllocator().promptBlock({ slug: "a", taskClass, backend: "cpu", defaults, clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400 }]]) });
+    const verifier = (taskClass: "verify" | "bench") => new ParetoAllocator().promptBlock({ ...query, taskClass, clusters: ["m"], clusterLoad: new Map([["m", { running: 0, queued: 0, open: true, cpus: 168, memoryGib: 400 }]]) });
     expect(verifier("verify")).toContain("A job with fewer cores asks for memory_gib = 3 for each of its threads.");
     // Its tests run beside its timing: on an empty machine they leave room for it, and do not wait until it ends.
     expect(verifier("verify")).toContain("cpus=84, memory_gib=200");
@@ -901,7 +902,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
               queue_s: 4,
               run_s: 38,
               peak_rss_gib: 19,
-              cpu_util_pct: 78,
+              raw_log_excerpt: "cpu_util=78%",
               outcome: "ok",
             },
           ],
@@ -933,7 +934,7 @@ describe("Pareto resource brain and log-driven allocation", () => {
     // The journal and the file tell of the same jobs: each counts once.
     expect(new ParetoAllocator(Journal.open("run3", { dir, from: "run1" }).past().resources, { logPath: join(dir, ".tack", "spur", "resources.jsonl") }).all()).toHaveLength(2);
     const again = new ParetoAllocator();
-    const entry = { task_class: "build" as const, backend: "cpu", cpus: 4, run_s: 9, cpu_util_pct: 50, note: "first build" };
+    const entry = { task_class: "build" as const, backend: "cpu", cpus: 4, run_s: 9, raw_log_excerpt: "cpu_util=50%" };
     expect(again.ingestStep("a", "Implement", [entry], defaults)).toHaveLength(1);
     // The answer of a finished step, given again after a restart.
     expect(again.ingestStep("a", "Implement", [entry], defaults)).toHaveLength(0);

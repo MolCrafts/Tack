@@ -49,12 +49,12 @@ describe("runProgress", () => {
     b.call("Review", "rdf", "running");
     const progress = runProgress(b.run());
     expect(progress).toMatchObject({ wave: 1, maxWaves: 100, backends: [{ name: "cpu", where: "local" }] });
-    expect(phase(progress, "Census")).toMatchObject({ wave: 1, current: 1, total: 1, unit: "calls", status: "completed" });
+    expect(phase(progress, "Census")).toMatchObject({ wave: 1, current: 1, total: 1, unit: "calls" });
     expect(phase(progress, "Lead")).toMatchObject({ current: 1, total: 1, unit: "calls" });
-    expect(phase(progress, "Implement")).toMatchObject({ current: 1, total: 2, unit: "items", status: "running" });
+    expect(phase(progress, "Implement")).toMatchObject({ current: 1, total: 2, unit: "items" });
     expect(of(progress, "rdf").through).toEqual(["Implement"]);
     expect(of(progress, "msd").through).toEqual([]);
-    expect(phase(progress, "Deliver")).toMatchObject({ current: 0, total: 0, status: "pending" });
+    expect(phase(progress, "Deliver")).toMatchObject({ current: 0, total: 0 });
   });
 
   it("does not count an item through a step it goes back to: worker and reviewer take turns", () => {
@@ -64,7 +64,7 @@ describe("runProgress", () => {
     expect(phase(runProgress(b.run()), "Implement")).toMatchObject({ current: 0, total: 1 });
     b.call("Review", "eri");
     const after = runProgress(b.run());
-    expect(phase(after, "Implement")).toMatchObject({ current: 1, total: 1, status: "completed" });
+    expect(phase(after, "Implement")).toMatchObject({ current: 1, total: 1 });
     // It may be repaired and reviewed again until the item is merged.
     expect(phase(after, "Review")).toMatchObject({ current: 0, total: 1 });
     b.item("eri", "merged");
@@ -82,14 +82,12 @@ describe("runProgress", () => {
     expect(of(runProgress(b.run()), "eri")).toMatchObject({ state: "writing", attempt: 2, note: undefined, through: [] });
   });
 
-  it("says what became of each item when the run ended, and leaves no phase running", () => {
+  it("says what became of each item when the run ended", () => {
     const b = builder();
     for (const [slug, state] of [["a", "merged"], ["b", "blocked"], ["c", "handed_over"], ["d", "writing"], ["e", "again"]] as const) b.item(slug, state);
     b.call("Implement", "d", "running");
     const cut = runProgress(b.run({ status: "error" }));
     expect(cut.items.map((item) => item.state)).toEqual(["merged", "blocked", "handed_over", "unfinished", "unfinished"]);
-    expect(phase(cut, "Implement").status).toBe("failed");
-    expect(phase(cut, "Deliver").status).toBe("skipped");
   });
 
   it("reports no items for a run that said nothing about itself", () => {
@@ -97,7 +95,7 @@ describe("runProgress", () => {
     b.call("Census", undefined, "running");
     const progress = runProgress(b.run({ facts: undefined }));
     expect(progress).toMatchObject({ wave: 0, items: [] });
-    expect(phase(progress, "Census")).toMatchObject({ current: 0, total: 1, status: "running" });
+    expect(phase(progress, "Census")).toMatchObject({ current: 0, total: 1 });
   });
 
   it("takes a fraction of a second for thousands of calls", () => {

@@ -138,11 +138,11 @@ describe("a run's journal", () => {
     expect(text).toContain("200k read (80% from the cache, 40k new)");
   });
 
-  it("still has the times of a journal that an older Tack wrote", () => {
+  it("has the times of agents that say nothing about their inside, and of none that a restart cut off", () => {
     const p = profileOf([
       { at: at(0), e: "run", v: 1, run: "one" },
       { at: at(1), e: "begin", key: "a/0/impl-a" },
-      { at: at(6), e: "answer", key: "a/0/impl-a", value: {} },
+      spent(6, "impl-a", 300_000, { profile: undefined }),
       { at: at(6), e: "begin", key: "a/0/review-a" },
       { at: at(7), e: "run", v: 1, run: "two", from: "one" },
     ]);

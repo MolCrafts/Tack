@@ -1,15 +1,17 @@
 /**
- * Spur's resource brain: `molq` only submits jobs and captures raw streams,
- * while Spur reads the logs of the ordinary jobs, the whole project's, to learn the Pareto frontier of
- * `(wall_latency = queue + run, compute_cost)` per task class & backend.
+ * How large the next compute job should be. molq only submits jobs; spur reads
+ * the logs of the ordinary ones, the whole project's, and learns from them what
+ * each kind of work really used. Nothing here is a number of ours.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { pickCluster, pressures, type ClusterStatus } from "./throttle.js";
+import { readLines } from "../load.js";
+import { sum } from "../stats.js";
+import { type ClusterStatus, pickCluster, pressures } from "./throttle.js";
 import type { ResourceLogEntry } from "./types.js";
 
 export type ResourceClass = "build" | "test" | "bench" | "verify" | "port" | "custom";
-export type ResourceOutcome = "ok" | "oom" | "timeout" | "gpu_idle" | "overqueued" | "failed";
+type Outcome = "ok" | "oom" | "timeout" | "gpu_idle" | "overqueued" | "failed";
 
 export interface ResourcePoint {
   cluster?: string;
@@ -19,6 +21,7 @@ export interface ResourcePoint {
   time_limit_seconds: number;
 }
 
+/** One job, as the journal and the project's file keep it. */
 export interface ResourceObservation {
   at: string;
   slug: string;
@@ -35,83 +38,87 @@ export interface ResourceObservation {
   cpuS?: number;
   cpuUtilPct?: number;
   gpuUtilPct?: number;
-  exitCode?: number;
-  outcome: ResourceOutcome;
-  cacheHit?: boolean;
-  note?: string;
+  outcome: Outcome;
+}
+
+/** What a job asks for where molq does not know how big the machine is. */
+interface Usual {
+  cpus: number;
+  memoryGib: number;
+  gpus: number;
+  timeLimit: number;
 }
 
 export interface ParetoQuery {
   slug: string;
   taskClass: ResourceClass;
   backend?: string;
-  clusters?: readonly string[];
-  clusterLoad?: ReadonlyMap<string, ClusterStatus>;
+  clusters: readonly string[];
+  clusterLoad: ReadonlyMap<string, ClusterStatus>;
   stickyCluster?: string;
   /** Items being worked on: each will want a job, also where none is there yet. */
-  items?: number;
-  defaults: { cpus: number; memoryGib: number; gpus: number; timeLimit: number };
+  items: number;
+  defaults: Usual;
 }
 
-export interface ParetoRecommendation {
-  point: ResourcePoint;
-  /** The memory that goes with one core of that machine. */
-  gibPerCore: number;
-  basis: "share" | "spare" | "scaling" | "oom_recovery" | "timeout_recovery" | "shed_unused_gpu";
-  minMemoryGib?: number;
-  reason: string;
-}
+const OUT_OF_MEMORY = /\b(?:out_of_memory|oom[-_\s]?kill(?:ed)?|out of memory|cannot allocate memory|std::bad_alloc)\b|"exit_code"\s*:\s*137\b/i;
+const TIMED_OUT = /\b(?:timed_out|timeout|time limit exceeded|due to time limit|deadline exceeded)\b|"exit_code"\s*:\s*124\b/i;
+const GPU_IDLE = /\b(?:gpu_idle|watchdog[^.\n]*\bidle\b|0%\s+gpu|gpu utilization[^0-9\n]*0%)\b/i;
+const FAILED = /"state"\s*:\s*"failed"|"exit_code"\s*:\s*-?[1-9]/;
 
-const OOM_PATTERNS = /\b(?:out_of_memory|oom[-_\s]?kill(?:ed)?|out of memory|cannot allocate memory|std::bad_alloc|cuda error: out of memory|cuda out of memory)\b/i;
-const TIMEOUT_PATTERNS = /\b(?:timed_out|timeout|time limit exceeded|due to time limit|deadline exceeded)\b/i;
-const GPU_IDLE_PATTERNS = /\b(?:gpu_idle|watchdog[^.\n]*\bidle\b|0%\s+gpu|gpu utilization[^0-9\n]*0%)\b/i;
+/** Turnaround of a job: its wait for a machine and its run, in seconds. */
+const wallLatencyS = ({ queueS = 0, runS = 1 }: ResourceObservation): number => queueS + Math.max(1, runS);
 
-/** Total turnaround wall latency: queue wait + execution time (seconds). */
-export const wallLatencyS = (obs: Pick<ResourceObservation, "queueS" | "runS">): number => Math.max(0, obs.queueS ?? 0) + Math.max(1, obs.runS ?? 1);
-
-/** Classify raw phase/step/note into a normalized `ResourceClass`. */
-export function inferTaskClass(value: string | undefined): ResourceClass {
-  const text = (value ?? "").toLowerCase();
-  if (text.includes("bench") || text.includes("opt")) return "bench";
-  if (text.includes("port")) return "port";
-  if (text.includes("verif") || text.includes("recheck")) return "verify";
-  if (text.includes("test") || text.includes("check")) return "test";
-  if (text.includes("build") || text.includes("impl") || text.includes("compil")) return "build";
-  return "custom";
-}
-
-function parseDurationPair(submittedAt?: string, startedAt?: string, endedAt?: string): { queueS?: number; runS?: number } {
-  const sub = submittedAt ? Date.parse(submittedAt) : Number.NaN;
-  const start = startedAt ? Date.parse(startedAt) : Number.NaN;
-  const end = endedAt ? Date.parse(endedAt) : Number.NaN;
-  return {
-    ...(Number.isFinite(sub) && Number.isFinite(start) && start >= sub && { queueS: Math.round((start - sub) / 1000) }),
-    ...(Number.isFinite(start) && Number.isFinite(end) && end >= start && { runS: Math.max(1, Math.round((end - start) / 1000)) }),
+/** Reads what an agent says of a job, and the log it pasted: the lines its script printed at the end (see `promptBlock`), a status of molq, GNU time or sacct. */
+export function parseResourceLog(entry: ResourceLogEntry, { slug, phase, cluster, defaults }: { slug: string; phase: string; cluster?: string; defaults: Usual }): ResourceObservation {
+  const raw = (entry.raw_log_excerpt ?? "").replace(/\\n/g, "\n");
+  const said = (pattern: RegExp) => pattern.exec(raw)?.slice(1);
+  /** Seconds between two times of a molq status. */
+  const between = (from: string, to: string) => {
+    const [start, end] = [from, to].map((key) => Date.parse(said(new RegExp(`"${key}"\\s*:\\s*"([^"]+)"`))?.[0] ?? ""));
+    return end! >= start! ? Math.round((end! - start!) / 1000) : undefined;
   };
-}
+  const percent = (value: number) => Math.min(100, Math.round(value));
+  const least = (value: number, floor: number) => Math.max(floor, Math.round(value));
 
-function parseMemoryFromText(text: string): number | undefined {
-  // `/usr/bin/time -v`: Maximum resident set size (kbytes): 1234567
-  const kbMatch = /maximum resident set size \(kbytes\):\s*(\d+)/i.exec(text);
-  if (kbMatch?.[1]) return Number((Number(kbMatch[1]) / (1024 * 1024)).toFixed(2));
-  // Slurm sacct: MaxRSS=12.4G / 4096M / 524288K
-  const rssMatch = /\bmaxrss[=:\s]+(\d+(?:\.\d+)?)\s*([kmg])i?b?\b/i.exec(text);
-  if (rssMatch?.[1] && rssMatch[2]) {
-    const val = Number(rssMatch[1]);
-    const unit = rssMatch[2].toLowerCase();
-    if (unit === "k") return Number((val / (1024 * 1024)).toFixed(2));
-    if (unit === "m") return Number((val / 1024).toFixed(2));
-    return Number(val.toFixed(2));
-  }
-  return undefined;
-}
+  const cpus = least(entry.cpus ?? defaults.cpus, 1);
+  const gpus = entry.gpus ?? (entry.backend === "cpu" ? 0 : defaults.gpus);
+  // Its wall seconds, and by bash's `times` the CPU seconds of its commands.
+  const use = said(/SPUR_USE wall_s=(\d+)\s+\S+\s+\S+\s+(\d+)m([\d.]+)s\s+(\d+)m([\d.]+)s/)?.map(Number);
+  const wallS = use && Math.max(1, use[0]!);
+  const cpuS = use && (use[1]! + use[3]!) * 60 + use[2]! + use[4]!;
+  const queueS = entry.queue_s ?? between("submitted_at", "started_at");
+  const runS = wallS ?? entry.run_s ?? between("started_at", "ended_at");
+  const rss = said(/(?:maximum resident set size \(kbytes\)|\bmaxrss)[=:\s]+(\d+(?:\.\d+)?)\s*(?:([kmg])i?b?\b)?/i);
+  const busy = said(/(?:percent of cpu this job got|\bcpu[_\s]?util(?:ization)?)[=:\s]+(\d+(?:\.\d+)?)%/i);
+  const gpuBusy = [...raw.matchAll(/\bgpu[_\s]?(?:util(?:ization)?)?[=:\s]+(\d+(?:\.\d+)?)%/gi)].map((found) => Number(found[1]));
+  const gpuUtilPct = gpuBusy.length > 0 ? percent(Math.max(...gpuBusy)) : undefined;
 
-/** What a job's script prints at its end (see `promptBlock`): its wall seconds, and the CPU seconds of its commands by bash's `times`. */
-function parseUse(text: string): { wallS: number; cpuS: number } | undefined {
-  const found = /SPUR_USE wall_s=(\d+)\s+\S+\s+\S+\s+(\d+)m([\d.]+)s\s+(\d+)m([\d.]+)s/.exec(text.replace(/\\n/g, "\n"));
-  if (found === null) return undefined;
-  const [wall, m1, s1, m2, s2] = found.slice(1).map(Number) as [number, number, number, number, number];
-  return { wallS: Math.max(1, wall), cpuS: (m1 + m2) * 60 + s1 + s2 };
+  const outcomeOf = (): Outcome => {
+    if (OUT_OF_MEMORY.test(raw)) return "oom";
+    if (TIMED_OUT.test(raw)) return "timeout";
+    if (gpus > 0 && ((gpuUtilPct !== undefined && gpuUtilPct < 5 && (runS ?? 60) >= 30) || GPU_IDLE.test(raw))) return "gpu_idle";
+    if (FAILED.test(raw)) return "failed";
+    return queueS !== undefined && runS !== undefined && queueS > 60 && queueS > runS * 2 ? "overqueued" : "ok";
+  };
+  // The order of the names is that of the lines written before: a job told again is known by them.
+  return {
+    at: new Date().toISOString(),
+    slug,
+    phase,
+    taskClass: entry.task_class ?? (phase === "Implement" ? "build" : "custom"),
+    backend: entry.backend,
+    cluster: entry.cluster ?? cluster,
+    jobRef: entry.job_ref,
+    requested: { cluster: entry.cluster ?? cluster, cpus, memory_gib: least(entry.memory_gib ?? defaults.memoryGib, 1), gpus, time_limit_seconds: least(entry.time_limit_seconds ?? defaults.timeLimit, 60) },
+    queueS,
+    runS,
+    peakRssGib: entry.peak_rss_gib ?? (rss && Number((Number(rss[0]) / { k: 1024 ** 2, m: 1024, g: 1 }[(rss[1] ?? "k").toLowerCase()]!).toFixed(2))),
+    cpuS: cpuS && Math.round(cpuS),
+    cpuUtilPct: cpuS === undefined ? busy && percent(Number(busy[0])) : percent((100 * cpuS) / (wallS! * cpus)),
+    gpuUtilPct,
+    outcome: entry.outcome ?? outcomeOf(),
+  };
 }
 
 /**
@@ -119,329 +126,174 @@ function parseUse(text: string): { wallS: number; cpuS: number } | undefined {
  * seconds that divide (`parallel`), by Amdahl's law. A job of n cores that took T seconds and used B core seconds has
  * T = s + p / n and B = s + p. Jobs count by their work, so a build of everything outweighs one that compiled a single file.
  */
-export function scalingOf(observations: readonly ResourceObservation[]): { serial: number; parallel: number } | undefined {
-  let serial = 0;
-  let parallel = 0;
-  for (const { outcome, requested, runS, cpuS, cpuUtilPct } of observations) {
+function scalingOf(observations: readonly ResourceObservation[]): { serial: number; parallel: number } | undefined {
+  let [serial, parallel] = [0, 0];
+  for (const { outcome, requested: { cpus, gpus }, runS, cpuS, cpuUtilPct = 0 } of observations) {
     // What failed was measured all the same; what was cut off was not.
-    if (outcome === "oom" || outcome === "timeout" || requested.gpus > 0 || runS === undefined) continue;
-    const used = Math.min(cpuS ?? ((cpuUtilPct ?? 0) / 100) * requested.cpus * runS, requested.cpus * runS);
+    if (outcome === "oom" || outcome === "timeout" || gpus > 0 || runS === undefined) continue;
+    const used = Math.min(cpuS ?? (cpuUtilPct / 100) * cpus * runS, cpus * runS);
     if (used <= 0) continue;
     // One core cannot tell the two apart: what kept it busy counts as work that divides, or one core would stay one core for ever.
-    const p = requested.cpus < 2 ? used : Math.max(0, (used - runS) / (1 - 1 / requested.cpus));
-    parallel += p;
-    serial += Math.max(0, runS - p / requested.cpus);
+    const divides = cpus < 2 ? used : Math.max(0, (used - runS) / (1 - 1 / cpus));
+    parallel += divides;
+    serial += Math.max(0, runS - divides / cpus);
   }
   return serial + parallel > 0 ? { serial, parallel } : undefined;
 }
 
-/**
- * The knee of time against core seconds, p / s cores: with more, the time saved is worth less than the cores spent on it, with fewer
- * the other way round (there time x core seconds is least). `most` is what the machine can spare now.
- */
-export function kneeCpus({ serial, parallel }: { serial: number; parallel: number }, most: number): number {
-  return Math.max(1, Math.min(serial > 0 ? Math.round(parallel / serial) : most, most));
-}
-
-function parseCpuUtilFromText(text: string): number | undefined {
-  const timeMatch = /percent of cpu this job got:\s*(\d+(?:\.\d+)?)%/i.exec(text);
-  if (timeMatch?.[1]) return Math.min(100, Math.round(Number(timeMatch[1])));
-  const plainMatch = /\bcpu[_\s]?util(?:ization)?[=:\s]+(\d+(?:\.\d+)?)%/i.exec(text);
-  if (plainMatch?.[1]) return Math.min(100, Math.round(Number(plainMatch[1])));
-  return undefined;
-}
-
-function parseGpuUtilFromText(text: string): number | undefined {
-  const matches = [...text.matchAll(/\bgpu[_\s]?(?:util(?:ization)?)?[=:\s]+(\d+(?:\.\d+)?)%/gi)];
-  if (matches.length === 0) return undefined;
-  const peak = Math.max(...matches.map((m) => Number(m[1])));
-  return Number.isFinite(peak) ? Math.min(100, Math.round(peak)) : undefined;
-}
-
-/**
- * Parse one agent-reported `ResourceLogEntry` (including any pasted raw `molq`
- * status/logs or GNU time excerpt) into a normalized `ResourceObservation`.
- */
-export function parseResourceLog(
-  entry: ResourceLogEntry,
-  context: { slug: string; phase: string; backend?: string; cluster?: string; defaults: ResourcePoint; at?: string },
-): ResourceObservation {
-  const raw = entry.raw_log_excerpt ?? "";
-  let parsedJson: Record<string, unknown> | undefined;
-  if (raw.trim().startsWith("{")) {
-    try {
-      parsedJson = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      // Partial JSON or mixed text; fall back to regex parsing below.
-    }
-  }
-  const snap = (Array.isArray(parsedJson?.snapshots) ? (parsedJson!.snapshots as Record<string, unknown>[])[0] : undefined) ?? (parsedJson?.result as Record<string, unknown> | undefined) ?? parsedJson;
-  const times = snap ? parseDurationPair(snap.submitted_at as string | undefined, snap.started_at as string | undefined, snap.ended_at as string | undefined) : {};
-  const exitCode = entry.exit_code ?? (typeof snap?.exit_code === "number" ? snap.exit_code : undefined);
-  const failureReason = typeof snap?.failure_reason === "string" ? snap.failure_reason : undefined;
-  const state = typeof snap?.state === "string" ? snap.state : undefined;
-
-  const cpus = Math.max(1, Math.round(entry.cpus ?? context.defaults.cpus));
-  const memory_gib = Math.max(1, Math.round(entry.memory_gib ?? context.defaults.memory_gib));
-  const gpus = Math.max(0, Math.round(entry.gpus ?? context.defaults.gpus));
-  const time_limit_seconds = Math.max(60, Math.round(entry.time_limit_seconds ?? context.defaults.time_limit_seconds));
-  const queueS = entry.queue_s ?? times.queueS;
-  const use = parseUse(raw);
-  const runS = use?.wallS ?? entry.run_s ?? times.runS;
-  const peakRssGib = entry.peak_rss_gib ?? parseMemoryFromText(raw);
-  const cpuUtilPct = use !== undefined ? Math.min(100, Math.round((100 * use.cpuS) / (use.wallS * cpus))) : (entry.cpu_util_pct ?? parseCpuUtilFromText(raw));
-  const gpuUtilPct = entry.gpu_util_pct ?? parseGpuUtilFromText(raw);
-
-  let outcome: ResourceOutcome = entry.outcome ?? "ok";
-  if (entry.outcome === undefined) {
-    if (failureReason === "out_of_memory" || exitCode === 137 || OOM_PATTERNS.test(raw)) outcome = "oom";
-    else if (failureReason === "timeout" || state === "timed_out" || exitCode === 124 || TIMEOUT_PATTERNS.test(raw)) outcome = "timeout";
-    else if (gpus > 0 && ((gpuUtilPct !== undefined && gpuUtilPct < 5 && (runS ?? 60) >= 30) || GPU_IDLE_PATTERNS.test(raw))) outcome = "gpu_idle";
-    else if (state === "failed" || (exitCode !== undefined && exitCode !== 0)) outcome = "failed";
-    else if (queueS !== undefined && runS !== undefined && queueS > 60 && queueS > runS * 2) outcome = "overqueued";
-  }
-
-  return {
-    at: context.at ?? new Date().toISOString(),
-    slug: context.slug,
-    phase: context.phase,
-    taskClass: inferTaskClass(entry.task_class ?? context.phase),
-    ...(entry.backend !== undefined || context.backend !== undefined ? { backend: entry.backend ?? context.backend } : {}),
-    ...(entry.cluster !== undefined || context.cluster !== undefined ? { cluster: entry.cluster ?? context.cluster } : {}),
-    ...(entry.job_ref !== undefined && { jobRef: entry.job_ref }),
-    requested: {
-      ...(entry.cluster !== undefined || context.cluster !== undefined ? { cluster: entry.cluster ?? context.cluster } : {}),
-      cpus,
-      memory_gib,
-      gpus,
-      time_limit_seconds,
-    },
-    ...(queueS !== undefined && { queueS }),
-    ...(runS !== undefined && { runS }),
-    ...(peakRssGib !== undefined && { peakRssGib }),
-    ...(use !== undefined && { cpuS: Math.round(use.cpuS) }),
-    ...(cpuUtilPct !== undefined && { cpuUtilPct }),
-    ...(gpuUtilPct !== undefined && { gpuUtilPct }),
-    ...(exitCode !== undefined && { exitCode }),
-    outcome,
-    ...(entry.cache_hit !== undefined && { cacheHit: entry.cache_hit }),
-    ...(entry.note !== undefined && { note: entry.note }),
-  };
-}
-
 /** The jobs that no other one beats in time, core seconds, memory and GPU seconds together. No weights: what a GPU is worth in cores is nobody's to say here. */
 export function paretoFrontier(observations: readonly ResourceObservation[]): ResourceObservation[] {
-  const costs = (o: ResourceObservation) => [wallLatencyS(o), ...[o.requested.cpus, o.requested.memory_gib, o.requested.gpus].map((n) => n * Math.max(1, o.runS ?? 1))];
-  const feasible = observations.filter((obs) => obs.outcome === "ok" || obs.outcome === "overqueued").map((obs) => ({ obs, costs: costs(obs) }));
+  const feasible = observations
+    .filter(({ outcome }) => outcome === "ok" || outcome === "overqueued")
+    .map((job) => ({ job, costs: [wallLatencyS(job), ...[job.requested.cpus, job.requested.memory_gib, job.requested.gpus].map((n) => n * Math.max(1, job.runS ?? 1))] }));
   const beats = (a: readonly number[], b: readonly number[]) => a.every((x, i) => x <= b[i]!) && a.some((x, i) => x < b[i]!);
-  return feasible.filter((one) => !feasible.some((other) => beats(other.costs, one.costs))).map(({ obs }) => obs).sort((a, b) => wallLatencyS(a) - wallLatencyS(b));
+  return feasible.filter((one) => !feasible.some((other) => beats(other.costs, one.costs))).map(({ job }) => job).sort((a, b) => wallLatencyS(a) - wallLatencyS(b));
 }
 
+/** Jobs of the project's file that still count. */
+const KEPT = 2000;
+
 export class ParetoAllocator {
-  private readonly observations: ResourceObservation[] = [];
+  /** By all that was said of a job but when: one told again, by the journal, the file or a step done before a restart, counts once. */
+  private readonly jobs = new Map<string, ResourceObservation>();
 
   constructor(
     seed: readonly ResourceObservation[] = [],
-    private readonly options: {
-      logPath?: string;
-      onRecord?: (obs: ResourceObservation) => void;
-    } = {},
+    private readonly options: { logPath?: string; onRecord?: (job: ResourceObservation) => void } = {},
   ) {
-    if (options.logPath && existsSync(options.logPath)) {
-      try {
-        const lines = readFileSync(options.logPath, "utf8").split("\n").filter(Boolean);
-        for (const line of lines.slice(-2000)) {
-          try {
-            const parsed = JSON.parse(line) as ResourceObservation;
-            if (parsed?.requested && typeof parsed.slug === "string") this.observations.push(parsed);
-          } catch {
-            // Skip malformed trailing line.
-          }
-        }
-      } catch {
-        // Ignore unreadable disk log at boot.
-      }
-    }
-    // A run that goes on brings what it wrote to the file as well: each job counts once.
-    for (const obs of seed) if (!this.knows(obs)) this.observations.push(obs);
+    const { logPath } = options;
+    for (const job of [...(logPath !== undefined && existsSync(logPath) ? readLines<ResourceObservation>(logPath).slice(-KEPT) : []), ...seed]) this.add(job);
   }
 
-  /** The same job, read at whatever time. */
-  private knows(one: ResourceObservation): boolean {
-    const said = (obs: ResourceObservation) => JSON.stringify({ ...obs, at: "" });
-    return this.observations.some((obs) => obs.slug === one.slug && said(obs) === said(one));
+  private add(job: ResourceObservation): boolean {
+    const key = JSON.stringify({ ...job, at: "" });
+    if (this.jobs.has(key)) return false;
+    this.jobs.set(key, job);
+    return true;
   }
 
   all(): readonly ResourceObservation[] {
-    return this.observations;
+    return [...this.jobs.values()];
   }
 
-  record(obs: ResourceObservation): void {
-    this.observations.push(obs);
-    this.options.onRecord?.(obs);
-    if (this.options.logPath) {
-      try {
-        mkdirSync(dirname(this.options.logPath), { recursive: true });
-        appendFileSync(this.options.logPath, `${JSON.stringify(obs)}\n`);
-      } catch {
-        // Non-fatal: journal already captured it.
-      }
+  /** Keeps a job; false when it is known already. */
+  record(job: ResourceObservation): boolean {
+    if (!this.add(job)) return false;
+    this.options.onRecord?.(job);
+    const { logPath } = this.options;
+    if (logPath !== undefined) {
+      mkdirSync(dirname(logPath), { recursive: true });
+      appendFileSync(logPath, `${JSON.stringify(job)}\n`);
     }
+    return true;
   }
 
-  ingestStep(
-    slug: string,
-    phase: string,
-    entries: readonly ResourceLogEntry[] | undefined,
-    defaults: ParetoQuery["defaults"],
-    stickyCluster?: string,
-  ): ResourceObservation[] {
-    if (!entries || entries.length === 0) return [];
-    const out: ResourceObservation[] = [];
-    for (const entry of entries) {
-      const obs = parseResourceLog(entry, {
-        slug,
-        phase,
-        backend: entry.backend,
-        cluster: entry.cluster ?? stickyCluster,
-        defaults: { cpus: defaults.cpus, memory_gib: defaults.memoryGib, gpus: entry.backend === "cpu" ? 0 : defaults.gpus, time_limit_seconds: defaults.timeLimit },
-      });
-      // A step that was done before a restart gives its answer again.
-      if (this.knows(obs)) continue;
-      this.record(obs);
-      out.push(obs);
-    }
-    return out;
+  /** Keeps the jobs a step reported; returns the new ones. */
+  ingestStep(slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined, defaults: Usual, cluster?: string): ResourceObservation[] {
+    return (entries ?? []).map((entry) => parseResourceLog(entry, { slug, phase, cluster, defaults })).filter((job) => this.record(job));
   }
 
   /** What the whole project's jobs of this kind said, whichever item, step or run they were for. A build says nothing about what a timing needs. */
   private historyOf(taskClass: ResourceClass, backend?: string): ResourceObservation[] {
-    return this.observations.filter((o) => o.taskClass === taskClass && (backend === undefined || o.backend === undefined || o.backend === backend));
+    return this.all().filter((job) => job.taskClass === taskClass && (backend === undefined || job.backend === undefined || job.backend === backend));
   }
 
   /** The open cluster with the best observed wall latency, failure rate and room for a new item. An item stays where it is: its build is there, and its timings compare only on one machine. */
-  pickBestCluster(
-    slug: string,
-    taskClass: ResourceClass,
-    backend: string | undefined,
-    clusters: readonly string[],
-    load: ReadonlyMap<string, ClusterStatus>,
-    assigned: Map<string, string>,
-  ): string | undefined {
-    if (clusters.length === 0) return undefined;
-    if (clusters.length === 1) return clusters[0];
-    const open = clusters.filter((c) => load.get(c)?.open !== false);
+  pickBestCluster(slug: string, taskClass: ResourceClass, backend: string | undefined, clusters: readonly string[], load: ReadonlyMap<string, ClusterStatus>, assigned: Map<string, string>): string | undefined {
+    if (clusters.length < 2) return clusters[0];
+    const open = clusters.filter((name) => load.get(name)?.open !== false);
     const candidates = open.length > 0 ? open : clusters;
     const sticky = assigned.get(slug);
     if (sticky !== undefined && candidates.includes(sticky)) return sticky;
-    const pressure = pressures(candidates, load, assigned);
 
-    const seen = this.historyOf(taskClass, backend).filter((o) => o.cluster !== undefined && candidates.includes(o.cluster));
-    const ended = seen.filter((o) => o.outcome !== "oom" && o.outcome !== "timeout" && o.outcome !== "failed" && o.runS !== undefined);
+    const seen = Map.groupBy(this.historyOf(taskClass, backend).filter(({ cluster }) => candidates.includes(cluster!)), ({ cluster }) => cluster!);
+    const endedOn = (name: string) => (seen.get(name) ?? []).filter(({ outcome, runS }) => !["oom", "timeout", "failed"].includes(outcome) && runS !== undefined);
+    const ended = candidates.flatMap(endedOn);
     if (ended.length === 0) return pickCluster(slug, candidates, load, assigned);
+    const pressure = pressures(candidates, load, assigned);
     // How long a job is likely to take there: what the ones that ended took, by how often one ends, and longer where more is on the machine.
-    const mean = (list: readonly ResourceObservation[]) => list.reduce((sum, o) => sum + wallLatencyS(o), 0) / list.length;
-    const score = (c: string) => {
-      const good = ended.filter((o) => o.cluster === c);
-      return mean(good.length > 0 ? good : ended) * ((seen.filter((o) => o.cluster === c).length + 1) / (good.length + 1)) * (1 + pressure.get(c)!);
+    const score = (name: string) => {
+      const good = endedOn(name);
+      const took = good.length > 0 ? good : ended;
+      return (sum(took, wallLatencyS) / took.length) * (((seen.get(name)?.length ?? 0) + 1) / (good.length + 1)) * (1 + pressure.get(name)!);
     };
-    const scores = new Map(candidates.map((c) => [c, score(c)]));
-    const best = [...candidates].sort((a, b) => scores.get(a)! - scores.get(b)!)[0]!;
+    const best = candidates.toSorted((a, b) => score(a) - score(b))[0]!;
     assigned.set(slug, best);
     return best;
   }
 
   /**
-   * What the next job asks for. Nothing here is a number of ours: the first job of a kind gets its share of the machine as it is
-   * filled now, every later one the size that follows from the logs of the project's jobs before it, round after round. Memory is its
-   * share of the machine too, however few cores pay, and never below a peak that was seen.
+   * What the next job asks for: the first job of a kind gets its share of the machine as it is filled now, every later one the size
+   * that follows from the logs of the project's jobs before it, round after round. Memory is its share of the machine too, however
+   * few cores pay, and never below a peak that was seen.
    */
-  recommend(query: ParetoQuery): ParetoRecommendation {
-    const { slug, taskClass, backend, clusters = [], clusterLoad = new Map<string, ClusterStatus>(), stickyCluster, items = 0, defaults } = query;
-    const assigned = new Map<string, string>(stickyCluster ? [[slug, stickyCluster]] : []);
+  recommend({ slug, taskClass, backend, clusters, clusterLoad, stickyCluster, items, defaults }: ParetoQuery) {
+    const assigned = new Map(stickyCluster === undefined ? [] : [[slug, stickyCluster]]);
     const cluster = clusters.length > 0 ? this.pickBestCluster(slug, taskClass, backend, clusters, clusterLoad, assigned) : stickyCluster;
-    const live = cluster === undefined ? undefined : clusterLoad.get(cluster);
-    // Where molq does not know how big the machine is, the caller's own request is the measure.
+    const live = clusterLoad.get(cluster!);
     const machine = { cpus: live?.cpus ?? defaults.cpus, memoryGib: live?.memoryGib ?? defaults.memoryGib };
     const share = live?.cpus === undefined ? defaults.cpus : Math.max(1, Math.floor(live.cpus / Math.max(live.running + live.queued + 1, items)));
 
     const history = this.historyOf(taskClass, backend);
     const latest = history.at(-1);
     const scaling = scalingOf(history);
+    // The knee of time against core seconds: with more cores the time saved is worth less than the cores spent on it, with fewer the other way round.
+    const pays = scaling && Math.max(1, scaling.serial > 0 ? Math.round(scaling.parallel / scaling.serial) : Number.MAX_SAFE_INTEGER);
     // A core that nobody waits for costs nothing: a job takes its whole share, which is the fastest. Where jobs wait, each takes only what pays.
     const waiting = live === undefined || live.queued > 0;
-    const cpus = scaling === undefined || !waiting ? share : kneeCpus(scaling, share);
-    const peaks = history.map((o) => o.peakRssGib).filter((x): x is number => x !== undefined);
     // Where memory ran out, half of what is left up to the whole machine is added; the next job says whether that was enough.
-    const short = history.filter((o) => o.outcome === "oom").map((o) => Math.ceil((o.requested.memory_gib + Math.max(machine.memoryGib, o.requested.memory_gib)) / 2));
-    const minMemoryGib = peaks.length + short.length > 0 ? Math.ceil(Math.max(...peaks, ...short)) : undefined;
-    const late = history.filter((o) => o.outcome === "timeout").map((o) => o.requested.time_limit_seconds + defaults.timeLimit);
+    const needed = history.flatMap(({ outcome, peakRssGib = 0, requested }) => [peakRssGib, outcome === "oom" ? (requested.memory_gib + Math.max(machine.memoryGib, requested.memory_gib)) / 2 : 0]);
+    const minMemoryGib = Math.ceil(Math.max(0, ...needed)) || undefined;
+    const late = history.filter(({ outcome }) => outcome === "timeout").map(({ requested }) => requested.time_limit_seconds + defaults.timeLimit);
     const idle = latest?.outcome === "gpu_idle" && taskClass !== "port" && taskClass !== "bench";
-    const gpus = taskClass === "build" || backend === "cpu" || idle ? 0 : defaults.gpus;
-    const basis = latest?.outcome === "oom" ? "oom_recovery" : latest?.outcome === "timeout" ? "timeout_recovery" : idle ? "shed_unused_gpu" : scaling === undefined ? "share" : waiting ? "scaling" : "spare";
-    const reasons = {
-      oom_recovery: `memory ran out at ${latest?.requested.memory_gib} GiB`,
-      timeout_recovery: `the last job did not end within ${latest?.requested.time_limit_seconds} s`,
-      shed_unused_gpu: `the GPU of the last job was idle (${latest?.gpuUtilPct ?? 0}%)`,
-      scaling: scaling && `from the logs of ${history.length} job(s) of this project: ${Math.round(scaling.serial)} s run on one core, ${Math.round(scaling.parallel)} core s divide; jobs are waiting, so what pays: ${kneeCpus(scaling, Number.MAX_SAFE_INTEGER)}, at most the share of ${share}`,
-      spare: scaling && `no job is waiting for cores: the whole share; ${kneeCpus(scaling, Number.MAX_SAFE_INTEGER)} would pay if there were, from the logs of ${history.length} job(s) of this project`,
-      share: "nothing measured yet: its share of the machine as it is filled now",
+    const [basis, reason]: [string, string] =
+      latest?.outcome === "oom" ? ["oom_recovery", `memory ran out at ${latest.requested.memory_gib} GiB`]
+      : latest?.outcome === "timeout" ? ["timeout_recovery", `the last job did not end within ${latest.requested.time_limit_seconds} s`]
+      : idle ? ["shed_unused_gpu", `the GPU of the last job was idle (${latest.gpuUtilPct ?? 0}%)`]
+      : scaling === undefined ? ["share", "nothing measured yet: its share of the machine as it is filled now"]
+      : waiting ? ["scaling", `from the logs of ${history.length} job(s) of this project: ${Math.round(scaling.serial)} s run on one core, ${Math.round(scaling.parallel)} core s divide; jobs are waiting, so what pays: ${pays}, at most the share of ${share}`]
+      : ["spare", `no job is waiting for cores: the whole share; ${pays} would pay if there were, from the logs of ${history.length} job(s) of this project`];
+    const point: ResourcePoint = {
+      cluster,
+      cpus: pays === undefined || !waiting ? share : Math.min(pays, share),
+      memory_gib: Math.min(machine.memoryGib, Math.max(1, Math.floor((machine.memoryGib * share) / machine.cpus), minMemoryGib ?? 1)),
+      gpus: taskClass === "build" || backend === "cpu" || idle ? 0 : defaults.gpus,
+      time_limit_seconds: Math.max(defaults.timeLimit, ...late),
     };
-    return {
-      point: {
-        ...(cluster !== undefined && { cluster }),
-        cpus,
-        memory_gib: Math.min(machine.memoryGib, Math.max(1, Math.floor((machine.memoryGib * share) / machine.cpus), minMemoryGib ?? 1)),
-        gpus,
-        time_limit_seconds: Math.max(defaults.timeLimit, ...late),
-      },
-      gibPerCore: Math.ceil(machine.memoryGib / machine.cpus),
-      basis,
-      ...(minMemoryGib !== undefined && { minMemoryGib }),
-      reason: reasons[basis]!,
-    };
+    /** `gibPerCore`: the memory that goes with one core of that machine. */
+    return { point, gibPerCore: Math.ceil(machine.memoryGib / machine.cpus), basis, minMemoryGib, reason };
   }
 
-  /** Format compact directive injected into agent prompts so agents follow Spur's Pareto choice & report job logs. */
+  /** What an agent is told of the jobs of its step: their size, and how to report them. */
   promptBlock(query: ParetoQuery): string {
+    const { taskClass, backend } = query;
+    const timing = taskClass === "bench";
     // A reviewer times while their builds and tests run: a whole empty machine asked for those would wait until the timing ends.
-    const beside = { ...query, items: Math.max(query.items ?? 0, 1) + 1 };
-    const rec = this.recommend(query.taskClass === "verify" ? beside : query);
-    const { point, basis, minMemoryGib, gibPerCore, reason } = rec;
-    const cpus = query.taskClass === "bench" ? "<the threads the project sets for the benchmark>" : point.cpus;
+    const beside = { ...query, items: Math.max(query.items, 1) + 1 };
+    const { point, basis, minMemoryGib, gibPerCore, reason } = this.recommend(taskClass === "verify" ? beside : query);
     // Few cores with a whole share of the memory, held for as long as a timing runs, keep others waiting while the cores are idle.
     const ofThreads = `${gibPerCore} for each of its threads${minMemoryGib === undefined ? "" : `, at least ${minMemoryGib}`}`;
-    const memory = query.taskClass === "bench" ? `<${ofThreads}>` : point.memory_gib;
-    const spec = `${point.cluster ? `cluster=${point.cluster}, ` : ""}cpus=${cpus}, memory_gib=${memory}, gpus=${point.gpus}, time_limit_seconds=${point.time_limit_seconds}`;
+    const [cpus, memory] = timing ? ["<the threads the project sets for the benchmark>", `<${ofThreads}>`] : [point.cpus, point.memory_gib];
     // The step that times also builds and tests: with the threads of the timing alone it would do that on one core.
-    const build = query.taskClass === "bench" ? this.recommend({ ...beside, taskClass: "build" }).point : undefined;
+    const build = timing && this.recommend({ ...beside, taskClass: "build" }).point;
     return (
-      `SPUR RESOURCE BRAIN for ${query.taskClass}${query.backend ? `/${query.backend}` : ""}: [${spec}] (${basis}: ${reason}${minMemoryGib !== undefined ? `; min_mem=${minMemoryGib}GiB` : ""}). ` +
+      `SPUR RESOURCE BRAIN for ${taskClass}${backend ? `/${backend}` : ""}: [${point.cluster ? `cluster=${point.cluster}, ` : ""}cpus=${cpus}, memory_gib=${memory}, gpus=${point.gpus}, time_limit_seconds=${point.time_limit_seconds}] (${basis}: ${reason}${minMemoryGib === undefined ? "" : `; min_mem=${minMemoryGib}GiB`}). ` +
       `That is the main job of this step. A program that sets its own threads gets as many cores as it uses, a timing exactly the threads the project sets for that benchmark, the same for both programs. A job with fewer cores asks for memory_gib = ${ofThreads}. ` +
       `${build ? `Builds and tests are jobs of their own beside a timing: cpus=${build.cpus}, memory_gib=${build.memory_gib}. ` : ""}` +
       `Begin each script with trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT, and report each job in resource_logs, with the three lines that prints${point.gpus > 0 ? " and the gpu stream's use" : ""} in raw_log_excerpt. `
     );
   }
 
-  /** Compact aggregate summary for Retro and end-of-run diagnostics. */
+  /** All jobs in one line, for the chief. */
   summary(): string {
-    if (this.observations.length === 0) return "";
-    const ooms = this.observations.filter((o) => o.outcome === "oom").length;
-    const timeouts = this.observations.filter((o) => o.outcome === "timeout").length;
-    const gpuIdle = this.observations.filter((o) => o.outcome === "gpu_idle").length;
-    const overqueued = this.observations.filter((o) => o.outcome === "overqueued").length;
-    const groups = new Map<string, ResourceObservation[]>();
-    for (const obs of this.observations) {
-      const key = `${obs.taskClass}/${obs.backend ?? "any"}`;
-      const list = groups.get(key) ?? [];
-      list.push(obs);
-      groups.set(key, list);
-    }
-    const fronts = [...groups.entries()].map(([key, list]) => {
-      const front = paretoFrontier(list);
-      const sample = front[0];
-      return sample ? `${key}: ${front.length} frontier (${sample.requested.cpus}c/${sample.requested.memory_gib}G/${sample.requested.gpus}g @ ${wallLatencyS(sample)}s)` : `${key}: 0 feasible`;
+    const jobs = this.all();
+    if (jobs.length === 0) return "";
+    const count = (outcome: Outcome) => jobs.filter((job) => job.outcome === outcome).length;
+    const fronts = [...Map.groupBy(jobs, ({ taskClass, backend }) => `${taskClass}/${backend ?? "any"}`)].map(([kind, own]) => {
+      const front = paretoFrontier(own);
+      const [best] = front;
+      return best ? `${kind}: ${front.length} frontier (${best.requested.cpus}c/${best.requested.memory_gib}G/${best.requested.gpus}g @ ${wallLatencyS(best)}s)` : `${kind}: 0 feasible`;
     });
-    return `Pareto resource telemetry (${this.observations.length} jobs: ${ooms} OOM, ${timeouts} timeout, ${gpuIdle} GPU-idle, ${overqueued} overqueued): ${fronts.join("; ")}`;
+    return `Pareto resource telemetry (${jobs.length} jobs: ${count("oom")} OOM, ${count("timeout")} timeout, ${count("gpu_idle")} GPU-idle, ${count("overqueued")} overqueued): ${fronts.join("; ")}`;
   }
 }

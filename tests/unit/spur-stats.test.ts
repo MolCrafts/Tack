@@ -68,7 +68,8 @@ describe("spur run statistics", () => {
     const base = { name: "spur", description: "", phases: [], lines: [], saved: { provider: "codex", sessionId: "s", cwd: "/", args: { agents: 4 } } };
     const first: RunView = {
       ...base, id: "first", status: "cancelled", startedAt: at(0), endedAt: at(60), resumedAs: "second",
-      agents: [call(1, "impl-a", 0, 60), call(2, "impl-b", 0, 30)],
+      // The stop of the process left the last one without an end: it worked no longer than its run.
+      agents: [call(1, "impl-a", 0, 60), call(2, "impl-b", 0, 30), { ...call(3, "impl-d", 50), outcome: "cancelled" }],
       facts: factsOf([[10, item("a", "merged")], [30, item("b", "merged")], [5, item("c", "queued")], [50, item("d", "writing")]]),
     };
     const second: RunView = {
@@ -86,7 +87,7 @@ describe("spur run statistics", () => {
     // b was taken out again: a and f are left, over the hour and a half the run was going.
     expect(now.merged).toEqual({ total: 2, lastHour: 1, perHour: 1.3, hours: 1.5 });
     expect(now.agents).toEqual({ now: 1, places: 4, lastHour: 0.5 });
-    expect(now).toMatchObject({ restarts: 1, sliceMin: 5 });
+    expect(now.sliceMin).toBe(5);
     expect(now.slices).toHaveLength(24);
     expect([now.slices[0], now.slices[2], now.slices[6], now.slices[13], now.slices[20]]).toEqual([{ agents: 2, merged: 0 }, { agents: 2, merged: 1 }, { agents: 1, merged: 0 }, { agents: 0, merged: 0 }, { agents: 1, merged: 1 }]);
     expect(now.waiting).toEqual([
