@@ -37,6 +37,8 @@ import { type Done, type Item, type Needed, type Outcome, OWNER, type PauseMode,
 export interface LoopDeps {
   /** The run's arguments, read (./settings.ts). */
   settings: Settings;
+  /** Runtime provenance, supplied by the plugin when local changes are enabled. */
+  runtime?: { revision: string | null; process: string; started: number };
   journal: Journal;
   /** Checkout directory for deterministic preflight checks (optional in stubbed unit tests). */
   cwd?: string;
@@ -136,6 +138,8 @@ interface State {
   /** Nobody waits for it any more: the run ends with these branches green and not merged. */
   gaveUp: boolean;
   testing: boolean;
+  /** A project decision must not queue behind a Spur implementation. */
+  chiefEditing?: boolean;
   /** What broke the loop itself. */
   broken: { error: unknown } | undefined;
   /** What the chief has in force (./chief.ts): how many of `settled` it has seen, the share of each area, what goes first, and that nothing new begins. */
@@ -182,7 +186,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     for (const list of new Set([areas, settings.fields])) list.push({ id, name });
   };
   for (const area of past.areas) enlist(area);
-  const schemas = schemasOf(areas);
+  const schemas = schemasOf(areas, settings.chiefChange !== undefined);
   const pareto = new ParetoAllocator(past.resources, {
     ...(deps.cwd !== undefined && { logPath: join(deps.cwd, ".tack", "spur", "resources.jsonl") }),
     onRecord: (sample: ResourceObservation) => journal.write({ e: "resource", sample }),
@@ -232,7 +236,13 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   };
 
   const tuning = new Tuning(
-    { journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id, ended: (slug) => settled.some((one) => one.slug === slug) && !held().some(({ item }) => item.slug === slug), said: settings.said, usualRounds: settings.maxRepairRounds },
+    {
+      journal, areaOf: (slug) => areaOf.get(slug) ?? settings.fields[0]!.id,
+      ended: (slug) => settled.some((one) => one.slug === slug) && !inHand(slug),
+      proven: (slug) => settled.findLast((one) => one.slug === slug)?.outcome !== "in_progress" &&
+        !untested.has(slug) && !knownRed.has(slug) && !breakers.some(({ entry }) => entry.done.slug === slug),
+      said: settings.said, usualRounds: settings.maxRepairRounds,
+    },
     past.tuned,
   );
   const calls = new Calls({
@@ -526,7 +536,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const addArea = ({ id, name, from, slugs }: NewArea): void => {
     enlist({ id, name });
     // The answers may name it from now on.
-    Object.assign(schemas, schemasOf(areas));
+    Object.assign(schemas, schemasOf(areas, settings.chiefChange !== undefined));
     briefs.add({ id, name }, from);
     for (const task of held()) {
       const area = slugs.includes(task.item.slug) ? id : task.item.area;

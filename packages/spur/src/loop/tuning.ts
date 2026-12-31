@@ -12,7 +12,7 @@
  */
 import { type Effort, leads, SETTABLE } from "../core/effort.js";
 import { type Call, callsOf } from "../profile.js";
-import type { Journal } from "./journal.js";
+import type { Journal, Written } from "./journal.js";
 
 /** The steps that take advice, as `tack spur profile` names them. */
 export const ADVISED = ["research", "impl", "port", "simplify", "optimize", "repair", "review", "recheck", "verify", "lead"] as const;
@@ -27,7 +27,7 @@ export interface NewAdvice {
   measure: (typeof MEASURES)[number];
 }
 
-interface Measured {
+export interface Measured {
   value: number;
   /** Items or agents it was measured over. */
   n: number;
@@ -64,9 +64,10 @@ const MOST_ROUNDS = 5;
 const LONGEST = 400;
 const MOST = 3;
 /** Fewer say nothing, before the advice or after it. */
-const ENOUGH = { repairs: 3, tokens: 5, minutes: 5 };
+export const ENOUGH = { repairs: 3, tokens: 5, minutes: 5 };
 /** So few agents show only a large change. */
 const CLEAR = 0.2;
+export const improved = (before: Measured, after: Measured): boolean => after.value <= before.value * (1 - CLEAR);
 
 const amount = ({ value, n }: Measured, measure: Advice["measure"]): string =>
   measure === "repairs" ? `${value.toFixed(1)} repairs for each of ${n} items` : measure === "tokens" ? `${Math.round(value / 1000)}k tokens for each of ${n} agents` : `${value.toFixed(1)} minutes for each of ${n} agents`;
@@ -81,6 +82,8 @@ export interface TuningDeps {
   areaOf(slug: string): string | undefined;
   /** Whether nobody works on the item any more. */
   ended(slug: string): boolean;
+  /** A local change needs the final outcome, including complete suites. */
+  proven?(slug: string): boolean;
   /** What the args of the run say, which holds; and the rounds where nobody said any. */
   said: { effort: boolean; rounds: boolean };
   usualRounds: number;
@@ -92,6 +95,15 @@ export class Tuning {
   private rounds: Record<string, number>;
   /** Since when the agents work under the same settings: only those can be compared. */
   private since = 0;
+  /** Journal position, so a call already under way can never cross a change. */
+  private boundary: number;
+  private observations?: {
+    boundary: number;
+    cursor: number;
+    open: Set<string>;
+    incomplete: Set<string>;
+    calls: Call[];
+  };
   /** Why the last one was not taken, for the chief's next look. */
   private refusal: string | undefined;
 
@@ -99,6 +111,7 @@ export class Tuning {
     private readonly deps: TuningDeps,
     past?: Tuned,
   ) {
+    this.boundary = deps.journal.written().findLastIndex(({ e }) => e === "run") + 1;
     this.list = [...(past?.advice ?? [])];
     this.effort = { ...past?.effort };
     this.rounds = { ...past?.rounds };
@@ -135,6 +148,7 @@ export class Tuning {
       }
     }
     // Also when nothing changed: that it was looked at is known when the run is carried on.
+    if (done.length) this.boundary = this.deps.journal.written().length;
     this.save(this.list);
     return { done, refused };
   }
@@ -177,7 +191,7 @@ export class Tuning {
     if (one === undefined) return undefined;
     const after = this.measure(one, Date.parse(one.at));
     if (after.n < ENOUGH[one.measure]) return undefined;
-    return this.change(one, { after, state: after.value <= one.before.value * (1 - CLEAR) ? "kept" : "withdrawn" });
+    return this.change(one, { after, state: improved(one.before, after) ? "kept" : "withdrawn" });
   }
 
   /** For the chief: what is set now. */
@@ -205,9 +219,50 @@ export class Tuning {
     return this.inForce().length >= MOST ? `${MOST} are in force: take one back first` : undefined;
   }
 
+  /** The local change is compared across processes. Only pairs actually
+   * begun and answered in this run under the current settings count. */
+  cohort(scope: Pick<Advice, "step" | "area" | "measure">) {
+    if (this.list.some(({ state }) => state === "trial")) return undefined;
+    const entries = this.deps.journal.written();
+    // Only append new calls. A settings change invalidates the cohort,
+    // including work already in flight. Recheck completion on each look:
+    // a suite can prove a merge without any further agent call.
+    if (this.observations?.boundary !== this.boundary) {
+      this.observations = { boundary: this.boundary, cursor: 0, open: new Set(), incomplete: new Set(), calls: [] };
+    }
+    const cache = this.observations;
+    const spent: Written[] = [];
+    for (; cache.cursor < entries.length; cache.cursor++) {
+      const entry = entries[cache.cursor]!;
+      if (entry.e === "begin" && cache.cursor >= cache.boundary) cache.open.add(entry.key);
+      if (entry.e === "refused") cache.open.delete(entry.key);
+      if (entry.e !== "spent") continue;
+      if (cache.open.delete(entry.key) && entry.answered && Number.isFinite(entry.ms) && entry.ms >= 0) spent.push(entry);
+      else if (entry.item) cache.incomplete.add(entry.item);
+    }
+    for (const call of callsOf(spent).done) cache.calls.push(call);
+    const calls = cache.calls.filter(({ item, step, profile }) => {
+      if (scope.measure === "repairs") return item !== undefined && !cache.incomplete.has(item);
+      if (step !== scope.step) return false;
+      if (scope.measure !== "tokens") return true;
+      // A Codex profile exists even without a token usage notification.
+      if (!profile || !(profile.requests > 0) || !profile.tokens) return false;
+      const { input, output } = profile.tokens;
+      return input >= 0 && output >= 0 && input + output > 0 && Number.isFinite(input + output);
+    });
+    const sample = this.measure(scope, 0, calls, this.deps.proven);
+    const conditions = {
+      effort: this.deps.said.effort ? {} : this.effort,
+      rounds: this.deps.said.rounds ? {} : this.rounds,
+      usual: this.deps.usualRounds,
+      advice: this.inForce().map(({ step, area, text }) => [step, area, text]),
+    };
+    return { sample, conditions };
+  }
+
   /** Without `since`, over all so far that worked under the settings of now; with it, over what began after it. */
-  private measure({ step, area, measure }: Pick<Advice, "step" | "area" | "measure">, since?: number): Measured {
-    const its = callsOf(this.deps.journal.written()).done.filter(({ item, label }) => area === undefined || (item === undefined ? label.startsWith(`lead-${area}-`) : this.deps.areaOf(item) === area));
+  private measure({ step, area, measure }: Pick<Advice, "step" | "area" | "measure">, since?: number, calls = callsOf(this.deps.journal.written()).done, proven?: (slug: string) => boolean): Measured {
+    const its = calls.filter(({ item, label }) => area === undefined || (item === undefined ? label.startsWith(`lead-${area}-`) : this.deps.areaOf(item) === area));
     if (measure !== "repairs") {
       const of = its.filter((call) => call.step === step && call.from >= (since ?? this.since) && (measure === "minutes" || call.profile !== undefined));
       return mean(of, (call) => (measure === "minutes" ? call.ms / 60_000 : call.profile!.tokens.input + call.profile!.tokens.output));
@@ -215,7 +270,7 @@ export class Tuning {
     // An item counts for the time in which it was looked at first; after the advice only when no repair can follow any more.
     const items = [...Map.groupBy(its.filter(({ item }) => item !== undefined), ({ item }) => item!)].filter(([slug, of]) => {
       const looked = of.filter((call) => call.step === "review" || call.step === "verify").map(({ from }) => from);
-      return looked.length > 0 && Math.min(...looked) >= (since ?? this.since) && (since === undefined || this.deps.ended(slug));
+      return looked.length > 0 && Math.min(...looked) >= (since ?? this.since) && (since === undefined || this.deps.ended(slug)) && (proven === undefined || proven(slug));
     });
     return mean(items, ([, of]) => repairsOf(of));
   }
@@ -227,6 +282,7 @@ export class Tuning {
   }
 
   private save(list: Advice[]): void {
+    if (list !== this.list) this.boundary = this.deps.journal.written().length;
     this.list = list;
     this.deps.journal.write({ e: "tuned", advice: list, effort: this.effort, rounds: this.rounds });
   }

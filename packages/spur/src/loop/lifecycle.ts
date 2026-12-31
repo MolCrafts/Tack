@@ -4,6 +4,7 @@
  * else says how an attempt ended. No person is asked anything: what an item
  * cannot settle by itself is decided by an agent that had no part in it.
  */
+import type { Worker } from "../core/engine.js";
 import { firstLine } from "./calls.js";
 import { FatalRunError } from "./errors.js";
 import { green } from "./gates.js";
@@ -164,7 +165,7 @@ export function lifecycle(run: Run) {
     const kept = retry?.branch ?? task.item.continue_branch;
     const moved = kept === undefined ? undefined : await repository.changed(kept, branch);
     let tried = 0;
-    const answer = await chiefTalk.within((chief) => calls.insist(() =>
+    const ask = (chief?: Worker) => calls.insist(() =>
       office.decide({
         chief: tried++ === 0 ? chief : undefined,
         item: task.item,
@@ -176,7 +177,9 @@ export function lifecycle(run: Run) {
         evidence: verified?.done.evidence ?? [],
         attempts: `Attempts so far: ${retry?.attempt ?? 0} of ${maxItemAttempts}.${retry === undefined || question.startsWith(retry.why) ? "" : ` The last one stopped at: ${retry.why}.`}`,
       }),
-    ));
+    );
+    // A fresh decision reader gets exactly the same evidence and choices.
+    const answer = await (state.chiefEditing ? ask() : chiefTalk.within(ask));
     const now = parked.get(slug);
     if (now === undefined) return void deciding.delete(slug);
     if (answer === null) return log(`${slug}: nobody decided; it stays set aside: ${question}`);

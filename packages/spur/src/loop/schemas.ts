@@ -6,7 +6,7 @@ import type { Decision } from "./types.js";
 
 export type Schemas = ReturnType<typeof schemas>;
 
-export function schemas(areas: readonly { id: string; name: string }[]) {
+export function schemas(areas: readonly { id: string; name: string }[], change = false) {
   const backendSchema = {
     type: "object",
     required: ["name", "toolchain", "device"],
@@ -434,6 +434,16 @@ export function schemas(areas: readonly { id: string; name: string }[]) {
     required: ["summary", "findings", "report"],
     properties: {
       ...retroSchema.properties,
+      ...(change && {
+        change: {
+          type: "object", required: ["step", "measure", "reason", "effect"],
+          properties: {
+            step: { type: "string", enum: [...ADVISED] },
+            measure: { type: "string", enum: [...MEASURES] },
+            area: { type: "string" }, reason: { type: "string" }, effect: { type: "string" },
+          },
+        },
+      }),
       report: { type: "string", description: "for the person who started the run, when the step asks for it; '' otherwise" },
       why: { type: "string", description: "one or two sentences: why you pulled the levers you pulled now; '' when you pulled none" },
       shares: {

@@ -7,6 +7,7 @@ import { WORK_ROOT } from "@tack/devkit";
 import type { BacklogArg } from "../backlog/backlog.js";
 import type { Efforts } from "../core/effort.js";
 import type { Checkout } from "../checkout.js";
+import { type ChiefTarget, chiefTarget } from "./chief-git.js";
 import type { Item } from "./types.js";
 
 /** Agents at the same time when nobody says how many. */
@@ -28,6 +29,7 @@ export interface Args {
   report_every?: number;
   /** Minutes between two reports of the chief of staff to the person who started the run (120); 0: only at the end. */
   chief_every?: number;
+  chief_change?: ChiefTarget;
   /** How many agents work at the same time. */
   agents?: number;
   research_ahead?: number;
@@ -347,6 +349,15 @@ export function readSettings(a: Args = {}, molq: MolqClient = { command: "molq" 
     targetBranch,
     agents,
     reportEvery: a.report_every ?? REPORT_EVERY,
+    ...(a.chief_change !== undefined && {
+      chiefChange: chiefTarget(a.chief_change), effort: a.effort,
+      // Keep the caller's constraints separate from the generated instructions:
+      // the proposal itself can change the latter.
+      workload: {
+        law: a.law, benchmarkRule, gaps: a.gap_sources, build: a.build, test: a.test, commands: a.backend_commands,
+        verification: a.verification?.skill, slots, gpuBudget: c.gpu_budget,
+      },
+    }),
     chiefEvery: Math.max(a.chief_every ?? CHIEF_EVERY, 0),
     ahead,
     mergeBatch,

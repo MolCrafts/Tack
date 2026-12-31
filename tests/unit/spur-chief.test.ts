@@ -83,6 +83,9 @@ describe("the chief", () => {
     expect(asked.prompt).toContain("You are the CHIEF OF STAFF");
     expect(asked.prompt).toContain("REPORT: write in report");
     expect(asked.opts.phase).toBe("Chief");
+    expect(asked.prompt).toContain("as a proposal, for a person to decide");
+    expect(asked.opts.schema.properties).not.toHaveProperty("change");
+    expect(asked.opts.cwd).toBeUndefined();
   });
 
   it("puts an item first, and divides the places by the shares it sets", async () => {

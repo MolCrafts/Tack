@@ -277,7 +277,7 @@ of agents and the GPU budget leave open, and asks nobody. Between its turns it h
 It can divide the places among the areas, put items first, hold back new items until what was begun is
 through, add items that make the coming work cheaper (a refactor, a file to split; three a look), give a part of an area a lead of
 its own, and speak to the leads. Each of these is in the run's log and stays in force
-when the run is carried on. It writes no code and starts no job, and accuracy, tolerances and tests are not
+when the run is carried on. By default it writes no code and starts no job, and accuracy, tolerances and tests are not
 its to loosen.
 
 It sets how hard the agents [think](#verification) and how many [repair rounds](#repair-rounds) an item has, where the args of the run leave that open.
@@ -287,11 +287,79 @@ acceptance, the tolerances, the rules and what counts as a problem stay as they 
 piece of advice is on trial at a time, at most 400 characters long, and at most three are in force. The chief names what it is to lower: the repairs of each
 item, or the tokens or minutes of each agent of the step. Tack compares that with what was before (three items or five agents on each side); less than a
 fifth lower, and Tack withdraws it. Meanwhile neither the effort nor the rounds of all items change, and agents that worked under another effort are not compared. Each piece, its numbers and what became of it are in the log, the report and
-`tack spur profile`. The prompts and steps of Tack itself it cannot change: it proposes that in its report.
+`tack spur profile`. By default it proposes changes to Tack itself in its report.
 
 Its report says what was merged, what limits the run, what it decided and why, and what comes next. Tack adds
 what the chief did since the last report, as it was carried out and with the reason, and every branch that was merged although something was held against it, with the reason. The report is in the log of the run's
 session, and the last one is `report` in the result.
+
+<a id="chief-change"></a>
+**Letting the chief change Spur.** In a classic run under `tack web` with Codex,
+Rein and persistent journals, `chief_change` authorizes the chief to make a
+measured change to Spur itself. Omit the object to give it no such authority.
+For example, with a clean Tack checkout at `$HOME/Tack` at the revision running
+in the web process, create a local branch that nobody has checked out. From the
+project directory, pass the object in `--args` (the same object goes in the
+`args` of `spur_run` or in the file for `--args-file`).
+
+Prepare the checkout first. Git must know your commit identity. Both the
+edit and its possible reversal start in fresh linked worktrees, and both run
+commit hooks **before** the configured check. For example, use a trusted
+shared Git hooks directory whose `post-checkout` runs `npm ci && npm run build`
+in each newly created Tack worktree and whose `pre-commit` runs
+`.githooks/pre-commit` there. Preserve the other hooks too. The normal
+`.githooks` directory alone does not install dependencies on checkout.
+Rein is required even with `review: false`.
+
+```sh
+git -C "$HOME/Tack" branch chief-trial HEAD
+tack spur run --provider codex --args "$(node -e '
+  console.log(JSON.stringify({
+    goal: "Reduce unnecessary work while preserving all checks",
+    compute: { enabled: false },
+    backends: ["cpu"],
+    chief_change: {
+      checkout: process.env.HOME + "/Tack",
+      branch: "chief-trial",
+      check: "npm test"
+    }
+  }))')"
+```
+
+Use only a trusted checkout and check command. The checkout is an absolute
+path to the repository root. The command runs in Bash in a fresh linked
+worktree, with `TACK_BASE` set to the parent commit. If a hook fails, the
+commit cannot land. The chief gets one editing turn
+for a single commit in Spur TypeScript, a regression test and any needed
+Spur guide update. Steering turns still work in the project. Project dispatch
+continues during the change. While the chief edits, a fresh read-only agent
+can decide a parked item under the same rules. The edit and review use spare
+agent capacity and the existing budget. A single place leaves no capacity for a change.
+
+Tack checks the exact commit and asks a fresh Rein reader whether it does what
+it claims and preserves every correctness, testing, permission, approval,
+sandbox and budget rule. Only that approved commit can advance the local branch.
+A dirty candidate, a checked-out or moved target, a failed check, missing approval
+or cancellation before the ref transaction prevents landing. Tack never pushes,
+restarts the server or rebuilds the running checkout.
+
+The journal records the cause, expected effect, step, area, baseline and revisions.
+To activate a change, build Tack cleanly from the updated branch and start
+`tack web` with that build. Leave the branch free again for any reversal.
+Use the same Tack home, project and `chief_change` in later runs. One trial
+per branch stays pending until a later web process loads a matching build.
+Only comparable completed calls begun under that build count, with matching
+workload, backends, execution settings, step selection, effort and acceptance
+rules, and no advice on trial. Changed conditions leave the trial pending.
+Tack compares mean input plus output tokens or minutes per agent (at least
+five measured calls), or repairs per completed item (at least three). Calls
+without recorded token usage do not count toward a token comparison. Items
+awaiting complete suites or repair still count as unfinished. Tack keeps a
+decrease of at least 20%. Otherwise it checks and asks Rein
+to review the exact inverse of its own commit before advancing the branch
+again. Unrelated later work stays in place. A conflict or refusal leaves the
+reversal pending. A reversal also takes effect at the next clean build and
+web start. The chief sees the outcome and numbers at subsequent looks.
 
 <a id="what-an-agent-knows"></a>
 **What an agent knows.** Every step is a new agent, except that a repair goes on in the conversation of the code's
@@ -729,6 +797,7 @@ Other arguments:
   becomes molq's `gpu_budget`, which holds all GPU jobs of the machine to it.
 - `report_every`: minutes between two reports the run writes to its log (agents at
   work, merged and per hour, what waits, jobs on the run's clusters, what limits it), default 15, 0 for none.
+- `chief_change` (optional) authorizes [local changes to Spur](#chief-change) with `checkout`, `branch` and `check`.
 - `chief_every`: minutes between two reports of the [chief of staff](#chief), default 120, 0 for one at the end only.
 - `verified`: branches an earlier run verified and did not merge, as
   `[{"slug": "...", "commit": "<verified commit>"}]`, optionally with `branch`,

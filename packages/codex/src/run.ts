@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { brandString } from "@deepseek-ai/dsh-brand";
 import type { ContentBlock } from "@deepseek-ai/dsh-llm";
 import {
+  assertUsableCwd,
   settleRunResult,
   subprocessRunHandle,
   type ResolvedSubagentStartRequest,
@@ -164,6 +165,9 @@ async function openThread(server: CodexAppServer, spec: RunSpec, texts: string[]
 
 /** Start one run; resolves once Codex has a thread, rejects with Codex's reason otherwise. */
 export async function startCodexRun(request: ResolvedSubagentStartRequest, spec: RunSpec): Promise<SubagentRun> {
+  // Both the subprocess and thread/start or thread/resume must select this
+  // turn's workspace. The next call starts again with the session cwd.
+  if (spec.order?.cwd !== undefined) spec = { ...spec, cwd: assertUsableCwd("codex", "ordered cwd", spec.order.cwd) };
   const texts = taskTexts(request.prompt);
   request.signal.throwIfAborted();
   const child = spec.spawn({

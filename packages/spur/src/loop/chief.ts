@@ -7,6 +7,7 @@
  * lead of its own, words to the leads. It decides without asking anybody and
  * reports at set times and at the end. In between it holds no place.
  */
+import { chiefChange } from "./chief-change.js";
 import { STEP } from "../core/prompt.js";
 import { every } from "../pulse.js";
 import type { Lifecycle } from "./lifecycle.js";
@@ -28,6 +29,7 @@ const minutes = (ms: number) => ms / 60_000;
 export function chief(run: Run, { take }: Lifecycle) {
   const { state, deps, settings, ground, past, gates, places, journal, office, leads, briefs, pareto, log, phase, fact, begin, busy, chiefTalk, schemas, withLedger, trunk, pool, ready, researching, writing, approving, mergeQueue, reconciling, parked, waits, settled, areaOf, sightings, proposed, regressions, rounds, branch, of, landed, isTooling, held, standing, addArea, wake, tuning } = run;
   const { maxWaves, tooling, chiefEvery } = settings;
+  const change = chiefChange(run);
   const used: number[] = [];
   const told = new Map<string, number>();
   let reported = Date.now();
@@ -111,7 +113,7 @@ export function chief(run: Run, { take }: Lifecycle) {
 
   /** Once a minute: whether something is wrong that was not told, or a report is due. */
   function watch(): void {
-    if (state.paused || state.draining || state.halt !== undefined) return;
+    if (state.paused || state.draining || state.halt !== undefined || state.chiefEditing) return;
     judged();
     const now = Date.now();
     const signals = signalsOf(look());
@@ -120,21 +122,25 @@ export function chief(run: Run, { take }: Lifecycle) {
     const due = chiefEvery > 0 && minutes(now - reported) >= chiefEvery;
     if ((fresh.length === 0 && !due) || busy.chief) return;
     for (const { key } of fresh) told.set(key, now);
-    run.spawn(round(signals, due).then(() => undefined));
+    run.spawn(round(signals, due, false).then(() => undefined));
   }
 
   /** What went into the target branch although something was held against it: named in every report, whatever the chief says. */
   const against = (batch: readonly Settled[]) => of("merged", batch).flatMap(({ slug, note }) => (note.decision === undefined ? [] : [`${slug}: ${note.why ?? "something was held against it"}; merged all the same: ${note.decision}`]));
 
   /** One look at the whole run; `report`: it also tells the person how things stand. */
-  function round(signals: readonly Signal[], report: boolean): Promise<Item | undefined> {
-    const turn = busy.chief ? last.then(() => once(signals, report)) : once(signals, report);
+  function round(signals: readonly Signal[], report: boolean, final = report): Promise<Item | undefined> {
+    // Closing may run during the edit. Leave this look for the next
+    // round (or the final report), never wait behind it under withLedger.
+    if (state.chiefEditing) return Promise.resolve(undefined);
+    const turn = busy.chief ? last.then(() => once(signals, report, final)) : once(signals, report, final);
     last = turn.catch(() => undefined);
     return turn;
   }
 
-  async function once(signals: readonly Signal[], report: boolean): Promise<Item | undefined> {
+  async function once(signals: readonly Signal[], report: boolean, final: boolean): Promise<Item | undefined> {
     const look = begin("chief");
+    if (change) await change.initialized();
     judged();
     const from = state.reviewed;
     const upto = settled.length;
@@ -155,7 +161,11 @@ export function chief(run: Run, { take }: Lifecycle) {
         `ENDED since you looked last: ${JSON.stringify(batch.map(({ note, ...entry }) => ({ ...entry, why: note.why })))}\n\n` +
         office.findings(look, proposed) +
         "LEVERS, each only where it changes something, all empty when things go well: shares (places among the areas), first (slugs that go before others, and do not wait until another item is done with a function both change), hold_new (true: only what was begun goes on), items (at most three new ones that make the coming work cheaper: a refactor, a file to split, never a feature), areas (a part of an area that gets a lead of its own, when one lead cannot keep up; about ten agents each), words (to a lead: an interface between two areas, a dispute about a criterion, how to use the machines; it hears them at its next turn, so they start nothing by themselves), advice (to every agent of one step that begins from now on: how to work, such as what to read first, what to leave unread, what to look for all at once), effort (how hard the agents of a step, or of all, think: medium for usual application code, high where being right is hard to see from a passing test, xhigh for a single step that cannot be done otherwise; lower it where the work is plain, raise it where repairs show that something was not thought through), rounds (how often the code of an item may be repaired before the item is skipped: raise it for one that is nearly right and that others wait for, lower it where repairs do not help). " +
-        "ADVICE needs a cause you found in what the agents did, not only a number: read what several of them did or were sent back for, and say in why what you expect. It is about the way of working only. Never let it say what counts as a problem, what may pass, which check may be left out, or anything about the acceptance, tolerances, speeds, permissions or the budget; a reviewer or verifier that finds less is no gain. One is on trial at a time: Tack compares the measure you name with the agents before it, and withdraws it when that is not clearly lower. What would have to change in Tack's own prompts or steps goes in your report as a proposal, for a person to decide. " +
+        "ADVICE needs a cause you found in what the agents did, not only a number: read what several of them did or were sent back for, and say in why what you expect. It is about the way of working only. Never let it say what counts as a problem, what may pass, which check may be left out, or anything about the acceptance, tolerances, speeds, permissions or the budget; a reviewer or verifier that finds less is no gain. One is on trial at a time: Tack compares the measure you name with the agents before it, and withdraws it when that is not clearly lower. " +
+        (change
+          ? `SPUR ITSELF: ${change.status()}. ${final ? "Final report only." : "If Spur itself causes a measured cost, name one change with step, measure, reason and expected effect. No concurrent advice. Only in a separate editing turn may you implement it yourself."} ` +
+            "This is a steering turn in the project. No code edits here. "
+          : "What would have to change in Tack's own prompts or steps goes in your report as a proposal, for a person to decide. ") +
         (report
           ? "REPORT: write in report, for the person who started this run and reads nothing else, in the language the goal is written in: what was merged and what it means for the goal, what limits the run now, what you decided and why, what comes next. At most fifteen lines, plain words, no slugs without their meaning. "
           : "Leave report empty: none is due. ");
@@ -170,6 +180,7 @@ export function chief(run: Run, { take }: Lifecycle) {
       if (answer === null) return undefined;
       state.reviewed = upto;
       const durable = steer(answer);
+      if (!final && answer.change) change?.propose(answer.change);
       if (report || answer.report?.trim()) {
         const overruled = against(settled.slice(covered, upto));
         const text = [answer.report?.trim() || answer.summary, ...(state.decided.length > 0 ? [`Decided since the last report: ${state.decided.join("\n- ").replace(/^/, "\n- ")}`] : []), ...(overruled.length > 0 ? [`Merged although something was held against it: ${overruled.join("; ")}`] : [])].join("\n");
@@ -270,5 +281,5 @@ export function chief(run: Run, { take }: Lifecycle) {
     if (report !== undefined) state.report = report;
   }
 
-  return { open, round, watch, mind: () => every(1, () => Promise.resolve(watch())) };
+  return { open, round, watch, change, mind: () => every(1, () => Promise.resolve(watch())) };
 }

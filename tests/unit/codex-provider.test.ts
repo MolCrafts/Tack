@@ -321,6 +321,14 @@ describe("@tack/codex, what whoever starts an agent asks for", () => {
     expect(anew.unmet).toEqual([expect.stringMatching(/old.*no rollout found.*a new agent takes over/)]);
   });
 
+  it("applies the ordered worktree to resume and fallback, and restores the project on the next turn", async () => {
+    const resume = { conversation: "chief", say: "edit" };
+    const cwd = tmpdir();
+    expect((await run({ cwd, resume }, { threads: ["chief"] })).resumed).toMatchObject({ cwd });
+    expect((await run({ cwd, resume })).thread).toMatchObject({ cwd });
+    expect((await run({ resume }, { threads: ["chief"] })).resumed).toMatchObject({ cwd: "/work" });
+  });
+
   it("counts what a conversation used once: after a step that ended only what follows, after one that was cut off all of it", async () => {
     const last = { ...usage.total, inputTokens: 8, cachedInputTokens: 2, outputTokens: 3 };
     const spent = async (more: { counted?: true }, threads = ["old"]) => {

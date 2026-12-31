@@ -241,7 +241,7 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
   const report: TidyReport = { removed: [], packed: [], kept: [] };
   const due: Due[] = [
     ...older(tmp, now - DAY, (name) => OWN_TMP.test(name) && ownDirectory(join(tmp, name))),
-    ...older(join(home, "spur", "journals"), now - 7 * DAY),
+    ...older(join(home, "spur", "journals"), now - 7 * DAY, (name) => !/^\.chief-[a-f0-9]{64}$/.test(name)),
     ...older(join(home, "spur", "load"), now - 7 * DAY, (name) => name.endsWith(".jsonl")),
     ...closedRecords(home, now - 90 * DAY),
   ];

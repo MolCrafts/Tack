@@ -76,6 +76,8 @@ Commands:
 Options for run:
   --args <json>                spur's args (target, goal, oracle, compute, ...), a JSON object
   --args-file <file>           the same, read from a file
+  In classic runs, args.chief_change with checkout, branch and check authorizes
+  checked local Spur changes by the chief (Codex and Rein, see the Spur guide).
   --workspace <dir>            where the new session works (default: the current directory)
   --session <id>               start the run in this existing session instead
   --title <title>              the new session's title (default: "Spur")

@@ -45,6 +45,8 @@ export interface AgentEvent {
 }
 
 export interface AgentOrder {
+  /** Only a host-selected worktree, for this turn (including thread resume). */
+  cwd?: string;
   /** Unsaid, or not offered by the model, the provider's own setting holds. */
   effort?: string;
   /** Go on in this conversation with these words. Where it does not open, the agent starts anew with its prompt. */

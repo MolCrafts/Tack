@@ -5,9 +5,9 @@ import { apply } from "../../packages/spur/src/index.ts";
 import { ASK_GPUS, gpuBudget, withGpus } from "../../packages/spur/src/gpus.ts";
 
 /** The `spur_run` tool as a session has it. */
-function tool() {
+function tool(providers = ["codex", "rein"]) {
   let run: { execute(args: unknown, exec: unknown): Promise<unknown> } | undefined;
-  const services: Record<string, unknown> = { subagents: { list: () => ["codex", "rein"] } };
+  const services: Record<string, unknown> = { subagents: { list: () => providers } };
   const ctx = {
     on: () => () => undefined,
     get: (name: string) => services[name],
@@ -24,6 +24,18 @@ describe("the GPUs of a run", () => {
   it("are asked for before anything starts", async () => {
     const agent = { id: "s", session: { id: "s", header: { cwd: process.cwd() } } };
     await expect(tool().execute({ args: { target: "x" } }, { agent, signal: new AbortController().signal })).rejects.toThrow(ASK_GPUS);
+  });
+
+  it("requires Rein even when project review is off, persistence and a classic run for chief changes", async () => {
+    const agent = { id: "s", session: { id: "s", header: { cwd: process.cwd() } } };
+    const exec = { agent, signal: new AbortController().signal };
+    const args = { compute: { enabled: false }, review: false, chief_change: { checkout: process.cwd(), branch: "test", check: "true" } };
+    for (const review of [false, true]) {
+      await expect(tool(["codex"]).execute({ args: { ...args, review } }, exec)).rejects.toThrow(/chief_change requires Rein.*or omit chief_change$/);
+    }
+    await expect(tool(["codex"]).execute({ args: { compute: args.compute } }, exec)).rejects.toThrow("args.review false");
+    await expect(tool().execute({ args }, exec)).rejects.toThrow("persistent journals");
+    await expect(tool().execute({ args: { ...args, pipeline: ["dev"] } }, exec)).rejects.toThrow("classic");
   });
 
   it("are a whole number, and not needed where no compute is used", () => {

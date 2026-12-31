@@ -12,7 +12,7 @@
  */
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname } from "node:os";
@@ -59,6 +59,9 @@ const SPUR_VERSION = (createRequire(import.meta.url)("../package.json") as { ver
 
 export const name = "tack-spur";
 export const inject = ["tools", "workflowEngine"];
+
+declare const __SPUR_REVISION__: string | null;
+const runtime = { revision: typeof __SPUR_REVISION__ === "string" ? __SPUR_REVISION__ : null, process: randomUUID(), started: performance.timeOrigin };
 
 /** Tack's `tack run` command-line service (`@tack/plugins/headless-startup`), present only in a headless run. */
 const HEADLESS_SERVICE = "headlessStartup";
@@ -127,10 +130,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       // The session may be in a subdirectory: the run is the project's.
       const checkout = checkoutOf(workspace);
       const cwd = checkout.root;
+      const changing = request.args?.chief_change !== undefined;
+      if (changing && request.args?.pipeline !== undefined) throw new Error("chief_change needs a classic run");
       const adapter =
         request.args?.pipeline === undefined ? undefined : adapters.find((d) => d.checkout === cwd || d.checkout === realpathSync(workspace));
       const plan = request.args?.pipeline === undefined ? undefined : planFor(request.args, adapter);
-      if (plan?.review ?? request.args?.review !== false) needRein((service) => ctx.get(service));
+      if (changing || (plan?.review ?? request.args?.review !== false)) needRein((service) => ctx.get(service), changing);
       const meta = plan
         ? {
             ...LOOP,
@@ -154,6 +159,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       if (request.resume !== undefined && (journals === undefined || !hasJournal(journals, request.resume))) throw new Error(`run ${request.resume} left no journal to carry on from; start a new run: its ledger says where the work stands`);
       const provider = request.provider?.trim() || config.provider;
       const known = providers((service) => ctx.get(service));
+      if (changing && (!journals || provider !== "codex" || !known.includes(provider) || ctx.get(HEADLESS_SERVICE) !== undefined)) throw new Error("chief_change needs tack web with persistent journals, codex and rein");
       if (known.length > 0 && !known.includes(provider)) throw new Error(`subagent provider "${provider}" is not mounted here; available: ${known.join(", ")}`);
       const engine = plan
         ? events.engine(ctx.workflowEngine, (steps) =>
@@ -226,6 +232,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               };
               return await runLoop(steps, {
                 measures,
+                ...(changing && { runtime }),
                 settings,
                 backlog,
                 journal,
@@ -290,7 +297,13 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     description:
       "For independently verified runs set args.pipeline to [dev], [opt] or [dev,opt], target, target_branch, goal, compute and deliver (local or pr). Optional review=rein has Rein review the verified commit before it is delivered. Unconfigured projects return a researched gap only. Without pipeline, run the classic loop on DSH's workflow engine: it finds capability, backend and speed gaps of a target against a reference (oracle), understands and optimizes the algorithm, implements it on CPU, CUDA and other backends with compute submitted through molq, compares every backend with the oracle and CPU, optimizes, then merges or opens a PR labelled for @tack/rein, and cleans up. Each agent() runs on a Tack subagent (`provider`, default from config, normally codex). Under tack web it runs as a background job of this session: this returns the job id at once, the return value arrives with the completion notice; follow it with job_output, stop it with job_kill. Under tack run it waits and returns the value. The person follows phases and agents in the conversation and in the Spur panel. Pass spur's documented `args` (target, goal, oracle, compute, ...).",
     parameters: {
-      args: { type: "object", additionalProperties: true, description: "spur's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
+      args: { type: "object", additionalProperties: true, properties: {
+        chief_change: {
+          type: "object", additionalProperties: false,
+          description: "Classic only. Authorize the chief to edit Spur with tests, check, obtain Rein approval and advance an unoccupied local Tack branch. Never push.",
+          properties: { checkout: { type: "string", required: true }, branch: { type: "string", required: true }, check: { type: "string", required: true } },
+        },
+      }, description: "spur's arguments, read by the loop as its `args` global (target, goal, oracle, build, test, compute, ...)." },
       agents: { type: "integer", description: "How many agents work at the same time. Set it when the user names a number or a scale, to that number (\"about a hundred agents\": 100). Leave it out when they say nothing: the default is 16." },
       gpu_budget: { type: "integer", description: "How many GPUs may be in use at the same time. Ask the person before you start a run, every time; never guess it. molq holds all GPU jobs of this machine to it." },
       provider: { type: "string", description: "Subagent provider for agent() calls that name none: codex, claude-code, spawn, ..." },

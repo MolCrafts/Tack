@@ -59,6 +59,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
   });
   cancelled.catch(() => undefined);
+  chief.change?.start();
   run.spawn(chief.open());
   const steady = pace(run);
   const healthy = monitorHealth(run, last);
@@ -69,6 +70,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
       signal.throwIfAborted();
       if (state.broken !== undefined) throw state.broken.error;
       dispatch();
+      chief.change?.observe();
       if (running.size === 0) {
         if (state.draining) {
           steps.cancel("ended after its steps");
@@ -92,6 +94,7 @@ export async function runLoop(steps: HostSteps, deps: LoopDeps): Promise<unknown
     healthy();
     renewing();
     minding();
+    await chief.change?.close();
   }
 
   // It ended before its bookkeeping did: the person hears why all the same.

@@ -57,8 +57,10 @@ export function providers(get: (name: string) => unknown): string[] {
 export const REVIEWER = "rein";
 
 /** A run that has its work reviewed needs Rein mounted beside Spur: said at the start, and not hours later at the first review. */
-export function needRein(get: (name: string) => unknown): void {
-  if (!providers(get).includes(REVIEWER)) throw new Error("spur: Rein, who reviews the work, is not there: mount @tack/rein (its row subagent-rein), or run with args.review false");
+export function needRein(get: (name: string) => unknown, changing = false): void {
+  if (providers(get).includes(REVIEWER)) return;
+  if (changing) throw new Error("spur: chief_change requires Rein even when project review is off. Mount @tack/rein (row subagent-rein) or omit chief_change");
+  throw new Error("spur: Rein, who reviews the work, is not there: mount @tack/rein (its row subagent-rein), or run with args.review false");
 }
 
 export interface Workflows {
