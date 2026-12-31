@@ -34,7 +34,7 @@ describe("an item nobody holds to a speed", () => {
     const prompt = (label: string) => run.calls.find((call) => call.label === label)!.prompt;
     expect(prompt("verify-df-mp2")).toContain("do not time it");
     // What nobody ever computes holds no branch up.
-    for (const label of ["review-df-mp2", "verify-df-mp2"]) expect(prompt(label)).toContain("The input has to be one that occurs in the work this software is for");
+    for (const label of ["review-df-mp2", "verify-df-mp2"]) expect(prompt(label)).toContain("that is a place, not a person thought up for it");
     expect(prompt("verify-df-mp2")).not.toContain("decide the speed gate");
     expect(prompt("impl-df-mp2")).not.toContain("TIME IT EARLY");
   });
