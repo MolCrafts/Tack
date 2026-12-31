@@ -7,7 +7,7 @@ import { happy, ITEM, mattersOf, type Reply, REVIEWED, runSpur } from "../spur-l
 type Run = Awaited<ReturnType<typeof runSpur>>;
 const ONE = { target: "app", max_waves: 1, agents: 4, backends: ["cpu"] };
 const PLAIN = { ...ITEM, benchmark: "", backends: ["cpu"] };
-const problem = (title: string, kind = "broken") => ({ title, kind, where: "a.py:3", evidence: "pytest -k a: 1 failed", expected: "it passes" });
+const problem = (title: string, kind = "broken") => ({ title, kind, where: "a.py:3", evidence: "pytest -k a: 1 failed", expected: "it passes", test: "pytest -k odd_electrons" });
 const found = (...titles: string[]) => ({ ...REVIEWED, problems: titles.map((title) => problem(title)) });
 const at = (run: Run, label: string) => run.calls.find((call) => call.label === label)!;
 const of = (run: Run, slug = "df-mp2") => run.labels.filter((label) => label.includes(slug));

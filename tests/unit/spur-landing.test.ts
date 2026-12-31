@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Journal } from "../../packages/spur/src/loop/journal.ts";
 import { repository } from "../../packages/spur/src/loop/git.ts";
 import { trunk, type Trunk } from "../../packages/spur/src/loop/trunk.ts";
-import { EVIDENCE, happy, ITEM, runSpur } from "../spur-loop.ts";
+import { EVIDENCE, happy, ITEM, REVIEWED, runSpur } from "../spur-loop.ts";
 import { clearWorlds, MERGE, world, worlds } from "../spur-world.ts";
 
 afterEach(clearWorlds);
@@ -127,6 +127,18 @@ describe("moving the target branch", () => {
 });
 
 describe("a branch an earlier run verified", () => {
+  it("worker and reviewer speak in tests, and leave the project's check to Tack", async () => {
+    const answers = [{ ...REVIEWED, status: "red", tests_ok: false, problems: [{ title: "odd electrons", kind: "acceptance", where: "a:1", evidence: "1 failed", expected: "E", test: "pytest -k odd_electrons" }] }, REVIEWED];
+    const w = world({ a: { left: "1" } }, { "review-a": () => answers.shift(), "repair-a": () => ({ status: "green", summary: "guarded" }) });
+    const run = await w.run({}, { conversations: true });
+    const of = (label: string) => run.calls.find((call) => call.label === label)!;
+    expect(of("review-a").prompt).toContain("A PROBLEM IS A TEST");
+    const { say } = of("repair-a-r1").opts.resume!;
+    expect(say).toContain("pytest -k odd_electrons");
+    for (const text of [of("impl-a").prompt, say]) expect(text).toContain(`Tack runs \`${MERGE.check}\``);
+    expect(run.value.landed).toEqual(["a"]);
+  });
+
   it("is worked on again when its head is another commit, and merged when it is that one", async () => {
     for (const merge of [MERGE, undefined]) {
       const w = world({ kept: { kept: "1" }, moved: { moved: "1" } }, NO_CENSUS);
