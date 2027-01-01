@@ -61,8 +61,7 @@ export const scoutSchema = (most: number) =>
     bottleneck: string("where the time goes now, with the numbers that show it"),
     approaches: {
       type: "array",
-      minItems: 1,
-      maxItems: most,
+      description: `${most} approaches, one for each agent`,
       items: object({
         slug: string("short name: lower-case letters, digits and hyphens"),
         title: string("the approach in one line"),
@@ -279,7 +278,8 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         order: { cwd: look, effort: settings.effort, readOnly: true },
       })) as { bottleneck: string; approaches: Approach[] };
       post("bottleneck", `scout-r${round}`, plan.bottleneck);
-      approaches = plan.approaches;
+      approaches = plan.approaches.slice(0, size);
+      if (approaches.length === 0) throw new Error(`the scout of round ${round} named no approach`);
     } finally {
       await trees.close(look);
     }

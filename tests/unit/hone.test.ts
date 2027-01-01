@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { createHoneStore, digestOf, geomean, honeRequest, type HoneStore, lockVerifier, Runner, runVerifier, slower, type StartRequest } from "@tack/hone";
 
@@ -53,7 +54,8 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
     sessionController: { resolveAgent: async () => ({ agent: {} }) },
     subagents: {
       list: () => ["codex"],
-      startActivation: async ({ label, signal, request }: { label: string; signal: AbortSignal; request: { cwd: string; prompt: { text: string }[] } }) => {
+      startActivation: async ({ label, signal, request }: { label: string; signal: AbortSignal; request: { cwd: string; prompt: { text: string }[]; outputSchema: unknown } }) => {
+        assertObjectJsonSchema(request.outputSchema);
         const its = order(label)!;
         its.started?.(`talk-${label}`);
         const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say };
