@@ -270,6 +270,31 @@ describe("a run of hone", () => {
     expect(await w.end(run.id)).toMatchObject({ status: "completed", round: 1 });
   });
 
+  it("goes on by itself after a restart of Tack, with all it knew", async () => {
+    let hang = true;
+    const atWork = Promise.withResolvers<void>();
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      if (label.startsWith("r2") && hang) {
+        atWork.resolve();
+        return new Promise(() => undefined);
+      }
+      commit(label.startsWith("r1") ? { speed: 1.2, error: 20 } : { speed: 1.4, error: 20 });
+      return ready("lists");
+    });
+    const { id } = await w.begin({ agents: 1, rounds: 3 });
+    await atWork.promise;
+    const before = w.store.get(id)!;
+    await w.runner.close();
+    expect(w.store.get(id)).toMatchObject({ status: "running", agents: { active: 0 }, versions: before.versions, board: before.board });
+    hang = false;
+    await w.runner.recover();
+    const ended = await w.end(id);
+    expect(ended).toMatchObject({ status: "completed", round: 3 });
+    expect(ended.versions.slice(0, 2)).toEqual(before.versions);
+    expect(ended.bestScore).toBeCloseTo(1.4);
+  });
+
   it("keeps the best version of a round that was stopped", async () => {
     const other = Promise.withResolvers<void>();
     const w = world(async ({ label }, commit) => {

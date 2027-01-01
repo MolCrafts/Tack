@@ -34,8 +34,9 @@ less than 1%. The result is the branch `hone/<run>/best`. Hone merges
 and pushes nothing.
 
 `pause` holds a run before its next round, `finish` ends it after this one, and `stop`
-ends it now. `resume` also carries on a run that was stopped, failed, or was cut off
-with Tack, from its best version. With
+ends it now. `resume` also carries on a run that was stopped or failed, from its best version.
+A run that was cut off with Tack goes on by itself when `tack web` starts again; the round it was in is lost,
+its versions, board and patches are not. With
 `--effort high` the agents that start from then on think harder.
 
 ## A gain for everyone

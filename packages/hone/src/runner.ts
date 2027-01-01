@@ -129,18 +129,26 @@ export class Runner {
     return this.store.tighten(id, { ...changes, ...locked });
   }
 
-  /** What the last process of Tack left: its agents are gone, so their worktrees go too. */
+  /** Goes on with the runs that the last process of Tack left: its agents are gone, so their worktrees go too. */
   async recover(): Promise<void> {
-    for (const { id, cwd, status } of this.store.list()) {
-      if (status !== "running" && status !== "paused") continue;
-      this.store.setStatus(id, "stopped", "Tack was stopped; resume goes on from the best version");
-      this.store.active(id, -Infinity);
-      await this.clear(id, cwd);
+    for (const run of this.store.list()) {
+      if ((run.status !== "running" && run.status !== "paused") || this.live.has(run.id)) continue;
+      this.store.active(run.id, -Infinity);
+      await this.clear(run.id, run.cwd);
+      this.launch(run);
     }
   }
 
   async close(): Promise<void> {
-    await Promise.all([...this.live.keys()].map((id) => this.stop(id, "Tack was stopped; resume goes on from the best version")));
+    await Promise.all(
+      [...this.live].map(async ([id, { abort, done }]) => {
+        const { status } = this.store.get(id)!;
+        abort.abort(new Error("Tack was stopped"));
+        await done;
+        // So the next start goes on with it.
+        this.store.setStatus(id, status);
+      }),
+    );
   }
 
   private its(id: string): Live {

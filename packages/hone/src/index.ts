@@ -24,6 +24,7 @@ export * from "./types.js";
 type Context = HoneWebContext & {
   tools: { register(definition: unknown): () => void };
   get(service: string): unknown;
+  inject(services: string[], start: () => void): void;
   effect(execute: () => () => void, label?: string): void;
   on: DelegateHost["on"];
   logger: { warn(message: string): void; info(message: string): void };
@@ -85,6 +86,7 @@ export function apply(ctx: Context, row: Partial<HoneConfig> = {}): void {
   ctx.effect(() => ctx.tools.register(startTool), "tack-hone: hone_run tool");
   ctx.effect(() => ctx.tools.register(boardTool), "tack-hone: hone_board tool");
   ctx.effect(() => () => void runner.close(), "tack-hone: end its runs");
-  void runner.recover();
+  // Only `tack web` runs Hone: another Tack process leaves its runs alone.
+  ctx.inject(["sessionController", "subagents", "webApp"], () => void runner.recover());
   mountHoneWeb(ctx, { store, runner, provider: config.provider, get });
 }
