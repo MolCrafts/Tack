@@ -230,6 +230,23 @@ describe("a run of hone", () => {
     clean(w, [run.branch]);
   });
 
+  it("does a round again whose scout failed", async () => {
+    let fail = true;
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) {
+        if (fail) throw new Error("no connection");
+        return approaches("lists");
+      }
+      commit({ speed: 1.2, error: 20 });
+      return ready("lists");
+    });
+    const run = await w.begin();
+    expect(await w.end(run.id)).toMatchObject({ status: "failed", round: 0 });
+    fail = false;
+    w.runner.resume(run.id);
+    expect(await w.end(run.id)).toMatchObject({ status: "completed", round: 1 });
+  });
+
   it("has a stricter verifier judge the best version again", async () => {
     const w = world(({ label }, commit) => {
       if (label.startsWith("scout")) {

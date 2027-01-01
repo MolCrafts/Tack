@@ -18,7 +18,7 @@ starts a run with the tool `hone_run`.
 
 1. The verifier judges the commit the run begins at. If that does not pass,
    the run ends.
-2. Each round a scout, which may only read, finds where the time goes and names as many
+2. Each round a scout, in a checkout that is thrown away, finds where the time goes and names as many
    approaches as there are agents. They have to differ in kind.
 3. Each agent tries one approach in its own worktree and commits. All read and
    fill one board: what worked, what failed, what the verifier said.

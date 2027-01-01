@@ -262,7 +262,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     const from = best();
     showBoard();
 
-    store.stage(id, `round ${round}: looking for approaches`, round);
+    store.stage(id, `round ${round}: looking for approaches`);
     const size = run().agents.max;
     const look = await trees.checkout("scout", from.commit);
     let approaches: Approach[];
@@ -272,10 +272,10 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         cwd: look,
         prompt:
           `${common()}\n\nYOU SCOUT for a swarm of ${size} agents. The best version, ${from.id} at ${from.score.toFixed(3)}x, is checked out here. Find where its time goes, from profiles and measurements where you can make them, and name ${size} approaches, one for each agent. ` +
-          "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Change no file here.",
+          "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),
         signal,
-        order: { cwd: look, effort: settings.effort, readOnly: true },
+        order: { cwd: look, effort: settings.effort },
       })) as { bottleneck: string; approaches: Approach[] };
       post("bottleneck", `scout-r${round}`, plan.bottleneck);
       approaches = plan.approaches.slice(0, size);
@@ -284,7 +284,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       await trees.close(look);
     }
 
-    store.stage(id, `round ${round}: ${approaches.length} agents at work`);
+    store.stage(id, `round ${round}: ${approaches.length} agents at work`, round);
     const all = approaches.map(({ title }) => title);
     const tried = await Promise.allSettled(
       approaches.map(({ slug, title, idea, expected }, index) => {
