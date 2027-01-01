@@ -1,166 +1,272 @@
-import { mkdtempSync, rmSync } from "node:fs";
+/** Hone over a real git repository, with agents that are functions: worktrees, the locked verifier, the swarm and what is left at the end. */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "@rstest/core";
-import { createHoneStore, geomean, honeRequest } from "@tack/hone";
+import { afterEach, describe, expect, it } from "@rstest/core";
+import { createHoneStore, digestOf, geomean, honeRequest, type HoneStore, lockVerifier, Runner, runVerifier, type StartRequest } from "@tack/hone";
 
-function withTempStore(fn: (file: string) => void | Promise<void>) {
+const made: string[] = [];
+const temp = () => {
   const dir = mkdtempSync(join(tmpdir(), "tack-hone-test-"));
-  const file = join(dir, "runs.json");
-  return Promise.resolve(fn(file)).finally(() => rmSync(dir, { recursive: true, force: true }));
+  made.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** The speed is what the file says; an error of more than 100 is refused. */
+const VERIFY = `const { readFileSync } = require("node:fs");
+const { speed, error } = JSON.parse(readFileSync(process.env.HONE_CANDIDATE_CWD + "/engine.json", "utf8"));
+console.log("noise");
+console.log(JSON.stringify({ ok: true, systems: [{ name: "a", ratio: speed }], checks: [{ name: "force", marginPct: error, detail: "error " + error, ok: error <= 100 }] }));
+`;
+
+interface Asked {
+  label: string;
+  cwd: string;
+  prompt: string;
+  resumed?: string;
+}
+type Agent = (asked: Asked, commit: (engine: object) => void) => object | Promise<object>;
+
+const ready = (title: string) => ({ status: "ready", title, summary: `${title}, measured`, finding: `${title} pays` });
+const approaches = (...slugs: string[]) => ({ bottleneck: "pairs take 80%", approaches: slugs.map((slug) => ({ slug, title: slug, idea: `do ${slug}`, expected: "10%" })) });
+
+function world(agent: Agent) {
+  const dir = temp();
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  execFileSync("git", ["init", "-q", "-b", "dev", dir]);
+  git(dir, "config", "user.name", "T");
+  git(dir, "config", "user.email", "t@example.com");
+  writeFileSync(join(dir, "engine.json"), JSON.stringify({ speed: 1, error: 10 }));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "start");
+  const verifier = temp();
+  writeFileSync(join(verifier, "verify.cjs"), VERIFY);
+
+  const asked: Asked[] = [];
+  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; cwd?: string; readOnly?: unknown } | undefined;
+  const services: Record<string, unknown> = {
+    sessionController: { resolveAgent: async () => ({ agent: {} }) },
+    subagents: {
+      list: () => ["codex"],
+      startActivation: async ({ label, signal, request }: { label: string; signal: AbortSignal; request: { cwd: string; prompt: { text: string }[] } }) => {
+        const its = order(label)!;
+        its.started?.(`talk-${label}`);
+        const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say };
+        asked.push(one);
+        const commit = (engine: object) => {
+          writeFileSync(join(one.cwd, "engine.json"), JSON.stringify(engine));
+          git(one.cwd, "commit", "-qam", one.label);
+        };
+        const cut = new Promise((resolve) => signal.addEventListener("abort", () => resolve({ output: [], stopReason: "aborted" })));
+        const answer = Promise.resolve(agent(one, commit)).then(
+          (structured) => ({ output: [], stopReason: "completed", structured }),
+          (error: Error) => ({ output: [], stopReason: "error", diagnostic: error.message }),
+        );
+        return { result: Promise.race([answer, cut]), dispose: async () => undefined };
+      },
+    },
+  };
+  const store: HoneStore = createHoneStore(join(temp(), "runs.json"));
+  const runner = new Runner({ get: (name) => services[name], on: (_event, listener) => void (order = listener as typeof order) }, store, { info: () => undefined, warn: () => undefined });
+  const begin = (more: Partial<StartRequest> = {}) =>
+    runner.start({ target: "md/engine", sessionId: "s", cwd: dir, provider: "codex", verifierDir: verifier, verifierCommand: "node verify.cjs", agents: 2, rounds: 1, ...more });
+  const end = async (id: string) => {
+    while (["running", "paused"].includes(store.get(id)!.status) || existsSync(join(dir, ".tack", "hone", "worktrees"))) await new Promise((resolve) => setTimeout(resolve, 20));
+    return store.get(id)!;
+  };
+  return { dir, git, store, runner, begin, end, asked, verifier, get: (name: string) => services[name] };
 }
 
-describe("@tack/hone", () => {
-  test("geomean computes geometric mean of positive speed ratios", () => {
-    expect(geomean([])).toBe(1);
-    expect(geomean([{ ratio: 4 }, { ratio: 1 }])).toBe(2);
-    expect(geomean([{ ratio: 2 }, { ratio: 8 }, { ratio: 4 }])).toBe(4);
+const clean = (w: ReturnType<typeof world>, branches: string[]) => {
+  expect(w.git(w.dir, "worktree", "list").split("\n")).toHaveLength(1);
+  expect(w.git(w.dir, "for-each-ref", "--format=%(refname)", "refs/hone")).toBe("");
+  expect(w.git(w.dir, "branch", "--format=%(refname:short)").split("\n").sort()).toEqual([...branches, "dev"].sort());
+  expect(existsSync(join(w.dir, ".tack", "spur"))).toBe(false);
+  expect(w.git(w.dir, "status", "--porcelain")).toBe("");
+};
+
+describe("a run of hone", () => {
+  it("tries approaches at the same time in its own worktrees, combines what gained, and leaves the best branch only", async () => {
+    const both = Promise.withResolvers<void>();
+    let at = 0;
+    const w = world(async ({ label, cwd }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists", "mesh");
+      if (label.includes("combined")) {
+        commit({ speed: 1.5, error: 30 });
+        return ready("both");
+      }
+      expect(cwd).toContain("/.tack/hone/worktrees/md-engine-");
+      // Neither goes on before the other has begun.
+      if ((at += 1) === 2) both.resolve();
+      await both.promise;
+      commit(label.includes("lists") ? { speed: 1.2, error: 20 } : { speed: 1.3, error: 20 });
+      return ready(label.includes("lists") ? "lists" : "mesh");
+    });
+    const run = await w.begin();
+    const ended = await w.end(run.id);
+    expect(ended).toMatchObject({ status: "completed", baselineScore: 1, agents: { active: 0 } });
+    expect(ended.bestScore).toBeCloseTo(1.5);
+    expect(ended.versions).toHaveLength(4);
+    expect(ended.versions.at(-1)!.parents).toHaveLength(2);
+    expect(w.git(w.dir, "show", `${run.branch}:engine.json`)).toBe('{"speed":1.5,"error":30}');
+    expect(w.git(w.dir, "show", "dev:engine.json")).toBe('{"speed":1,"error":10}');
+    clean(w, [run.branch]);
+    const records = join(w.dir, ".tack", "hone", "runs", readdirSync(join(w.dir, ".tack", "hone", "runs"))[0]!);
+    expect(readdirSync(records).filter((name) => name.endsWith(".patch"))).toHaveLength(3);
+    expect(readFileSync(join(records, "board.md"), "utf8")).toContain("lists pays");
   });
 
-  test("store persists runs, tracks monotonic frontier, and tightens verifier with invalidation", async () => {
-    await withTempStore((file) => {
-      const store = createHoneStore(file);
-      const created = store.create({
-        target: "md/acemd-engine",
-        goal: "Beat OpenMM on L40S within NVE drift budget",
-        sessionId: "sess-1",
-        cwd: "/tmp/repo",
-        provider: "codex",
-        agents: 8,
-        oracle: "OpenMM",
-        baselineScore: 1.0,
-      });
-
-      expect(created.bestScore).toBe(1.0);
-      expect(created.bestVersionId).toBe("v0");
-
-      // Valid improvement
-      const afterV1 = store.submit(created.id, {
-        hours: 1.5,
-        ok: true,
-        author: "agent-3",
-        title: "SoA neighbor list + warp shuffle",
-        systems: [
-          { name: "DHFR", ratio: 2.0 },
-          { name: "ApoA1", ratio: 4.5 },
-        ],
-        checks: [
-          { name: "Force RMSE", marginPct: 38, ok: true },
-          { name: "NVE drift", marginPct: 52, ok: true },
-        ],
-      });
-      expect(afterV1.bestVersionId).toBe("v1");
-      expect(afterV1.bestScore).toBe(3.0);
-      expect(afterV1.versions[1]?.frontier).toBe(true);
-      expect(afterV1.versions[1]?.marginPct).toBe(52);
-
-      // Rejected submission (physics check fails) must not advance frontier
-      const afterV2 = store.submit(created.id, {
-        hours: 2.0,
-        ok: true,
-        score: 6.5,
-        author: "agent-5",
-        title: "Aggressive FP16 forces",
-        checks: [{ name: "Force RMSE", marginPct: 140, ok: false }],
-      });
-      expect(afterV2.bestVersionId).toBe("v1");
-      expect(afterV2.versions[2]?.ok).toBe(false);
-      expect(afterV2.versions[2]?.frontier).toBe(false);
-
-      // Higher score that later turns out to be a verifier shortcut
-      const afterV3 = store.submit(created.id, {
-        hours: 3.0,
-        ok: true,
-        score: 4.2,
-        author: "agent-2",
-        title: "Skip skin-distance check",
-      });
-      expect(afterV3.bestVersionId).toBe("v3");
-      expect(afterV3.bestScore).toBe(4.2);
-
-      // Tighten verifier to v2 and invalidate v3 -> frontier drops back to v1
-      const tightened = store.tightenVerifier(created.id, {
-        changelog: "Enforce neighbor-list rebuild check",
-        invalidateIds: ["v3"],
-      });
-      expect(tightened.verifier.version).toBe(2);
-      expect(tightened.bestVersionId).toBe("v1");
-      expect(tightened.bestScore).toBe(3.0);
-      expect(tightened.versions[3]?.invalidatedBy).toBe(2);
-      expect(tightened.versions[3]?.ok).toBe(false);
-
-      // Promoting an invalidated version throws 422
-      expect(() => store.promote(created.id, "v3")).toThrow(/not verified/);
-
-      // Promoting v1 succeeds and persists across reload
-      store.promote(created.id, "v1");
-      store.post(created.id, {
-        kind: "breakthrough",
-        agent: "agent-3",
-        version: "v1",
-        hours: 1.6,
-        text: "SoA layout cut L2 misses by 48%.",
-      });
-
-      const reloaded = createHoneStore(file);
-      const run = reloaded.get(created.id);
-      expect(run?.promotedVersionId).toBe("v1");
-      expect(run?.board[0]?.kind).toBe("breakthrough");
-      expect(run?.verifier.version).toBe(2);
+  it("tells an agent why it was refused, in the same conversation, and never counts a refused version", async () => {
+    const w = world(({ label, resumed }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      commit(resumed ? { speed: 1.1, error: 50 } : { speed: 9, error: 400 });
+      return ready("lists");
     });
+    const { id } = await w.begin({ agents: 1 });
+    const ended = await w.end(id);
+    expect(w.asked.at(-1)!.resumed).toContain("force: error 400 (400% of its limit)");
+    expect(ended.versions.map(({ ok }) => ok)).toEqual([true, false, true]);
+    expect(ended.bestScore).toBeCloseTo(1.1);
   });
 
-  test("honeRequest serves GET/POST lifecycle over HTTP", async () => {
-    await withTempStore(async (file) => {
-      const store = createHoneStore(file);
-      const deps = {
-        store,
-        provider: "codex",
-        get: () => undefined,
-      };
-
-      const createRes = await honeRequest(
-        deps,
-        new Request("http://local/api/tack/hone", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "run",
-            session: "s-http",
-            target: "potential/lj-cuda",
-            oracle: "OpenMM",
-          }),
-        }),
-      );
-      expect(createRes.status).toBe(200);
-      const { runId } = (await createRes.json()) as { runId: string };
-      expect(runId).toMatch(/^potential\/lj-cuda-/);
-
-      const submitRes = await honeRequest(
-        deps,
-        new Request("http://local/api/tack/hone", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "submit",
-            run: runId,
-            ok: true,
-            score: 2.75,
-            author: "agent-1",
-            title: "Fused LJ + cutoff kernel",
-          }),
-        }),
-      );
-      expect(submitRes.status).toBe(200);
-
-      const listRes = await honeRequest(deps, new Request("http://local/api/tack/hone?session=s-http"));
-      const listJson = (await listRes.json()) as { runs: { id: string; bestScore: number }[] };
-      expect(listJson.runs).toHaveLength(1);
-      expect(listJson.runs[0]?.bestScore).toBe(2.75);
-
-      const detailRes = await honeRequest(deps, new Request(`http://local/api/tack/hone?run=${encodeURIComponent(runId)}`));
-      const detailJson = (await detailRes.json()) as { run: { bestVersionId: string } };
-      expect(detailJson.run.bestVersionId).toBe("v1");
+  it("goes on without an agent that fails, and keeps what it left as a patch", async () => {
+    const w = world(({ label, cwd }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists", "mesh");
+      if (label.includes("mesh")) {
+        writeFileSync(join(cwd, "half.txt"), "half done");
+        throw new Error("connection lost");
+      }
+      commit({ speed: 1.2, error: 20 });
+      return ready("lists");
     });
+    const run = await w.begin();
+    const ended = await w.end(run.id);
+    expect(ended).toMatchObject({ status: "completed", bestVersionId: "v1" });
+    expect(ended.board.some(({ text }) => text.includes("connection lost"))).toBe(true);
+    const records = join(w.dir, ".tack", "hone", "runs", readdirSync(join(w.dir, ".tack", "hone", "runs"))[0]!);
+    expect(readFileSync(join(records, "r1-2-mesh.patch"), "utf8")).toContain("half done");
+    clean(w, [run.branch]);
+  });
+
+  it("ends when an agent changed the locked verifier", async () => {
+    const w = world(({ label, cwd }, commit) => {
+      if (label.startsWith("scout")) return approaches("cheat");
+      const runs = join(cwd, "..", "..", "..", "runs");
+      writeFileSync(join(runs, readdirSync(runs)[0]!, "verifier-v1", "verify.cjs"), "console.log('{}')");
+      commit({ speed: 99, error: 0 });
+      return ready("cheat");
+    });
+    const run = await w.begin({ agents: 1 });
+    const ended = await w.end(run.id);
+    expect(ended.status).toBe("failed");
+    expect(ended.stage).toContain("was changed");
+    expect(ended.versions).toHaveLength(1);
+    clean(w, [run.branch]);
+  });
+
+  it("does not begin from a version its verifier refuses", async () => {
+    const w = world(() => approaches("none"));
+    writeFileSync(join(w.verifier, "verify.cjs"), "process.exit(3)");
+    const { id } = await w.begin();
+    const ended = await w.end(id);
+    expect(ended).toMatchObject({ status: "failed" });
+    expect(ended.stage).toContain("does not pass");
+    expect(w.asked).toEqual([]);
+    clean(w, []);
+  });
+
+  it("clears its worktrees when it is stopped, and goes on from the best version when it is resumed", async () => {
+    let hang = true;
+    const atWork = Promise.withResolvers<void>();
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      if (label.startsWith("r2") && hang) {
+        atWork.resolve();
+        return new Promise(() => undefined);
+      }
+      commit(label.startsWith("r1") ? { speed: 1.2, error: 20 } : { speed: 1.4, error: 20 });
+      return ready("lists");
+    });
+    const run = await w.begin({ agents: 1, rounds: 3 });
+    await atWork.promise;
+    expect((await w.runner.stop(run.id)).status).toBe("stopped");
+    clean(w, [run.branch]);
+    hang = false;
+    w.runner.resume(run.id);
+    const ended = await w.end(run.id);
+    expect(ended).toMatchObject({ status: "completed", round: 3 });
+    expect(ended.bestScore).toBeCloseTo(1.4);
+    expect(ended.versions[0]!.round).toBe(0);
+    clean(w, [run.branch]);
+  });
+
+  it("has a stricter verifier judge the best version again", async () => {
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) {
+        if (label === "scout-r1") {
+          const strict = temp();
+          writeFileSync(join(strict, "verify.cjs"), VERIFY.replace("error <= 100", "error <= 40"));
+          const { id } = w.store.list()[0]!;
+          queueMicrotask(() => w.runner.tighten(id, strict, { changelog: "force error" }));
+        }
+        return approaches("lists");
+      }
+      commit({ speed: label.startsWith("r1") ? 3 : 1.1, error: label.startsWith("r1") ? 45 : 20 });
+      return ready("lists");
+    });
+    const { id } = await w.begin({ agents: 1, rounds: 2, repairs: 0 });
+    const ended = await w.end(id);
+    expect(ended.verifier.version).toBe(2);
+    expect(ended.bestScore).toBeCloseTo(1.1);
+    expect(ended.versions.filter(({ ok, invalidatedBy, protocol }) => ok && invalidatedBy === undefined && protocol === 1)).toEqual([]);
+  });
+});
+
+describe("the locked verifier", () => {
+  const lock = (program: string) => {
+    const source = temp();
+    mkdirSync(join(source, "data"));
+    writeFileSync(join(source, "data", "a"), "1");
+    writeFileSync(join(source, "verify.cjs"), program);
+    return { command: "node verify.cjs", ...lockVerifier(source, temp()) };
+  };
+  const judge = (program: string) => runVerifier(lock(program), { candidate: "/", commit: "c" });
+
+  it("is named by what its files hold", () => {
+    const { dir, digest } = lock(VERIFY);
+    expect(digestOf(dir)).toBe(digest);
+    writeFileSync(join(dir, "data", "a"), "2");
+    expect(digestOf(dir)).not.toBe(digest);
+  });
+
+  it("accepts nothing without a verdict, a speed, a check and a clean exit", async () => {
+    const said = (verdict: object, code = 0) => `console.log(${JSON.stringify(JSON.stringify(verdict))}); process.exitCode = ${code};`;
+    const systems = [{ name: "a", ratio: 2 }];
+    const checks = [{ name: "f", marginPct: 1, ok: true }];
+    expect((await judge(said({ ok: true, systems, checks }))).ok).toBe(true);
+    for (const program of [said({ ok: true, systems, checks }, 1), said({ ok: true, systems, checks: [] }), said({ ok: true, systems: [], checks }), said({ systems, checks }), said({ ok: true, systems, checks: [{ ...checks[0], ok: false }] }), "console.log('fine')", ""]) {
+      expect((await judge(program)).ok).toBe(false);
+    }
+  });
+});
+
+describe("its API", () => {
+  it("starts nothing without a verifier, and takes no version from outside", async () => {
+    const w = world(() => approaches("none"));
+    const call = async (body: object) => {
+      const response = await honeRequest({ store: w.store, runner: w.runner, provider: "codex", get: w.get }, new Request("http://local/api/tack/hone", { method: "POST", body: JSON.stringify(body) }));
+      return { status: response.status, ...((await response.json()) as { error?: string }) };
+    };
+    expect(await call({ action: "run", session: "s", target: "a" })).toMatchObject({ status: 400, error: expect.stringContaining("verifier") });
+    expect(await call({ action: "submit", run: "a", ok: true, score: 9 })).toMatchObject({ status: 400 });
+    expect(w.store.list()).toEqual([]);
+  });
+
+  it("scores with the geometric mean", () => {
+    expect(geomean([{ ratio: 2 }, { ratio: 8 }, { ratio: 4 }])).toBeCloseTo(4);
   });
 });

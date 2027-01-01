@@ -12,7 +12,9 @@ export { type AuthState, CommandError, type CommandContext, type WebClientDeps, 
 export { expandHome, resolveTackHome, TACK_HOME_DIR_NAME, TACK_HOME_ENV } from "./home.js";
 export { projectDir, projectRoot, REMADE, WORK_ROOT } from "./project-dir.js";
 export { agentOf, openSession, sessionCwd, sessionExists, type SessionHost, TEARDOWN } from "./sessions.js";
+export { git, must, type Tree, worktrees } from "./git.js";
 export { GIT_GUARD, guardGit } from "./git-guard.js";
+export { delegate, type DelegateHost, type DelegateSpec, type Delegated } from "./delegate.js";
 export { type ProcessOptions, type ProcessResult, runProcess } from "./process.js";
 export { ActivityTracker, AGENT_ORDER, type AgentEvent, type AgentOrder, type AgentProfile, COMMAND_STALL_MIN_MS, type Tokens, type ToolUse } from "./agent-order.js";
 export { classifyError, type ErrorKind, errorText, FatalRunError, isFatalMessage } from "./errors.js";

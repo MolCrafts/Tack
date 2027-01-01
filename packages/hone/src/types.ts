@@ -4,7 +4,7 @@
  * verifier (inspired by arXiv:2612.15283v1).
  */
 
-export type HoneStatus = "running" | "paused" | "completed" | "stopped";
+export type HoneStatus = "running" | "paused" | "completed" | "stopped" | "failed";
 
 export interface SystemScore {
   name: string;
@@ -46,6 +46,8 @@ export interface HoneVersion {
   marginPct: number;
   /** Verifier protocol version that judged this submission (e.g. 1, 2). */
   protocol: number;
+  /** The round that made it; 0 is the start. */
+  round: number;
   /** If a newer protocol invalidated an earlier submission. */
   invalidatedBy?: number;
   commit?: string;
@@ -73,10 +75,12 @@ export interface BoardPost {
 
 export interface VerifierProtocol {
   version: number;
-  /** Immutable SHA or digest of the locked verifier script/config. */
+  /** SHA-256 of all files of the locked copy. */
   digest: string;
-  /** Command run outside the agent worktree (optionally via molq). */
-  command?: string;
+  /** The locked copy, beside the run's records. */
+  dir: string;
+  /** Runs in `dir`; HONE_CANDIDATE_CWD and HONE_CANDIDATE_COMMIT name what it judges. */
+  command: string;
   /** Separate GPU / compute target description (e.g. "NVIDIA L40S · molq"). */
   device: string;
   /** Reference oracle name (e.g. "OpenMM"). */
@@ -88,6 +92,25 @@ export interface VerifierProtocol {
   updatedAt: string;
 }
 
+/** What bounds a run. */
+export interface HoneSettings {
+  rounds: number;
+  /** No new round after so many hours. */
+  hours: number;
+  /** Rounds in a row that may gain less than `minGain`. */
+  patience: number;
+  minGain: number;
+  /** How often an agent may mend what the verifier refused. */
+  repairs: number;
+  agentMinutes: number;
+  verifierMinutes: number;
+  effort?: string;
+  /** How to build, test and time here, for every agent. */
+  notes: string;
+}
+
+export const DEFAULTS: HoneSettings = { rounds: 6, hours: 24, patience: 2, minGain: 0.01, repairs: 2, agentMinutes: 240, verifierMinutes: 120, notes: "" };
+
 export interface HoneRun {
   id: string;
   /** Target component name (e.g. "md/acemd-engine" or "potential/lj-cuda"). */
@@ -97,6 +120,14 @@ export interface HoneRun {
   cwd: string;
   provider: string;
   status: HoneStatus;
+  /** What it does now, or why it ended. */
+  stage: string;
+  round: number;
+  /** The commit it began at. */
+  base: string;
+  /** The branch that holds its best version. */
+  branch: string;
+  settings: HoneSettings;
   agents: { active: number; max: number };
   baselineScore: number;
   bestScore: number;

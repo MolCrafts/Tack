@@ -23,7 +23,8 @@ const STATUS_BADGE = {
   running: { tone: "working", label: "Running" },
   paused: { tone: "waiting", label: "Paused" },
   completed: { tone: "done", label: "Completed" },
-  stopped: { tone: "failed", label: "Stopped" },
+  stopped: { tone: "waiting", label: "Stopped" },
+  failed: { tone: "failed", label: "Failed" },
 };
 
 const BOARD_KINDS = [
@@ -86,9 +87,12 @@ function StartSheet({ data, sessionId, close, select, refresh }) {
         goal: val("goal") || undefined,
         oracle: val("oracle") || undefined,
         device: val("device") || undefined,
-        agents: Number(val("agents")) || 8,
-        verifierCommand: val("verifierCommand") || undefined,
-        baselineScore: Number(val("baselineScore")) || 1.0,
+        agents: Number(val("agents")) || 4,
+        rounds: Number(val("rounds")) || 6,
+        hours: Number(val("hours")) || 24,
+        verifierDir: val("verifierDir"),
+        verifierCommand: val("verifierCommand"),
+        notes: val("notes") || undefined,
         provider: val("provider") || data.provider,
       },
       (res) => {
@@ -117,7 +121,7 @@ function StartSheet({ data, sessionId, close, select, refresh }) {
             </label>
             <label>
               Parallel agents
-              <Field name="agents" type="number" min="1" max="32" defaultValue="8" />
+              <Field name="agents" type="number" min="1" max="32" defaultValue="4" />
             </label>
           </div>
           <div className="hn-form-row">
@@ -126,13 +130,25 @@ function StartSheet({ data, sessionId, close, select, refresh }) {
               <Field name="device" placeholder="NVIDIA L40S · molq" />
             </label>
             <label>
-              Baseline score
-              <Field name="baselineScore" type="number" step="0.01" min="0.01" defaultValue="1.0" />
+              Rounds
+              <Field name="rounds" type="number" min="1" defaultValue="6" />
+            </label>
+            <label>
+              Hours
+              <Field name="hours" type="number" min="1" defaultValue="24" />
             </label>
           </div>
           <label>
-            Locked verifier command (optional)
-            <Field name="verifierCommand" placeholder="python /opt/verifiers/md_verify.py" />
+            Verifier directory (copied and locked at the start)
+            <Field name="verifierDir" required placeholder="/path/to/verifier" />
+          </label>
+          <label>
+            Verifier command, run in that copy
+            <Field name="verifierCommand" required placeholder="python3 verify.py" />
+          </label>
+          <label>
+            How to build, test and time here (optional)
+            <TextArea name="notes" />
           </label>
           {providerList.length > 0 && (
             <label>
@@ -227,18 +243,13 @@ function TightenVerifierSheet({ run, close, refresh }) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const val = (k) => String(form.get(k) ?? "").trim();
-    const invalidateIds = val("invalidate")
-      .split(/[,\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
     act(
       {
         action: "verifier",
         run: run.id,
-        digest: val("digest") || undefined,
+        verifierDir: val("verifierDir"),
         changelog: val("changelog") || undefined,
         holdoutScope: val("holdoutScope") || undefined,
-        invalidateIds: invalidateIds.length ? invalidateIds : undefined,
       },
       () => close(),
     );
@@ -252,12 +263,8 @@ function TightenVerifierSheet({ run, close, refresh }) {
             <TextArea name="changelog" required placeholder="e.g. Closed shortcut in neighbor-list rebuild; added PME reciprocal check" />
           </label>
           <label>
-            Invalidate version IDs (comma-separated, optional)
-            <Field name="invalidate" placeholder="e.g. v09, v11" />
-          </label>
-          <label>
-            New verifier digest (optional)
-            <Field name="digest" placeholder={run.verifier.digest} />
+            Directory of the stricter verifier (copied and locked; it judges the best version again)
+            <Field name="verifierDir" required />
           </label>
           <label>
             Holdout scope (optional)
@@ -762,7 +769,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
         {run && run.status === "running" && (
           <IconButton icon="pause" label="Pause Run" disabled={busy} onClick={() => act({ action: "pause", run: run.id })} />
         )}
-        {run && run.status === "paused" && (
+        {run && ["paused", "stopped", "failed"].includes(run.status) && (
           <IconButton icon="play" label="Resume Run" disabled={busy} onClick={() => act({ action: "resume", run: run.id })} />
         )}
         {run && (run.status === "running" || run.status === "paused") && (
@@ -801,6 +808,9 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
             <div className="hn-page">
               <div className="hn-screen">
                 {/* Single-row micro-visualized KPI strip */}
+                <p className="tv-meta">
+                  Round {run.round} of {run.settings.rounds} · {run.stage}
+                </p>
                 <div className="hn-strip">
                   <div className="hn-kpis">
                     <span className="hn-kpi">
@@ -1033,7 +1043,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                         </div>
                         <div className="hn-kv">
                           <span className="hn-kv-k">Digest</span>
-                          <span className="hn-kv-v tv-mono">{run.verifier.digest}</span>
+                          <span className="hn-kv-v tv-mono">{run.verifier.digest.slice(0, 19)}</span>
                         </div>
                         <div className="hn-kv">
                           <span className="hn-kv-k">Compute target</span>

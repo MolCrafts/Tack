@@ -1,11 +1,12 @@
 /**
- * `tack-hone`: single-component iterative performance optimization plugin.
- * Exposes `hone_run`, `hone_submit`, and `hone_board` DSH tools and mounts
+ * `tack-hone`: a swarm of agents makes one component faster, judged by a locked verifier.
+ * Exposes the DSH tools `hone_run` and `hone_board` and mounts
  * `/api/tack/hone` for the Hone right-sidebar panel and `tack hone` CLI.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { defineTool } from "@deepseek-ai/dsh-tools";
-import { sessionCwd } from "@tack/devkit";
+import { type DelegateHost, sessionCwd } from "@tack/devkit";
+import { Runner } from "./runner.js";
 import { createHoneStore, honePath } from "./store.js";
 import { type HoneConfig, parseHoneConfig } from "./types.js";
 import { type HoneWebContext, mountHoneWeb } from "./web.js";
@@ -14,13 +15,16 @@ export const name = "tack-hone";
 export const inject = ["tools"];
 export { createHoneStore, geomean, honePath, recomputeFrontier, type HoneStore } from "./store.js";
 export { HONE_API, honeRequest, mountHoneWeb, type HoneWebContext, type HoneWebDeps } from "./web.js";
-export { runExternalVerifier, type VerifierVerdict } from "./verifier.js";
+export { digestOf, lockVerifier, runVerifier, type VerifierVerdict } from "./verifier.js";
+export { Runner, type StartRequest } from "./runner.js";
+export { Trees } from "./trees.js";
 export * from "./types.js";
 
 type Context = HoneWebContext & {
   tools: { register(definition: unknown): () => void };
   get(service: string): unknown;
   effect(execute: () => () => void, label?: string): void;
+  on: DelegateHost["on"];
   logger: { warn(message: string): void; info(message: string): void };
 };
 
@@ -29,36 +33,34 @@ export function apply(ctx: Context, row: Partial<HoneConfig> = {}): void {
   const get = (service: string) => ctx.get(service);
   const warn = (message: string): void => ctx.logger.warn(`tack-hone: ${message}`);
   const store = createHoneStore(config.persist ? honePath() : undefined, warn);
+  const runner = new Runner(ctx, store, { info: (message) => ctx.logger.info(`tack-hone: ${message}`), warn });
 
   const startTool = defineTool({
     name: "hone_run",
     description:
-      "Start a Hone single-component performance optimization run with a locked external verifier, shared message board, and geometric-mean speedup frontier.",
+      "Make one component faster with a swarm: each round several agents try different approaches at the same time, each in its own git worktree, a locked verifier judges speed and accuracy, and the best goes on. Runs in the background; the result is a branch hone/<run>/best, nothing is merged.",
     parameters: {
-      target: { type: "string", description: "Target component to optimize (e.g. md/engine, potential/lj-cuda)." },
-      goal: { type: "string", description: "Optimization objective and constraints." },
-      oracle: { type: "string", description: "Reference oracle name (e.g. OpenMM, LAMMPS)." },
-      agents: { type: "integer", description: "Maximum parallel exploring agents (default 8)." },
-      verifier_command: { type: "string", description: "Immutable external verifier command printing JSON verdict." },
-      baseline_score: { type: "number", description: "Initial baseline speedup ratio (default 1.0)." },
+      target: { type: "string", description: "Component to optimize (e.g. md/engine, potential/lj-cuda)." },
+      goal: { type: "string", description: "Objective and constraints." },
+      verifier_dir: { type: "string", description: "Directory with everything the verifier needs; it is copied and locked at the start." },
+      verifier_command: { type: "string", description: "Shell command run in that copy; HONE_CANDIDATE_CWD is the checkout to judge. Its last line on stdout is JSON {ok, systems:[{name,ratio}], checks:[{name,marginPct,ok}]}." },
+      oracle: { type: "string", description: "Reference program (e.g. OpenMM)." },
+      device: { type: "string", description: "Where the verifier times." },
+      agents: { type: "integer", description: "Approaches tried at the same time in a round (default 4)." },
+      rounds: { type: "integer", description: "At most so many rounds (default 6)." },
+      hours: { type: "number", description: "No new round after so many hours (default 24)." },
+      base: { type: "string", description: "Commit or branch to begin at (default: what is checked out)." },
+      notes: { type: "string", description: "How to build, test and time here, for every agent." },
     },
+    required: ["target", "verifier_dir", "verifier_command"],
     output: { schema: { type: "json" }, render: (_args: unknown, value: unknown) => [{ type: "text" as const, text: (value as { text: string }).text }] },
     execute: async (
-      args: { target: string; goal?: string; oracle?: string; agents?: number; verifier_command?: string; baseline_score?: number },
+      args: { target: string; goal?: string; verifier_dir: string; verifier_command: string; oracle?: string; device?: string; agents?: number; rounds?: number; hours?: number; base?: string; notes?: string },
       exec: { agent: Agent },
     ) => {
-      const run = store.create({
-        target: args.target,
-        goal: args.goal,
-        oracle: args.oracle,
-        agents: args.agents,
-        verifierCommand: args.verifier_command,
-        baselineScore: args.baseline_score,
-        sessionId: String(exec.agent.session.id),
-        cwd: sessionCwd(get, exec.agent),
-        provider: config.provider,
-      });
-      return { runId: run.id, text: `Started Hone run ${run.id} targeting ${run.target}. Follow progress in the Hone panel.` };
+      const { verifier_dir: verifierDir, verifier_command: verifierCommand, ...rest } = args;
+      const run = await runner.start({ ...rest, verifierDir, verifierCommand, sessionId: String(exec.agent.session.id), cwd: sessionCwd(get, exec.agent), provider: config.provider });
+      return { runId: run.id, text: `Started Hone run ${run.id}. Follow it in the Hone panel; its best version will be on ${run.branch}.` };
     },
   } as never);
 
@@ -81,5 +83,7 @@ export function apply(ctx: Context, row: Partial<HoneConfig> = {}): void {
 
   ctx.effect(() => ctx.tools.register(startTool), "tack-hone: hone_run tool");
   ctx.effect(() => ctx.tools.register(boardTool), "tack-hone: hone_board tool");
-  mountHoneWeb(ctx, { store, provider: config.provider, get });
+  ctx.effect(() => () => void runner.close(), "tack-hone: end its runs");
+  void runner.recover();
+  mountHoneWeb(ctx, { store, runner, provider: config.provider, get });
 }

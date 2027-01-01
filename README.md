@@ -149,6 +149,7 @@ Tack is under active development and distributed under the
 | --- | --- |
 | [Research](docs/guide/research.md) | Connects a session to a molab project for planning, execution and review. |
 | [Spur](docs/guide/spur.md) | Develops a project by itself: a census finds the work, a lead hands each item to one worker, one reviewer checks it, and it is merged. |
+| [Hone](docs/guide/hone.md) | Makes one component faster: a swarm tries different approaches at the same time, a locked verifier judges speed and accuracy, and the best goes on. |
 | [Rein](docs/guide/rein.md) | Reads code: reviews changes and answers questions, on this machine. Its GitHub bot is off by default. |
 | [Footage](docs/guide/footage.md) | Records every agent, tool call and command, and shows the whole swarm, every call, and one agent's story. |
 | [Compute](docs/guide/compute.md) | Submits jobs through molq to the registered cluster and tracks their status and output in the owning session. |

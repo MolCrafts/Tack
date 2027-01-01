@@ -6,7 +6,7 @@
  * through `subagent_rein`. None of that is in this file.
  *
  * This plugin is the other entrance, the GitHub bot, off unless the
- * configuration switches it on. Its readers are that same subagent (./delegate.ts).
+ * configuration switches it on. Its readers are that same subagent (`delegate` of @tack/devkit).
  *
  * Its checkouts and records follow DSH's workspaces (./lab.ts): they go to the
  * DSH workspace cloned from the repository, else to DSH's first workspace;
@@ -34,8 +34,7 @@ import type { Trigger } from "./core/model.js";
 import { Workspaces } from "./workspace/workspaces.js";
 import { LabRecorder, repoHome, repoWorkspace, type Recorder } from "./lab.js";
 import { recorders, SessionBinder, type Jobs } from "./sessions.js";
-import { openSession, resolveTackHome, sessionExists } from "@tack/devkit";
-import { delegate, type DelegateHost } from "./delegate.js";
+import { delegate, type DelegateHost, openSession, resolveTackHome, sessionExists } from "@tack/devkit";
 import { z } from "zod";
 
 export const name = "tack-rein";
@@ -203,7 +202,8 @@ async function start(ctx: Ctx & Pick<Services, "storageDomain">, config: BotConf
   const read: Read = async (task, spec) => {
     const session = await binder.ensure(task);
     if (session === undefined) throw new Error("the bot needs `tack web`: this Tack opens no sessions");
-    return ask(session, spec);
+    const { effort, onEvent, ...asked } = spec;
+    return ask(session, { ...asked, provider: "rein", order: { effort, readOnly: true, heard: onEvent } });
   };
   const { engine, tools } = build(config, store, secrets, log, read, workspaceOf, binder);
   cancelTask = (key) => void engine.cancel(key).catch((error: unknown) => log("warn", `${key}: cancel failed: ${String(error)}`));

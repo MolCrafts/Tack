@@ -14,9 +14,8 @@ import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { MolqClient } from "@tack/compute";
-import { REMADE, WORK_ROOT } from "@tack/devkit";
+import { git, must, REMADE, type Tree, WORK_ROOT, worktrees } from "@tack/devkit";
 import { firstLine } from "./calls.js";
-import { git, must, type Tree, worktrees } from "./git.js";
 
 export interface Ended {
   slug: string;
