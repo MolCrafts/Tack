@@ -60,10 +60,14 @@ export interface Frame extends Spacing {
   middle: number;
 }
 
-const radius = (count: number, unit: number, { least, halo }: Spacing) => Math.max(least, Math.sqrt(count) * unit) + halo;
+/** Above this count a stage switches from individual dots to a proportional status ring. */
+export const AGGREGATE_AT = 28;
+/** Effective visual count so a huge stage stays prominent without crushing small stages. */
+const visualCount = (count: number) => (count <= AGGREGATE_AT ? count : AGGREGATE_AT + Math.log2(count - AGGREGATE_AT + 1) * 5);
+const radius = (count: number, unit: number, { least, halo }: Spacing) => Math.max(least, Math.sqrt(visualCount(count)) * unit) + halo;
 const flowsDown = (stages: number, width: number, rem: number) => width < NARROWEST * rem * stages;
 /** Two lines of text stand beside a circle of a run that flows down, however small it is. */
-const spacing = (down: boolean, width: number, rem: number): Spacing => (down ? { least: Math.max(9, 0.9375 * rem - 7), halo: 4, gap: 6 } : { least: 20, halo: 7, gap: Math.max(20, width * 0.026) });
+const spacing = (down: boolean, width: number, rem: number): Spacing => (down ? { least: Math.max(10, 0.9375 * rem - 6), halo: 4, gap: 14 } : { least: 20, halo: 7, gap: Math.max(20, width * 0.026) });
 const needed = (counts: readonly number[], unit: number, room: Spacing) => counts.reduce((sum, count) => sum + 2 * radius(count, unit, room), 2 * EDGE + room.gap * (counts.length - 1));
 const largestDown = (width: number, rem: number, { least, halo }: Spacing) => Math.max(least + halo, width / 2 - BESIDE * rem);
 /** The largest unit up to `most` at which every circle is within `largest` across and all of them within `length` along the way. */
@@ -105,19 +109,21 @@ export function layFrame(counts: readonly number[], width: number, height: numbe
 
 export const markSize = (unit: number): number => Math.max(Math.min(4.5, unit * 1.5), Math.min(11, unit * 0.86));
 
-/** Further back in a stage is further out: newcomers join at the rim, and what does not get on is always there. */
-export function clustersOf<T extends Mark, S extends { items: readonly T[] }>(stages: readonly S[], { down, unit, along, middle, ...room }: Frame): (S & { x: number; y: number; r: number; dots: Dot<T>[] })[] {
+/** Further back in a stage is further out: newcomers join at the rim, and what does not get on is always there. Above AGGREGATE_AT, a stage is drawn as a proportional ring instead of individual dots. */
+export function clustersOf<T extends Mark, S extends { items: readonly T[] }>(stages: readonly S[], { down, unit, along, middle, ...room }: Frame): (S & { x: number; y: number; r: number; aggregate: boolean; dots: Dot<T>[] })[] {
   return stages.map((stage, i) => {
     const { items } = stage;
     const [x, y] = down ? [middle, along[i]!] : [along[i]!, middle];
     const r = radius(items.length, unit, room);
+    const aggregate = items.length > AGGREGATE_AT;
+    if (aggregate) return { ...stage, x, y, r, aggregate, dots: [] };
     const apart = Math.min((r - room.halo - markSize(unit) / 2) / Math.sqrt(Math.max(1, items.length)), unit);
     const outward = byAttention(items.toSorted((a, b) => b.movedAt.localeCompare(a.movedAt) || b.slug.localeCompare(a.slug))).reverse();
     const dots = outward.map((item, k) => {
       const [out, angle] = [items.length === 1 ? 0 : Math.sqrt(k + 0.5) * apart, k * GOLDEN_ANGLE];
       return { item, x: x + out * Math.cos(angle), y: y + out * Math.sin(angle) };
     });
-    return { ...stage, x, y, r, dots };
+    return { ...stage, x, y, r, aggregate, dots };
   });
 }
 

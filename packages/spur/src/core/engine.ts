@@ -8,6 +8,7 @@ import type { Message } from "../loop/types.js";
 import type { WorkflowEvents } from "../runs.js";
 import { type Effort, effortFor, effortsOf } from "./effort.js";
 import { workerPrompt } from "./prompt.js";
+import { roleForPhase, type RoleStore } from "../roles.js";
 
 const GO_ON =
   "Tack was stopped while you were at work, and is up again: go on with your task from where you were. Commands that were running then are gone; compute jobs you had submitted may have gone on. " +
@@ -85,7 +86,11 @@ export class SeriesEvents {
   private readonly events = new EventEmitter();
   private readonly members = new Map<string, Member>();
 
-  constructor(ctx: WorkflowEvents, private readonly sandboxReaders = true) {
+  constructor(
+    ctx: WorkflowEvents,
+    private readonly sandboxReaders = true,
+    private readonly roles?: RoleStore,
+  ) {
     const member = (info: Info) => this.members.get(info.meta.name);
     ctx.on("workflow/start", (info) => void (member(info) ?? this.events.emit("workflow/start", info)));
     ctx.on("workflow/end", (info, result) => void (member(info) ?? this.events.emit("workflow/end", info, result)));
@@ -130,7 +135,9 @@ export class SeriesEvents {
           if (count >= most) throw new Error(`the run used up its ${most} agent calls; maxTotalAgents of the tack-spur plugin sets how many a run may make`);
           const seq = ++count;
           const name = `spur-${id}-${seq}`;
-          const subagentProvider = step.by ?? request.subagentProvider;
+          const roleId = roleForPhase(step.phase);
+          const role = roleId ? this.roles?.get(roleId) : undefined;
+          const subagentProvider = step.by ?? (role?.provider || undefined) ?? request.subagentProvider;
           const engine = subagentProvider ?? "";
           const activity = new ActivityTracker();
           const member: Member = {
@@ -139,7 +146,7 @@ export class SeriesEvents {
             item: step.item,
             order: {
               cwd: step.cwd,
-              effort: step.effort ?? effortFor(step.phase, efforts),
+              effort: step.effort ?? (role?.customized ? role.effort : undefined) ?? effortFor(step.phase, efforts),
               ...((step.readOnly || step.by === "rein") && { readOnly: this.sandboxReaders || "unsandboxed" }),
               // Another provider cannot open the conversation.
               ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: step.resume.say ?? GO_ON, ...(step.resume.say !== undefined && { counted: true }) } }),
@@ -168,7 +175,7 @@ export class SeriesEvents {
               signal: either,
               maxTotalAgents: 1,
               meta: { name, description: step.phase, phases: [{ title: step.phase }] },
-              args: { prompt: workerPrompt(step), options: { label: step.label, phase: step.phase, schema: step.schema } },
+              args: { prompt: workerPrompt(step, role), options: { label: step.label, phase: step.phase, schema: step.schema } },
               script: ONE_AGENT,
             });
             const cancel = () => child.cancel(signal.aborted ? "spur run cancelled" : String(stalled.signal.reason));

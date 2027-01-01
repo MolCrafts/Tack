@@ -616,8 +616,14 @@
   color: var(--tack-muted);
 }
 .tv .tv-select select {
+  appearance: none;
+  -webkit-appearance: none;
   padding-right: 26px;
+  white-space: nowrap;
   text-overflow: ellipsis;
+}
+.tv select::picker-icon {
+  display: none;
 }
 .tv textarea.tv-field,
 .tv textarea.tv-field:focus {

@@ -88,7 +88,20 @@ function Bar({ label, value, note, parts }) {
   );
 }
 
-const [W, H, TOP, FLOOR] = [460, 96, 10, 90];
+const [W, H, TOP, FLOOR] = [460, 102, 12, 92];
+
+/** Smooth monotone-style cubic spline through (x, y) points so the curve never overshoots. */
+function smoothPath(points) {
+  if (points.length === 1) return `M0 ${points[0][1].toFixed(1)}H${W}`;
+  let d = `M${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[i + 1];
+    const mx = (x0 + x1) / 2;
+    d += ` C${mx.toFixed(1)} ${y0.toFixed(1)} ${mx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  }
+  return d;
+}
 
 function Concurrency({ pace, live }) {
   const fill = useId().replaceAll(":", "");
@@ -103,10 +116,12 @@ function Concurrency({ pace, live }) {
   const best = Math.max(1, ...slices.map((slice) => slice.merged));
   const y = (value) => FLOOR - (value / most) * (FLOOR - TOP);
   const x = (i) => (i + 0.5) * step;
-  const line = slices.length === 1 ? `M0 ${y(slices[0].agents)}H${W}` : `M${slices.map((slice, i) => `${x(i).toFixed(1)} ${y(slice.agents).toFixed(1)}`).join("L")}`;
-  const area = slices.length === 1 ? `${line}V${FLOOR}H0Z` : `${line}L${x(slices.length - 1).toFixed(1)} ${FLOOR}L${x(0).toFixed(1)} ${FLOOR}Z`;
+  const pts = slices.map((slice, i) => [x(i), y(slice.agents)]);
+  const line = smoothPath(pts);
+  const area = slices.length === 1 ? `${line}V${FLOOR}H0Z` : `${line}L${pts.at(-1)[0].toFixed(1)} ${FLOOR}L${pts[0][0].toFixed(1)} ${FLOOR}Z`;
   const headline = live ? `${agents.now} of ${agents.places} agents` : `${merged.total} merged in ${merged.hours} h`;
-  const wide = Math.min(9, step * 0.6);
+  const wide = Math.max(3.5, Math.min(6, step * 0.42));
+  const mid = Math.round(most / 2);
   return (
     <section className="ad-card ad-river" aria-label="Concurrency">
       <div className="ad-card-head">
@@ -124,19 +139,46 @@ function Concurrency({ pace, live }) {
           <defs>
             <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
               <stop className="ad-river-top" offset="0%" />
+              <stop className="ad-river-mid" offset="55%" />
               <stop className="ad-river-foot" offset="100%" />
             </linearGradient>
           </defs>
           <rect width={W} height={H} fill="transparent" />
+          <path className="ad-river-grid" d={`M0 ${y(0)}H${W}M0 ${y(most / 2)}H${W}`} />
           <path className="ad-river-limit" d={`M0 ${y(agents.places)}H${W}`} />
           <path d={area} fill={`url(#${fill})`} />
           <path className="ad-river-line" d={line} />
-          {at !== null && <path className="ad-river-cursor" d={`M${x(at)} 4V${FLOOR}`} />}
           {slices.map((slice, i) => {
-            const tall = (slice.merged / best) * 46;
-            return slice.merged > 0 && <rect key={i} className="ad-river-merged" x={x(i) - wide / 2} y={FLOOR - tall} width={wide} height={tall} rx="1" ry="0.5" />;
+            const tall = Math.max(5, (slice.merged / best) * 26);
+            return (
+              slice.merged > 0 && (
+                <rect
+                  key={i}
+                  className="ad-river-merged"
+                  data-at={i === at || undefined}
+                  x={x(i) - wide / 2}
+                  y={FLOOR - tall}
+                  width={wide}
+                  height={tall}
+                  rx="2.5"
+                  ry="2.5"
+                />
+              )
+            );
           })}
+          {at !== null && slices[at] && (
+            <>
+              <path className="ad-river-cursor" d={`M${x(at)} 6V${FLOOR}`} />
+              <circle className="ad-river-halo" cx={x(at)} cy={y(slices[at].agents)} r="7" />
+              <circle className="ad-river-dot" cx={x(at)} cy={y(slices[at].agents)} r="3.5" />
+            </>
+          )}
         </svg>
+        <div className="ad-river-ticks" aria-hidden="true">
+          <span>{most}</span>
+          <span>{mid}</span>
+          <span>0</span>
+        </div>
         {at !== null && slices[at] && (
           <Tip at={(x(at) / W) * chart.current.clientWidth} room={chart.current.clientWidth}>
             <b>{clock(pace, pace.from + at * pace.sliceMin * 60_000)}</b>
@@ -148,35 +190,29 @@ function Concurrency({ pace, live }) {
       </div>
       <div className="ad-river-axis">
         <span>{clock(pace, pace.from)}</span>
-        <span className="ad-river-key">
-          <span>
-            <i data-key="agents" />
-            agents
-          </span>
-          <span>
-            <i data-key="merged" />
-            merged
-          </span>
-          <span>
-            <i data-key="limit" />
-            limit {agents.places}
-          </span>
-        </span>
         <span>{clock(pace, pace.to)}</span>
       </div>
     </section>
   );
 }
 
-function Cost({ cost }) {
+function Cost({ cost, onMetrics }) {
   const steps = (key, text) => cost.steps.map((one) => ({ name: one.step, value: one[key], text: text(one[key]), color: STEP_COLOR(one.step) }));
   const all = SPENT.reduce((sum, [key]) => sum + cost.spent[key], 0);
   const some = cost.items > 0;
   return (
     <section className="ad-card ad-costs" aria-label="Time, tokens and rework">
-      <Bar label="Time per merged item" value={some ? (cost.minutes < 99.5 ? `${Math.round(cost.minutes)} min` : time(cost.minutes)) : "—"} note={!some && "none merged yet"} parts={some ? steps("minutes", time) : []} />
+      <div className="ad-card-head ad-costs-head">
+        <span className="tv-label">Cost</span>
+        {onMetrics && (
+          <button type="button" className="ad-link" onClick={onMetrics}>
+            Details ›
+          </button>
+        )}
+      </div>
+      <Bar label="Time / merged" value={some ? (cost.minutes < 99.5 ? `${Math.round(cost.minutes)} min` : time(cost.minutes)) : "—"} note={!some && "none yet"} parts={some ? steps("minutes", time) : []} />
       <Bar
-        label="Tokens per merged item"
+        label="Tokens / merged"
         value={some && cost.tokens > 0 ? tokens(cost.tokens) : "—"}
         note={some && (cost.tokens > 0 ? `${Math.round(100 * cost.cached)}% cached` : "not counted")}
         parts={some ? steps("tokens", tokens) : []}
@@ -191,11 +227,11 @@ function Cost({ cost }) {
   );
 }
 
-export function Charts({ run, live }) {
+export function Charts({ run, live, onMetrics }) {
   return (
     <div className="ad-charts">
       <Concurrency pace={run.pace} live={live} />
-      <Cost cost={run.cost} />
+      <Cost cost={run.cost} onMetrics={onMetrics} />
     </div>
   );
 }

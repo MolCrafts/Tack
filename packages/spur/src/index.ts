@@ -39,6 +39,7 @@ import { fileBoardStore, journalDirectory } from "./persist.js";
 import { every, pulse } from "./pulse.js";
 import { labRecorder } from "./record.js";
 import { carryOn, type Resumer, resumeInterrupted } from "./resume.js";
+import { createRoleStore, discoverSkills, rolesPath } from "./roles.js";
 import { RunBoard, type WorkflowEvents } from "./runs.js";
 import { mountSpurWeb, type SpurWebContext } from "./web.js";
 
@@ -62,8 +63,9 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
   const get = (service: string) => ctx.get(service);
   /** Tack's `tack run` command-line service (`@tack/plugins/headless-startup`) is there only in a headless run. */
   const headless = () => get("headlessStartup") !== undefined;
-  const events = new SeriesEvents(ctx, config.sandboxReaders);
   const warn = (message: string): void => ctx.logger.warn(`tack-spur: ${message}`);
+  const roles = createRoleStore(config.persist ? rolesPath() : undefined, warn);
+  const events = new SeriesEvents(ctx, config.sandboxReaders, roles);
   // Runs started here are also recorded in the session's workspace (molab format); DSH's workspaces are read at each run.
   const workspaces = () => (get("workspaceRegistry") as { list(): { path: string }[] } | undefined)?.list().map(({ path }) => path) ?? [];
   const board = new RunBoard(config.persist ? fileBoardStore(undefined, warn) : undefined, labRecorder(workspaces, warn), warn);
@@ -230,5 +232,5 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
     },
   } as never);
   ctx.effect(() => ctx.tools.register(tool), "tack-spur: tools");
-  mountSpurWeb(ctx, { workflows, provider: config.provider, journals, get });
+  mountSpurWeb(ctx, { workflows, provider: config.provider, journals, get, roles, skills: () => discoverSkills() });
 }

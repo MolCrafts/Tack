@@ -183,7 +183,15 @@
   height: 156px;
 }
 .tack-chat:has(.tack-chat-content[data-blank]) {
-  height: 116px;
+  height: auto;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.tack-chat:has(.tack-chat-content[data-blank]) :is([class*="embeddedBody"], [class*="scrollBody"], [class*="composerSeat"], [class*="composerStack"]) {
+  background: transparent !important;
+  padding: 0 !important;
 }
 .tack-chat:has(.tack-chat-content[data-expanded]) {
   height: min(440px, 65%);
@@ -246,7 +254,12 @@
   box-shadow: var(--glass-shadow);
 }
 .tv-plane[data-chat-overlay="true"] > .tack-chat:has(.tack-chat-content[data-blank]) {
-  height: 134px;
+  height: auto;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
   .tv-plane[data-chat-overlay="true"] > .tack-chat {

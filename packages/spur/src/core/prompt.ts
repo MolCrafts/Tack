@@ -13,5 +13,19 @@ export const STEP = "\n\n## YOUR STEP\n\n";
 const WORKER_NOTE =
   "You are one agent of a Spur run. Do YOUR STEP below and nothing else, and answer in its form. Take no other item, start no run, and leave the skills spur and rein and the tool spur_run alone. A summary of the conversation keeps YOUR STEP word for word.\n\n";
 
-export const workerPrompt = ({ prompt, readOnly, worktree }: { prompt: string; readOnly?: boolean; worktree?: boolean }): string =>
-  `${prompt.includes(STEP) ? WORKER_NOTE : ""}${readOnly ? READ_ONLY_NOTE : ""}${prompt}${worktree ? WORKTREE_NOTE : ""}`;
+export interface RoleAdditions {
+  prompt?: string;
+  skills?: readonly string[];
+}
+
+export function workerPrompt(
+  { prompt, readOnly, worktree }: { prompt: string; readOnly?: boolean; worktree?: boolean },
+  role?: RoleAdditions,
+): string {
+  const extraPrompt = role?.prompt?.trim();
+  const extraSkills = role?.skills?.filter(Boolean) ?? [];
+  const roleBlock =
+    (extraPrompt ? `\n\n## ROLE INSTRUCTIONS\n\n${extraPrompt}` : "") +
+    (extraSkills.length > 0 ? `\n\n## ROLE SKILLS\n\nLoad and follow these skills when relevant: ${extraSkills.join(", ")}.` : "");
+  return `${prompt.includes(STEP) ? WORKER_NOTE : ""}${readOnly ? READ_ONLY_NOTE : ""}${prompt}${roleBlock}${worktree ? WORKTREE_NOTE : ""}`;
+}

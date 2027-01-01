@@ -26,18 +26,65 @@ function AllMarks({ dots, size, facet, only }) {
   );
 }
 
+/** Proportional status ring for stages above AGGREGATE_AT items. */
+function AggregateRing({ x, y, r, items, facet, only }) {
+  const ringR = Math.max(8, r - 2.5);
+  const circ = 2 * Math.PI * ringR;
+  const total = items.length;
+  const match = ({ slug, tone }) => (facet === "" || facet === tone) && (only === undefined || only.has(slug));
+  const segments = [];
+  let offset = 0;
+  for (const tone of ATTENTION) {
+    const group = items.filter((item) => item.tone === tone);
+    if (group.length === 0) continue;
+    const len = (group.length / total) * circ;
+    const active = group.some(match);
+    segments.push({ tone, len, offset, dim: !active });
+    offset += len;
+  }
+  const gap = segments.length > 1 ? 2 : 0;
+  const shown = facet !== "" || only !== undefined ? items.filter(match).length : total;
+  const fontSize = Math.max(11, Math.min(18, Math.round(r * 0.44)));
+  return (
+    <g className="ad-agg" pointerEvents="none">
+      {segments.map(({ tone, len, offset: start, dim }) => {
+        const minLen = tone === "blocked" || tone === "deciding" ? 8 : 3;
+        return (
+          <circle
+            key={tone}
+            className="ad-agg-seg ad-marks"
+            data-tone={tone}
+            data-dim={dim || undefined}
+            cx={x}
+            cy={y}
+            r={ringR}
+            strokeDasharray={`${Math.max(minLen, len - gap).toFixed(2)} ${circ.toFixed(2)}`}
+            strokeDashoffset={(-start).toFixed(2)}
+            transform={`rotate(-90 ${x} ${y})`}
+          />
+        );
+      })}
+      <text className="ad-agg-total" x={x} y={y} textAnchor="middle" dominantBaseline="central" style={{ fontSize }}>
+        {shown}
+      </text>
+    </g>
+  );
+}
+
 function Ribbon({ from, to, index, down, live }) {
-  const half = Math.max(3, Math.min(18, Math.sqrt(Math.min(from.items.length, to.items.length) + 2) * 2.2));
+  const half = Math.max(2, Math.min(8, Math.sqrt(Math.min(from.items.length, to.items.length) + 1) * 1.4));
   return (
     <>
       <rect
         className="ad-ribbon"
+        rx={half}
+        ry={half}
         {...(down ? { x: from.x - half, y: from.y, width: half * 2, height: to.y - from.y } : { x: from.x, y: from.y - half, width: to.x - from.x, height: half * 2 })}
       />
       {live && from.items.length > 0 && (
         <Spark
           tone={to.name === "Merged" ? "merged" : "working"}
-          r="2.6"
+          r="2.4"
           dur={`${(1.5 + (index % 3) * 0.4).toFixed(2)}s`}
           begin={`-${(index * 0.2).toFixed(2)}s`}
           path={down ? `M${from.x} ${from.y + from.r} L${to.x} ${to.y - to.r}` : `M${from.x + from.r} ${from.y} L${to.x - to.r} ${to.y}`}
@@ -165,8 +212,9 @@ function Flow({ width, height, stages, sentBack, live, facet, only, selected, sc
         {sentBack > 0 && (
           <SentBack count={sentBack} from={clusters[again]} to={clusters[back]} between={clusters.slice(back, again + 1)} down={down} line={line} live={live} />
         )}
-        {clusters.map(({ name, items, x, y, r }) => {
+        {clusters.map(({ name, items, x, y, r, aggregate }) => {
           const worst = ["blocked", "deciding"].find((tone) => items.some((item) => item.tone === tone));
+          const empty = items.length === 0;
           const label = down ? { x: x - r - 10, textAnchor: "end" } : { x, textAnchor: "middle" };
           const under = down ? y - 3 : y + r + line + 4;
           return (
@@ -174,10 +222,13 @@ function Flow({ width, height, stages, sentBack, live, facet, only, selected, sc
               key={name}
               className="ad-stage"
               data-stage={name}
+              data-empty={empty || undefined}
+              data-aggregate={aggregate || undefined}
               aria-label={`${name}: ${inWords(items)}`}
               {...pressable(() => onStage(name))}
             >
-              <circle cx={x} cy={y} r={r} data-tone={worst} />
+              <circle cx={x} cy={y} r={r} data-tone={!aggregate ? worst : undefined} />
+              {aggregate && <AggregateRing x={x} y={y} r={r} items={items} facet={facet} only={only} />}
               <text className="ad-stage-name" {...label} y={under}>
                 {name}
               </text>
@@ -212,7 +263,7 @@ export function Swarm(props) {
   const least = leastHeight(props.stages.map(({ items }) => items.length), width, rem());
   return (
     <section className="ad-card ad-swarm" aria-label="Swarm">
-      <div ref={box} style={{ minHeight: least }}>
+      <div ref={box} className="ad-swarm-stage" style={{ minHeight: least }}>
         {width > 0 && <Flow {...props} width={width} height={Math.max(least, height)} />}
       </div>
     </section>

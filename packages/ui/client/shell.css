@@ -310,22 +310,36 @@
   max-width: 124px;
 }
 .tack-chat .tack-choices label {
-  max-width: 106px;
+  max-width: 118px;
 }
 .tack-chat .tack-choices .tv-select {
-  max-width: 84px;
+  max-width: 98px;
+  padding-right: 18px;
 }
 .tack-choices .tv-select svg {
   width: 12px;
-  right: 4px;
+  right: 2px;
 }
 .tv.tack-choices .tv-select select {
-  padding: 2px 18px 2px 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px 2px 2px 4px;
   min-height: 24px;
+  height: 24px;
+  line-height: 20px;
   border: 0;
   background: transparent;
-  field-sizing: content;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   max-width: 100%;
+}
+.tv.tack-choices .tv-select select::picker-icon {
+  display: none;
 }
 .tack-choices label > span:not(.tv-select) {
   white-space: nowrap;

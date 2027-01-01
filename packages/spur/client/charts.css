@@ -3,7 +3,7 @@
   flex: none;
   display: grid;
   grid-template-columns: 1.05fr 1.95fr;
-  gap: var(--s2);
+  gap: 10px;
 }
 .tv .ad-charts > :only-child {
   grid-column: 1 / -1;
@@ -11,8 +11,8 @@
 .tv .ad-river {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px 14px;
 }
 .tv .ad-card-head {
   display: flex;
@@ -23,7 +23,7 @@
 }
 .tv .ad-card-head b {
   color: var(--tack-ink);
-  font: 700 0.875rem / 1.125rem var(--text);
+  font: 600 0.875rem / 1.125rem var(--text);
 }
 .tv .ad-card-head b span {
   margin-left: 2px;
@@ -34,6 +34,7 @@
   position: relative;
   flex: 1;
   min-height: 96px;
+  max-height: 148px;
 }
 .tv .ad-river svg {
   position: absolute;
@@ -48,28 +49,66 @@
 }
 .tv .ad-river-top {
   stop-color: var(--tack-partial-border);
-  stop-opacity: 0.34;
+  stop-opacity: 0.26;
+}
+.tv .ad-river-mid {
+  stop-color: var(--tack-partial-border);
+  stop-opacity: 0.08;
 }
 .tv .ad-river-foot {
   stop-color: var(--tack-partial-border);
-  stop-opacity: 0.02;
+  stop-opacity: 0;
+}
+.tv .ad-river-grid {
+  fill: none;
+  stroke: var(--tack-edge);
+  stroke-width: 1;
+  opacity: 0.55;
 }
 .tv .ad-river-limit {
   stroke: var(--tack-muted);
   stroke-dasharray: 3 4;
+  opacity: 0.65;
 }
 .tv .ad-river-line {
   fill: none;
   stroke: var(--tack-partial-border);
-  stroke-width: 2;
+  stroke-width: 2.25;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .tv .ad-river-cursor {
   stroke: var(--tack-muted);
+  stroke-dasharray: 2 2;
+}
+.tv .ad-river-halo {
+  fill: var(--tack-partial-border);
+  opacity: 0.2;
+}
+.tv .ad-river-dot {
+  fill: var(--tack-paper);
+  stroke: var(--tack-partial-border);
+  stroke-width: 2.25;
+  vector-effect: non-scaling-stroke;
 }
 .tv .ad-river-merged {
   fill: var(--tack-done-border);
+  opacity: 0.82;
+  transition: opacity var(--motion-fast);
+}
+.tv .ad-river-merged[data-at] {
+  opacity: 1;
+}
+.tv .ad-river-ticks {
+  position: absolute;
+  inset: 4px 2px 6px auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none;
+  font: 500 0.625rem / 1 var(--text);
+  color: var(--tack-tertiary);
 }
 .tv .ad-river-axis {
   display: flex;
@@ -116,6 +155,20 @@
   gap: 12px;
   padding: 12px 14px;
 }
+.tv .ad-costs-head {
+  margin-bottom: 2px;
+}
+.tv .ad-link {
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-accent);
+  padding: 2px 6px;
+  margin-right: -6px;
+  border-radius: 6px;
+  transition: background var(--motion-fast);
+}
+.tv .ad-link:hover {
+  background: var(--tack-selection);
+}
 .tv .ad-cost {
   display: flex;
   flex-direction: column;
@@ -127,31 +180,45 @@
 .tv .ad-bar {
   display: flex;
   gap: 2px;
-  height: 16px;
-  border-radius: 3px;
+  height: 11px;
+  border-radius: 6px;
+  background: var(--tack-fill);
+  overflow: hidden;
 }
 .tv .ad-bar i {
   flex: 1 1 0;
-  min-width: 2px;
-  border-radius: 3px;
-  transition: opacity var(--motion-fast), transform var(--motion-fast);
+  min-width: 3px;
+  border-radius: 2px;
+  transition: opacity var(--motion-fast), filter var(--motion-fast);
 }
 .tv .ad-bar[data-reading] i:not([data-at]) {
-  opacity: 0.55;
+  opacity: 0.45;
 }
 .tv .ad-bar i[data-at] {
-  transform: scaleY(1.12);
+  filter: brightness(1.08);
 }
-@container ad-page (max-width: 58rem) {
+@container ad-page (max-width: 42rem) {
   .tv .ad-charts {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 1fr 1fr;
+    grid-template-rows: auto auto;
+    align-content: start;
+    gap: 8px;
+  }
+  .tv .ad-river {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  .tv .ad-river-box {
+    min-height: 92px;
+    max-height: 112px;
   }
   .tv .ad-costs {
-    justify-content: space-evenly;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
   }
   .tv .ad-bar {
-    height: 24px;
+    height: 10px;
   }
   .tv .ad-river-axis {
     flex-wrap: wrap;
@@ -169,6 +236,7 @@
   }
   .tv .ad-river-box {
     min-height: 44px;
+    max-height: 64px;
   }
   .tv .ad-river {
     padding: 8px 10px;
