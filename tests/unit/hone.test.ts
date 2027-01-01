@@ -347,6 +347,16 @@ describe("its API", () => {
     expect(w.store.list()).toEqual([]);
   });
 
+  it("puts the next run of a target into the session of the last one", async () => {
+    const w = world(() => ({ bottleneck: "none", approaches: [] }));
+    const start = { action: "run", target: "md/engine", workspace: w.dir, verifierDir: w.verifier, verifierCommand: "node verify.cjs" };
+    await w.end((await w.begin()).id);
+    const response = await honeRequest({ store: w.store, runner: w.runner, provider: "codex", get: w.get }, new Request("http://local/api/tack/hone", { method: "POST", body: JSON.stringify(start) }));
+    const { run } = (await response.json()) as { run: { id: string; sessionId: string } };
+    expect(run.sessionId).toBe("s");
+    await w.end(run.id);
+  });
+
   it("scores with the geometric mean", () => {
     expect(geomean([{ ratio: 2 }, { ratio: 8 }, { ratio: 4 }])).toBeCloseTo(4);
   });

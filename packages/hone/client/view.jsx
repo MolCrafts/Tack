@@ -805,10 +805,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
           ) : (
             <div className="hn-page">
               <div className="hn-screen">
-                {/* Single-row micro-visualized KPI strip */}
-                <p className="tv-meta">
-                  Round {run.round} of {run.settings.rounds} · {run.stage}
-                </p>
+                {run.status === "failed" && <ErrorBar message={run.stage} />}
                 <div className="hn-strip">
                   <div className="hn-kpis">
                     <span className="hn-kpi">

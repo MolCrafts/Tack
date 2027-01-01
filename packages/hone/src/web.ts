@@ -5,7 +5,7 @@
  * pauses, resumes, ends or stops runs. Versions come from the verifier alone.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { openSession, sessionCwd, type SessionHost } from "@tack/devkit";
+import { openSession, projectRoot, sessionCwd, sessionExists, type SessionHost } from "@tack/devkit";
 import type { Runner } from "./runner.js";
 import type { HoneStore } from "./store.js";
 import type { BoardKind, VerifierProtocol } from "./types.js";
@@ -56,8 +56,10 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
       let sessionId = isText(body.session) ? body.session : undefined;
       let cwd = isText(body.workspace) ? body.workspace : process.cwd();
       if (!sessionId) {
-        const opened = await openSession<Agent>(get, cwd, `Hone: ${body.target}`);
-        sessionId = opened.sessionId;
+        // One session for a target: its next run joins the last one.
+        const target = body.target.trim();
+        const last = store.list().find((run) => run.target === target && run.cwd === projectRoot(cwd))?.sessionId;
+        sessionId = last !== undefined && (await sessionExists(get, last)) ? last : (await openSession<Agent>(get, cwd, `Hone: ${target}`)).sessionId;
       } else {
         try {
           const agent = (get("sessionController") as { getAgent?(id: string): Agent } | undefined)?.getAgent?.(sessionId);
