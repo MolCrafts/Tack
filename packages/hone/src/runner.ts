@@ -181,8 +181,8 @@ export class Runner {
           ending: () => live.ending,
           ask: async (task) => (await this.ask(sessionId, { ...task, provider })).structured,
         });
-        const { bestScore, baselineScore, bestVersionId } = this.store.get(id)!;
-        this.store.setStatus(id, "completed", `best ${bestVersionId}: ${bestScore.toFixed(3)}x, from ${baselineScore.toFixed(3)}x`);
+        const { bestVersionId } = this.store.get(id)!;
+        this.store.setStatus(id, "completed", `best ${bestVersionId}`);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         this.store.setStatus(id, abort.signal.aborted ? "stopped" : "failed", why);

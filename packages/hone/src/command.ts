@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type CommandContext, CommandError, connectWeb, defaultWebClientDeps, webApi } from "@tack/devkit";
+import { speeds } from "./general.js";
+import type { SystemScore } from "./types.js";
 import { HONE_API } from "./web.js";
 
 const USAGE = `Usage: tack hone <command> [options]
@@ -37,19 +39,18 @@ interface Shown {
   stage: string;
   round: number;
   branch: string;
-  bestScore: number;
-  baselineScore: number;
+  bestVersionId?: string;
   settings: { rounds: number };
   agents: { active: number; max: number };
-  versions: { id: string; title: string; score: number; ok: boolean; invalidatedBy?: number; marginPct: number; author: string }[];
+  versions: { id: string; title: string; systems: SystemScore[]; ok: boolean; invalidatedBy?: number; marginPct: number; author: string }[];
   board: { kind: string; agent: string; text: string }[];
 }
 
 function show(run: Shown): string {
   return [
     `${run.id}: ${run.status}, ${run.stage}`,
-    `round ${run.round} of ${run.settings.rounds}, ${run.agents.active} agents at work, best ${run.bestScore.toFixed(3)}x (start ${run.baselineScore.toFixed(3)}x) on ${run.branch}`,
-    ...run.versions.map(({ id, title, score, ok, invalidatedBy, marginPct, author }) => `  ${id}\t${ok && invalidatedBy === undefined ? `${score.toFixed(3)}x` : "refused"}\t${marginPct}%\t${author}\t${title}`),
+    `round ${run.round} of ${run.settings.rounds}, ${run.agents.active} agents at work, best ${run.bestVersionId ?? "none yet"} on ${run.branch}`,
+    ...run.versions.map(({ id, title, systems, ok, invalidatedBy, marginPct, author }) => `  ${id}\t${ok && invalidatedBy === undefined ? speeds(systems) : "refused"}\t${marginPct}%\t${author}\t${title}`),
     ...run.board.slice(0, 8).map(({ kind, agent, text }) => `  [${kind}] ${agent}: ${text}`),
   ].join("\n");
 }
@@ -70,13 +71,13 @@ export async function run(argv: readonly string[], ctx: CommandContext): Promise
 
   if (sub === "list") {
     const { runs } = (await webApi(deps, web, HONE_API)) as {
-      runs: { id: string; target: string; status: string; bestScore: number }[];
+      runs: { id: string; target: string; status: string }[];
     };
     if (runs.length === 0) {
       ctx.out("No Hone runs yet.\n");
       return;
     }
-    for (const r of runs) ctx.out(`${r.id}\t${r.status}\t${r.bestScore.toFixed(2)}x\t${r.target}\n`);
+    for (const r of runs) ctx.out(`${r.id}\t${r.status}\t${r.target}\n`);
     return;
   }
 

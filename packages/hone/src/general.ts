@@ -17,9 +17,24 @@ export const RULES = [
 /** A change of speed this small is no change. */
 const NOISE = 0.02;
 
+/** What each system gained or lost. */
+export const ratios = (now: readonly SystemScore[], before: readonly SystemScore[]): { name: string; change: number }[] =>
+  before.flatMap((old) => now.filter(({ name }) => name === old.name).map(({ name, ratio }) => ({ name, change: ratio / old.ratio })));
+
 /** The systems that became slower, each with what it lost: none may pay for another. */
 export const slower = (now: readonly SystemScore[], before: readonly SystemScore[]): string[] =>
-  before.flatMap((old) => now.filter(({ name, ratio }) => name === old.name && ratio < old.ratio * (1 - NOISE)).map(({ name, ratio }) => `${name} became ${((1 - ratio / old.ratio) * 100).toFixed(1)}% slower`));
+  ratios(now, before).flatMap(({ name, change }) => (change < 1 - NOISE ? [`${name} became ${((1 - change) * 100).toFixed(1)}% slower`] : []));
+
+/**
+ * Whether the next round begins at `now` and not at `before`: no system is slower, and the mean gain is positive.
+ * The systems are sizes of one workload that run the same code, so one version has to serve them all. The mean only
+ * picks that version; what a run gained is told for each system.
+ */
+export const better = (now: readonly SystemScore[], before: readonly SystemScore[]): boolean =>
+  slower(now, before).length === 0 && ratios(now, before).reduce((sum, { change }) => sum + Math.log(change), 0) > 0;
+
+/** Each system by itself: there is no score over them. */
+export const speeds = (systems: readonly SystemScore[]): string => systems.map(({ name, ratio }) => `${name} ${ratio.toFixed(3)}x`).join(", ");
 
 const text = (description: string) => ({ type: "string", description });
 export const REVIEW_SCHEMA = {

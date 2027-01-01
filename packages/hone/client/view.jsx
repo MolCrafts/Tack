@@ -36,7 +36,7 @@ const BOARD_KINDS = [
 
 const kindMeta = (kind) => BOARD_KINDS.find((k) => k.id === kind) ?? { label: kind, tone: "neutral" };
 const marginTone = (pct, ok = true) => (!ok || pct >= 95 ? "danger" : pct >= 70 ? "warning" : "success");
-const fmtScore = (n) => `${Number(n ?? 0).toFixed(n < 1 ? 3 : 2)}×`;
+const fmtSpeed = (n) => `${Number(n ?? 0).toFixed(n < 1 ? 3 : 2)}×`;
 const fmtHours = (h) => `+${Number(h ?? 0).toFixed(1)}h`;
 const fmtChange = (x) => `${x < 0 ? "−" : "+"}${Math.abs(x * 100).toFixed(1)}%`;
 
@@ -197,7 +197,7 @@ function PostBoardSheet({ run, close, refresh }) {
                 <option value="">None</option>
                 {run.versions.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.id} ({fmtScore(v.score)})
+                    {v.id} {v.author}
                   </option>
                 ))}
               </Select>
@@ -262,7 +262,7 @@ function TightenVerifierSheet({ run, close, refresh }) {
 function VersionSheet({ run, version, close, onSelectVersion, onPromote, busy }) {
   const isBest = run.bestVersionId === version.id;
   const isPromoted = run.promotedVersionId === version.id;
-  const maxRatio = Math.max(run.baselineScore, ...version.systems.map((s) => s.ratio), 1);
+  const maxRatio = Math.max(...version.systems.map((s) => s.ratio), 1);
   return (
     <Sheet
       title={version.id}
@@ -278,15 +278,11 @@ function VersionSheet({ run, version, close, onSelectVersion, onPromote, busy })
               {version.invalidatedBy ? (
                 <Pill color="failed">Invalidated by v{version.invalidatedBy}</Pill>
               ) : version.ok ? (
-                <Pill color="done">{isPromoted ? "Promoted" : isBest ? "Frontier Best" : "Verified"}</Pill>
+                <Pill color="done">{isPromoted ? "Promoted" : isBest ? "Best" : "Verified"}</Pill>
               ) : (
                 <Pill color="failed">Rejected</Pill>
               )}
             </span>
-          </div>
-          <div className="hn-kv">
-            <span className="hn-kv-k">Geomean speedup</span>
-            <span className="hn-kv-v tv-mono">{fmtScore(version.score)}</span>
           </div>
           <div className="hn-kv">
             <span className="hn-kv-k">Peak accuracy margin</span>
@@ -335,7 +331,7 @@ function VersionSheet({ run, version, close, onSelectVersion, onPromote, busy })
                     {sys.atoms && <small>{sys.atoms}</small>}
                   </span>
                   <span className="hn-bar-val">
-                    {fmtScore(sys.ratio)}
+                    {fmtSpeed(sys.ratio)}
                     {sys.throughput && <small>{sys.throughput}</small>}
                   </span>
                 </div>
@@ -394,48 +390,47 @@ function ticksOf(lo, hi, n) {
   return { step, ticks };
 }
 
-/** One line for each agent: from the version it started from to its own, at the time that one was judged. */
-function CandidateChart({ run, selectedId, onSelect }) {
+/** One system. A line for each agent: from the version it started from to its own, at the time that one was judged. */
+function SystemChart({ run, name, selectedId, onSelect }) {
   const [hover, setHover] = useState(null);
-  const [W, setWidth] = useState(720);
+  const [W, setWidth] = useState(480);
   const wrap = useRef(null);
-  const { versions } = run;
-  const empty = versions.length === 0;
 
   useEffect(() => {
-    if (!wrap.current) return undefined;
     const observer = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))));
     observer.observe(wrap.current);
     return () => observer.disconnect();
-  }, [empty]);
+  }, []);
 
   const geom = useMemo(() => {
-    const H = 236;
+    const H = 190;
     const pad = { top: 20, right: 22, bottom: 26, left: 48 };
     const minutesOf = (v) => Math.max(0, Date.parse(v.at) - Date.parse(run.startedAt)) / 60_000;
-    const end = Math.max(10, ...versions.map(minutesOf));
+    const end = Math.max(10, ...run.versions.map(minutesOf));
+    // A version that was not timed on this system has no place here.
+    const timed = run.versions.flatMap((v) => v.systems.filter((sys) => sys.name === name && sys.ratio > 0).map(({ ratio }) => ({ v, ratio })));
     const inHours = end > 120;
-    const scores = versions.map((v) => v.score).filter((score) => score > 0);
-    const low = Math.min(...scores, run.baselineScore);
-    const high = Math.max(...scores, run.baselineScore);
+    const speeds = timed.map(({ ratio }) => ratio);
+    const low = Math.min(...speeds);
+    const high = Math.max(...speeds);
     const room = Math.max((high - low) * 0.12, high * 0.02);
     const [lo, hi] = [Math.max(0, low - room), high + room];
     const xOf = (minutes) => pad.left + (minutes / end) * (W - pad.left - pad.right);
-    const yOf = (score) => H - pad.bottom - ((Math.max(lo, score) - lo) / (hi - lo)) * (H - pad.top - pad.bottom);
+    const yOf = (ratio) => H - pad.bottom - ((ratio - lo) / (hi - lo)) * (H - pad.top - pad.bottom);
 
     // The best version and all that it was built on.
-    const byId = new Map(versions.map((v) => [v.id, v]));
+    const byId = new Map(run.versions.map((v) => [v.id, v]));
     const lineage = new Set();
     for (let v = byId.get(run.bestVersionId); v && !lineage.has(v.id); v = byId.get(v.parents[0])) lineage.add(v.id);
 
-    const points = versions.map((v) => ({ v, x: xOf(minutesOf(v)), y: yOf(v.score), best: lineage.has(v.id), rejected: !v.ok || Boolean(v.invalidatedBy) }));
+    const points = timed.map(({ v, ratio }) => ({ v, ratio, x: xOf(minutesOf(v)), y: yOf(ratio), best: lineage.has(v.id), rejected: !v.ok || Boolean(v.invalidatedBy) }));
     const at = new Map(points.map((p) => [p.v.id, p]));
     const lines = points.flatMap((to) => {
       const from = at.get(to.v.parents[0]);
       return from ? [{ id: to.v.id, from, to, best: to.best }] : [];
     });
 
-    const y = ticksOf(lo, hi, 4);
+    const y = ticksOf(lo, hi, 5);
     const x = ticksOf(0, inHours ? end / 60 : end, 5);
     return {
       H,
@@ -443,86 +438,90 @@ function CandidateChart({ run, selectedId, onSelect }) {
       points,
       // The best route is drawn over the others.
       lines: lines.toSorted((a, b) => a.best - b.best),
-      yTicks: y.ticks.map((score) => ({ y: yOf(score), label: `${score.toFixed(Math.max(0, -Math.floor(Math.log10(y.step) + 1e-9)))}×` })),
+      yTicks: y.ticks.map((ratio) => ({ y: yOf(ratio), label: `${ratio.toFixed(Math.max(0, -Math.floor(Math.log10(y.step) + 1e-9)))}×` })),
       xTicks: x.ticks.map((time) => ({ x: xOf(inHours ? time * 60 : time), label: `${Number(time.toFixed(1))} ${inHours ? "h" : "min"}` })),
     };
-  }, [run, W]);
+  }, [run, name, W]);
 
-  if (empty) return <div className="hn-empty-inline">No version judged yet.</div>;
-
-  const from = hover && versions.find((v) => v.id === hover.v.parents[0]);
+  const counted = geom.points.filter((p) => !p.rejected);
+  const start = counted[0];
+  const fastest = counted.reduce((top, p) => (top && top.ratio >= p.ratio ? top : p), undefined);
+  const from = hover && geom.points.find((p) => p.v.id === hover.v.parents[0]);
 
   return (
-    <div ref={wrap} className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
-      <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label="Score of each agent's version over time">
-        {geom.yTicks.map((t) => (
-          <g key={t.label}>
-            <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={W - geom.pad.right} y2={t.y} />
-            <text className="hn-axis-text" x={geom.pad.left - 6} y={t.y + 3} textAnchor="end">
+    <div className="hn-card">
+      <div className="hn-card-head">
+        <h3 className="hn-card-title">{name}</h3>
+        {fastest && (
+          <span className="hn-card-sub">
+            <strong>{fmtSpeed(fastest.ratio)}</strong>
+            {fastest !== start && ` · ${fmtChange(fastest.ratio / start.ratio - 1)} since the start · ${fastest.v.id}`}
+          </span>
+        )}
+      </div>
+      <div ref={wrap} className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
+        <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label={`Speed of each agent's version on ${name} over time`}>
+          {geom.yTicks.map((t) => (
+            <g key={t.label}>
+              <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={W - geom.pad.right} y2={t.y} />
+              <text className="hn-axis-text" x={geom.pad.left - 6} y={t.y + 3} textAnchor="end">
+                {t.label}
+              </text>
+            </g>
+          ))}
+          {geom.xTicks.map((t) => (
+            <text key={t.label} className="hn-axis-text" x={t.x} y={geom.H - 6} textAnchor="middle">
               {t.label}
             </text>
-          </g>
-        ))}
-        {geom.xTicks.map((t) => (
-          <text key={t.label} className="hn-axis-text" x={t.x} y={geom.H - 6} textAnchor="middle">
-            {t.label}
-          </text>
-        ))}
-        {geom.lines.map((l) => (
-          <line key={l.id} className="hn-line" data-best={l.best || undefined} x1={l.from.x} y1={l.from.y} x2={l.to.x} y2={l.to.y} />
-        ))}
-        {geom.points.map((p) => (
-          <g
-            key={p.v.id}
-            className="hn-dot"
-            onMouseEnter={() => setHover({ v: p.v, left: (p.x / W) * 100, top: (p.y / geom.H) * 100 })}
-            onClick={() => onSelect(p.v.id)}
-          >
-            <circle className="hn-dot-hit" cx={p.x} cy={p.y} r={12} />
-            {selectedId === p.v.id && <circle className="hn-dot-sel" cx={p.x} cy={p.y} r={8.5} />}
-            {p.rejected ? (
-              <path className="hn-dot-fail" d={`M ${p.x - 4} ${p.y - 4} l 8 8 m 0 -8 l -8 8`} />
-            ) : (
-              <circle className="hn-dot-ok" data-best={p.best || undefined} cx={p.x} cy={p.y} r={4.5} />
-            )}
-            <text className="hn-axis-text" x={p.x} y={p.y - 9} textAnchor="middle">
-              {p.v.id}
-            </text>
-          </g>
-        ))}
-      </svg>
+          ))}
+          {geom.lines.map((l) => (
+            <line key={l.id} className="hn-line" data-best={l.best || undefined} x1={l.from.x} y1={l.from.y} x2={l.to.x} y2={l.to.y} />
+          ))}
+          {geom.points.map((p) => (
+            <g
+              key={p.v.id}
+              className="hn-dot"
+              onMouseEnter={() => setHover({ v: p.v, ratio: p.ratio, left: (p.x / W) * 100, top: (p.y / geom.H) * 100 })}
+              onClick={() => onSelect(p.v.id)}
+            >
+              <circle className="hn-dot-hit" cx={p.x} cy={p.y} r={12} />
+              {selectedId === p.v.id && <circle className="hn-dot-sel" cx={p.x} cy={p.y} r={8.5} />}
+              {p.rejected ? (
+                <path className="hn-dot-fail" d={`M ${p.x - 4} ${p.y - 4} l 8 8 m 0 -8 l -8 8`} />
+              ) : (
+                <circle className="hn-dot-ok" data-best={p.best || undefined} cx={p.x} cy={p.y} r={4.5} />
+              )}
+              <text className="hn-axis-text" x={p.x} y={p.y - 9} textAnchor="middle">
+                {p.v.id}
+              </text>
+            </g>
+          ))}
+        </svg>
 
-      {hover && (
-        <div
-          className="hn-tooltip"
-          data-below={hover.top < 55 || undefined}
-          style={{ left: `${Math.min(82, Math.max(18, hover.left))}%`, top: `${hover.top}%` }}
-        >
-          <div className="hn-tooltip-top">
-            <strong className="tv-mono">{hover.v.id}</strong>
-            <span className="tv-mono">
-              {fmtScore(hover.v.score)}
-              {from && hover.v.score > 0 && ` · ${fmtChange(hover.v.score / from.score - 1)} on ${from.id}`}
-            </span>
+        {hover && (
+          <div
+            className="hn-tooltip"
+            data-below={hover.top < 55 || undefined}
+            style={{ left: `${Math.min(82, Math.max(18, hover.left))}%`, top: `${hover.top}%` }}
+          >
+            <div className="hn-tooltip-top">
+              <strong className="tv-mono">{hover.v.id}</strong>
+              <span className="tv-mono">
+                {fmtSpeed(hover.ratio)}
+                {from && ` · ${fmtChange(hover.ratio / from.ratio - 1)} on ${from.v.id}`}
+              </span>
+            </div>
+            <div className="hn-tooltip-title">{hover.v.author}</div>
           </div>
-          <div className="hn-tooltip-title">{hover.v.author}</div>
-          <div className="hn-tooltip-sys">
-            {hover.v.systems.map((sys) => (
-              <div key={sys.name} className="hn-tooltip-row">
-                <span className="hn-tooltip-name">{sys.name}</span>
-                <span className="tv-mono">{fmtScore(sys.ratio)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
 
 export default function View({ sessionId, revision, tabActions, full, toggle, back, chat }) {
   const [selectedRunId, setSelectedRunId] = useState(null);
-  const [screen, setScreen] = useState("frontier");
+  const [screen, setScreen] = useState("speed");
   const [boardFilter, setBoardFilter] = useState("all");
   const [sheet, setSheet] = useState(null); // null | { type: "start" | "version" | "board" | "verifier", id?: string }
 
@@ -551,7 +550,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
 
   const verifiedCount = run ? run.versions.filter((v) => v.ok && !v.invalidatedBy).length : 0;
   const maxMargin = bestVersion ? bestVersion.marginPct : 0;
-  const deltaVsBase = run ? run.bestScore - run.baselineScore : 0;
+  const systems = [...new Set(run?.versions.flatMap((v) => v.systems.map(({ name }) => name)))];
   const statusBadge = run ? STATUS_BADGE[run.status] ?? STATUS_BADGE.running : null;
 
   const filteredPosts = useMemo(() => {
@@ -587,7 +586,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
             {run && (
               <div className="hn-seg" role="tablist" aria-label="Hone views">
                 {[
-                  { id: "frontier", label: "Frontier" },
+                  { id: "speed", label: "Speed" },
                   { id: "board", label: `Board${run.board.length ? ` ${run.board.length}` : ""}` },
                   { id: "verifier", label: `Verifier v${run.verifier.version}` },
                 ].map((tab) => (
@@ -651,8 +650,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                 <div className="hn-strip">
                   <div className="hn-kpis">
                     <span className="hn-kpi">
-                      Best <strong>{fmtScore(run.bestScore)}</strong>
-                      {deltaVsBase > 0 && <span className="hn-kpi-delta">+{deltaVsBase.toFixed(2)}×</span>}
+                      Best <strong>{run.bestVersionId ?? "none yet"}</strong>
                     </span>
                     <span className="hn-kpi" title="Active / max parallel agents">
                       <span className="hn-slots" aria-hidden="true">
@@ -695,97 +693,51 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                   )}
                 </div>
 
-                {/* Screen 1: Frontier */}
-                {screen === "frontier" && (
+                {/* Screen 1: each system by itself */}
+                {screen === "speed" && (
                   <>
-                    <div className="hn-card">
-                      <div className="hn-card-head">
-                        <h3 className="hn-card-title">Each agent's version vs {run.verifier.oracle}</h3>
-                        <span className="hn-card-sub">
-                          Baseline {fmtScore(run.baselineScore)} · Protocol v{run.verifier.version}
-                        </span>
-                      </div>
-                      <CandidateChart
-                        run={run}
-                        selectedId={inspectedVersion?.id ?? null}
-                        onSelect={(id) => setSheet({ type: "version", id })}
-                      />
+                    {systems.length === 0 && <div className="hn-empty-inline">No version judged yet.</div>}
+                    <p className="tv-meta">Speed against {run.verifier.oracle} on the same device; each line is one agent.</p>
+                    <div className="hn-grid-2">
+                      {systems.map((name) => (
+                        <SystemChart
+                          key={name}
+                          run={run}
+                          name={name}
+                          selectedId={inspectedVersion?.id ?? null}
+                          onSelect={(id) => setSheet({ type: "version", id })}
+                        />
+                      ))}
                     </div>
 
-                    <div className="hn-grid-2">
-                      <div className="hn-card">
-                        <div className="hn-card-head">
-                          <h3 className="hn-card-title">Benchmark Suite</h3>
-                          {bestVersion && (
-                            <button
-                              type="button"
-                              className="hn-link-btn"
-                              onClick={() => setSheet({ type: "version", id: bestVersion.id })}
-                            >
-                              {bestVersion.id} ›
-                            </button>
-                          )}
-                        </div>
-                        {bestVersion?.systems?.length ? (
-                          <div className="hn-bars">
-                            {bestVersion.systems.map((sys) => {
-                              const maxRatio = Math.max(run.baselineScore, ...bestVersion.systems.map((s) => s.ratio), 1);
-                              return (
-                                <div key={sys.name} className="hn-bar-row">
-                                  <div className="hn-bar-meta">
-                                    <span className="hn-bar-name">
-                                      {sys.name}
-                                      {sys.atoms && <small>{sys.atoms}</small>}
-                                    </span>
-                                    <span className="hn-bar-val">
-                                      {fmtScore(sys.ratio)}
-                                      {sys.throughput && <small>{sys.throughput}</small>}
-                                    </span>
-                                  </div>
-                                  <div className="hn-track">
-                                    <div
-                                      className="hn-fill"
-                                      style={{ width: `${Math.min(100, (sys.ratio / maxRatio) * 100)}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="hn-empty-inline">No system scores reported yet.</div>
-                        )}
+                    <div className="hn-card">
+                      <div className="hn-card-head">
+                        <h3 className="hn-card-title">Physics &amp; Accuracy Margin</h3>
                       </div>
-
-                      <div className="hn-card">
-                        <div className="hn-card-head">
-                          <h3 className="hn-card-title">Physics &amp; Accuracy Margin</h3>
-                        </div>
-                        {bestVersion?.checks?.length ? (
-                          <div className="hn-bars">
-                            {bestVersion.checks.map((chk) => (
-                              <div key={chk.name} className="hn-bar-row">
-                                <div className="hn-bar-meta">
-                                  <span className="hn-bar-name">{chk.name}</span>
-                                  <span className="hn-bar-val">
-                                    {Math.round(chk.marginPct)}%
-                                    {chk.detail && <small>{chk.detail}</small>}
-                                  </span>
-                                </div>
-                                <div className="hn-track">
-                                  <div
-                                    className="hn-fill"
-                                    data-tone={marginTone(chk.marginPct, chk.ok)}
-                                    style={{ width: `${Math.min(100, chk.marginPct)}%` }}
-                                  />
-                                </div>
+                      {bestVersion?.checks?.length ? (
+                        <div className="hn-bars">
+                          {bestVersion.checks.map((chk) => (
+                            <div key={chk.name} className="hn-bar-row">
+                              <div className="hn-bar-meta">
+                                <span className="hn-bar-name">{chk.name}</span>
+                                <span className="hn-bar-val">
+                                  {Math.round(chk.marginPct)}%
+                                  {chk.detail && <small>{chk.detail}</small>}
+                                </span>
                               </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="hn-empty-inline">No physics invariant checks reported yet.</div>
-                        )}
-                      </div>
+                              <div className="hn-track">
+                                <div
+                                  className="hn-fill"
+                                  data-tone={marginTone(chk.marginPct, chk.ok)}
+                                  style={{ width: `${Math.min(100, chk.marginPct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="hn-empty-inline">No physics invariant checks reported yet.</div>
+                      )}
                     </div>
                   </>
                 )}

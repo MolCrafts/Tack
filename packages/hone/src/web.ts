@@ -150,15 +150,13 @@ export async function honeRequest(deps: HoneWebDeps, request: Request): Promise<
       {
         provider: deps.provider,
         providers: providers(deps.get),
-        runs: deps.store.list(session).map(({ id: runId, target, status, stage, round, bestScore, baselineScore, updatedAt, sessionId }) => ({
+        runs: deps.store.list(session).map(({ id: runId, target, status, stage, round, updatedAt, sessionId }) => ({
           id: runId,
           name: target,
           target,
           status,
           stage,
           round,
-          bestScore,
-          baselineScore,
           updatedAt,
           sessionId,
         })),

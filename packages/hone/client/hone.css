@@ -115,13 +115,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tv .hn-kpi-delta {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--tack-success);
-  font-variant-numeric: tabular-nums;
-}
-
 .tv .hn-slots {
   display: inline-flex;
   align-items: center;
@@ -225,7 +218,7 @@
 .tv .hn-chart-svg {
   display: block;
   width: 100%;
-  height: 236px;
+  height: 190px;
   overflow: visible;
 }
 
@@ -318,30 +311,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.tv .hn-tooltip-sys {
-  margin-top: 6px;
-  padding-top: 5px;
-  border-top: var(--edge);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.tv .hn-tooltip-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.6875rem;
-}
-
-.tv .hn-tooltip-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--tack-muted);
 }
 
 /* Two-column lower grid */

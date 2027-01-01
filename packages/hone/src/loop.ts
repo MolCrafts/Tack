@@ -11,8 +11,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type AgentOrder, FatalRunError, git, isFatalMessage, must } from "@tack/devkit";
-import { REVIEW_SCHEMA, reviewPrompt, reviewText, RULES, slower } from "./general.js";
-import { geomean, type HoneStore } from "./store.js";
+import { better, ratios, REVIEW_SCHEMA, reviewPrompt, reviewText, RULES, slower, speeds } from "./general.js";
+import type { HoneStore } from "./store.js";
 import type { Trees } from "./trees.js";
 import type { BoardKind, HoneRun, HoneVersion, Review } from "./types.js";
 import { judged, judgeScript, runVerifier, type VerifierVerdict } from "./verifier.js";
@@ -87,7 +87,7 @@ export function refusal({ checks, note }: Pick<VerifierVerdict, "checks" | "note
 }
 
 export function boardText({ target, board, versions }: Pick<HoneRun, "target" | "board" | "versions">): string {
-  const lines = versions.map(({ id, title, score, ok, invalidatedBy, commit, marginPct }) => `- ${id} ${ok && invalidatedBy === undefined ? `${score.toFixed(3)}x, ${marginPct}% of the tightest limit` : "REFUSED"}: ${title}${commit ? ` (${commit.slice(0, 12)})` : ""}`);
+  const lines = versions.map(({ id, title, systems, ok, invalidatedBy, commit, marginPct }) => `- ${id} ${ok && invalidatedBy === undefined ? `${speeds(systems)}; ${marginPct}% of the tightest limit` : "REFUSED"}: ${title}${commit ? ` (${commit.slice(0, 12)})` : ""}`);
   const posts = board.map(({ kind, agent, text, version }) => `- [${kind}] ${agent}${version ? ` ${version}` : ""}: ${text}`);
   return `# ${target}\n\n## Versions the verifier judged\n\n${lines.join("\n") || "none"}\n\n## What agents found, newest first\n\n${posts.join("\n") || "nothing yet"}\n`;
 }
@@ -207,7 +207,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
             continue;
           }
           const about = { author: name, title: answer.title, note: answer.summary, scope: answer.scope, parents, round, from: base };
-          const gained = verdict.ok && geomean(verdict.systems) > base.score && slower(verdict.systems, base.systems).length === 0;
+          const gained = verdict.ok && better(verdict.systems, base.systems);
           const said = gained ? await review(name, base.commit, commit, answer.scope) : undefined;
           if (said && said.findings.length > 0) {
             wrong = `The reviewer refused ${commit.slice(0, 12)}:\n${said.findings.join("\n")}`;
@@ -216,7 +216,8 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           }
           const version = await submit(commit, verdict, { ...about, review: said && reviewText(said) });
           if (version.ok) {
-            post(version.score > base.score ? "breakthrough" : "dead_end", name, `${percent(version.score / base.score)} against ${base.id}. ${answer.finding}`, version.id);
+            const gains = ratios(version.systems, base.systems).map((its) => `${its.name} ${percent(its.change)}`);
+            post(gained ? "breakthrough" : "dead_end", name, `${gains.join(", ")} against ${base.id}. ${answer.finding}`, version.id);
             return version;
           }
           wrong = `The verifier refused ${commit.slice(0, 12)}:\n${version.note}`;
@@ -276,7 +277,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         label: `scout-r${round}`,
         cwd: look,
         prompt:
-          `${common()}\n\nYOU SCOUT for a swarm of ${size} agents. The best version, ${from.id} at ${from.score.toFixed(3)}x, is checked out here. Find where its time goes, from profiles and measurements where you can make them, and name ${size} approaches, one for each agent. ` +
+          `${common()}\n\nYOU SCOUT for a swarm of ${size} agents. The best version, ${from.id} (${speeds(from.systems)}), is checked out here. Find where its time goes, from profiles and measurements where you can make them, and name ${size} approaches, one for each agent. ` +
           "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),
         signal,
@@ -307,7 +308,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
 
     const now = best();
     await trees.keep(now.commit);
-    idle = now.score >= from.score * (1 + settings.minGain) ? 0 : idle + 1;
+    idle = ratios(now.systems, from.systems).some(({ change }) => change >= 1 + settings.minGain) ? 0 : idle + 1;
   }
   await git(trees.root, "worktree", "prune");
 }

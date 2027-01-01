@@ -1,42 +1,24 @@
 /**
  * Persistent store for `@tack/hone` runs (`$TACK_HOME/hone/runs.json`).
- * Computes geometric-mean speedup scores, monotonic Pareto frontiers, and
- * invalidations by a stricter verifier atomically via `@tack/lab`.
+ * Each change is written at once via `@tack/lab`, with the best version of the run.
  */
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { resolveTackHome } from "@tack/devkit";
 import { readState, writeAtomic } from "@tack/lab";
-import type { BoardKind, BoardPost, HoneRun, HoneSettings, HoneStatus, HoneVersion, SystemScore, VerifierProtocol } from "./types.js";
+import { better } from "./general.js";
+import type { BoardKind, BoardPost, HoneRun, HoneSettings, HoneStatus, HoneVersion, VerifierProtocol } from "./types.js";
 import type { VerifierVerdict } from "./verifier.js";
 
 export const honePath = (): string => join(resolveTackHome(process.env), "hone", "runs.json");
 
-/** Geometric mean of the speed ratios. */
-export const geomean = (systems: readonly Pick<SystemScore, "ratio">[]): number =>
-  Math.exp(systems.reduce((sum, { ratio }) => sum + Math.log(ratio), 0) / systems.length);
-
-/** Recompute frontier flags, best score, and baseline from the ordered version list. */
-export function recomputeFrontier(run: HoneRun): HoneRun {
-  let best = 0;
-  let bestId: string | undefined;
-  const versions = run.versions.map((v) => {
-    const valid = v.ok && v.invalidatedBy === undefined;
-    const isNewBest = valid && v.score > best;
-    if (isNewBest) {
-      best = v.score;
-      bestId = v.id;
-    }
-    return { ...v, frontier: isNewBest };
-  });
-  const baseline = versions.find((v) => v.ok && v.invalidatedBy === undefined)?.score ?? run.baselineScore;
-  return {
-    ...run,
-    versions,
-    baselineScore: baseline,
-    bestScore: best || baseline,
-    bestVersionId: bestId,
-  };
+/** The best version: each that counts is held against the best before it, system by system. */
+export function withBest(run: HoneRun): HoneRun {
+  let best: HoneVersion | undefined;
+  for (const version of run.versions) {
+    if (version.ok && version.invalidatedBy === undefined && (best === undefined || better(version.systems, best.systems))) best = version;
+  }
+  return { ...run, bestVersionId: best?.id };
 }
 
 export interface CreateRunInput extends Pick<HoneRun, "id" | "target" | "goal" | "sessionId" | "cwd" | "provider" | "base" | "branch" | "settings"> {
@@ -81,7 +63,7 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
         (data) => typeof data === "object" && data !== null && Array.isArray((data as { runs?: unknown }).runs),
       )?.runs) ||
     [];
-  const runs = new Map<string, HoneRun>(loaded.map((r) => [r.id, recomputeFrontier(r)]));
+  const runs = new Map<string, HoneRun>(loaded.map((r) => [r.id, withBest(r)]));
 
   const persist = () => {
     if (!path) return;
@@ -95,7 +77,7 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
   };
 
   const save = (run: HoneRun): HoneRun => {
-    const updated = recomputeFrontier({ ...run, updatedAt: new Date().toISOString() });
+    const updated = withBest({ ...run, updatedAt: new Date().toISOString() });
     runs.set(updated.id, updated);
     persist();
     return updated;
@@ -115,8 +97,6 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
         stage: "starting",
         round: 0,
         agents: { active: 0, max: agents },
-        baselineScore: 1,
-        bestScore: 1,
         startedAt: now,
         updatedAt: now,
         verifier: { ...verifier, version: 1, updatedAt: now },
@@ -130,9 +110,7 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
         ...input,
         id: `v${run.versions.length}`,
         hours: hoursOf(run),
-        score: systems.length > 0 ? geomean(systems) : 0,
         ok,
-        frontier: false,
         marginPct: Math.round(Math.max(0, ...checks.map(({ marginPct }) => marginPct))),
         systems,
         checks,

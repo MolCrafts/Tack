@@ -38,12 +38,8 @@ export interface HoneVersion {
   id: string;
   /** Elapsed agent-work hours when this version was verified. */
   hours: number;
-  /** Geometric mean of system speedups vs reference oracle. */
-  score: number;
   /** Whether the immutable verifier accepted this version under its protocol. */
   ok: boolean;
-  /** Whether this version achieved a new all-time best on the frontier. */
-  frontier: boolean;
   /** Highest accuracy margin percentage consumed across all physics checks. */
   marginPct: number;
   /** Verifier protocol version that judged this submission (e.g. 1, 2). */
@@ -100,7 +96,7 @@ export interface HoneSettings {
   rounds: number;
   /** No new round after so many hours. */
   hours: number;
-  /** Rounds in a row that may gain less than `minGain`. */
+  /** Rounds in a row in which no system gained `minGain`. */
   patience: number;
   minGain: number;
   /** How often an agent may mend what the verifier refused. */
@@ -132,8 +128,6 @@ export interface HoneRun {
   branch: string;
   settings: HoneSettings;
   agents: { active: number; max: number };
-  baselineScore: number;
-  bestScore: number;
   bestVersionId?: string;
   promotedVersionId?: string;
   startedAt: string;

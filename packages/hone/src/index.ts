@@ -13,9 +13,9 @@ import { type HoneWebContext, mountHoneWeb } from "./web.js";
 
 export const name = "tack-hone";
 export const inject = ["tools"];
-export { createHoneStore, geomean, honePath, recomputeFrontier, type HoneStore } from "./store.js";
+export { createHoneStore, honePath, type HoneStore } from "./store.js";
 export { HONE_API, honeRequest, mountHoneWeb, type HoneWebContext, type HoneWebDeps } from "./web.js";
-export { RULES, slower } from "./general.js";
+export { better, RULES, slower } from "./general.js";
 export { digestOf, lockVerifier, runVerifier, type VerifierVerdict } from "./verifier.js";
 export { Runner, type StartRequest } from "./runner.js";
 export { Trees } from "./trees.js";

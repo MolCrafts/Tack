@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertObjectJsonSchema } from "@deepseek-ai/dsh-tools";
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { createHoneStore, digestOf, geomean, honeRequest, type HoneStore, lockVerifier, Runner, runVerifier, slower, type StartRequest } from "@tack/hone";
+import { better, createHoneStore, digestOf, honeRequest, type HoneRun, type HoneStore, lockVerifier, Runner, runVerifier, slower, type StartRequest } from "@tack/hone";
 
 const made: string[] = [];
 const temp = () => {
@@ -33,6 +33,7 @@ interface Asked {
 }
 type Agent = (asked: Asked, commit: (engine: object, judge?: boolean) => void) => object | Promise<object>;
 
+const speed = ({ versions, bestVersionId }: HoneRun) => versions.find(({ id }) => id === bestVersionId)!.systems[0]!.ratio;
 const ready = (title: string) => ({ status: "ready", title, summary: `${title}, measured`, finding: `${title} pays`, scope: "every input" });
 const reviewed = (...findings: string[]) => ({ saved: "nothing", tried: "one atom displaced", findings });
 const approaches = (...slugs: string[]) => ({ bottleneck: "pairs take 80%", approaches: slugs.map((slug) => ({ slug, title: slug, idea: `do ${slug}`, expected: "10%" })) });
@@ -110,8 +111,8 @@ describe("a run of hone", () => {
     });
     const run = await w.begin();
     const ended = await w.end(run.id);
-    expect(ended).toMatchObject({ status: "completed", baselineScore: 1, agents: { active: 0 } });
-    expect(ended.bestScore).toBeCloseTo(1.3);
+    expect(ended).toMatchObject({ status: "completed", agents: { active: 0 } });
+    expect(speed(ended)).toBeCloseTo(1.3);
     expect(ended.versions).toHaveLength(3);
     expect(w.git(w.dir, "show", `${run.branch}:engine.json`)).toBe('{"speed":1.3,"error":20}');
     expect(w.git(w.dir, "show", "dev:engine.json")).toBe('{"speed":1,"error":10}');
@@ -131,7 +132,7 @@ describe("a run of hone", () => {
     const ended = await w.end(id);
     expect(w.asked.find(({ resumed }) => resumed)!.resumed).toContain("force: error 400 (400% of its limit)");
     expect(ended.versions.map(({ ok }) => ok)).toEqual([true, false, true]);
-    expect(ended.bestScore).toBeCloseTo(1.1);
+    expect(speed(ended)).toBeCloseTo(1.1);
   });
 
   it("has a change that gained read by another agent, and tells its author what it leaves out", async () => {
@@ -151,7 +152,7 @@ describe("a run of hone", () => {
     const run = await w.begin({ agents: 1 });
     const ended = await w.end(run.id);
     expect(w.asked.find(({ resumed }) => resumed)!.resumed).toContain("mirrors it: wrong once one atom is displaced");
-    expect(ended.versions.map(({ score }) => score)).toEqual([1, 1.2].map((score) => expect.closeTo(score)));
+    expect(ended.versions.map(({ systems }) => systems[0]!.ratio)).toEqual([1, 1.2].map((score) => expect.closeTo(score)));
     expect(ended.versions[1]!.review).toContain("one atom displaced");
     clean(w, [run.branch]);
   });
@@ -248,7 +249,7 @@ describe("a run of hone", () => {
     const ended = await w.end(run.id);
     expect(ended).toMatchObject({ status: "completed", round: 3 });
     expect(w.asked.slice(before).every(({ effort }) => effort === "high")).toBe(true);
-    expect(ended.bestScore).toBeCloseTo(1.4);
+    expect(speed(ended)).toBeCloseTo(1.4);
     expect(ended.versions[0]!.round).toBe(0);
     clean(w, [run.branch]);
   });
@@ -292,7 +293,7 @@ describe("a run of hone", () => {
     const ended = await w.end(id);
     expect(ended).toMatchObject({ status: "completed", round: 3 });
     expect(ended.versions.slice(0, 2)).toEqual(before.versions);
-    expect(ended.bestScore).toBeCloseTo(1.4);
+    expect(speed(ended)).toBeCloseTo(1.4);
   });
 
   it("keeps the best version of a round that was stopped", async () => {
@@ -331,7 +332,7 @@ describe("a run of hone", () => {
     const { id } = await w.begin({ agents: 1, rounds: 2, repairs: 0 });
     const ended = await w.end(id);
     expect(ended.verifier.version).toBe(2);
-    expect(ended.bestScore).toBeCloseTo(1.1);
+    expect(speed(ended)).toBeCloseTo(1.1);
     expect(ended.versions.filter(({ ok, invalidatedBy, protocol }) => ok && invalidatedBy === undefined && protocol === 1)).toEqual([]);
   });
 });
@@ -372,7 +373,7 @@ describe("its API", () => {
       return { status: response.status, ...((await response.json()) as { error?: string }) };
     };
     expect(await call({ action: "run", session: "s", target: "a" })).toMatchObject({ status: 400, error: expect.stringContaining("verifier") });
-    expect(await call({ action: "submit", run: "a", ok: true, score: 9 })).toMatchObject({ status: 400 });
+    expect(await call({ action: "submit", run: "a", ok: true, ratio: 9 })).toMatchObject({ status: 400 });
     expect(w.store.list()).toEqual([]);
   });
 
@@ -386,7 +387,15 @@ describe("its API", () => {
     await w.end(run.id);
   });
 
-  it("scores with the geometric mean", () => {
-    expect(geomean([{ ratio: 2 }, { ratio: 8 }, { ratio: 4 }])).toBeCloseTo(4);
+  it("holds each system against itself: none pays for another", () => {
+    const at = (dhfr: number, apoa1: number, bace: number) => [
+      { name: "dhfr", ratio: dhfr },
+      { name: "apoa1", ratio: apoa1 },
+      { name: "bace", ratio: bace },
+    ];
+    expect(better(at(1.1, 1, 1), at(1, 1, 1))).toBe(true);
+    expect(better(at(0.995, 1.4, 0.995), at(1, 1, 1))).toBe(true);
+    expect(better(at(0.99, 1, 1), at(1, 1, 1))).toBe(false);
+    expect(better(at(9, 9, 0.9), at(1, 1, 1))).toBe(false);
   });
 });

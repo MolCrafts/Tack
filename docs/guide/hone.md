@@ -66,10 +66,12 @@ Its last line on stdout is JSON:
  "checks": [{"name": "dhfr force", "marginPct": 62, "ok": true, "detail": "2.9e-4 of 4.7e-4"}]}
 ```
 
-`ratio` is the speed against the reference, timed on the same device; the score
-is the geometric mean over the systems. `marginPct` is how much of the limit is
+`ratio` is the speed against the reference, timed on the same device. Each system
+is told by itself, and a run goes on while any of them gains. Only to pick the version the next round begins at,
+Hone takes the one with the highest geometric mean gain of those that are slower on no system: so the systems of a run
+are sizes of one workload, and another feature gets a run of its own. `marginPct` is how much of the limit is
 used. A version counts only with exit code 0, `ok`, at least one system and
-one check, and no failed check. Agents cannot report a score.
+one check, and no failed check. Agents cannot report a speed.
 
 The copy and its hash catch a changed verifier, not a clever shortcut; that is the reviewer's work. When you
 find one that passed both, lock a stricter verifier in the panel: the best
