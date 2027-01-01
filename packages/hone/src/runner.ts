@@ -91,10 +91,11 @@ export class Runner {
     return run;
   }
 
-  /** Goes on from the best version, with the board and the versions it has. */
-  resume(id: string): HoneRun {
+  /** Goes on from the best version, with the board and the versions it has; `effort` is for the agents that start from now on. */
+  resume(id: string, effort?: string): HoneRun {
     const run = this.store.get(id);
     if (run === undefined) throw Object.assign(new Error(`Hone run "${id}" not found.`), { status: 404 });
+    if (effort) this.store.setEffort(id, effort);
     if (this.live.has(id)) return this.store.setStatus(id, "running");
     if (run.round >= run.settings.rounds) throw new Error(`${id} has done its ${run.settings.rounds} rounds; start a new run from its branch ${run.branch}`);
     this.launch(this.store.setStatus(id, "running", "starting"));

@@ -29,6 +29,7 @@ interface Asked {
   cwd: string;
   prompt: string;
   resumed?: string;
+  effort?: string;
 }
 type Agent = (asked: Asked, commit: (engine: object, judge?: boolean) => void) => object | Promise<object>;
 
@@ -49,7 +50,7 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
   writeFileSync(join(verifier, "verify.cjs"), VERIFY);
 
   const asked: Asked[] = [];
-  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; cwd?: string; readOnly?: unknown } | undefined;
+  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; effort?: string } | undefined;
   const services: Record<string, unknown> = {
     sessionController: { resolveAgent: async () => ({ agent: {} }) },
     subagents: {
@@ -58,7 +59,7 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
         assertObjectJsonSchema(request.outputSchema);
         const its = order(label)!;
         its.started?.(`talk-${label}`);
-        const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say };
+        const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say, effort: its.effort };
         asked.push(one);
         const commit = (engine: object, judge = true) => {
           writeFileSync(join(one.cwd, "engine.json"), JSON.stringify(engine));
@@ -241,9 +242,12 @@ describe("a run of hone", () => {
     expect((await w.runner.stop(run.id)).status).toBe("stopped");
     clean(w, [run.branch]);
     hang = false;
-    w.runner.resume(run.id);
+    expect(w.asked.every(({ effort }) => effort === undefined)).toBe(true);
+    const before = w.asked.length;
+    w.runner.resume(run.id, "high");
     const ended = await w.end(run.id);
     expect(ended).toMatchObject({ status: "completed", round: 3 });
+    expect(w.asked.slice(before).every(({ effort }) => effort === "high")).toBe(true);
     expect(ended.bestScore).toBeCloseTo(1.4);
     expect(ended.versions[0]!.round).toBe(0);
     clean(w, [run.branch]);

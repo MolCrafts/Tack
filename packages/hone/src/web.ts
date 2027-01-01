@@ -123,7 +123,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
     case "complete": {
       if (!isText(body.run)) throw refusal("run is required.");
       const { run } = body;
-      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
+      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, text("effort")) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
     }
     default:
       throw refusal(`action must be one of run, board, verifier, promote, pause, resume, stop, complete`);

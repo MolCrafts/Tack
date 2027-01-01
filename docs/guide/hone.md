@@ -35,7 +35,8 @@ and pushes nothing.
 
 `pause` holds a run before its next round, `finish` ends it after this one, and `stop`
 ends it now. `resume` also carries on a run that was stopped, failed, or was cut off
-with Tack, from its best version.
+with Tack, from its best version. With
+`--effort high` the agents that start from then on think harder.
 
 ## A gain for everyone
 

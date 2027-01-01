@@ -20,7 +20,8 @@ Commands:
       --rounds <n> --hours <h>  limits of the run (6 rounds, 24 hours)
       --session <id>            join this session instead of a new one
   status <run>                  where it stands, its versions and newest findings
-  pause | resume <run>          between rounds; resume also carries on a run that stopped
+  pause | resume <run>          between rounds; resume also carries on a run that stopped,
+                                with --effort <text> for the agents from then on
   finish <run>                  end after this round
   stop <run>                    end now; what the agents were at is kept as patches
   promote <run> <version>       mark a verified version for review`;
@@ -88,9 +89,10 @@ export async function run(argv: readonly string[], ctx: CommandContext): Promise
   }
 
   if (sub in STEER) {
-    const id = rest[0];
+    const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: sub === "resume" ? { effort: { type: "string" } } : {} });
+    const id = positionals[0];
     if (!id) throw new CommandError(`Usage: tack hone ${sub} <run>`);
-    const { run: its } = (await webApi(deps, web, HONE_API, { body: { action: STEER[sub], run: id } })) as { run: Shown };
+    const { run: its } = (await webApi(deps, web, HONE_API, { body: { action: STEER[sub], run: id, ...values } })) as { run: Shown };
     ctx.out(`${its.id}: ${its.status}, ${its.stage}\n`);
     return;
   }

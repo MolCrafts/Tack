@@ -280,7 +280,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),
         signal,
-        order: { cwd: look, effort: settings.effort },
+        order: { cwd: look, effort: run().settings.effort },
       })) as { bottleneck: string; approaches: Approach[] };
       post("bottleneck", `scout-r${round}`, plan.bottleneck);
       approaches = plan.approaches.slice(0, size);

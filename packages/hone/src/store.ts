@@ -62,6 +62,8 @@ export interface HoneStore {
   promote(runId: string, versionId: string): HoneRun;
   setStatus(runId: string, status: HoneStatus, stage?: string): HoneRun;
   stage(runId: string, stage: string, round?: number): HoneRun;
+  /** For the agents that start from now on. */
+  setEffort(runId: string, effort: string): HoneRun;
   /** So many more agents are at work. */
   active(runId: string, change: number): HoneRun;
 }
@@ -161,6 +163,10 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
     setStatus: (runId, status, stage) => {
       const run = requireRun(runId);
       return save({ ...run, status, ...(stage !== undefined && { stage }) });
+    },
+    setEffort: (runId, effort) => {
+      const run = requireRun(runId);
+      return save({ ...run, settings: { ...run.settings, effort } });
     },
     stage: (runId, stage, round) => {
       const run = requireRun(runId);
