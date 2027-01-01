@@ -1,0 +1,65 @@
+{
+  "name": "@tack/hone",
+  "version": "0.1.0",
+  "description": "Hone: single-component iterative performance optimization with parallel exploration, a shared agent message board, an immutable external verifier, and a speedup/accuracy Pareto frontier",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "keywords": [
+    "tack-plugin",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "rslib build && node ../../scripts/plugin-viewers/build.mjs hone"
+  },
+  "tack": {
+    "compat": ">=0.9.0 <1.0.0",
+    "commands": {
+      "hone": {
+        "description": "start, inspect and control hone single-component optimization runs",
+        "module": "./lib/command.js"
+      }
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "dependencies": {
+    "@tack/compute": "0.1.0",
+    "@tack/devkit": "0.1.0",
+    "@tack/lab": "0.1.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-agent": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.5"
+  }
+}
