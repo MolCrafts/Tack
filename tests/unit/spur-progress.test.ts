@@ -182,9 +182,9 @@ describe("the panel", () => {
     ]);
     expect(model.items.map(({ slug, stage, tone, hint }) => [slug, stage, tone, hint])).toEqual([
       ["a", "To merge", "waiting", ""],
-      ["b", "Merging", "working", "an agent settles the conflict in list"],
-      ["c", "Merging", "waiting", "combined with 2 others: next into dev"],
-      ["d", "Merging", "working", "the check runs, then into dev"],
+      ["b", "To merge", "working", "an agent settles the conflict in list"],
+      ["c", "To merge", "waiting", "combined with 2 others: next into dev"],
+      ["d", "To merge", "working", "the check runs, then into dev"],
     ]);
   });
 

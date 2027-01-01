@@ -374,7 +374,7 @@ export class Engine {
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map((t) => {
           const live = this.attempts.live.get(t.key);
-          return live === undefined ? t : { ...t, live: { attempt: live.attempt, startedAt: live.startedAt, lastEventAt: live.lastEventAt, events: live.events.slice(-40) } };
+          return live === undefined ? t : { ...t, live: { attempt: live.attempt, startedAt: live.startedAt, lastEventAt: live.activity.lastAt, events: live.events.slice(-40) } };
         }),
       effects: {
         pending: effects.filter((e) => e.doneAt === undefined).length,

@@ -1,0 +1,276 @@
+/* Five-role Agents screen and per-role inspector sheet. Zero literal colors: all tokens from @tack/ui. */
+.tv .ad-view-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r1);
+  background: var(--tack-tint-neutral);
+  gap: 2px;
+}
+.tv .ad-view-seg button {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-muted);
+  transition: background var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-fast);
+}
+.tv .ad-view-seg button[aria-selected="true"] {
+  background: var(--tack-paper);
+  color: var(--tack-ink);
+  box-shadow: var(--rest);
+}
+
+.tv .ad-agents-canvas {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  min-height: 24rem;
+}
+.tv .ad-agents-stage {
+  position: relative;
+  width: 100%;
+  min-height: 23rem;
+  flex: 1;
+}
+.tv .ad-agents-stage[data-down] {
+  min-height: 30rem;
+}
+.tv .ad-agents-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.tv .ad-rel-arrow {
+  fill: var(--tack-edge);
+}
+.tv .ad-rel-arrow-lit {
+  fill: var(--tack-accent);
+}
+.tv .ad-rel-edge {
+  fill: none;
+  stroke: var(--tack-edge);
+  stroke-width: 1.5;
+  transition: stroke var(--motion-fast), opacity var(--motion-fast), stroke-width var(--motion-fast);
+}
+.tv .ad-rel-edge[data-loop] {
+  stroke-dasharray: 4 4;
+}
+.tv .ad-rel-edge[data-lit] {
+  stroke: var(--tack-accent);
+  stroke-width: 2;
+  opacity: 1;
+}
+.tv .ad-rel-edge[data-dim] {
+  opacity: 0.22;
+}
+.tv .ad-rel-label {
+  fill: var(--tack-muted);
+  font: 500 0.6875rem / 1 var(--text);
+  opacity: 0;
+  transition: opacity var(--motion-fast), fill var(--motion-fast);
+}
+.tv .ad-rel-label[data-loop] {
+  opacity: 0.85;
+}
+.tv .ad-rel-label[data-lit] {
+  fill: var(--tack-accent);
+  opacity: 1;
+}
+.tv .ad-rel-label[data-dim] {
+  opacity: 0.15;
+}
+
+.tv .ad-role-node {
+  position: absolute;
+  width: 136px;
+  height: 54px;
+  padding: 0 14px;
+  border-radius: var(--r2);
+  background: var(--tack-elevated);
+  border: var(--edge);
+  box-shadow: var(--rest);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  transform: translate(-50%, -50%);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background var(--motion-fast), opacity var(--motion-fast);
+}
+.tv .ad-agents-stage[data-down] .ad-role-node {
+  width: 132px;
+  height: 50px;
+  padding: 0 12px;
+}
+.tv .ad-role-node:hover {
+  background: var(--tack-paper);
+  border-color: var(--tack-accent);
+  box-shadow: var(--float);
+}
+.tv .ad-role-node[data-selected] {
+  background: var(--tack-paper);
+  border-color: var(--tack-accent);
+  box-shadow: 0 0 0 2px var(--tack-selection), var(--rest);
+}
+.tv .ad-role-node[data-dim] {
+  opacity: 0.4;
+}
+.tv .ad-role-name {
+  font: 600 0.8125rem / 1rem var(--text);
+  color: var(--tack-ink);
+}
+.tv .ad-role-sub {
+  font: 400 0.71875rem / 0.875rem var(--text);
+  color: var(--tack-muted);
+  white-space: nowrap;
+}
+
+/* RoleDetail inspector controls */
+.tv .ad-inline-select {
+  width: auto;
+  min-width: 7.5rem;
+  margin-left: auto;
+  flex: none;
+}
+.tv .ad-inline-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 26px 4px 9px;
+  border-radius: var(--r1);
+  border: var(--edge);
+  background: var(--tack-elevated);
+  color: var(--tack-ink);
+  font: 500 0.75rem / 1rem var(--text);
+}
+.tv .ad-effort-seg {
+  margin-left: auto;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--tack-tint-neutral);
+  gap: 2px;
+}
+.tv .ad-effort-seg button {
+  padding: 3px 9px;
+  border-radius: 5px;
+  font: 500 0.71875rem / 0.875rem var(--text);
+  color: var(--tack-muted);
+}
+.tv .ad-effort-seg button[aria-pressed="true"] {
+  background: var(--tack-paper);
+  color: var(--tack-ink);
+  box-shadow: var(--rest);
+}
+.tv .ad-prompt-box {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tv .ad-prompt-area {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--r1);
+  border: var(--edge);
+  background: var(--tack-elevated);
+  color: var(--tack-ink);
+  font: 400 0.75rem / 1.125rem var(--code);
+  min-height: 7rem;
+  resize: vertical;
+  outline: none;
+}
+.tv .ad-prompt-area:focus {
+  border-color: var(--tack-accent);
+}
+.tv .ad-prompt-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tv .ad-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tv .ad-save-btn {
+  min-height: 1.75rem;
+  padding: 3px 11px;
+  font-size: 0.75rem;
+}
+.tv .ad-saved {
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-success);
+}
+.tv .ad-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 5px;
+}
+.tv .ad-sec-head h3 {
+  padding: 0;
+}
+.tv .ad-skill-popover {
+  min-width: 14rem;
+  max-width: 18rem;
+}
+.tv .ad-skill-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 6px;
+  border-bottom: var(--edge);
+}
+.tv .ad-skill-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: var(--edge);
+  background: var(--tack-paper);
+  color: var(--tack-ink);
+  font: 400 0.75rem / 1rem var(--code);
+}
+.tv .ad-skill-list {
+  max-height: 13rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+.tv .ad-skill-opt {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.tv .ad-skill-opt .tv-clip {
+  max-width: 100%;
+}
+.tv .ad-skill-row {
+  justify-content: space-between;
+}
+.tv .ad-skill-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tv .ad-skill-remove {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font: 500 0.71875rem / 1rem var(--text);
+  color: var(--tack-muted);
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+.tv .ad-skill-remove:hover {
+  background: var(--tack-tint-danger);
+  color: var(--tack-danger);
+}

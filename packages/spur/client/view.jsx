@@ -17,11 +17,13 @@ import { useSize } from "../../../scripts/plugin-viewers/mission.jsx";
 import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { query } from "../../../scripts/plugin-viewers/format.ts";
 import { withGpus } from "../src/gpus.ts";
+import { AgentsGraph, resolveRoles, RoleDetail } from "./agents.jsx";
 import { badgeOf, buildSpurModel } from "./model.ts";
 import { Charts } from "./charts.jsx";
-import { AreaDetail, ChatReference, ItemDetail, ItemList, Logs, Reports, Sheet } from "./sheet.jsx";
-import { LastReport, LiveBar, Telemetry, TrunkRed } from "./strip.jsx";
+import { AreaDetail, ChatReference, ItemDetail, ItemList, Logs, MetricsDetail, Reports, Sheet } from "./sheet.jsx";
+import { LiveBar, Telemetry, TrunkRed } from "./strip.jsx";
 import { Swarm } from "./swarm.jsx";
+import agentsCss from "./agents.css";
 import chartsCss from "./charts.css";
 import swarmCss from "./swarm.css";
 
@@ -124,8 +126,8 @@ const TOLD = {
   after_queue: ["Draining queued items without new waves.", "Drained queued items."],
 };
 
-/** Nothing in the inspector. `focus`: "logs", "start" or "reports"; without it, the item, else the stage or the area. */
-const CLOSED = { focus: "", stage: "", slug: "", areaId: "" };
+/** Nothing in the inspector. `focus`: "logs", "start", "reports", "metrics", or "role"; without it, the item, else the stage or the area. */
+const CLOSED = { focus: "", stage: "", slug: "", areaId: "", roleId: "" };
 
 /** The focus goes to the inspector when it opens, and back to what opened it when it closes. */
 function useOpener(root, open) {
@@ -146,7 +148,8 @@ function useOpener(root, open) {
 
 export default function Spur({ sessionId, revision, full, chat, back, inputActions }) {
   const [chosen, select] = React.useState("");
-  const [{ focus, stage, slug, areaId }, show] = React.useState(CLOSED);
+  const [screen, setScreen] = React.useState("swarm");
+  const [{ focus, stage, slug, areaId, roleId }, show] = React.useState(CLOSED);
   const [facet, setFacet] = React.useState("");
   const [stopAnchor, setStopAnchor] = React.useState(null);
   /** The run that was asked to end after its steps; it says so itself only when it has. */
@@ -173,19 +176,29 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
 
   const live = run?.status === "running";
   const model = React.useMemo(() => run && buildSpurModel(run), [run]);
+  const roles = React.useMemo(() => resolveRoles(list.data?.roles), [list.data?.roles]);
+  const selectedRole = roles.find((one) => one.id === roleId);
   const told = ending === run?.id ? "after_steps" : run?.stopPolicy;
   const item = model?.items.find((one) => one.slug === slug);
   const items = model?.stages.find((one) => one.name === stage)?.items;
   const area = model?.areas.find((one) => one.id === areaId);
   const only = React.useMemo(() => area && new Set(area.items.map((one) => one.slug)), [area]);
   const reports = focus === "reports" && model?.reports.length > 0;
-  const sheet = (focus === "start" && list.data) || (focus === "logs" && run) || reports || item || items || area;
+  const metrics = focus === "metrics" && run && model;
+  const sheet = (focus === "start" && list.data) || (focus === "logs" && run) || reports || metrics || selectedRole || item || items || area;
   const covered = Boolean(sheet) && width < COVERED * parseFloat(getComputedStyle(document.documentElement).fontSize);
   const open = useOpener(body, Boolean(sheet));
 
   const openPanel = (focus) => {
     open();
     show((at) => ({ ...at, focus }));
+  };
+  const openRole = (id) => {
+    open();
+    show({ ...CLOSED, roleId: id });
+  };
+  const saveRole = (id, patch, onDone) => {
+    act({ action: "role", role: id, ...patch }, onDone);
   };
   const openStage = (stage) => {
     open(stage);
@@ -225,7 +238,7 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
   const badge = run && badgeOf(run, model, ending === run.id);
   return (
     <Pane full={full} close={(stopAnchor || sheet) && stepBack}>
-      <style>{swarmCss + chartsCss}</style>
+      <style>{swarmCss + chartsCss + agentsCss}</style>
       <ContextBar
         back={back}
         picker={
@@ -244,11 +257,37 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
           )
         }
         status={
-          run && (
-            <span className="ad-badge" data-live={live || undefined}>
-              <Pill color={badge.tone}>{badge.text}</Pill>
-            </span>
-          )
+          <>
+            {run && (
+              <span className="ad-badge" data-live={live || undefined}>
+                <Pill color={badge.tone}>{badge.text}</Pill>
+              </span>
+            )}
+            <div className="ad-view-seg" role="tablist" aria-label="Spur view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={screen === "swarm"}
+                onClick={() => {
+                  setScreen("swarm");
+                  if (roleId) closeSheet();
+                }}
+              >
+                Swarm
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={screen === "agents"}
+                onClick={() => {
+                  setScreen("agents");
+                  if (!roleId) closeSheet();
+                }}
+              >
+                Agents
+              </button>
+            </div>
+          </>
         }
       >
         {run && <IconButton icon="terminal" label="Logs" onClick={() => openPanel("logs")} />}
@@ -289,11 +328,30 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
 
       <div className="tv-body" ref={body}>
         <CanvasRegion chat={chat} inert={covered}>
-          {model?.items.length > 0 ? (
+          {screen === "agents" ? (
             <div className="ad-page">
               <div className="ad-screen">
-                <Telemetry run={run} model={model} live={live} facet={facet} onFacet={setFacet} area={areaId} onArea={openArea} />
-                <LastReport reports={model.reports} onOpen={() => openPanel("reports")} />
+                <AgentsGraph
+                  roles={roles}
+                  defaultProvider={run?.saved?.provider ?? list.data?.provider ?? ""}
+                  selected={roleId}
+                  onSelect={openRole}
+                />
+              </div>
+            </div>
+          ) : model?.items.length > 0 ? (
+            <div className="ad-page">
+              <div className="ad-screen">
+                <Telemetry
+                  run={run}
+                  model={model}
+                  facet={facet}
+                  onFacet={setFacet}
+                  area={areaId}
+                  onArea={openArea}
+                  onReports={() => openPanel("reports")}
+                  onMetrics={() => openPanel("metrics")}
+                />
                 {/* Read out when it changes, so it holds no number that changes by itself. */}
                 <div className="ad-said" role="status">
                   {model.trunk.suite?.ok === false && `The complete suites failed on ${model.trunk.name}.`}
@@ -314,9 +372,9 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
                     onItem={(name, at) => openItem(name, { at })}
                     onStage={openStage}
                   />
-                  <Charts run={run} live={live} />
+                  <Charts run={run} live={live} onMetrics={() => openPanel("metrics")} />
                 </div>
-                <LiveBar latest={model.latest} live={live} provider={run.saved.provider} total={model.items.length} />
+                <LiveBar latest={model.latest} live={live} onItem={(name) => openItem(name)} />
               </div>
             </div>
           ) : (
@@ -346,6 +404,23 @@ export default function Spur({ sessionId, revision, full, chat, back, inputActio
         ) : reports ? (
           <Sheet title="Reports" close={closeSheet}>
             <Reports reports={model.reports} />
+          </Sheet>
+        ) : metrics ? (
+          <Sheet title="Metrics" close={closeSheet}>
+            <MetricsDetail run={run} model={model} />
+          </Sheet>
+        ) : selectedRole ? (
+          <Sheet title={`${selectedRole.name} Agent`} close={closeSheet}>
+            <RoleDetail
+              role={selectedRole}
+              roles={roles}
+              defaultProvider={run?.saved?.provider ?? list.data?.provider ?? ""}
+              providers={list.data?.providers ?? []}
+              availableSkills={list.data?.skills ?? []}
+              busy={busy}
+              onSave={saveRole}
+              onSelectRole={openRole}
+            />
           </Sheet>
         ) : item ? (
           <Sheet title={item.slug} mono back={(items && stage) || area?.name} onBack={stepBack} close={closeSheet} actions={<ChatReference slug={item.slug} inputActions={inputActions} />}>

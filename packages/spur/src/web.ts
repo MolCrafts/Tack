@@ -11,6 +11,7 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { agentOf, openSession, type SessionHost } from "@tack/devkit";
 import { readRunView } from "@tack/lab";
+import type { Effort } from "./core/effort.js";
 import { cost } from "./cost.js";
 import { providers, SPUR_API, type Workflows } from "./host.js";
 import { LOOP } from "./loop/meta.js";
@@ -18,6 +19,7 @@ import type { Item, PauseMode, StopPolicy } from "./loop/types.js";
 import { chainOf, pace } from "./pace.js";
 import { runProgress } from "./progress.js";
 import { fromJournal, resumable, resumeRun } from "./resume.js";
+import { createRoleStore, ROLE_IDS, type RoleId, type RoleStore, type SkillOption } from "./roles.js";
 import type { RunView } from "./runs.js";
 
 export interface SpurWebContext {
@@ -36,6 +38,8 @@ export interface WebDeps {
   /** Where the runs' journals are, if they are kept. */
   journals?: string;
   get: SessionHost;
+  roles?: RoleStore;
+  skills?: () => SkillOption[];
 }
 
 const refusal = (message: string, status = 400) => Object.assign(new Error(message), { status });
@@ -54,6 +58,11 @@ interface Body {
   mode?: PauseMode;
   policy: StopPolicy;
   items: Item[];
+  role: RoleId;
+  effort?: Effort;
+  prompt?: string;
+  skills?: string[];
+  reset?: boolean;
 }
 
 type Check = [what: string, holds: (value: unknown) => boolean];
@@ -70,7 +79,7 @@ const FIELDS: Record<Exclude<keyof Body, "action">, Check> = {
   session: TEXT,
   workspace: TEXT,
   title: TEXT,
-  provider: TEXT,
+  provider: ["a string", (value) => typeof value === "string"],
   args: ["a JSON object", isRecord],
   agents: whole(1),
   gpu_budget: whole(0),
@@ -78,10 +87,15 @@ const FIELDS: Record<Exclude<keyof Body, "action">, Check> = {
   mode: oneOf("immediate", "after_steps"),
   policy: oneOf("immediate", "after_steps", "after_items", "after_queue"),
   items: ["a list, each with a slug, kind, title and acceptance", (value) => Array.isArray(value) && value.length > 0 && value.every(isItem)],
+  role: oneOf(...ROLE_IDS),
+  effort: oneOf("low", "medium", "high", "xhigh", "max", "ultra"),
+  prompt: ["a string", (value) => typeof value === "string"],
+  skills: ["a list of skill names", (value) => Array.isArray(value) && value.every((one) => typeof one === "string")],
+  reset: ["a boolean", (value) => typeof value === "boolean"],
 };
 
 /** What a request may ask, and the fields it has to have for that. */
-const ACTIONS: Record<string, (keyof typeof FIELDS)[]> = { run: [], resume: ["run"], add: ["run", "items"], pause: ["run"], unpause: ["run"], stop: ["run", "policy"], cancel: ["run"], end: ["run"] };
+const ACTIONS: Record<string, (keyof typeof FIELDS)[]> = { run: [], resume: ["run"], add: ["run", "items"], pause: ["run"], unpause: ["run"], stop: ["run", "policy"], cancel: ["run"], end: ["run"], role: ["role"] };
 
 /** The one place where what came over HTTP is checked. */
 function checked(body: unknown): Body {
@@ -91,6 +105,7 @@ function checked(body: unknown): Body {
   for (const [name, [what, holds]] of Object.entries(FIELDS) as [keyof typeof FIELDS, Check][]) {
     if (body[name] === undefined ? needs.includes(name) : !holds(body[name])) throw refusal(`${name} must be ${what}`);
   }
+  if (body.action !== "role" && body.provider !== undefined && !isText(body.provider)) throw refusal("provider must be a text that is not empty");
   if (body.action === "run" && (body.session === undefined) === (body.workspace === undefined)) throw refusal("Pick a conversation first (session), or name a workspace directory to open a new one in: the run belongs to its session.");
   return body as unknown as Body;
 }
@@ -112,25 +127,31 @@ async function shown({ workflows: { board }, journals }: WebDeps, id: string) {
 }
 
 /** Enough to pick a run from. Only runs this plugin started: the board also sees scripts the model runs with DSH's own `workflow` tool. */
-function listed({ workflows: { board }, provider, get }: WebDeps, session: string | null) {
+function listed({ workflows: { board }, provider, get, roles, skills }: WebDeps, session: string | null) {
   const { phases, ...loop } = LOOP;
   return {
     spur: { ...loop, phases: phases!.map(({ title }) => title) },
     provider,
     providers: providers(get),
+    roles: (roles ?? createRoleStore()).list(),
+    skills: skills ? skills() : [],
     runs: board.list().flatMap(({ id, name, status, phase, startedAt, endedAt, saved }) =>
       saved === undefined || (session !== null && saved.sessionId !== session) ? [] : [{ id, name, status, phase, startedAt, endedAt, sessionId: saved.sessionId, provider: saved.provider }]),
     checkedAt: new Date().toISOString(),
   };
 }
 
-async function act({ workflows, journals, get }: WebDeps, body: Body): Promise<object> {
+async function act({ workflows, journals, get, roles }: WebDeps, body: Body): Promise<object> {
   const { board } = workflows;
   const { action, run, args, provider } = body;
   const agent = (session: string) => agentOf<Agent>(get, session);
   const open = (cwd: string) => openSession<Agent>(get, cwd, body.title ?? "Spur");
   const started = ({ runId, jobId = null, provider, sessionId }: { runId: string; jobId?: string | null; provider: string; sessionId: string }) => ({ runId, jobId, provider, sessionId });
   switch (action) {
+    case "role": {
+      if (!roles) throw refusal("Role configuration is not available in this host.", 503);
+      return { roles: roles.update(body.role, { provider: body.provider, effort: body.effort, prompt: body.prompt, skills: body.skills, reset: body.reset }) };
+    }
     case "cancel":
       board.cancel(run);
       return { cancelled: run };

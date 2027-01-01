@@ -3,6 +3,7 @@
  * never hold its credentials; everything goes through this interface,
  * host-side.
  */
+import { errorText, FatalRunError, isFatalMessage } from "@tack/devkit";
 import type { Trigger } from "../core/model.js";
 import type { GitRemote } from "../util/git.js";
 import type { Watch } from "../workflow.js";
@@ -32,6 +33,7 @@ export type Written = { kind: "comment" | "review"; number: number; since: numbe
 
 /** Network trouble, a rate limit, an outage of GitHub or a full model service: worth retrying without counting it against the task. */
 export function isTransient(error: unknown): boolean {
+  if (error instanceof FatalRunError || isFatalMessage(errorText(error))) return false;
   const { status, rateLimited } = (error ?? {}) as { status?: unknown; rateLimited?: unknown };
   if (rateLimited === true || (error instanceof Error && error.name === "TimeoutError")) return true;
   if (typeof status === "number" && (status >= 500 || status === 429)) return true;

@@ -152,6 +152,70 @@ export const Reports = ({ reports }) =>
     </Group>
   ));
 
+const fmtMin = (value) => (value < 99.95 ? `${value.toFixed(1)} min` : `${(value / 60).toFixed(1)} h`);
+const fmtTok = (value) => (value >= 999_500 ? `${(value / 1e6).toFixed(1)}M` : value >= 1000 ? `${Math.round(value / 1000)}k` : String(Math.round(value)));
+const SPENT_LABELS = [
+  ["first", "First time"],
+  ["cut", "Cut off, begun again"],
+  ["slow", "Too slow, worked on again"],
+  ["failed", "Failed, worked on again"],
+  ["repair", "Repair and second check"],
+];
+
+/** Detailed run telemetry and cost breakdown, disclosed on demand. */
+export function MetricsDetail({ run, model }) {
+  const { pace, cost } = run;
+  const { gates, stages, trunk } = model;
+  const toMerge = stages.find(({ name }) => name === "To merge")?.items ?? [];
+  const merging = toMerge.filter(({ tone }) => tone === "working").length;
+  const waiting = toMerge.length - merging;
+  const allSpent = SPENT_LABELS.reduce((sum, [key]) => sum + cost.spent[key], 0);
+  return (
+    <>
+      <Group label="Pace & Trunk">
+        <Row label="Agent slots">
+          {pace.agents.now} / {pace.agents.places}
+        </Row>
+        <Row label="Throughput">
+          {pace.merged.perHour} merged/h · {pace.merged.hours} h
+        </Row>
+        <Row label="Target branch" mono>
+          {trunk.name}
+          {trunk.suite ? ` · ${trunk.suite.commit.slice(0, 7)}` : ""}
+        </Row>
+        <Row label="Merge queue">
+          {waiting} waiting · {merging} merging
+        </Row>
+        {gates.measured > 0 && (
+          <Row label="Speed gates">
+            {gates.met} / {gates.measured} met ({Math.round((100 * gates.met) / gates.measured)}%)
+          </Row>
+        )}
+      </Group>
+      {cost.items > 0 && (
+        <Group label="Per merged item">
+          {cost.steps
+            .filter((one) => one.minutes > 0 || one.tokens > 0)
+            .map((one) => (
+              <Row key={one.step} label={one.step}>
+                {fmtMin(one.minutes)}
+                {one.tokens > 0 ? ` · ${fmtTok(one.tokens)}` : ""}
+              </Row>
+            ))}
+          {cost.tokens > 0 && <Row label="Cache hit">{Math.round(100 * cost.cached)}%</Row>}
+        </Group>
+      )}
+      <Group label={`Time spent (${fmtMin(allSpent)})`}>
+        {SPENT_LABELS.filter(([key]) => cost.spent[key] > 0).map(([key, name]) => (
+          <Row key={key} label={name}>
+            {fmtMin(cost.spent[key])}
+          </Row>
+        ))}
+      </Group>
+    </>
+  );
+}
+
 export function ItemList({ name, items, all, live, onItem }) {
   return (
     <>

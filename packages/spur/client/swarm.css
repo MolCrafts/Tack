@@ -12,18 +12,18 @@
   min-height: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 10px 18px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
+  gap: 10px;
 }
 .tv .ad-card {
   flex: none;
   box-sizing: border-box;
   min-width: 0;
   background: var(--tack-paper);
-  border: var(--edge-strong);
-  border-radius: 14px;
+  border: var(--edge);
+  border-radius: var(--r2);
   box-shadow: var(--rest);
 }
 /* Read out, not shown. */
@@ -110,25 +110,32 @@
   opacity: 0.12;
 }
 
-/* How the run goes */
-.tv .ad-telemetry {
-  border-radius: 11px;
-  padding: 7px 14px;
+/* Quiet summary bar + micro-visualized KPIs + floating secondary menus */
+.tv .ad-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
+  gap: 8px 12px;
+  padding: 2px 0;
 }
-.tv .ad-figures {
-  display: flex;
+.tv .ad-summary-figures {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 30px;
-  /* The line before a figure that begins a row. */
+  gap: 4px 14px;
+  padding: 5px 12px;
+  border-radius: 11px;
+  background: var(--tack-paper);
+  border: var(--edge);
+  box-shadow: var(--rest);
   overflow-x: clip;
+  transition: background var(--motion-fast), border-color var(--motion-fast);
 }
-.tv .ad-figure {
+.tv .ad-summary-figures:hover {
+  background: var(--tack-elevated);
+}
+.tv .ad-kpi {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -136,151 +143,288 @@
   font: 500 0.75rem / 1rem var(--text);
   color: var(--tack-muted);
 }
-.tv .ad-figure + .ad-figure::before {
+.tv .ad-kpi + .ad-kpi::before {
   content: "";
   position: absolute;
-  left: -15px;
+  left: -7px;
   width: 1px;
-  height: 15px;
+  height: 16px;
   background: var(--tack-edge);
 }
-.tv .ad-figure b {
+.tv .ad-kpi-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.tv .ad-kpi-text b {
   color: var(--tack-ink);
-  font-weight: 600;
+  font: 600 0.8125rem / 1rem var(--text);
+}
+.tv .ad-kpi-text span {
+  font: 500 0.6875rem / 1rem var(--text);
+  color: var(--tack-muted);
 }
 .tv .ad-slots {
   display: inline-flex;
+  align-items: flex-end;
   gap: 2px;
+  height: 14px;
 }
 .tv .ad-slots i {
-  width: 4.5px;
-  height: 10px;
+  width: 3.5px;
+  height: 11px;
   border-radius: 1.5px;
   background: var(--tack-fill);
+  transition: background var(--motion-fast), height var(--motion-fast);
 }
 .tv .ad-slots i[data-on] {
+  height: 14px;
   background: var(--tack-partial-border);
 }
-.tv .ad-gates {
-  width: 52px;
+.tv .ad-ring {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  display: block;
+}
+.tv .ad-ring-track {
+  fill: none;
+  stroke: var(--tack-fill);
+  stroke-width: 2.5;
+}
+.tv .ad-ring-fill {
+  fill: none;
+  stroke: var(--tack-done-border);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--motion);
+}
+.tv .ad-gauge {
+  width: 32px;
   height: 6px;
   border-radius: 3px;
   background: var(--tack-fill);
   overflow: hidden;
+  flex: none;
 }
-.tv .ad-gates i {
-  position: relative;
+.tv .ad-gauge i {
   display: block;
   height: 100%;
   border-radius: 3px;
   background: var(--tack-done-border);
-  overflow: hidden;
   transition: width var(--motion);
 }
-.tv .ad-facets {
+.tv .ad-pace-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: var(--tack-accent);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tv .ad-summary-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
 }
-.tv .ad-facets button {
+.tv .ad-menu-wrap {
+  position: relative;
+}
+.tv .ad-pill-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 1.5rem;
-  padding: 2px 9px;
-  border: 1px solid transparent;
+  min-height: 1.625rem;
+  padding: 2px 10px;
+  border: var(--edge);
   border-radius: var(--pill);
-  background: var(--tack-tint-neutral);
+  background: var(--tack-paper);
+  box-shadow: var(--rest);
   font: 500 0.75rem / 1rem var(--text);
   color: var(--tack-muted);
-  transition: background var(--motion-fast), border-color var(--motion-fast), transform var(--motion-fast);
+  transition: background var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
 }
-.tv .ad-facets button:hover {
-  background: var(--tack-fill);
+.tv .ad-pill-btn:hover {
+  color: var(--tack-ink);
+  background: var(--tack-elevated);
 }
-.tv .ad-facets button:active {
-  transform: scale(0.96);
-}
-.tv .ad-facets button[aria-pressed="true"] {
+.tv .ad-pill-btn[data-active] {
   border-color: var(--tack-accent);
   background: var(--tack-selection);
+  color: var(--tack-ink);
 }
-.tv .ad-facets b {
+.tv .ad-pill-btn b {
   color: var(--tack-ink);
   font-weight: 600;
 }
-
-.tv .ad-facets .tv-clip {
-  max-width: 11rem;
+.tv .ad-pill-btn .tv-clip {
+  max-width: 9rem;
 }
-
-/* What the chief of staff said last: its first lines, the rest beside the page */
-.tv .ad-report {
+.tv .ad-caret {
+  font-size: 0.625rem;
+  opacity: 0.7;
+}
+.tv .ad-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 11.5rem;
+  max-width: 18rem;
+  padding: 5px;
+  border-radius: var(--r2);
+  box-shadow: var(--float);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tv .ad-popover-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  border-radius: 11px;
-  padding: 7px 14px;
+  gap: 8px;
+  width: 100%;
+  min-height: 1.875rem;
+  padding: 4px 9px;
+  border-radius: var(--r1);
+  font: 500 0.75rem / 1rem var(--text);
+  color: var(--tack-ink);
+  text-align: left;
+  transition: background var(--motion-fast);
 }
-.tv .ad-report p {
-  flex: 1;
-  min-width: 0;
+.tv .ad-popover-row:hover {
+  background: var(--tack-tint-neutral);
+}
+.tv .ad-popover-row[aria-checked="true"] {
+  background: var(--tack-selection);
+  color: var(--tack-accent);
+}
+.tv .ad-popover-row > b {
+  margin-left: auto;
+  color: var(--tack-muted);
+  font-weight: 600;
+}
+.tv .ad-popover-row[aria-checked="true"] > b {
+  color: var(--tack-accent);
+}
+.tv .ad-report-preview {
+  width: 18rem;
+  padding: 10px 12px;
+  gap: 4px;
+  pointer-events: none;
+}
+.tv .ad-report-preview p {
   margin: 0;
+  font: 400 0.75rem / 1.125rem var(--text);
+  color: var(--tack-ink);
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   overflow: hidden;
-  font: 500 0.8125rem / 1.125rem var(--text);
-  color: var(--tack-ink);
   overflow-wrap: anywhere;
 }
-.tv .ad-report .ad-more {
-  flex: none;
-  width: auto;
-  border-top: 0;
-}
 
-/* A target branch that broke */
+/* A target branch that broke: compact scrolling ticker, expands on click */
 .tv .ad-notice {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px 10px;
-  padding: 7px 10px 7px 14px;
-  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
-  border-radius: 11px;
+  flex-direction: column;
+  border: 0.5px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  border-radius: 10px;
   background: var(--tint);
+  overflow: hidden;
 }
-.tv .ad-notice p {
-  flex: 1 1 16rem;
-  min-width: 0;
-  margin: 0;
+.tv .ad-notice-bar {
+  width: 100%;
+  min-height: 1.875rem;
+  padding: 4px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font: 500 0.75rem / 1rem var(--text);
   color: var(--tack-ink);
-  font: 500 0.8125rem / 1.125rem var(--text);
-  overflow-wrap: anywhere;
+  transition: background var(--motion-fast);
 }
-.tv .ad-notice > b {
+.tv .ad-notice-bar:hover {
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
+}
+.tv .ad-notice-bar > b {
+  flex: none;
   color: var(--tack-ink);
   font-weight: 600;
+}
+.tv .ad-notice-ticker {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tv .ad-notice-track {
+  display: inline-block;
+  color: var(--tack-ink);
+}
+.tv .ad-notice[data-open] .ad-notice-track {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tv .ad-notice-chev {
+  flex: none;
+  font-size: 0.625rem;
+  color: var(--tone);
+  transition: transform var(--motion-fast);
+}
+.tv .ad-notice[data-open] .ad-notice-chev {
+  transform: rotate(180deg);
+}
+.tv .ad-notice-detail {
+  margin: 0;
+  padding: 7px 12px 9px 28px;
+  border-top: 0.5px solid color-mix(in srgb, var(--tone) 22%, transparent);
+  color: var(--tack-ink);
+  font: 400 0.75rem / 1.125rem var(--text);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tv .ad-notice:not([data-open]) .ad-notice-track {
+    padding-left: 100%;
+    animation: ad-ticker 14s linear infinite;
+  }
+  .tv .ad-notice-bar:hover .ad-notice-track {
+    animation-play-state: paused;
+  }
+}
+@keyframes ad-ticker {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
 }
 
 /* The swarm, over the charts, or beside them where both would be too high for one screen */
 .tv .ad-main {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
+  gap: 10px;
 }
 .tv .ad-swarm {
-  flex: 1 0 auto;
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
-  padding: 6px 12px;
+  gap: 4px;
+  padding: 12px 14px 8px;
 }
-.tv .ad-swarm > div {
+.tv .ad-swarm-stage {
   position: relative;
   flex: 1;
+  min-height: 210px;
+  max-height: 280px;
 }
 .tv .ad-swarm-svg {
   position: absolute;
@@ -293,24 +437,53 @@
   cursor: pointer;
 }
 .tv .ad-ribbon {
-  fill: var(--tack-tint-neutral);
+  fill: var(--tack-fill);
+  opacity: 0.72;
 }
 .tv .ad-stage {
   cursor: pointer;
 }
-.tv .ad-stage circle {
+.tv .ad-stage > circle {
   fill: var(--tack-elevated);
   stroke: var(--mark, var(--tack-edge));
-  stroke-width: 1;
-  transition: stroke-width var(--motion-fast);
+  stroke-width: 1.25;
+  transition: stroke-width var(--motion-fast), opacity var(--motion-fast);
 }
-.tv .ad-stage circle[data-tone] {
-  stroke-width: 1.6;
+.tv .ad-stage[data-empty] > circle {
+  fill: transparent;
+  stroke-dasharray: 3 3;
+  opacity: 0.6;
 }
-.tv .ad-stage:hover circle {
+.tv .ad-stage[data-empty] text {
+  opacity: 0.55;
+}
+.tv .ad-stage > circle[data-tone] {
+  stroke-width: 1.8;
+}
+.tv .ad-stage[data-aggregate] > circle {
+  fill: var(--tack-elevated);
+  stroke: none;
+}
+.tv .ad-agg-seg {
+  fill: none;
+  stroke: var(--mark);
+  stroke-width: 4.5;
+  stroke-linecap: butt;
+  transition: opacity var(--motion-fast);
+}
+.tv .ad-agg-seg[data-dim="true"] {
+  opacity: 0.14;
+}
+.tv .ad-agg-total {
+  fill: var(--tack-ink);
+  font-family: var(--text);
+  font-weight: 600;
+}
+.tv .ad-stage:hover > circle {
   stroke-width: 2.2;
+  opacity: 1;
 }
-.tv .ad-stage:focus-visible circle {
+.tv .ad-stage:focus-visible > circle {
   stroke: var(--tack-accent);
   stroke-width: 3;
 }
@@ -363,11 +536,10 @@
   font-weight: 600;
 }
 
-/* What happened last */
+/* What happened last: whisper-quiet clickable footer */
 .tv .ad-live {
-  min-height: 1.875rem;
-  border-radius: var(--r1);
-  padding: 4px 12px;
+  min-height: 1.75rem;
+  padding: 2px 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -375,25 +547,32 @@
   font: 500 0.75rem / 1rem var(--text);
   color: var(--tack-muted);
 }
-.tv .ad-live > div {
-  display: flex;
+.tv .ad-live-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: var(--r1);
   white-space: nowrap;
+  transition: background var(--motion-fast);
+}
+.tv .ad-live-btn:hover {
+  background: var(--tack-tint-neutral);
 }
 .tv .ad-live > span {
   flex: none;
   margin-left: auto;
 }
-.tv .ad-live > div > * {
+.tv .ad-live-btn > * {
   flex: none;
 }
 /* What is short of room gives way first, then the name. */
-.tv .ad-live > div > .tv-clip {
+.tv .ad-live-btn > .tv-clip {
   flex: 0 100 auto;
 }
-.tv .ad-live > div > b.tv-mono {
+.tv .ad-live-btn > b.tv-mono {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -717,13 +896,22 @@
   }
 }
 
-@container ad-page (max-width: 58rem) {
+@container ad-page (max-width: 42rem) {
   .tv .ad-screen {
     padding: 8px 10px;
+    gap: 8px;
   }
   .tv .ad-main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    align-items: stretch;
+    gap: 8px;
+  }
+  .tv .ad-swarm {
+    padding: 8px 10px;
+  }
+  .tv .ad-swarm-stage {
+    max-height: none;
   }
 }
 @container ad-page (max-width: 34rem) {
@@ -734,17 +922,14 @@
   .tv :is(.ad-screen, .ad-main) {
     gap: 6px;
   }
-  .tv .ad-telemetry {
-    padding: 6px 10px;
-  }
   /* The chart below says the same in its first line. */
   .tv [data-figure="slots"] {
     display: none;
   }
-  .tv [data-figure="slots"] + .ad-figure::before {
+  .tv [data-figure="slots"] + .ad-kpi::before {
     display: none;
   }
-  /* The number of items is what the buttons above add up to, and the provider is in the logs. */
+  /* The number of items is in the summary above, and the provider is in the logs. */
   .tv .ad-live > span {
     display: none;
   }

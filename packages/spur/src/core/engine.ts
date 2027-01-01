@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { AGENT_ORDER, type AgentOrder, type AgentProfile, type Tokens } from "@tack/devkit";
+import { ActivityTracker, AGENT_ORDER, type AgentOrder, type AgentProfile, type Tokens } from "@tack/devkit";
 import type { RunEngine, WorkflowEngine, WorkflowResult, Taps } from "../launch.js";
 import type { Fact } from "../facts.js";
 import type { WorkflowMeta } from "../loop/meta.js";
@@ -8,15 +8,13 @@ import type { Message } from "../loop/types.js";
 import type { WorkflowEvents } from "../runs.js";
 import { type Effort, effortFor, effortsOf } from "./effort.js";
 import { workerPrompt } from "./prompt.js";
+import { roleForPhase, type RoleStore } from "../roles.js";
 
 const GO_ON =
   "Tack was stopped while you were at work, and is up again: go on with your task from where you were. Commands that were running then are gone; compute jobs you had submitted may have gone on. " +
   "Look first at what is there (git status and git log in your worktree, your files, your jobs), keep what is right, finish only what is missing, and then answer in the form the task asked for.";
 
 const ONE_AGENT = "return await agent(args.prompt, args.options)";
-
-/** A command under way (a wait for a job, a long build) may be silent for this long. */
-const COMMAND_MS = 2 * 3_600_000;
 
 type Info = { id: unknown; meta: WorkflowMeta };
 interface Member {
@@ -88,7 +86,11 @@ export class SeriesEvents {
   private readonly events = new EventEmitter();
   private readonly members = new Map<string, Member>();
 
-  constructor(ctx: WorkflowEvents, private readonly sandboxReaders = true) {
+  constructor(
+    ctx: WorkflowEvents,
+    private readonly sandboxReaders = true,
+    private readonly roles?: RoleStore,
+  ) {
     const member = (info: Info) => this.members.get(info.meta.name);
     ctx.on("workflow/start", (info) => void (member(info) ?? this.events.emit("workflow/start", info)));
     ctx.on("workflow/end", (info, result) => void (member(info) ?? this.events.emit("workflow/end", info, result)));
@@ -133,17 +135,18 @@ export class SeriesEvents {
           if (count >= most) throw new Error(`the run used up its ${most} agent calls; maxTotalAgents of the tack-spur plugin sets how many a run may make`);
           const seq = ++count;
           const name = `spur-${id}-${seq}`;
-          const subagentProvider = step.by ?? request.subagentProvider;
+          const roleId = roleForPhase(step.phase);
+          const role = roleId ? this.roles?.get(roleId) : undefined;
+          const subagentProvider = step.by ?? (role?.provider || undefined) ?? request.subagentProvider;
           const engine = subagentProvider ?? "";
-          let lastHeard = Date.now();
-          let commands = 0;
+          const activity = new ActivityTracker();
           const member: Member = {
             parent: info,
             seq,
             item: step.item,
             order: {
               cwd: step.cwd,
-              effort: step.effort ?? effortFor(step.phase, efforts),
+              effort: step.effort ?? (role?.customized ? role.effort : undefined) ?? effortFor(step.phase, efforts),
               ...((step.readOnly || step.by === "rein") && { readOnly: this.sandboxReaders || "unsandboxed" }),
               // Another provider cannot open the conversation.
               ...(step.resume?.engine === engine && { resume: { conversation: step.resume.child, say: step.resume.say ?? GO_ON, ...(step.resume.say !== undefined && { counted: true }) } }),
@@ -151,11 +154,7 @@ export class SeriesEvents {
                 member.conversation = child;
                 step.started?.({ child, engine });
               },
-              heard: ({ type }) => {
-                lastHeard = Date.now();
-                if (type === "command_start") commands += 1;
-                else if (type === "command") commands = Math.max(0, commands - 1);
-              },
+              ...(stallTimeoutMs > 0 && { heard: activity.heard }),
               spent: (tokens) => (member.tokens = tokens),
               profiled: step.profiled,
             },
@@ -163,9 +162,10 @@ export class SeriesEvents {
           this.members.set(name, member);
           const stalled = new AbortController();
           const watchdog = stallTimeoutMs > 0 && setInterval(() => {
-            const budget = commands > 0 ? Math.max(stallTimeoutMs * 4, COMMAND_MS) : stallTimeoutMs;
             // A provider that never asked for its order says nothing of what its agent does.
-            if (member.claimed && Date.now() - lastHeard > budget) stalled.abort(new Error(`stalled: ${step.label} was silent for ${budget} ms`));
+            if (!member.claimed || stalled.signal.aborted) return;
+            const budget = activity.stalled(stallTimeoutMs);
+            if (budget !== undefined) stalled.abort(new Error(`stalled: ${step.label} was silent for ${budget} ms`));
           }, Math.max(25, Math.min(stallTimeoutMs / 4, 30_000))).unref();
           try {
             const either = AbortSignal.any([signal, stalled.signal]);
@@ -175,7 +175,7 @@ export class SeriesEvents {
               signal: either,
               maxTotalAgents: 1,
               meta: { name, description: step.phase, phases: [{ title: step.phase }] },
-              args: { prompt: workerPrompt(step), options: { label: step.label, phase: step.phase, schema: step.schema } },
+              args: { prompt: workerPrompt(step, role), options: { label: step.label, phase: step.phase, schema: step.schema } },
               script: ONE_AGENT,
             });
             const cancel = () => child.cancel(signal.aborted ? "spur run cancelled" : String(stalled.signal.reason));

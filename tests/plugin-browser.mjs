@@ -65,6 +65,17 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
       const body = req.postDataJSON();
       actions.push(body);
       if (body.action === "pause" || body.action === "resume") snapshot.paused = body.action === "pause";
+      if (body.action === "role") {
+        const target = board.roles?.find((r) => r.id === body.role);
+        if (target) {
+          if (body.provider !== undefined) target.provider = body.provider;
+          if (body.effort !== undefined) target.effort = body.effort;
+          if (body.prompt !== undefined) target.prompt = body.prompt;
+          if (body.skills !== undefined) target.skills = body.skills;
+          target.customized = !body.reset;
+        }
+        return route.fulfill({ json: { roles: board.roles ?? [] } });
+      }
       return route.fulfill({ json: { text: "Simulation started." } });
     }
     // The shell's poll: only the sessions that wait for a person.
@@ -207,12 +218,15 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await parts.focus();
   await page.keyboard.press("ArrowRight");
   await pane.locator(".ad-costs .ad-tip").waitFor();
-  const facet = pane.getByRole("button", { name: /^Blocked/ });
-  await facet.click();
-  assert.equal(await facet.getAttribute("aria-pressed"), "true");
+  const filterBtn = pane.getByRole("button", { name: /^Filter/ });
+  await filterBtn.click();
+  await capture("08-filter-menu");
+  const blockedItem = pane.getByRole("menuitemradio", { name: /^Blocked/ });
+  await blockedItem.click();
   assert.ok((await pane.locator('.ad-marks[data-dim="true"]').count()) > 0, "a facet leaves the other marks as they are");
   await check("08-spur-flow");
-  await facet.click();
+  await pane.getByRole("button", { name: /^Blocked/ }).click();
+  await pane.getByRole("menuitem", { name: "All states" }).click();
   // By keyboard alone: a stage opens its list, the list an item, and Escape goes back the same way.
   const review = pane.getByRole("button", { name: "Review: 1 blocked, 1 working", exact: true });
   const sheet = (name) => pane.getByRole("complementary", { name, exact: true });
@@ -245,7 +259,9 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   facts.suite = { commit: "c4e109b0a1d2", ok: false, at: since };
   await pane.getByRole("region", { name: "Trunk red", exact: true }).getByText("c4e109b", { exact: true }).waitFor();
   await pane.getByText("Trunk Red", { exact: true }).waitFor();
-  await pane.getByRole("button", { name: /^Deciding\s*1/ }).waitFor();
+  await pane.getByRole("button", { name: /^Filter/ }).click();
+  await pane.getByRole("menuitemradio", { name: /^Deciding\s*1/ }).waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(await pane.locator(".ad-page").getByRole("textbox").count(), 0, "the page asks for something");
   await check("08-deciding");
   await button("Exit fullscreen").click();
@@ -277,8 +293,12 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     { at: since, area: "corr", slug: "mp2-df", kind: "question", decision: "go_on", asked: "The shared grid has no batch size. Extend it here, or wait?", text: "Extend it here; the scf lead agrees to the interface." },
   ];
   facts.reports = [{ at: since, text: "Three features are in.\nThe CUDA transfer time limits the correlation items; two places went there from the finished scf items. Next is the shared grid, which three items wait for." }];
+  const reportBtn = pane.getByRole("button", { name: /^Report of/ });
+  await reportBtn.hover();
   await pane.getByRole("region", { name: "Last report", exact: true }).getByText("Three features are in.").waitFor();
-  await pane.getByRole("group", { name: "Areas", exact: true }).getByRole("button", { name: /^Correlation/ }).click();
+  await page.mouse.move(0, 0);
+  await pane.getByRole("button", { name: /^Areas/ }).click();
+  await pane.getByRole("menu", { name: "Areas", exact: true }).getByRole("menuitemradio", { name: /^Correlation/ }).click();
   await focused("Correlation");
   assert.ok((await pane.locator('.ad-marks[data-dim="true"]').count()) > 0, "an area leaves the marks of the others as they are");
   await check("08-area-sidebar");
@@ -292,6 +312,10 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await pane.getByRole("button", { name: /^Report of/ }).click();
   await focused("Reports");
   await check("08-reports-sidebar");
+  await page.keyboard.press("Escape");
+  await pane.getByRole("button", { name: "Details ›" }).click();
+  await focused("Metrics");
+  await check("08-metrics-sidebar");
   await page.keyboard.press("Escape");
   const [seen, tall] = await pane.locator(".ad-page").evaluate((el) => [el.clientHeight, el.scrollHeight]);
   assert.ok(tall <= Math.max(seen, 860), `with areas and a report the panel takes ${tall} px of ${seen}`);
@@ -314,6 +338,16 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await button("Stop…").click();
   assert.equal(await page.getByRole("menuitem").count(), 1);
   await page.keyboard.press("Escape");
+  // Agents screen: five-role topology and per-role management sheet.
+  await pane.getByRole("tab", { name: "Agents", exact: true }).click();
+  await pane.locator(".ad-agents-canvas").waitFor();
+  await check("08-agents");
+  await pane.locator('.ad-role-node[data-role="worker"]').click();
+  await focused("Worker Agent");
+  await check("08-agent-worker");
+  await page.keyboard.press("Escape");
+  await pane.getByRole("tab", { name: "Swarm", exact: true }).click();
+  await pane.locator(".ad-swarm-svg").waitFor();
   for (const [name, file] of [
     ["Logs", "spur-logs"],
     ["Start Run", "spur-start"],

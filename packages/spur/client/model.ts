@@ -9,7 +9,7 @@ export type SwarmTone = "working" | "waiting" | "deciding" | "blocked" | "merged
 /** What the panel calls the state a mark shows. */
 export const TONE_NAMES: Record<SwarmTone, string> = { working: "Working", waiting: "Waiting", deciding: "Deciding", blocked: "Blocked", merged: "Merged" };
 
-const FLOW_STAGES = ["Queue", "Implement", "Review", "To merge", "Merging", "Merged"] as const;
+const FLOW_STAGES = ["Queue", "Implement", "Review", "To merge", "Merged"] as const;
 type FlowStage = (typeof FLOW_STAGES)[number];
 
 type Trail = { title: string; status: "pending" | "running" | "failed" | "done" | "skipped" }[];
@@ -81,9 +81,9 @@ function trailOf({ state, through }: ItemProgress, calls: readonly RunAgent[], h
 }
 
 /** The item as the loop said last. The progress of a run that ended calls every open item unfinished. */
-function stageOf({ state, merge }: ItemFact, halted: string | undefined, trail: Trail): FlowStage {
+function stageOf({ state }: ItemFact, halted: string | undefined, trail: Trail): FlowStage {
   if (state === "merged") return "Merged";
-  if (state === "green") return merge === undefined ? "To merge" : "Merging";
+  if (state === "green") return "To merge";
   if (state === "queued" || state === "later") return "Queue";
   const last = (status: string) => trail.findLast((step) => step.status === status)?.title;
   const at = halted ?? last("running") ?? last("failed") ?? (last("done") ? "Review" : state === "writing" ? "Implement" : "Queue");
@@ -129,7 +129,7 @@ function saidOf({ stage, tone, from = "Queue" }: SwarmItem): string {
   if (tone === "deciding") return "an agent decides how it goes on";
   if (tone === "blocked") return `blocked at ${stage}`;
   if (stage === "Queue") return "→ Queue";
-  return `${stage === "Merged" ? "To merge" : stage === "To merge" ? "Review" : stage === "Merging" ? "To merge" : from} → ${stage}`;
+  return `${stage === "Merged" ? "To merge" : stage === "To merge" ? "Review" : from} → ${stage}`;
 }
 
 /** What happened last, for the line at the bottom. */
