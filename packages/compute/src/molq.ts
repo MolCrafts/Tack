@@ -150,11 +150,11 @@ export class Molq {
   }
 
   /** How many cores and GiB molq gives out on each cluster that has a limit. */
-  async capacities(): Promise<Map<string, { cpus: number; memoryGib?: number }>> {
+  async capacities(): Promise<Map<string, { cpus: number; gpus: number; memoryGib?: number }>> {
     const reply = await this.call(["cluster", "list"], 60_000);
     if (!reply.ok) throw new Error(`molq did not list its clusters: ${reply.error?.message ?? "?"}`);
-    const clusters = reply.result as unknown as { name: string; capacity?: { cpus: number; memory_bytes?: string } }[];
-    return new Map(clusters.flatMap(({ name, capacity }) => (capacity ? [[name, { cpus: capacity.cpus, ...(capacity.memory_bytes !== undefined && { memoryGib: Math.floor(Number(capacity.memory_bytes) / 2 ** 30) }) }]] : [])));
+    const clusters = reply.result as unknown as { name: string; capacity?: { cpus: number; gpus?: number; memory_bytes?: string } }[];
+    return new Map(clusters.flatMap(({ name, capacity }) => (capacity ? [[name, { cpus: capacity.cpus, gpus: capacity.gpus ?? 0, ...(capacity.memory_bytes !== undefined && { memoryGib: Math.floor(Number(capacity.memory_bytes) / 2 ** 30) }) }]] : [])));
   }
 
   /** What this machine's owner wrote down in molq, for an agent to read before it submits. */

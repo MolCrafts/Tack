@@ -89,5 +89,5 @@ export function fakePlane({ project = true, size = 2 } = {}) {
   const COLUMNS: Record<string, string> = { Todo: "open", "In Progress": "claimed", Merged: "merged", Blocked: "blocked", "Needs a person": "handed_over", Done: "done" };
   const seen = () => work.map(({ name, state, assignees }) => ({ title: name, column: COLUMNS[state.slice(2)] ?? state.slice(2), names: assignees.map((one) => one.slice(2)) }));
   const put = (index: number, column: "open" | "done") => void Object.assign(work[index]!, { updated_at: at(), state: column === "done" ? "s:Done" : "s:Todo" });
-  return { ...git, join, write, put, seen, work, projects, states, comments: () => comments.map((one) => one.replace(/^<p>|<\/p>$/g, "")), calls, clock, down, crowded };
+  return { ...git, join, write, put, seen, texts: () => work.map((one) => one.description_html), work, projects, states, comments: () => comments.map((one) => one.replace(/^<p>|<\/p>$/g, "")), calls, clock, down, crowded };
 }

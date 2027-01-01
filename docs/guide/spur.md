@@ -611,6 +611,11 @@ On both:
   people who may push).
 - A run takes only items whose backends it has; the others stay there for a run that has them, and the log
   says how many.
+- A run with `areas` takes only the items of these areas, and its census looks for gaps in them only. A card
+  names its area in a line `Area: <id>` (the name does too, in upper or lower case); Tack writes that line on
+  the cards it makes, and a person can add or change it. Cards of other areas, and those that name none, stay
+  there, and the log says how many. A run without `areas` takes them all. So give an area the same id in every run
+  on a board.
 - While the board cannot be reached, items at hand go on, none is taken, and the results are written
   once it is back.
 
@@ -711,7 +716,9 @@ Other arguments:
 - `compute`: `cluster` (default: molq's `default_cluster`), `gpus`, `cpus`,
   `memory_gib`, `time_limit_seconds`; `clusters` instead of `cluster` spreads
   the items over several machines, each item staying on one: the one with the least on it for its size
-  (jobs there and items given to it). How many cores a job asks for is spur's too, and no number is set for it: from the log of every
+  (jobs there and items given to it). Where molq says how many GPUs a cluster has (`capacity.gpus`), an item for the CPU alone
+  goes to one without, and an item with a GPU backend to one with: name a CPU machine beside the GPU machine, and the
+  GPU machine is opened by the first item that needs it. How many cores a job asks for is spur's too, and no number is set for it: from the log of every
   ordinary job of the project (`.tack/spur/resources.jsonl`, kept from run to run) it sums up what runs on one core and what
   divides. While no job waits, the next one of that kind takes its whole share of the machine; where jobs wait, only the
   cores beyond which time saved is worth less than cores spent. Memory is its share in both cases, but a job with fewer cores, such as a timing, which holds its place for long, asks only for what goes with its threads. The tests of a step that also times leave room for the timing. `cpus` and `memory_gib` count only where molq does not know how big the machine is. A timing takes the threads the

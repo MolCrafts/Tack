@@ -93,5 +93,5 @@ export function fakeGitHub() {
     }));
   /** What a person does to a card. */
   const put = (index: number, column: "open" | "done") => void Object.assign(issues[index]!, { updated_at: at() }, column === "done" ? { state: "closed" } : { labels: [{ name: "autodev" }] });
-  return { ...git, join, write, put, seen, issues, comments: () => comments.map(({ body }) => body), board, calls, clock, down };
+  return { ...git, join, write, put, seen, texts: () => issues.map((one) => one.body), issues, comments: () => comments.map(({ body }) => body), board, calls, clock, down };
 }

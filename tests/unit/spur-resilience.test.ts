@@ -21,13 +21,13 @@ import { runHealthCheck } from "../../packages/spur/src/loop/health.ts";
 import { Journal, readJournalMeta } from "../../packages/spur/src/loop/journal.ts";
 import { LOOP } from "../../packages/spur/src/loop/meta.ts";
 import { ParetoAllocator, paretoFrontier, parseResourceLog } from "../../packages/spur/src/loop/pareto.ts";
-import { type ClusterStatus, nextSize, pickCluster } from "../../packages/spur/src/loop/throttle.ts";
+import { type ClusterStatus, nextSize, pickCluster, suited } from "../../packages/spur/src/loop/throttle.ts";
 import { trunk as trunkOf } from "../../packages/spur/src/loop/trunk.ts";
 import type { Message } from "../../packages/spur/src/loop/types.ts";
 import { carryOn, resumable, resumeRun } from "../../packages/spur/src/resume.ts";
 import { RunBoard, type RunView } from "../../packages/spur/src/runs.ts";
 import { spurRequest } from "../../packages/spur/src/web.ts";
-import { happy, mattersOf, NO_GIT, REVIEWED, runSpur } from "../spur-loop.ts";
+import { happy, ITEM, mattersOf, NO_GIT, REVIEWED, runSpur } from "../spur-loop.ts";
 import { fakeGitHub } from "../spur-github.ts";
 import { fakePlane } from "../spur-plane.ts";
 import { clearWorlds, world } from "../spur-world.ts";
@@ -825,6 +825,31 @@ describe("Pareto resource brain and log-driven allocation", () => {
     expect(alloc.pickBestCluster("a", "verify", "cpu", ["big", "small"], load, assigned)).toBe(at);
     load.set(at, { running: 0, queued: 0, open: false });
     expect(alloc.pickBestCluster("a", "verify", "cpu", ["big", "small"], load, assigned)).toBe(other);
+  });
+
+  it("gives no GPU machine to an item for the CPU alone, and no other to one that needs a GPU", () => {
+    const at = (gpus: number | undefined, open = true): ClusterStatus => ({ running: 0, queued: 0, open, cpus: 64, ...(gpus !== undefined && { gpus }) });
+    const pick = (gpu: boolean, load: Record<string, ClusterStatus>) => suited(Object.keys(load), new Map(Object.entries(load)), gpu);
+    expect(pick(false, { box: at(0), card: at(1) })).toEqual(["box"]);
+    expect(pick(true, { box: at(0), card: at(1) })).toEqual(["card"]);
+    // A scheduler that does not say what it has may have both.
+    expect(pick(false, { slurm: at(undefined), card: at(1) })).toEqual(["slurm"]);
+    expect(pick(true, { slurm: at(undefined), box: at(0) })).toEqual(["slurm"]);
+    // Nothing else is there, or answers: better there than nowhere. A GPU item waits for its machine.
+    expect(pick(false, { card: at(1) })).toEqual(["card"]);
+    expect(pick(false, { box: at(0, false), card: at(1) })).toEqual(["box", "card"]);
+    expect(pick(true, { box: at(0), card: at(1, false) })).toEqual(["card"]);
+  });
+
+  it("sends each item of a run to the kind of machine its backends need", async () => {
+    const run = await runSpur(
+      { max_waves: 1, agents: 4, backends: ["cpu", "cuda"], compute: { clusters: ["box", "card"] } },
+      happy({ census: () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "host", backends: ["cpu"] }, { ...ITEM, slug: "both", backends: ["cpu", "cuda"] }], summary: "" }) }),
+      { clusterLoad: async () => ({ box: { running: 9, queued: 9, open: true, cpus: 64, gpus: 0 }, card: { running: 0, queued: 0, open: true, cpus: 64, gpus: 1 } }) },
+    );
+    const clusterIn = (label: string) => new Set(run.calls.filter((call) => call.label.startsWith(label)).flatMap(({ prompt }) => [...prompt.matchAll(/RESOURCE BRAIN for [^:]*: \[cluster=([\w-]+)/g)].map(([, name]) => name)));
+    expect([...clusterIn("impl-host")]).toEqual(["box"]);
+    expect([...clusterIn("impl-both")]).toEqual(["card"]);
   });
 
   it("works out from wall and CPU time how many cores pay, one that nobody tried included, within the machine's share", () => {

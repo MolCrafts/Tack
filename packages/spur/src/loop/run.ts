@@ -28,7 +28,7 @@ import type { Settings } from "./settings.js";
 import { setUp } from "./setup.js";
 import { itemSteps } from "./steps.js";
 import { Talk } from "./talk.js";
-import { type ClusterStatus, firstSize, look, type Traffic } from "./throttle.js";
+import { type ClusterStatus, firstSize, look, suited, type Traffic } from "./throttle.js";
 import type { Direct, JobSizes, Trunk } from "./trunk.js";
 import { Tuning } from "./tuning.js";
 import { type Done, type Item, type Needed, type Outcome, OWNER, type Report, type ResourceLogEntry, type Settled, type StopPolicy, type Task, type Work } from "./types.js";
@@ -356,7 +356,8 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     // Those that begin in the same moment count too, though they have no job yet.
     const soon = Math.min(places.size, writing.size + pool.length);
     const here = [...writing.keys()].filter((one) => state.clusterOf.get(one) === stickyCluster).length;
-    return { slug, taskClass, backend, clusters, clusterLoad: state.clusterLoad, stickyCluster, items: clusters.length < 2 ? soon : Math.max(here, Math.ceil(soon / clusters.length)), defaults: settings.compute };
+    // An item stays where its first job went; a check of the whole tree has no item and builds on the CPU.
+    return { slug, taskClass, backend, clusters: stickyCluster === undefined ? suited(clusters, state.clusterLoad, false) : [stickyCluster], clusterLoad: state.clusterLoad, stickyCluster, items: clusters.length < 2 ? soon : Math.max(here, Math.ceil(soon / clusters.length)), defaults: settings.compute };
   };
   /** Each job's log is summed up as it comes in: what it used, and what the project's next one of its kind asks for. */
   const recordResources = (slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined) => {
@@ -423,10 +424,12 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     place: (slug, its, base) => deps.finisher.place(settings.worktrees.replace("<repo>", deps.cwd), slug, its, base),
     vacate: deps.finisher.vacate,
     base: (one) => (state.greenAt === undefined || one.after?.length ? branch : `${branchPrefix}green`),
-    resourceHint: (slug, taskClass, backend) => {
+    resourceHint: ({ slug, backends = usableNames }, taskClass, backend) => {
       if (clusters.length === 0 && !settings.remoteOn) return "";
-      // Its first job says where the item stays.
-      pareto.pickBestCluster(slug, taskClass, backend, clusters, state.clusterLoad, state.clusterOf);
+      // Its first job says where the item stays: all its backends are built and compared on one machine.
+      const machines = suited(clusters, state.clusterLoad, backends.some((name) => name !== "cpu"));
+      const cluster = pareto.pickBestCluster(slug, taskClass, backend, machines, state.clusterLoad, state.clusterOf);
+      if (cluster !== undefined) state.clusterOf.set(slug, cluster);
       return pareto.promptBlock(sizing(slug, taskClass, backend));
     },
     low: () => budgetLeft() <= writing.size * 3,
