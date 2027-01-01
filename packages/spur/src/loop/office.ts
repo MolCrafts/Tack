@@ -106,9 +106,10 @@ export function office({ settings, schemas, ground, serve, briefs }: { settings:
       serve<Settling>(
         law +
           `SETTLE A MERGE of ${slugs.join(", ")}. All of them are finished and reviewed; ${dir} is yours, and a git merge stopped there: ${found}. ` +
-          "Combine both sides in every file in conflict, so that each still does what it did: git log --merge -p and the middle part of each conflict say what either changed. Never drop a side's change or loosen a test; where two do the same thing, keep one that serves both. Look also at what one side renamed or moved and the other still uses. " +
+          "Combine both sides in every file in conflict, so that each still does what it did: git log --merge -p and the middle part of each conflict say what either changed. Drop no side's change and loosen no test that can hold beside the other; where two do the same thing, keep one that serves both. Look also at what one side renamed or moved and the other still uses. " +
           "This is editing only: build nothing, run no test and no check, the whole is checked once afterwards. git add what you settled; commit nothing, abort nothing, change no other worktree or branch. " +
-          "status: green once nothing is in conflict; red only when the two cannot both hold, and say why.",
+          "Where the two ask for opposite things, decide it here: what HEAD does stays, the other side's code, tests and texts are brought in line with it, and summary names what it gave up. " +
+          "status: green once nothing is in conflict.",
         { label: `merge-${slugs.length === 1 ? slugs[0] : `${slugs.length}-together`}-${basename(dir)}-${turn}`, phase: "Deliver", schema: schemas.settling },
       ),
 
