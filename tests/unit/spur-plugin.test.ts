@@ -430,6 +430,18 @@ describe("resumeOnStart", () => {
     expect(logs.some((m) => m.startsWith("warn") && m.includes("old-2") && m.includes("cannot be opened"))).toBe(true);
   });
 
+  it("still ends as it was told to after a restart, unless a person carries it on", async () => {
+    const stored = [{ ...run("cut", "running", saved("s1")), stopPolicy: "after_items" as const }];
+    const asked = async (carry: (board: RunBoard, workflows: never) => Promise<unknown>) => {
+      let started: Record<string, unknown> = {};
+      await carry(new RunBoard({ load: () => structuredClone(stored), save: () => undefined }), { run: (request: Record<string, unknown>) => ((started = request), { runId: "new", result: Promise.resolve() }) } as never);
+      return started;
+    };
+    const agentOf = async () => ({}) as never;
+    expect(await asked((board, workflows) => resumeInterrupted({ board, workflows, journals: undefined, agentOf, logger: { info: () => undefined, warn: () => undefined } }))).toMatchObject({ resume: "cut", stop: "after_items" });
+    expect(await asked((board, workflows) => resumeRun(board, workflows, agentOf, "cut"))).not.toHaveProperty("stop");
+  });
+
   it("carries one run on from the panel once, with another number of agents, and refuses what cannot go on", async () => {
     const stored = [run("cut", "running", saved("s1")), run("changed", "cancelled", saved("s1"))];
     const board = new RunBoard({ load: () => structuredClone(stored), save: () => undefined });

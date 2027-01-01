@@ -46,7 +46,7 @@ export const NOTHING_LEFT: Finisher = {
 export const settingsOf = (args?: Args, checkout = { name: "engine", key: "0a1b2c3d" }) => readSettings(args, { command: "molq" }, checkout);
 
 /** The effort is said unless a test leaves it open: then the chief looks at the project first. */
-export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher = NOTHING_LEFT, trunk, receive, traffic, clusterLoad, runtime, onCall, onFact, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; onFact?(fact: Fact): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
+export async function runSpur(args: Args, reply: Reply, { conversations = false, backlog, journal = Journal.open("test"), cwd, repository = NO_GIT, stop, signal = new AbortController().signal, ending = new AbortController().signal, cancel = () => undefined, finisher = NOTHING_LEFT, trunk, receive, traffic, clusterLoad, runtime, onCall, onFact, impatient = false, devices = async () => ({ device: true, toolchain: true }) }: { stop?: LoopDeps["stop"]; devices?: LoopDeps["devices"]; runtime?: LoopDeps["runtime"]; onCall?(call: AgentCall): void; onFact?(fact: Fact): void; conversations?: boolean; backlog?: Backlog; journal?: Journal; cwd?: string; repository?: Repository; signal?: AbortSignal; ending?: AbortSignal; cancel?: (reason: string) => void; finisher?: Finisher; trunk?: Trunk; receive?: (listener: (message: Message) => string) => void; traffic?: () => { served: number; lost: number }; clusterLoad?: () => Promise<Record<string, ClusterStatus>>; impatient?: boolean } = {}) {
   const calls: { label: string; prompt: string; opts: AgentCall }[] = [];
   const logs: string[] = [];
   const pauses: number[] = [];
@@ -78,6 +78,7 @@ export async function runSpur(args: Args, reply: Reply, { conversations = false,
     {
       settings: readSettings({ effort: { code: "high" }, ...args }, { command: "molq", cluster: "lavas" }, { name: "engine", key: "0a1b2c3d" }),
       journal,
+      stop,
       runtime,
       cwd: cwd ?? own!,
       repository,

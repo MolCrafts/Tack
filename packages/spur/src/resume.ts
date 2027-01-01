@@ -10,6 +10,7 @@ import type { Workflows } from "./host.js";
 import { gpuBudget, withGpus } from "./gpus.js";
 import { isFatalMessage } from "./loop/errors.js";
 import { fruitless, hasJournal, markJournalResumed, readJournalMeta } from "./loop/journal.js";
+import type { StopPolicy } from "./loop/types.js";
 import { LOOP } from "./loop/meta.js";
 import type { RunBoard, RunView } from "./runs.js";
 
@@ -50,6 +51,8 @@ export interface Change {
   /** GPUs in use at once; molq is told only when one is named here or in new args. */
   gpus?: number;
   provider?: string;
+  /** How it is to end. A person who carries a run on starts without one. */
+  stop?: StopPolicy;
   /** Waves on top of those it had. */
   moreWaves?: number;
 }
@@ -91,7 +94,7 @@ export async function resumeRun(board: RunBoard, workflows: Pick<Workflows, "run
   if (more > 0 && limit !== null) args.max_waves = Math.max(waves, limit) + more;
   const named = change.gpus ?? (change.args && gpuBudget(change.args));
   const gpus = typeof named === "number" ? named : undefined;
-  const started = workflows.run({ args: gpus === undefined ? args : withGpus(args, gpus), resume: id, ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
+  const started = workflows.run({ args: gpus === undefined ? args : withGpus(args, gpus), resume: id, ...(change.stop !== undefined && { stop: change.stop }), ...(gpus !== undefined && { gpus }), provider: change.provider ?? saved.provider, parent });
   if (board.get(id) !== undefined) board.resumedAs(id, started.runId);
   if (journals !== undefined && hasJournal(journals, id)) markJournalResumed(journals, id, started.runId);
   return { ...started, sessionId };
@@ -116,7 +119,7 @@ export async function carryOn({ board, workflows, agentOf, journals, logger }: R
       throw new Error(`it stopped on a fatal environment error (${run.error ?? "fatal_env"}); fix the environment and run \`tack spur resume ${id}\``);
     }
     if (journals !== undefined && hasJournal(journals, id) && fruitless(journals, id) >= FRUITLESS) throw new Error(`it finished no step in its last ${FRUITLESS} starts; carry it on with \`tack spur resume ${id}\``);
-    const started = await resumeRun(board, workflows, agentOf, id, {}, { journals });
+    const started = await resumeRun(board, workflows, agentOf, id, { stop: run.stopPolicy }, { journals });
     started.result.catch(() => undefined);
     logger.info(`tack-spur: resumed run ${id} as ${started.runId} in session ${started.sessionId}`);
   } catch (error) {

@@ -69,6 +69,7 @@ export function census(run: Run, items: Lifecycle) {
       items.take(task);
       log(`queued ${task.item.slug}: area ${task.item.area ?? "-"}, backends ${(task.item.backends ?? usableNames).join("+")}`);
     }
+    items.divide();
     const lacking = needed(new Set([...known, ...held().map((task) => task.item.slug)]));
     if (lacking.length > 0) log(`census w${round}: skipped until a census brings what they build on: ${lacking.map(({ slug, by }) => `${by.join(", ")} (no ${slug})`).join("; ")}`);
     journal.write({ e: "census", round, gaps: state.lastGaps });

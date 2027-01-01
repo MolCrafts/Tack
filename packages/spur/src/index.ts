@@ -35,6 +35,7 @@ import { LOOP } from "./loop/meta.js";
 import { type Args, readSettings } from "./loop/settings.js";
 import { type ClusterStatus, reportsTraffic, type Traffic } from "./loop/throttle.js";
 import { trunk } from "./loop/trunk.js";
+import type { StopPolicy } from "./loop/types.js";
 import { fileBoardStore, journalDirectory } from "./persist.js";
 import { every, pulse } from "./pulse.js";
 import { labRecorder } from "./record.js";
@@ -86,7 +87,7 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
 
   const workflows: Workflows = {
     board,
-    run({ args, resume, gpus: named, provider = config.provider, parent, toolCall, background = true, signal }) {
+    run({ args, resume, stop, gpus: named, provider = config.provider, parent, toolCall, background = true, signal }) {
       const cwd = sessionCwd(get, parent);
       // The session may be in a subdirectory: the run is the project's.
       const checkout = checkoutOf(cwd);
@@ -114,7 +115,7 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
         const counts = reportsTraffic(provider);
         if (counts) counters.add(counter);
         try {
-          return await work(steps, { args, checkout, place, journal, gpus, traffic: counts ? () => (counters.size === 1 ? { ...counter } : undefined) : undefined });
+          return await work(steps, { args, checkout, place, journal, stop, gpus, traffic: counts ? () => (counters.size === 1 ? { ...counter } : undefined) : undefined });
         } finally {
           counters.delete(counter);
           journal.close();
@@ -132,7 +133,7 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
   };
 
   /** One run of the loop, from its arguments to its result. */
-  async function work(steps: HostSteps, { args, checkout, place, journal, gpus, traffic }: { args?: Args; checkout: Checkout; place: Place; journal: Journal; gpus: number | "unasked" | "not needed" | undefined; traffic?: () => Traffic | undefined }): Promise<unknown> {
+  async function work(steps: HostSteps, { args, checkout, place, journal, stop, gpus, traffic }: { args?: Args; checkout: Checkout; place: Place; journal: Journal; stop?: StopPolicy; gpus: number | "unasked" | "not needed" | undefined; traffic?: () => Traffic | undefined }): Promise<unknown> {
     const { root: cwd, common } = checkout;
     const machine = new Molq(loadConfig);
     if (typeof gpus === "number") await machine.setGpuBudget(gpus);
@@ -172,6 +173,7 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
         settings,
         backlog,
         journal,
+        stop,
         cwd,
         repository: repository(cwd),
         finisher: finisher(cwd, molq),

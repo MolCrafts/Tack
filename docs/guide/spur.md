@@ -457,8 +457,12 @@ go into the target branch at once, with the complete tests after that:
 - *At the end* the result says under `suites` which commit passed them last (`last_green`),
   whether the target branch is `green`, `red` or `untested`, and which merged items are `unproven`.
 
-A file in which branches conflict `split_after` times (default 6) becomes an item
-of its own that splits it; nobody new starts on that file until then.
+When `split_before` items (default 3) that nobody has begun name the same file, one item divides such files
+first, by capability: each capability gets a place of its own behind one interface, and lists that all add to are
+collected from one file per capability. The items that name these files wait until that is merged; the others go on.
+Name the files that only take a line in `shared_files`: they do not count.
+A file in which branches conflict `split_after` times all the same (default 6) becomes an item
+of its own that splits it. It begins when every branch that changes the file is merged, and nobody new starts on that file until then.
 Without `merge`, one agent per round merges up to `merge_batch` branches on
 `spur/merge-queue`, runs the complete suite there once and moves the target
 branch forward; a branch that breaks the set goes back to its author.
@@ -679,7 +683,7 @@ Other arguments:
 
 - `agents`: how many work at once, default 16; `research_ahead`,
   `shared_files`, `build_slots`: see [Many agents at once](#many-agents).
-- `merge`, `merge_batch`, `split_after`: see [Merging](#merging).
+- `merge`, `merge_batch`, `split_before`, `split_after`: see [Merging](#merging).
 - `cpu_first`: a new capability is merged as soon as its CPU path is done; its
   other backends are an item of their own that starts after that.
 - `tooling`: `false` when the target branch takes no tooling for the loop itself:
