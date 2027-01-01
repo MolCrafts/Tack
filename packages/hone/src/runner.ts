@@ -149,7 +149,12 @@ export class Runner {
   }
 
   private async clear(id: string, cwd: string): Promise<void> {
-    const left = await new Trees(cwd, id).clear().catch((error: unknown) => [String(error)]);
+    const trees = new Trees(cwd, id);
+    // Also a version that was accepted after the last round ended.
+    const { versions, bestVersionId } = this.store.get(id)!;
+    const best = versions.find((version) => version.id === bestVersionId && version.ok && version.invalidatedBy === undefined);
+    if (best?.commit) await trees.keep(best.commit);
+    const left = await trees.clear().catch((error: unknown) => [String(error)]);
     for (const one of left) this.log.warn(`${id}: left on disk: ${one}`);
   }
 

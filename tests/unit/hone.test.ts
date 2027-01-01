@@ -266,6 +266,25 @@ describe("a run of hone", () => {
     expect(await w.end(run.id)).toMatchObject({ status: "completed", round: 1 });
   });
 
+  it("keeps the best version of a round that was stopped", async () => {
+    const other = Promise.withResolvers<void>();
+    const w = world(async ({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists", "mesh");
+      if (label.includes("mesh")) {
+        other.resolve();
+        return new Promise(() => undefined);
+      }
+      await other.promise;
+      commit({ speed: 1.2, error: 20 });
+      return ready("lists");
+    });
+    const run = await w.begin();
+    while (w.store.get(run.id)!.versions.length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+    await w.runner.stop(run.id);
+    expect(w.git(w.dir, "show", `${run.branch}:engine.json`)).toBe('{"speed":1.2,"error":20}');
+    clean(w, [run.branch]);
+  });
+
   it("has a stricter verifier judge the best version again", async () => {
     const w = world(({ label }, commit) => {
       if (label.startsWith("scout")) {
