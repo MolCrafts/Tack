@@ -7,7 +7,9 @@ import parts from "../../../scripts/plugin-viewers/parts.css";
 import styles from "./shell.css";
 
 const presets = ["research", "spur", "rein"];
-const titleOf = (s) => (s?.blank ? "New session" : s?.displayTitle || s?.title || "Untitled session");
+/** Nobody wrote in it yet, and nothing named it: a session that a plugin opened for a run has its title from the start. */
+const untouched = (s) => s?.blank && !s.title;
+const titleOf = (s) => (untouched(s) ? "New session" : s?.displayTitle || s?.title || "Untitled session");
 function useViews(tabs) {
   return React.useSyncExternalStore(
     (listener) => tabs.subscribe(listener),
@@ -137,7 +139,7 @@ function Sidebar({ collapsed, useWorkspaces, useSessions, useSessionStatus, useP
                       s &&
                       s.origin !== "subagent" &&
                       !workspaces.archivedSessionIds.includes(s.id) &&
-                      (!s.blank || s === current) &&
+                      (!untouched(s) || s === current) &&
                       titleOf(s).toLowerCase().includes(search.trim().toLowerCase()),
                   )
                   .sort((a, b) => b.updatedAt - a.updatedAt);
