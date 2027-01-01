@@ -40,7 +40,7 @@ export interface StepsDeps extends Omit<Ground, "usableNames" | "remote"> {
   /** Where a new branch starts: the last commit that passed every suite, or the target branch for work on something just merged. */
   base(item: Item): string;
   /** What a job of this kind should ask for, and where; "" where work runs here. */
-  resourceHint(slug: string, taskClass: ResourceClass, backend: string): string;
+  resourceHint(item: Item, taskClass: ResourceClass, backend: string): string;
   /** What the jobs of a step used. */
   recordResources(slug: string, phase: string, entries: readonly ResourceLogEntry[] | undefined): void;
   log(message: string): void;
@@ -85,7 +85,7 @@ export function itemSteps({ settings, schemas, gates, law, branch, usable, where
   const forReviewer = (s: Work) => `${law}\n${settings.running}${STEP}${itemOf(s.item)}${briefs.text(s.item.area, true)}${known(s)}`;
   /** The complete check is run by program, once the reviewer has nothing more to say. */
   const checked = check === undefined ? "" : ` Tack runs \`${settings.merge!.check}\` when the reviewer is through: do not run it, nor the complete suite.`;
-  const jobNote = ({ slug }: Item, taskClass: ResourceClass, backend = "cpu"): string => `${remoteNote} ${resourceHint(slug, taskClass, backend)}`;
+  const jobNote = (item: Item, taskClass: ResourceClass, backend = "cpu"): string => `${remoteNote} ${resourceHint(item, taskClass, backend)}`;
 
   /** The speed the item is held to, "" for none. */
   const speedOf = ({ item, required }: Work): string => {
