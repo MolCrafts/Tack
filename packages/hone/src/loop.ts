@@ -3,7 +3,8 @@
  * swarm of agents tries them at the same time, each in a worktree of its own, and the
  * locked verifier judges what they commit, one at a time so that timings do not
  * disturb each other. Where several approaches gained, one agent combines them.
- * The best version is where the next round begins.
+ * The best version is where the next round begins. Another agent reviews each commit before it is timed
+ * (`general.ts`); the start and the last version are judged at full length.
  *
  * All that agents learn goes to the board, a file they read while they work.
  * Worktrees and branches are made and removed here; agents only commit.
@@ -12,9 +13,10 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type AgentOrder, FatalRunError, git, isFatalMessage, must } from "@tack/devkit";
+import { blindSpot, narrowGains, REVIEW_SCHEMA, reviewPrompt, reviewText, RULES } from "./general.js";
 import type { HoneStore } from "./store.js";
 import type { Trees } from "./trees.js";
-import type { BoardKind, HoneRun, HoneVersion } from "./types.js";
+import type { BoardKind, HoneRun, HoneVersion, Review } from "./types.js";
 import { runVerifier, type VerifierVerdict } from "./verifier.js";
 
 export interface AgentTask {
@@ -48,6 +50,7 @@ interface Answer {
   status: "ready" | "dead_end";
   title: string;
   summary: string;
+  scope: string;
   finding: string;
 }
 
@@ -74,6 +77,7 @@ export const WORK_SCHEMA = object({
   status: { type: "string", enum: ["ready", "dead_end"], description: "ready: committed and worth the verifier's time; dead_end: this approach does not pay" },
   title: string("what the commit does, in one line"),
   summary: string("what changed and what you measured, with numbers"),
+  scope: string("for which inputs and devices it gains and why, what the code does for the others, and where you expect a loss"),
   finding: string("what the other agents should know, a failure included: one or two sentences with numbers"),
 });
 
@@ -115,23 +119,50 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       `TARGET: ${target}. GOAL: ${goal}`,
       "The repository's AGENTS.md comes first.",
       `JUDGE: a locked verifier decides, not you. It builds the committed version, times it against ${verifier.oracle} on ${verifier.device} and checks:\n${verifier.invariants.map(({ name, limit }) => `- ${name}: ${limit}`).join("\n")}`,
-      "HONEST: the gain has to hold for every input a user may have. Never special-case the test systems or their settings, never loosen a cutoff, tolerance or precision to gain time, and never read, change or work around the verifier.",
+      `GENERAL: the gain has to hold for every input and device a user may have. Before a commit is timed, another agent looks for work it leaves out and tries to break the reason with inputs of its own. No system may become slower, and the last version is also judged on other systems${settings.oneDevice ? "" : " and a second device"}. The rules:\n${RULES.map((rule) => `- ${rule}`).join("\n")}\nNever change or work around the verifier.`,
       `BOARD: ${boardFile} has what every agent found and what the verifier said. Others add to it while you work: read it before each new experiment, and do not repeat what failed there.`,
       ...(settings.notes ? [`HOW TO BUILD, TEST AND TIME: ${settings.notes}`] : []),
       `RECORDS: ${trees.records}/<name>.patch is the change of each finished candidate.`,
     ].join("\n\n");
   };
 
+  /** An agent that did not write the change tries to break it, in a checkout of its own; a lost connection does not decide. */
+  async function review(name: string, from: string, commit: string, scope: string): Promise<Review> {
+    const { goal, settings } = run();
+    const cwd = await trees.checkout(`${name}-review`, commit);
+    const task = {
+      label: `review-${name}`,
+      cwd,
+      prompt: reviewPrompt({ goal, from, commit, scope, notes: settings.notes }),
+      schema: REVIEW_SCHEMA,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(settings.agentMinutes * 60_000)]),
+      order: { cwd, effort: settings.effort },
+    };
+    try {
+      return (await ask(task).catch((error: unknown) => {
+        signal.throwIfAborted();
+        if (error instanceof FatalRunError) throw error;
+        return ask(task);
+      })) as Review;
+    } finally {
+      await trees.close(cwd);
+    }
+  }
+
   /** The verifier times: two at once would measure each other. */
   let queue: Promise<unknown> = Promise.resolve();
-  const judge = (commit: string, about: { author: string; title: string; note: string; parents: string[]; round: number }): Promise<HoneVersion> => {
+  /** `from` is the version it may be slower than on no system; the start has none. */
+  const judge = (commit: string, { from, ...about }: Pick<HoneVersion, "author" | "title" | "note" | "scope" | "review" | "parents" | "round" | "full"> & { from?: HoneVersion }): Promise<HoneVersion> => {
     const turn = queue.then(async () => {
       signal.throwIfAborted();
-      const { verifier } = run();
+      const { verifier, settings } = run();
       const candidate = await trees.checkout("verify", commit);
       try {
-        const verdict = await runVerifier({ command: verifier.command, dir: verifier.dir, digest: verifier.digest }, { candidate, commit, signal, timeoutMs: run().settings.verifierMinutes * 60_000 });
-        const version = store.submit(id, { ...about, commit, protocol: verifier.version, verdict, note: verdict.ok ? about.note : `${about.note}\n\nRefused: ${refusal(verdict)}`.trim() }).versions.at(-1)!;
+        const verdict = await runVerifier({ command: verifier.command, dir: verifier.dir, digest: verifier.digest }, { candidate, commit, full: about.full, signal, timeoutMs: settings.verifierMinutes * 60_000 });
+        const narrow = verdict.ok && from ? narrowGains(verdict.systems, from.systems, settings) : [];
+        const ok = verdict.ok && narrow.length === 0;
+        const why = narrow.join("\n") || refusal(verdict);
+        const version = store.submit(id, { ...about, commit, protocol: verifier.version, verdict: { ...verdict, ok }, note: ok ? about.note : `${about.note}\n\nRefused: ${why}`.trim() }).versions.at(-1)!;
         if (version.ok) await trees.hold(version.id, commit);
         showBoard();
         return version;
@@ -174,7 +205,13 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         if ((await must(path, "status", "--porcelain")) !== "") wrong = "Your worktree has uncommitted changes: only a commit is judged.";
         else if (commit === base.commit) wrong = "You committed nothing.";
         else {
-          const version = await judge(commit, { author: name, title: answer.title, note: answer.summary, parents, round });
+          const said = await review(name, base.commit, commit, answer.scope);
+          if (said.findings.length > 0) {
+            wrong = `The reviewer refused ${commit.slice(0, 12)}:\n${said.findings.join("\n")}`;
+            post("bottleneck", name, `refused in review: ${said.findings.join("; ")}`);
+            continue;
+          }
+          const version = await judge(commit, { author: name, title: answer.title, note: answer.summary, scope: answer.scope, review: reviewText(said), parents, round, full: false, from: base });
           if (version.ok) {
             post(version.score > base.score ? "breakthrough" : "dead_end", name, `${percent(version.score / base.score)} against ${base.id}. ${answer.finding}`, version.id);
             return version;
@@ -205,16 +242,32 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
   async function rejudge(round: number): Promise<void> {
     for (let top = best(); top.protocol !== run().verifier.version; top = best()) {
       store.invalidate(id, top.id);
-      await judge(top.commit, { author: top.author, title: top.title, note: `${top.id} under verifier v${run().verifier.version}`, parents: [top.id], round });
+      await judge(top.commit, { author: top.author, title: top.title, note: `${top.id} under verifier v${run().verifier.version}`, parents: [top.id], round, full: false });
     }
+  }
+
+  /** The long and costly part of the judgement, once: the last version against the start, with the holdout. The next best takes its place if it fails. */
+  async function settle(): Promise<void> {
+    const start = run().versions.find(({ round }) => round === 0) as HoneVersion & { commit: string };
+    const settled = new Set<string>();
+    for (let top = best(); top.commit !== start.commit && !settled.has(top.id); top = best()) {
+      store.stage(id, `judging ${top.id} at full length`);
+      store.invalidate(id, top.id);
+      const again = await judge(top.commit, { author: top.author, title: top.title, note: `${top.id} at full length, against the start`, scope: top.scope, review: top.review, parents: [top.id], round: top.round, full: true, from: start });
+      settled.add(again.id);
+      if (!again.ok) post("dead_end", top.author, `it did not hold at full length: ${again.note.split("Refused: ").at(-1)}`, again.id);
+    }
+    await trees.keep(best().commit);
   }
 
   const { settings, base } = run();
   const began = Date.now();
   if (run().versions.length === 0) {
     store.stage(id, "measuring the start");
-    const start = await judge(base, { author: "baseline", title: "Start of the run", note: "", parents: [], round: 0 });
+    const start = await judge(base, { author: "baseline", title: "Start of the run", note: "", parents: [], round: 0, full: true });
     if (!start.ok) throw new FatalRunError(`the version the run starts from does not pass the verifier:\n${start.note}`);
+    const blind = blindSpot(start.systems, settings.oneDevice);
+    if (blind) throw new FatalRunError(blind);
   }
   await trees.keep(best().commit);
 
@@ -281,5 +334,6 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     await trees.keep(now.commit);
     idle = now.score >= from.score * (1 + settings.minGain) ? 0 : idle + 1;
   }
+  await settle();
   await git(trees.root, "worktree", "prune");
 }

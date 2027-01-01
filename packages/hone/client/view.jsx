@@ -313,12 +313,16 @@ function VersionSheet({ run, version, close, onSelectVersion, onPromote, busy })
             <span className="hn-kv-k">Peak accuracy margin</span>
             <span className="hn-kv-v tv-mono">{Math.round(version.marginPct)}%</span>
           </div>
-          {version.holdout && (
+          {version.scope && (
             <div className="hn-kv">
-              <span className="hn-kv-k">Holdout suite</span>
-              <span className="hn-kv-v tv-mono">
-                {version.holdout.passed}/{version.holdout.total}
-              </span>
+              <span className="hn-kv-k">Scope</span>
+              <span className="hn-kv-v">{version.scope}</span>
+            </div>
+          )}
+          {version.review && (
+            <div className="hn-kv">
+              <span className="hn-kv-k">Review</span>
+              <span className="hn-kv-v">{version.review}</span>
             </div>
           )}
         </div>
@@ -936,11 +940,6 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                       <div className="hn-card">
                         <div className="hn-card-head">
                           <h3 className="hn-card-title">Physics &amp; Accuracy Margin</h3>
-                          {bestVersion?.holdout && (
-                            <span className="hn-card-sub">
-                              Holdout {bestVersion.holdout.passed}/{bestVersion.holdout.total}
-                            </span>
-                          )}
                         </div>
                         {bestVersion?.checks?.length ? (
                           <div className="hn-bars">

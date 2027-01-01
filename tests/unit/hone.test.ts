@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { createHoneStore, digestOf, geomean, honeRequest, type HoneStore, lockVerifier, Runner, runVerifier, type StartRequest } from "@tack/hone";
+import { blindSpot, createHoneStore, digestOf, geomean, honeRequest, type HoneStore, lockVerifier, narrowGains, Runner, runVerifier, type StartRequest } from "@tack/hone";
 
 const made: string[] = [];
 const temp = () => {
@@ -16,11 +16,12 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** The speed is what the file says; an error of more than 100 is refused. */
+/** The speed is what the file says, `other` that of the holdout; an error of more than 100 is refused. */
 const VERIFY = `const { readFileSync } = require("node:fs");
-const { speed, error } = JSON.parse(readFileSync(process.env.HONE_CANDIDATE_CWD + "/engine.json", "utf8"));
+const { speed, error, other = speed } = JSON.parse(readFileSync(process.env.HONE_CANDIDATE_CWD + "/engine.json", "utf8"));
 console.log("noise");
-console.log(JSON.stringify({ ok: true, systems: [{ name: "a", ratio: speed }], checks: [{ name: "force", marginPct: error, detail: "error " + error, ok: error <= 100 }] }));
+const holdout = process.env.HONE_STAGE === "full" ? [{ name: "b", ratio: other, holdout: true }, { name: "a", ratio: speed, holdout: true, device: "other card" }] : [];
+console.log(JSON.stringify({ ok: true, systems: [{ name: "a", ratio: speed }, ...holdout], checks: [{ name: "force", marginPct: error, detail: "error " + error, ok: error <= 100 }] }));
 `;
 
 interface Asked {
@@ -31,10 +32,11 @@ interface Asked {
 }
 type Agent = (asked: Asked, commit: (engine: object) => void) => object | Promise<object>;
 
-const ready = (title: string) => ({ status: "ready", title, summary: `${title}, measured`, finding: `${title} pays` });
+const ready = (title: string) => ({ status: "ready", title, summary: `${title}, measured`, finding: `${title} pays`, scope: "every input" });
+const reviewed = (...findings: string[]) => ({ saved: "nothing", tried: "one atom displaced", findings });
 const approaches = (...slugs: string[]) => ({ bottleneck: "pairs take 80%", approaches: slugs.map((slug) => ({ slug, title: slug, idea: `do ${slug}`, expected: "10%" })) });
 
-function world(agent: Agent) {
+function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
   const dir = temp();
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
   execFileSync("git", ["init", "-q", "-b", "dev", dir]);
@@ -62,7 +64,7 @@ function world(agent: Agent) {
           git(one.cwd, "commit", "-qam", one.label);
         };
         const cut = new Promise((resolve) => signal.addEventListener("abort", () => resolve({ output: [], stopReason: "aborted" })));
-        const answer = Promise.resolve(agent(one, commit)).then(
+        const answer = Promise.resolve(one.label.startsWith("review") ? (review?.(one) ?? reviewed()) : agent(one, commit)).then(
           (structured) => ({ output: [], stopReason: "completed", structured }),
           (error: Error) => ({ output: [], stopReason: "error", diagnostic: error.message }),
         );
@@ -110,8 +112,9 @@ describe("a run of hone", () => {
     const ended = await w.end(run.id);
     expect(ended).toMatchObject({ status: "completed", baselineScore: 1, agents: { active: 0 } });
     expect(ended.bestScore).toBeCloseTo(1.5);
-    expect(ended.versions).toHaveLength(4);
-    expect(ended.versions.at(-1)!.parents).toHaveLength(2);
+    // The last one is the combined version again, at full length.
+    expect(ended.versions.map(({ full }) => full)).toEqual([true, false, false, false, true]);
+    expect(ended.versions[3]!.parents).toHaveLength(2);
     expect(w.git(w.dir, "show", `${run.branch}:engine.json`)).toBe('{"speed":1.5,"error":30}');
     expect(w.git(w.dir, "show", "dev:engine.json")).toBe('{"speed":1,"error":10}');
     clean(w, [run.branch]);
@@ -128,9 +131,61 @@ describe("a run of hone", () => {
     });
     const { id } = await w.begin({ agents: 1 });
     const ended = await w.end(id);
-    expect(w.asked.at(-1)!.resumed).toContain("force: error 400 (400% of its limit)");
-    expect(ended.versions.map(({ ok }) => ok)).toEqual([true, false, true]);
+    expect(w.asked.find(({ resumed }) => resumed)!.resumed).toContain("force: error 400 (400% of its limit)");
+    expect(ended.versions.map(({ ok }) => ok)).toEqual([true, false, true, true]);
     expect(ended.bestScore).toBeCloseTo(1.1);
+  });
+
+  it("times no commit that its reviewer could break, and tells the author how it broke", async () => {
+    const w = world(
+      ({ label, resumed }, commit) => {
+        if (label.startsWith("scout")) return approaches("mirror");
+        commit({ speed: resumed ? 1.2 : 9, error: 10 });
+        return ready("half of a symmetric system");
+      },
+      ({ cwd, prompt }) => {
+        expect(prompt).toContain("displace one atom of a symmetric system");
+        // It works on a checkout that is thrown away.
+        writeFileSync(join(cwd, "probe.txt"), "forces differ");
+        return readFileSync(join(cwd, "engine.json"), "utf8").includes('"speed":9') ? reviewed("engine.json:1 computes half and mirrors it: wrong once one atom is displaced") : undefined;
+      },
+    );
+    const run = await w.begin({ agents: 1 });
+    const ended = await w.end(run.id);
+    expect(w.asked.find(({ resumed }) => resumed)!.resumed).toContain("mirrors it: wrong once one atom is displaced");
+    expect(ended.versions.map(({ score }) => score)).toEqual([1, 1.2, 1.2].map((score) => expect.closeTo(score)));
+    expect(ended.versions[1]!.review).toContain("one atom displaced");
+    clean(w, [run.branch]);
+  });
+
+  it("gives up a last version whose gain the holdout does not share, for the next best", async () => {
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches(label === "scout-r1" ? "lists" : "fitted");
+      commit(label.startsWith("r1") ? { speed: 1.2, error: 20 } : { speed: 2, error: 20, other: 1.05 });
+      return ready("lists");
+    });
+    const run = await w.begin({ agents: 1, rounds: 2 });
+    const ended = await w.end(run.id);
+    expect(ended.bestScore).toBeCloseTo(1.2);
+    expect(ended.versions.find(({ id }) => id === ended.bestVersionId)!.full).toBe(true);
+    expect(w.git(w.dir, "show", `${run.branch}:engine.json`)).toContain('"speed":1.2');
+    clean(w, [run.branch]);
+  });
+
+  it("does not begin with a verifier that times neither other systems nor a second device", async () => {
+    const w = world(() => approaches("none"));
+    writeFileSync(join(w.verifier, "verify.cjs"), VERIFY.replace('"full"', '"never"'));
+    const { id } = await w.begin();
+    expect((await w.end(id)).stage).toContain("no holdout");
+    expect(blindSpot([{ name: "b", ratio: 1, holdout: true }], "")).toContain("second device");
+    expect(blindSpot([{ name: "b", ratio: 1, holdout: true }], "runs on CPUs only")).toBeUndefined();
+  });
+
+  it("lets no system pay for another", () => {
+    const limits = { noise: 0.02, carry: 0.5 };
+    const before = [{ name: "a", ratio: 2 }, { name: "b", ratio: 2 }];
+    expect(narrowGains([{ name: "a", ratio: 2.4 }, { name: "b", ratio: 1.97 }], before, limits)).toEqual([]);
+    expect(narrowGains([{ name: "a", ratio: 4 }, { name: "b", ratio: 1.9 }], before, limits)).toEqual([expect.stringContaining("b became slower (-5.0%)")]);
   });
 
   it("goes on without an agent that fails, and keeps what it left as a patch", async () => {
@@ -145,7 +200,7 @@ describe("a run of hone", () => {
     });
     const run = await w.begin();
     const ended = await w.end(run.id);
-    expect(ended).toMatchObject({ status: "completed", bestVersionId: "v1" });
+    expect(ended).toMatchObject({ status: "completed", bestVersionId: "v2" });
     expect(ended.board.some(({ text }) => text.includes("connection lost"))).toBe(true);
     const records = join(w.dir, ".tack", "hone", "runs", readdirSync(join(w.dir, ".tack", "hone", "runs"))[0]!);
     expect(readFileSync(join(records, "r1-2-mesh.patch"), "utf8")).toContain("half done");
@@ -234,7 +289,7 @@ describe("the locked verifier", () => {
     writeFileSync(join(source, "verify.cjs"), program);
     return { command: "node verify.cjs", ...lockVerifier(source, temp()) };
   };
-  const judge = (program: string) => runVerifier(lock(program), { candidate: "/", commit: "c" });
+  const judge = (program: string) => runVerifier(lock(program), { candidate: "/", commit: "c", full: false });
 
   it("is named by what its files hold", () => {
     const { dir, digest } = lock(VERIFY);

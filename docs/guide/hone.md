@@ -22,10 +22,11 @@ starts a run with the tool `hone_run`.
    approaches as there are agents. They have to differ in kind.
 3. Each agent tries one approach in its own worktree and commits. All read and
    fill one board: what worked, what failed, what the verifier said.
-4. The verifier judges commits one at a time, each in a clean checkout. A
-   refused agent is told why and may repair it twice, in the same conversation.
-5. If several approaches gained, one more agent combines them.
-6. The best version is where the next round begins.
+4. Another agent reviews each commit, before it is timed ([below](#a-gain-for-everyone)).
+5. The verifier judges commits one at a time, each in a clean checkout. An agent refused
+   by the reviewer or the verifier is told why and may repair it twice, in the same conversation.
+6. If several approaches gained, one more agent combines them; its commit is reviewed and judged too.
+7. The best version is where the next round begins. The last one is judged at full length.
 
 A run ends after its rounds (6) or hours (24), or when two rounds in a row gain
 less than 1%. The result is the branch `hone/<run>/best`. Hone merges
@@ -35,6 +36,24 @@ and pushes nothing.
 ends it now. `resume` also carries on a run that was stopped, failed, or was cut off
 with Tack, from its best version.
 
+## A gain for everyone
+
+A test shows only what its inputs show. An engine that computes half of a
+symmetric system and mirrors the rest passes every test on symmetric systems. So:
+
+- **Review first.** An agent that did not write the change lists the work it no longer does,
+  the assumption behind each piece, and the line that checks it. Then it tries to break the assumption on
+  small inputs, for example with one atom displaced, and compares with the version
+  before. It also refuses branches on a size, a system or a device model, and constants that only fit the
+  test. This takes minutes and no turn at the verifier.
+- **No system pays for another.** A version that is more than 2% slower on any system is refused.
+- **The holdout.** The start and the last version are judged at full length, with systems the
+  agents do not tune on and a second device. The holdout needs at least half of the gain (on a log
+  scale), or the next best version takes its place.
+
+A run does not begin if the full judgement has no holdout. Where there is no second device, say why with
+`--one-device`; the run records it.
+
 ## The verifier
 
 `--verifier-dir` is copied when the run starts, and its files are hashed
@@ -42,7 +61,8 @@ with Tack, from its best version.
 command runs in that copy, with
 
 - `HONE_CANDIDATE_CWD`: a clean checkout of the version to judge;
-- `HONE_CANDIDATE_COMMIT`: its commit.
+- `HONE_CANDIDATE_COMMIT`: its commit;
+- `HONE_STAGE`: `quick` for a candidate, `full` for the start and the last version.
 
 Its last line on stdout is JSON:
 
@@ -52,13 +72,16 @@ Its last line on stdout is JSON:
  "checks": [{"name": "dhfr force", "marginPct": 62, "ok": true, "detail": "2.9e-4 of 4.7e-4"}]}
 ```
 
+In the `full` stage some systems have `"holdout": true`, and at least one of those a `"device"`. They
+do not count in the score.
+
 `ratio` is the speed against the reference, timed on the same device; the score
 is the geometric mean over the systems. `marginPct` is how much of the limit is
 used. A version counts only with exit code 0, `ok`, at least one system and
 one check, and no failed check. Agents cannot report a score.
 
-The copy and its hash catch a changed verifier, not a clever shortcut. When you
-find one, lock a stricter verifier in the panel: the best
+The copy and its hash catch a changed verifier, not a clever shortcut; that is the reviewer's work. When you
+find one that passed both, lock a stricter verifier in the panel: the best
 version is judged again before anything is built on it.
 
 ## On disk

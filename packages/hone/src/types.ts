@@ -15,6 +15,10 @@ export interface SystemScore {
   baseline?: number;
   /** Absolute throughput readout (e.g. "5,702 ns/day"). */
   throughput?: string;
+  /** Agents do not tune on it: it does not count in the score, and only the full judgement times it. */
+  holdout?: boolean;
+  /** Set when it was timed on another device than the scored systems. */
+  device?: string;
 }
 
 export interface PhysicsCheck {
@@ -26,10 +30,12 @@ export interface PhysicsCheck {
   ok: boolean;
 }
 
-export interface HoldoutResult {
-  passed: number;
-  total: number;
-  note?: string;
+/** What an agent that did not write the change says of it. */
+export interface Review {
+  /** The work it no longer does, and why it may. */
+  saved: string;
+  tried: string;
+  findings: string[];
 }
 
 export interface HoneVersion {
@@ -57,7 +63,11 @@ export interface HoneVersion {
   parents: string[];
   systems: SystemScore[];
   checks: PhysicsCheck[];
-  holdout?: HoldoutResult;
+  /** Judged at full length, with the holdout: the start and the last version are. */
+  full: boolean;
+  /** For which inputs it gains, in its author's words. */
+  scope?: string;
+  review?: string;
   at: string;
 }
 
@@ -79,7 +89,7 @@ export interface VerifierProtocol {
   digest: string;
   /** The locked copy, beside the run's records. */
   dir: string;
-  /** Runs in `dir`; HONE_CANDIDATE_CWD and HONE_CANDIDATE_COMMIT name what it judges. */
+  /** Runs in `dir`; its environment names what it judges (`runVerifier`). */
   command: string;
   /** Separate GPU / compute target description (e.g. "NVIDIA L40S · molq"). */
   device: string;
@@ -104,12 +114,18 @@ export interface HoneSettings {
   repairs: number;
   agentMinutes: number;
   verifierMinutes: number;
+  /** A change of speed this small is no change. */
+  noise: number;
+  /** The part of a gain that the holdout must have too. */
+  carry: number;
+  /** Why the verifier times on one device only; empty if it does not. */
+  oneDevice: string;
   effort?: string;
   /** How to build, test and time here, for every agent. */
   notes: string;
 }
 
-export const DEFAULTS: HoneSettings = { rounds: 6, hours: 24, patience: 2, minGain: 0.01, repairs: 2, agentMinutes: 240, verifierMinutes: 120, notes: "" };
+export const DEFAULTS: HoneSettings = { rounds: 6, hours: 24, patience: 2, minGain: 0.01, repairs: 2, agentMinutes: 240, verifierMinutes: 120, noise: 0.02, carry: 0.5, oneDevice: "", notes: "" };
 
 export interface HoneRun {
   id: string;

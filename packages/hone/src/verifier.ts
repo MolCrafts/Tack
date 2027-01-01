@@ -8,13 +8,12 @@ import { createHash } from "node:crypto";
 import { cpSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { FatalRunError, runProcess } from "@tack/devkit";
-import type { HoldoutResult, PhysicsCheck, SystemScore } from "./types.js";
+import type { PhysicsCheck, SystemScore } from "./types.js";
 
 export interface VerifierVerdict {
   ok: boolean;
   systems: SystemScore[];
   checks: PhysicsCheck[];
-  holdout?: HoldoutResult;
   note?: string;
 }
 
@@ -47,19 +46,19 @@ const number = (value: unknown): value is number => typeof value === "number" &&
 function verdictOf(line: string): VerifierVerdict {
   const said = JSON.parse(line) as Partial<VerifierVerdict>;
   const { systems, checks } = said;
-  if (!Array.isArray(systems) || systems.length === 0 || !systems.every(({ name, ratio }) => text(name) && number(ratio) && ratio > 0)) throw new Error("no speed of any system");
+  if (!Array.isArray(systems) || systems.length === 0 || !systems.some(({ holdout }) => !holdout) || !systems.every(({ name, ratio }) => text(name) && number(ratio) && ratio > 0)) throw new Error("no speed of any system");
   if (!Array.isArray(checks) || checks.length === 0 || !checks.every(({ name, marginPct, ok }) => text(name) && number(marginPct) && typeof ok === "boolean")) throw new Error("no physics check");
-  return { ok: said.ok === true && checks.every(({ ok }) => ok), systems, checks, holdout: said.holdout, note: said.note };
+  return { ok: said.ok === true && checks.every(({ ok }) => ok), systems, checks, note: said.note };
 }
 
 /**
- * Runs `command` in the locked directory with `HONE_CANDIDATE_CWD` and
- * `HONE_CANDIDATE_COMMIT`. Its last line on stdout is the verdict as JSON. A program that fails, or
+ * Runs `command` in the locked directory. `HONE_CANDIDATE_CWD` and `HONE_CANDIDATE_COMMIT` name what it judges;
+ * `HONE_STAGE` is `quick` for a candidate and `full` for the start and the last version. Its last line on stdout is the verdict as JSON. A program that fails, or
  * says nothing that can be read, accepts nothing.
  */
 export async function runVerifier(
   { command, dir, digest }: { command: string; dir: string; digest: string },
-  { candidate, commit, signal, timeoutMs }: { candidate: string; commit: string; signal?: AbortSignal; timeoutMs?: number },
+  { candidate, commit, full, signal, timeoutMs }: { candidate: string; commit: string; full: boolean; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<VerifierVerdict> {
   const intact = () => {
     if (digestOf(dir) !== digest) throw new FatalRunError(`the locked verifier in ${dir} was changed`);
@@ -71,7 +70,7 @@ export async function runVerifier(
     timeoutMs,
     // Only the end of stdout counts, and runProcess keeps its head.
     maxOutput: 64 * 2 ** 20,
-    env: { ...process.env, HONE_CANDIDATE_CWD: candidate, HONE_CANDIDATE_COMMIT: commit, PYTHONDONTWRITEBYTECODE: "1" },
+    env: { ...process.env, HONE_CANDIDATE_CWD: candidate, HONE_CANDIDATE_COMMIT: commit, HONE_STAGE: full ? "full" : "quick", PYTHONDONTWRITEBYTECODE: "1" },
   });
   signal?.throwIfAborted();
   intact();

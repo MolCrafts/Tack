@@ -89,6 +89,9 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
         repairs: amount(body.repairs),
         agentMinutes: amount(body.agentMinutes),
         verifierMinutes: amount(body.verifierMinutes),
+        noise: amount(body.noise),
+        carry: amount(body.carry),
+        oneDevice: text("oneDevice"),
       });
       return { runId: run.id, run };
     }

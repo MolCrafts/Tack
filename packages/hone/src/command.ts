@@ -18,6 +18,7 @@ Commands:
       --goal --oracle --device --notes --base --provider --effort <text>
       --agents <n>              approaches tried at the same time (4)
       --rounds <n> --hours <h>  limits of the run (6 rounds, 24 hours)
+      --one-device <why>        the verifier has no second device to time on
       --session <id>            join this session instead of a new one
   status <run>                  where it stands, its versions and newest findings
   pause | resume <run>          between rounds; resume also carries on a run that stopped
@@ -104,7 +105,7 @@ export async function run(argv: readonly string[], ctx: CommandContext): Promise
   }
 
   if (sub === "start") {
-    const names = [...TEXT, ...COUNT, "verifier", "verifier-dir", "args-file"];
+    const names = [...TEXT, ...COUNT, "verifier", "verifier-dir", "args-file", "one-device"];
     const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: Object.fromEntries(names.map((name) => [name, { type: "string" as const }])) });
     const given = values as Record<string, string | undefined>;
     const body: Record<string, unknown> = given["args-file"] ? (JSON.parse(readFileSync(given["args-file"], "utf8")) as Record<string, unknown>) : {};
@@ -112,6 +113,7 @@ export async function run(argv: readonly string[], ctx: CommandContext): Promise
     for (const key of COUNT) if (given[key] !== undefined) body[key] = Number(given[key]);
     if (given.verifier !== undefined) body.verifierCommand = given.verifier;
     if (given["verifier-dir"] !== undefined) body.verifierDir = given["verifier-dir"];
+    if (given["one-device"] !== undefined) body.oneDevice = given["one-device"];
     if (positionals[0] !== undefined) body.target = positionals[0];
     if (!body.target || !body.verifierDir || !body.verifierCommand) throw new CommandError("Usage: tack hone start <target> --verifier-dir <dir> --verifier <command> [options]");
     const { run: its } = (await webApi(deps, web, HONE_API, { body: { workspace: deps.cwd, ...body, action: "run" } })) as { run: Shown };
