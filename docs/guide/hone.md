@@ -22,9 +22,10 @@ starts a run with the tool `hone_run`.
    approaches as there are agents. They have to differ in kind.
 3. Each agent tries one approach in its own worktree and commits. All read and
    fill one board: what worked, what failed, what the verifier said.
-4. Another agent reviews each commit, before it is timed ([below](#a-gain-for-everyone)).
-5. The verifier judges commits one at a time, each in a clean checkout. An agent refused
-   by the reviewer or the verifier is told why and may repair it twice, in the same conversation.
+4. The agent runs the verifier on its final commit, once (`judge.sh` in the run's records). Hone takes that
+   result and runs nothing again.
+5. If it gained, another agent reads the change ([below](#a-gain-for-everyone)). An agent refused
+   by the verifier or the reviewer is told why and may repair it twice, in the same conversation.
 6. The best version is where the next round begins. What else gained stays on the board, and the next scout may
    bring it in as an approach.
 
@@ -41,11 +42,9 @@ with Tack, from its best version.
 A test shows only what its inputs show. An engine that computes half of a
 symmetric system and mirrors the rest passes every test on symmetric systems. So:
 
-- **Review first.** An agent that did not write the change lists the work it no longer does,
-  the assumption behind each piece, and the line that checks it. Then it tries to break the assumption on
-  small inputs, for example with one atom displaced, and compares with the version
-  before. It also refuses branches on a size, a system or a device model, and constants that only fit the
-  test. This takes minutes and no turn at the verifier.
+- **A reviewer.** An agent that did not write the change reads it and asks what it no longer computes, on what
+  assumption, and where the code checks that. It refuses branches on a size, a system or a device model, and
+  constants that only fit the test. It runs no tests, and faults that no real simulation meets do not count.
 - **No system pays for another.** A version that is more than 2% slower on any system is refused.
 
 ## The verifier

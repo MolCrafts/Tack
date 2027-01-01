@@ -2,10 +2,10 @@
  * The verifier of a run. Its directory is copied beside the run's records when
  * the run starts and from then on named by the SHA-256 of all its files: before
  * and after each use the copy is compared with that, and a run whose verifier changed ends.
- * It judges a clean checkout of a commit, never the worktree of an agent.
+ * Each commit is judged once: an agent runs the judgement of its own commit with `judgeScript`, and Hone takes that result.
  */
 import { createHash } from "node:crypto";
-import { cpSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { FatalRunError, runProcess } from "@tack/devkit";
 import type { PhysicsCheck, SystemScore } from "./types.js";
@@ -51,18 +51,67 @@ function verdictOf(line: string): VerifierVerdict {
   return { ok: said.ok === true && checks.every(({ ok }) => ok), systems, checks, note: said.note };
 }
 
+const lastLine = (said: string): string => said.trim().split(/\r?\n/).at(-1) ?? "";
+
+interface Locked {
+  command: string;
+  dir: string;
+  digest: string;
+  version: number;
+}
+
+function intact({ dir, digest }: Pick<Locked, "dir" | "digest">): void {
+  if (digestOf(dir) !== digest) throw new FatalRunError(`the locked verifier in ${dir} was changed`);
+}
+
+const resultOf = (records: string, commit: string, version: number): string => join(records, `judged-${commit}-v${version}.txt`);
+
+/** Writes the program with which an agent judges the commit of its worktree; returns its path. */
+export function judgeScript(records: string, { command, dir, version }: Locked): string {
+  const path = join(records, "judge.sh");
+  writeFileSync(
+    path,
+    `# Judges the commit that is checked out where it is called, once: sh ${path}
+set -eu
+HONE_CANDIDATE_CWD=$(git rev-parse --show-toplevel)
+HONE_CANDIDATE_COMMIT=$(git rev-parse HEAD)
+[ -z "$(git status --porcelain)" ] || { echo "commit first: only a commit is judged" >&2; exit 2; }
+export HONE_CANDIDATE_CWD HONE_CANDIDATE_COMMIT PYTHONDONTWRITEBYTECODE=1
+result='${records}'/judged-$HONE_CANDIDATE_COMMIT-v${version}.txt
+[ ! -e "$result" ] || { cat "$result"; exit 0; }
+cd '${dir}'
+{
+${command}
+} | tee "$result.part"
+mv "$result.part" "$result"
+`,
+  );
+  return path;
+}
+
+/** What the judgement of `commit` said; undefined if its author ran none. */
+export function judged(records: string, commit: string, locked: Locked): VerifierVerdict | undefined {
+  intact(locked);
+  const path = resultOf(records, commit, locked.version);
+  if (!existsSync(path)) return undefined;
+  const said = readFileSync(path, "utf8");
+  try {
+    return verdictOf(lastLine(said));
+  } catch (error) {
+    rmSync(path);
+    return { ok: false, systems: [], checks: [], note: `the verifier gave no verdict (${error instanceof Error ? error.message : String(error)}): ${said.trim().slice(-2000)}` };
+  }
+}
+
 /**
- * Runs `command` in the locked directory. `HONE_CANDIDATE_CWD` and `HONE_CANDIDATE_COMMIT` name what it judges. Its last line on stdout is the verdict as JSON. A program that fails, or
+ * Runs `command` in the locked directory, for the version a run starts from. `HONE_CANDIDATE_CWD` and `HONE_CANDIDATE_COMMIT` name what it judges. Its last line on stdout is the verdict as JSON. A program that fails, or
  * says nothing that can be read, accepts nothing.
  */
 export async function runVerifier(
   { command, dir, digest }: { command: string; dir: string; digest: string },
   { candidate, commit, signal, timeoutMs }: { candidate: string; commit: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<VerifierVerdict> {
-  const intact = () => {
-    if (digestOf(dir) !== digest) throw new FatalRunError(`the locked verifier in ${dir} was changed`);
-  };
-  intact();
+  intact({ dir, digest });
   const { code, stdout, stderr, stopped } = await runProcess(["sh", "-c", command], {
     cwd: dir,
     signal,
@@ -72,12 +121,11 @@ export async function runVerifier(
     env: { ...process.env, HONE_CANDIDATE_CWD: candidate, HONE_CANDIDATE_COMMIT: commit, PYTHONDONTWRITEBYTECODE: "1" },
   });
   signal?.throwIfAborted();
-  intact();
+  intact({ dir, digest });
   const refused = (why: string): VerifierVerdict => ({ ok: false, systems: [], checks: [], note: `${why}: ${(stderr.trim() || stdout.trim()).slice(-2000)}` });
   if (stopped !== undefined) return refused(`the verifier was ended (${stopped})`);
-  const last = stdout.trim().split(/\r?\n/).at(-1) ?? "";
   try {
-    const verdict = verdictOf(last);
+    const verdict = verdictOf(lastLine(stdout));
     return code === 0 ? verdict : { ...verdict, ok: false, note: verdict.note ?? `the verifier exited with ${code}` };
   } catch (error) {
     return refused(`the verifier exited with ${code} and no verdict (${error instanceof Error ? error.message : String(error)})`);

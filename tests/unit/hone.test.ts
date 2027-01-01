@@ -30,7 +30,7 @@ interface Asked {
   prompt: string;
   resumed?: string;
 }
-type Agent = (asked: Asked, commit: (engine: object) => void) => object | Promise<object>;
+type Agent = (asked: Asked, commit: (engine: object, judge?: boolean) => void) => object | Promise<object>;
 
 const ready = (title: string) => ({ status: "ready", title, summary: `${title}, measured`, finding: `${title} pays`, scope: "every input" });
 const reviewed = (...findings: string[]) => ({ saved: "nothing", tried: "one atom displaced", findings });
@@ -60,9 +60,11 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
         its.started?.(`talk-${label}`);
         const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say };
         asked.push(one);
-        const commit = (engine: object) => {
+        const commit = (engine: object, judge = true) => {
           writeFileSync(join(one.cwd, "engine.json"), JSON.stringify(engine));
           git(one.cwd, "commit", "-qam", one.label);
+          const runs = join(dir, ".tack", "hone", "runs");
+          if (judge) execFileSync("sh", [join(runs, readdirSync(runs)[0]!, "judge.sh")], { cwd: one.cwd });
         };
         const cut = new Promise((resolve) => signal.addEventListener("abort", () => resolve({ output: [], stopReason: "aborted" })));
         const answer = Promise.resolve(one.label.startsWith("review") ? (review?.(one) ?? reviewed()) : agent(one, commit)).then(
@@ -131,7 +133,7 @@ describe("a run of hone", () => {
     expect(ended.bestScore).toBeCloseTo(1.1);
   });
 
-  it("times no commit that its reviewer could break, and tells the author how it broke", async () => {
+  it("has a change that gained read by another agent, and tells its author what it leaves out", async () => {
     const w = world(
       ({ label, resumed }, commit) => {
         if (label.startsWith("scout")) return approaches("mirror");
@@ -139,7 +141,7 @@ describe("a run of hone", () => {
         return ready("half of a symmetric system");
       },
       ({ cwd, prompt }) => {
-        expect(prompt).toContain("displace one atom of a symmetric system");
+        expect(prompt).toContain("Half of a symmetric system");
         // It works on a checkout that is thrown away.
         writeFileSync(join(cwd, "probe.txt"), "forces differ");
         return readFileSync(join(cwd, "engine.json"), "utf8").includes('"speed":9') ? reviewed("engine.json:1 computes half and mirrors it: wrong once one atom is displaced") : undefined;
@@ -151,6 +153,23 @@ describe("a run of hone", () => {
     expect(ended.versions.map(({ score }) => score)).toEqual([1, 1.2].map((score) => expect.closeTo(score)));
     expect(ended.versions[1]!.review).toContain("one atom displaced");
     clean(w, [run.branch]);
+  });
+
+  it("judges a commit once: its author runs it, and a change that gained nothing is not reviewed", async () => {
+    const w = world(({ label, resumed }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      if (resumed) execFileSync("sh", [resumed.match(/sh (\S+judge\.sh)/)![1]!], { cwd: w.asked.at(-1)!.cwd });
+      else commit({ speed: 0.99, error: 10 }, false);
+      return ready("lists");
+    });
+    writeFileSync(join(w.verifier, "verify.cjs"), `require("node:fs").appendFileSync(${JSON.stringify(join(w.verifier, "count"))}, "x");${VERIFY}`);
+    const { id } = await w.begin({ agents: 1 });
+    const ended = await w.end(id);
+    expect(w.asked.find(({ resumed }) => resumed)!.resumed).toContain("Nobody judged");
+    expect(ended.versions).toHaveLength(2);
+    // The start and the candidate, each once.
+    expect(readFileSync(join(w.verifier, "count"), "utf8")).toBe("xx");
+    expect(w.asked.some(({ label }) => label.startsWith("review"))).toBe(false);
   });
 
   it("lets no system pay for another", () => {
