@@ -73,7 +73,7 @@ export const scoutSchema = (most: number) =>
 export const WORK_SCHEMA = object({
   status: { type: "string", enum: ["ready", "dead_end"], description: "ready: committed and worth the verifier's time; dead_end: this approach does not pay" },
   title: string("what the commit does, in one line"),
-  summary: string("what changed and what you measured, with numbers"),
+  summary: string("what changed and what you measured, with the numbers of each system and no mean over them; say what a version does, not its number"),
   scope: string("for which inputs and devices it gains and why, what the code does for the others, and where you expect a loss"),
   finding: string("what the other agents should know, a failure included: one or two sentences with numbers"),
 });

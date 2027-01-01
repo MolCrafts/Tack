@@ -8,7 +8,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import { openSession, projectRoot, sessionCwd, sessionExists, type SessionHost } from "@tack/devkit";
 import type { Runner } from "./runner.js";
 import type { HoneStore } from "./store.js";
-import type { BoardKind, VerifierProtocol } from "./types.js";
+import type { VerifierProtocol } from "./types.js";
 
 export const HONE_API = "/api/tack/hone";
 
@@ -93,20 +93,6 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
       });
       return { runId: run.id, run };
     }
-    case "board": {
-      if (!isText(body.run)) throw refusal("run is required.");
-      if (!isText(body.text)) throw refusal("text is required.");
-      const kind = (["breakthrough", "dead_end", "bottleneck"].includes(String(body.kind))
-        ? String(body.kind)
-        : "bottleneck") as BoardKind;
-      const run = store.post(body.run, {
-        kind,
-        agent: isText(body.agent) ? body.agent : "agent",
-        text: body.text,
-        version: isText(body.version) ? body.version : undefined,
-      });
-      return { run };
-    }
     case "verifier": {
       if (!isText(body.run)) throw refusal("run is required.");
       if (!isText(body.verifierDir)) throw refusal("verifierDir is required.");
@@ -126,7 +112,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
       return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, text("effort")) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
     }
     default:
-      throw refusal(`action must be one of run, board, verifier, promote, pause, resume, stop, complete`);
+      throw refusal(`action must be one of run, verifier, promote, pause, resume, stop, complete`);
   }
 }
 
