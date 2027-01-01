@@ -290,8 +290,8 @@ function ticksOf(lo, hi, n) {
 const seriesOf = (index) => `hn-s${index % 6}`;
 
 /**
- * Every system over time. A line goes from the version an agent started from to its own, at the time that one was
- * judged, in the colour of its system: solid if the best version is built on it, dashed if it was not taken.
+ * Every system over the rounds. A line goes from the version an agent started from to its own, in the colour of its
+ * system: solid if the best version is built on it, dashed if it was not taken.
  */
 function SpeedChart({ run, selectedId, onSelect }) {
   const [hover, setHover] = useState(null);
@@ -306,17 +306,15 @@ function SpeedChart({ run, selectedId, onSelect }) {
 
   const geom = useMemo(() => {
     const H = 420;
-    const pad = { top: 16, right: 16, bottom: 26, left: 48 };
+    const pad = { top: 16, right: 30, bottom: 26, left: 48 };
     const { versions } = run;
-    const minutesOf = (v) => Math.max(0, Date.parse(v.at) - Date.parse(run.startedAt)) / 60_000;
-    const end = Math.max(10, ...versions.map(minutesOf));
-    const inHours = end > 120;
+    const rounds = Math.max(1, run.round);
     const ratios = versions.flatMap((v) => v.systems.map(({ ratio }) => ratio));
     const low = Math.min(...ratios);
     const high = Math.max(...ratios);
     const room = Math.max((high - low) * 0.08, high * 0.02);
     const [lo, hi] = [Math.max(0, low - room), high + room];
-    const xOf = (minutes) => pad.left + (minutes / end) * (W - pad.left - pad.right);
+    const xOf = (round) => pad.left + (round / rounds) * (W - pad.left - pad.right);
     const yOf = (ratio) => H - pad.bottom - ((ratio - lo) / (hi - lo)) * (H - pad.top - pad.bottom);
 
     const byId = new Map(versions.map((v) => [v.id, v]));
@@ -330,7 +328,7 @@ function SpeedChart({ run, selectedId, onSelect }) {
         v,
         sys,
         color: seriesOf(names.indexOf(sys.name)),
-        x: xOf(minutesOf(v)),
+        x: xOf(v.round),
         y: yOf(sys.ratio),
         taken: taken.has(v.id),
         refused: !v.ok || Boolean(v.invalidatedBy),
@@ -342,7 +340,6 @@ function SpeedChart({ run, selectedId, onSelect }) {
       return from ? [{ ...to, from }] : [];
     });
     const y = ticksOf(lo, hi, 6);
-    const x = ticksOf(0, inHours ? end / 60 : end, 6);
     const over = (a, b) => a.taken - b.taken;
     return {
       H,
@@ -351,7 +348,7 @@ function SpeedChart({ run, selectedId, onSelect }) {
       points: points.toSorted(over),
       lines: lines.toSorted(over),
       yTicks: y.ticks.map((ratio) => ({ y: yOf(ratio), label: `${ratio.toFixed(Math.max(0, -Math.floor(Math.log10(y.step) + 1e-9)))}×` })),
-      xTicks: x.ticks.map((time) => ({ x: xOf(inHours ? time * 60 : time), label: `${Number(time.toFixed(1))} ${inHours ? "h" : "min"}` })),
+      xTicks: Array.from({ length: rounds + 1 }, (_, round) => ({ x: xOf(round), label: round === 0 ? "Start" : `Round ${round}` })),
     };
   }, [run, W]);
 
@@ -367,7 +364,7 @@ function SpeedChart({ run, selectedId, onSelect }) {
         ))}
       </div>
       <div ref={wrap} className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
-        <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label={`Speed against ${run.verifier.oracle} over time`}>
+        <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label={`Speed against ${run.verifier.oracle} in each round`}>
           {geom.yTicks.map((t) => (
             <g key={t.label}>
               <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={W - geom.pad.right} y2={t.y} />
