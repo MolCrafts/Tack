@@ -74,6 +74,7 @@ export const titled = ({ title, slug }: Item): string => placeless(title).replac
 /** What a card says to people, by heading, besides what it builds on. */
 export const facts = (item: Item): [name: string, value: string][] =>
   Object.entries({
+    Area: item.area,
     Why: item.rationale,
     "Done when": item.acceptance,
     Reference: item.oracle_ref,
@@ -90,15 +91,19 @@ export function packed(item: Item): string {
   return JSON.stringify(rest, (_, value: unknown) => (typeof value === "string" ? placeless(value) : value)).replace(/[<>@&]/g, (sign) => `\\u00${sign.charCodeAt(0).toString(16)}`);
 }
 
-/** The item a card keeps; one without, which a person wrote or broke, is its title and text. */
+/** The area a card names in a line of its own, as `facts` writes it or a person does. */
+const areaIn = (text: string): string | undefined => /^\s*(?:\*\*)?area(?:\*\*)?\s*:(?:\*\*)?[ \t]*(\S.*?)\s*$/im.exec(text)?.[1];
+
+/** The item a card keeps; one without, which a person wrote or broke, is its title and text. A title or an area that a person changed counts. */
 export function unpacked(json: string | undefined, card: { slug: string; title: string; text: string }): Item {
+  const area = areaIn(card.text);
   try {
     const item = JSON.parse(json ?? "") as Item;
-    if (item.slug && usable(item.slug)) return { ...item, title: card.title };
+    if (item.slug && usable(item.slug)) return { ...item, title: card.title, ...(area && { area }) };
   } catch {
     // Not JSON.
   }
-  return { slug: card.slug, kind: "capability", title: card.title, acceptance: card.text.trim() || card.title };
+  return { slug: card.slug, kind: "capability", title: card.title, acceptance: card.text.trim() || card.title, ...(area && { area }) };
 }
 
 /** What is still to be written on a card. */

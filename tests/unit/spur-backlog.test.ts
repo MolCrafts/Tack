@@ -156,8 +156,22 @@ describe.each([["GitHub", fakeGitHub], ["Plane", fakePlane]] as const)("a backlo
     const run = await runSpur({ target: "A", oracle: "B", agents: 4, max_waves: 1, backends: ["cpu"] }, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["irc"], failed: [] }), census: () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "cc", backends: ["cuda"] }], summary: "" }) }), { backlog: await hub.join("ann", "m1") });
     expect(run.value.landed).toEqual(["irc"]);
     expect(run.labels.filter((label) => label.startsWith("impl-"))).toEqual(["impl-irc"]);
-    expect(run.logs.join("\n")).toContain("1 waiting items are for backends this run does not have");
+    expect(run.logs.join("\n")).toContain("of the waiting items 1 are for backends this run does not have");
     expect(await states(other)).toEqual({ gw: "open", "gw-next": "open", irc: "merged", cc: "open" });
+  }, 60_000);
+
+  it("takes the cards of its own areas only, also those a person gave one of them, and says what stays", async () => {
+    const hub = tracker();
+    const other = await hub.join("bo", "m2");
+    for (const one of [item("gfn2", { area: "M" }), item("dftb3", { area: "semiempirical" }), item("shake", { area: "B" }), item("td-dftb", { area: "L", backends: ["cuda"] }), item("mine"), item("after-shake", { area: "M", after: ["shake"] })]) await other.add(one);
+    await other.show();
+    expect(hub.texts()[0]).toMatch(/Area(<\/strong>|\*\*): M/);
+    const census = () => ({ gaps_remaining: 0, items: [{ ...ITEM, slug: "ipea" }], summary: "" });
+    const args = { target: "A", oracle: "B", agents: 4, max_waves: 1, backends: ["cpu"], areas: [{ id: "M", name: "Semiempirical" }] };
+    const run = await runSpur(args, happy({ deliver: () => ({ status: "ok", summary: "", merged: ["gfn2", "dftb3", "ipea"], failed: [] }), census }), { backlog: await hub.join("ann", "m1") });
+    expect(run.value.landed.toSorted()).toEqual(["dftb3", "gfn2", "ipea"]);
+    expect(run.logs.join("\n")).toContain("of the waiting items 2 are of other areas than this run's (M); 1 name no area");
+    expect(await states(other)).toEqual({ gfn2: "merged", dftb3: "merged", ipea: "merged", shake: "open", "td-dftb": "open", mine: "open", "after-shake": "open" });
   }, 60_000);
 });
 
@@ -307,6 +321,19 @@ describe("what is Plane's own", () => {
     expect(await states(a)).toEqual({ "atv-1": "open", "atv-2": "claimed", "atv-3": "claimed", "atv-4": "claimed", "atv-5": "merged" });
     expect((await a.list())[0]!.item.acceptance).toBe("as in LAMMPS,\nwithin 1e-10 & fast");
     expect(await a.claim(item("atv-3"))).toBe(false);
+  });
+
+  it("reads the area of a card from a line on it, and a person's word goes before the one it was made with", async () => {
+    const hub = fakePlane();
+    const a = await hub.join("ann", "m1");
+    hub.write("Dihedral restraints", "as in LAMMPS</p><p>area: B");
+    hub.write("No area", "the surface Area: 3 nm");
+    await a.add(item("pb", { area: "K" }));
+    await a.show();
+    const areas = async () => (await a.list()).map((entry) => `${entry.item.title}: ${entry.item.area}`).sort();
+    expect(await areas()).toEqual(["Dihedral restraints: B", "No area: undefined", "PB: K"]);
+    hub.work[2]!.description_html = hub.work[2]!.description_html.replace("</strong>: K", "</strong>: M");
+    expect(await areas()).toEqual(["Dihedral restraints: B", "No area: undefined", "PB: M"]);
   });
 
   it("keeps the whole item in its card, also after an editor has written the text anew", async () => {

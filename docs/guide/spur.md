@@ -611,6 +611,11 @@ On both:
   people who may push).
 - A run takes only items whose backends it has; the others stay there for a run that has them, and the log
   says how many.
+- A run with `areas` takes only the items of these areas, and its census looks for gaps in them only. A card
+  names its area in a line `Area: <id>` (the name does too, in upper or lower case); Tack writes that line on
+  the cards it makes, and a person can add or change it. Cards of other areas, and those that name none, stay
+  there, and the log says how many. A run without `areas` takes them all. So give an area the same id in every run
+  on a board.
 - While the board cannot be reached, items at hand go on, none is taken, and the results are written
   once it is back.
 
