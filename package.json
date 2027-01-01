@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && node scripts/check-clients.ts",
     "lint": "rslint --type-check && npm run lint:taskforge",
     "test": "npm run build && rstest run",
-    "test:browser": "node tests/research-browser.mjs && node tests/plugin-browser.mjs",
+    "test:browser": "node -e 'import(\"node:child_process\").then(async ({ spawn }) => { const run = (...args) => new Promise((ok, bad) => spawn(process.execPath, args, { stdio: \"inherit\" }).on(\"exit\", (c) => c === 0 ? ok() : bad(new Error(args.join(\" \") + \" exited \" + c)))); await Promise.all([run(\"tests/research-browser.mjs\", \"light\"), run(\"tests/research-browser.mjs\", \"dark\")]); await Promise.all([run(\"tests/plugin-browser.mjs\", \"light\"), run(\"tests/plugin-browser.mjs\", \"dark\")]); }).catch((e) => { console.error(e.message); process.exit(1); })'",
     "setup": "(git config --unset core.hooksPath || true) && uvx pre-commit install && npm ci && npm run build && npm link -w tack && node packages/tack/lib/bin.js doctor",
     "lint:taskforge": "node scripts/check-taskforge-neutral.ts"
   },
