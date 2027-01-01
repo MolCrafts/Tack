@@ -15,10 +15,6 @@ export interface SystemScore {
   baseline?: number;
   /** Absolute throughput readout (e.g. "5,702 ns/day"). */
   throughput?: string;
-  /** Agents do not tune on it: it does not count in the score, and only the full judgement times it. */
-  holdout?: boolean;
-  /** Set when it was timed on another device than the scored systems. */
-  device?: string;
 }
 
 export interface PhysicsCheck {
@@ -63,15 +59,13 @@ export interface HoneVersion {
   parents: string[];
   systems: SystemScore[];
   checks: PhysicsCheck[];
-  /** Judged at full length, with the holdout: the start and the last version are. */
-  full: boolean;
   /** For which inputs it gains, in its author's words. */
   scope?: string;
   review?: string;
   at: string;
 }
 
-export type BoardKind = "breakthrough" | "dead_end" | "bottleneck" | "combined";
+export type BoardKind = "breakthrough" | "dead_end" | "bottleneck";
 
 export interface BoardPost {
   id: string;
@@ -97,7 +91,6 @@ export interface VerifierProtocol {
   oracle: string;
   /** Physics invariant specifications displayed to maintainers. */
   invariants: { name: string; limit: string }[];
-  holdoutScope?: string;
   changelog?: string;
   updatedAt: string;
 }
@@ -114,18 +107,12 @@ export interface HoneSettings {
   repairs: number;
   agentMinutes: number;
   verifierMinutes: number;
-  /** A change of speed this small is no change. */
-  noise: number;
-  /** The part of a gain that the holdout must have too. */
-  carry: number;
-  /** Why the verifier times on one device only; empty if it does not. */
-  oneDevice: string;
   effort?: string;
   /** How to build, test and time here, for every agent. */
   notes: string;
 }
 
-export const DEFAULTS: HoneSettings = { rounds: 6, hours: 24, patience: 2, minGain: 0.01, repairs: 2, agentMinutes: 240, verifierMinutes: 120, noise: 0.02, carry: 0.5, oneDevice: "", notes: "" };
+export const DEFAULTS: HoneSettings = { rounds: 6, hours: 24, patience: 2, minGain: 0.01, repairs: 2, agentMinutes: 240, verifierMinutes: 120, notes: "" };
 
 export interface HoneRun {
   id: string;

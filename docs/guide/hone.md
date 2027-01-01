@@ -25,8 +25,8 @@ starts a run with the tool `hone_run`.
 4. Another agent reviews each commit, before it is timed ([below](#a-gain-for-everyone)).
 5. The verifier judges commits one at a time, each in a clean checkout. An agent refused
    by the reviewer or the verifier is told why and may repair it twice, in the same conversation.
-6. If several approaches gained, one more agent combines them; its commit is reviewed and judged too.
-7. The best version is where the next round begins. The last one is judged at full length.
+6. The best version is where the next round begins. What else gained stays on the board, and the next scout may
+   bring it in as an approach.
 
 A run ends after its rounds (6) or hours (24), or when two rounds in a row gain
 less than 1%. The result is the branch `hone/<run>/best`. Hone merges
@@ -47,12 +47,6 @@ symmetric system and mirrors the rest passes every test on symmetric systems. So
   before. It also refuses branches on a size, a system or a device model, and constants that only fit the
   test. This takes minutes and no turn at the verifier.
 - **No system pays for another.** A version that is more than 2% slower on any system is refused.
-- **The holdout.** The start and the last version are judged at full length, with systems the
-  agents do not tune on and a second device. The holdout needs at least half of the gain (on a log
-  scale), or the next best version takes its place.
-
-A run does not begin if the full judgement has no holdout. Where there is no second device, say why with
-`--one-device`; the run records it.
 
 ## The verifier
 
@@ -61,8 +55,7 @@ A run does not begin if the full judgement has no holdout. Where there is no sec
 command runs in that copy, with
 
 - `HONE_CANDIDATE_CWD`: a clean checkout of the version to judge;
-- `HONE_CANDIDATE_COMMIT`: its commit;
-- `HONE_STAGE`: `quick` for a candidate, `full` for the start and the last version.
+- `HONE_CANDIDATE_COMMIT`: its commit.
 
 Its last line on stdout is JSON:
 
@@ -71,9 +64,6 @@ Its last line on stdout is JSON:
  "systems": [{"name": "dhfr", "atoms": 23558, "ratio": 3.4}],
  "checks": [{"name": "dhfr force", "marginPct": 62, "ok": true, "detail": "2.9e-4 of 4.7e-4"}]}
 ```
-
-In the `full` stage some systems have `"holdout": true`, and at least one of those a `"device"`. They
-do not count in the score.
 
 `ratio` is the speed against the reference, timed on the same device; the score
 is the geometric mean over the systems. `marginPct` is how much of the limit is

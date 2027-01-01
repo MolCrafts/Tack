@@ -23,7 +23,6 @@ export interface StartRequest extends Partial<HoneSettings> {
   oracle?: string;
   device?: string;
   invariants?: VerifierProtocol["invariants"];
-  holdoutScope?: string;
 }
 
 interface Live {
@@ -39,7 +38,6 @@ function settingsOf(request: StartRequest): HoneSettings {
   if (request.effort) settings.effort = request.effort;
   for (const key of COUNTS) if (!(settings[key] > 0)) throw new Error(`${key} must be more than 0`);
   if (!(settings.repairs >= 0) || !(settings.minGain >= 0)) throw new Error("repairs and minGain must be 0 or more");
-  if (!(settings.noise >= 0 && settings.noise < 1) || !(settings.carry >= 0 && settings.carry <= 1)) throw new Error("noise and carry are parts of 1");
   return settings;
 }
 
@@ -87,7 +85,6 @@ export class Runner {
         device: request.device ?? "this machine",
         oracle: request.oracle ?? "reference",
         invariants: request.invariants ?? [],
-        holdoutScope: request.holdoutScope,
       },
     });
     this.launch(run);
@@ -123,7 +120,7 @@ export class Runner {
     return this.store.setStatus(id, "running");
   }
 
-  tighten(id: string, source: string, changes: Partial<Pick<VerifierProtocol, "command" | "device" | "invariants" | "holdoutScope" | "changelog">>): HoneRun {
+  tighten(id: string, source: string, changes: Partial<Pick<VerifierProtocol, "command" | "device" | "invariants" | "changelog">>): HoneRun {
     const run = this.store.get(id);
     if (run === undefined) throw Object.assign(new Error(`Hone run "${id}" not found.`), { status: 404 });
     // The present copy may be in use: each version of the verifier has its own.

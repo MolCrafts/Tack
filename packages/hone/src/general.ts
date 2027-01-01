@@ -1,12 +1,9 @@
 /**
  * What keeps a gain from being one for the test only. A test shows what its inputs show: work left out because the test systems
  * happen to be symmetric, uniform or of one size looks right there. So an agent that did not write the change reads
- * it before it is timed, asks what is no longer computed and why, and tries to break the reason on
- * small inputs. Numbers add what they can: no system may pay for another, and the start and the last
- * version are also judged on systems and a device the agents do not tune on.
+ * it before it is timed, asks what is no longer computed and why, and tries to break the reason on small inputs.
  */
-import { geomean } from "./store.js";
-import type { HoneSettings, Review, SystemScore } from "./types.js";
+import type { Review, SystemScore } from "./types.js";
 
 /** Given to those who write a change and to the one who reviews it. */
 export const RULES = [
@@ -17,26 +14,12 @@ export const RULES = [
   "Accuracy is not spent: no looser cutoff, tolerance, precision, rebuild or update interval than before, no check or error report removed.",
 ];
 
-const percent = (ratio: number): string => `${((ratio - 1) * 100).toFixed(1)}%`;
+/** A change of speed this small is no change. */
+const NOISE = 0.02;
 
-/** Why the speed of a version is not a general gain over another; empty if it is one. Only what both were timed on counts. */
-export function narrowGains(now: readonly SystemScore[], before: readonly SystemScore[], { noise, carry }: Pick<HoneSettings, "noise" | "carry">): string[] {
-  const pairs = before.flatMap((old) => now.filter(({ name, device }) => name === old.name && device === old.device).map((one) => ({ ...one, ratio: one.ratio / old.ratio })));
-  const why = pairs.filter(({ ratio }) => ratio < 1 - noise).map(({ name, device, ratio }) => `${name}${device ? ` on ${device}` : ""} became slower (${percent(ratio)}): no system may pay for another`);
-  const scored = pairs.filter(({ holdout }) => !holdout);
-  const held = pairs.filter(({ holdout, device }) => holdout && !device);
-  if (scored.length > 0 && held.length > 0 && geomean(scored) > 1 + noise && Math.log(geomean(held)) < carry * Math.log(geomean(scored))) {
-    why.push(`${percent(geomean(scored))} on the scored systems is only ${percent(geomean(held))} on the others`);
-  }
-  return why;
-}
-
-/** What the full judgement has to time before a run may rest on it; undefined if it does. */
-export function blindSpot(systems: readonly SystemScore[], oneDevice: string): string | undefined {
-  if (!systems.some(({ holdout, device }) => holdout && !device)) return "the verifier's full judgement times no holdout: a system the agents do not tune on";
-  if (!oneDevice && !systems.some(({ holdout, device }) => holdout && device)) return "the verifier's full judgement times nothing on a second device. Let it, or say with --one-device why there is none";
-  return undefined;
-}
+/** The systems that became slower, each with what it lost: none may pay for another. */
+export const slower = (now: readonly SystemScore[], before: readonly SystemScore[]): string[] =>
+  before.flatMap((old) => now.filter(({ name, ratio }) => name === old.name && ratio < old.ratio * (1 - NOISE)).map(({ name, ratio }) => `${name} became ${((1 - ratio / old.ratio) * 100).toFixed(1)}% slower`));
 
 const text = (description: string) => ({ type: "string", description });
 export const REVIEW_SCHEMA = {

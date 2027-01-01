@@ -77,7 +77,6 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
         verifierCommand: body.verifierCommand,
         oracle: text("oracle"),
         device: text("device"),
-        holdoutScope: text("holdoutScope"),
         invariants: limits(body.invariants),
         notes: text("notes"),
         effort: text("effort"),
@@ -89,16 +88,13 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
         repairs: amount(body.repairs),
         agentMinutes: amount(body.agentMinutes),
         verifierMinutes: amount(body.verifierMinutes),
-        noise: amount(body.noise),
-        carry: amount(body.carry),
-        oneDevice: text("oneDevice"),
       });
       return { runId: run.id, run };
     }
     case "board": {
       if (!isText(body.run)) throw refusal("run is required.");
       if (!isText(body.text)) throw refusal("text is required.");
-      const kind = (["breakthrough", "dead_end", "bottleneck", "combined"].includes(String(body.kind))
+      const kind = (["breakthrough", "dead_end", "bottleneck"].includes(String(body.kind))
         ? String(body.kind)
         : "bottleneck") as BoardKind;
       const run = store.post(body.run, {
@@ -112,7 +108,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
     case "verifier": {
       if (!isText(body.run)) throw refusal("run is required.");
       if (!isText(body.verifierDir)) throw refusal("verifierDir is required.");
-      const changes = { command: text("command"), device: text("device"), holdoutScope: text("holdoutScope"), changelog: text("changelog"), invariants: limits(body.invariants) };
+      const changes = { command: text("command"), device: text("device"), changelog: text("changelog"), invariants: limits(body.invariants) };
       return { run: runner.tighten(body.run, body.verifierDir, Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined))) };
     }
     case "promote": {

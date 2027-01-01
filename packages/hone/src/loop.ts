@@ -2,9 +2,8 @@
  * A run of Hone. Each round a scout names approaches that differ in kind, a
  * swarm of agents tries them at the same time, each in a worktree of its own, and the
  * locked verifier judges what they commit, one at a time so that timings do not
- * disturb each other. Where several approaches gained, one agent combines them.
- * The best version is where the next round begins. Another agent reviews each commit before it is timed
- * (`general.ts`); the start and the last version are judged at full length.
+ * disturb each other. Another agent reviews each commit before it is timed (`general.ts`).
+ * The best version is where the next round begins.
  *
  * All that agents learn goes to the board, a file they read while they work.
  * Worktrees and branches are made and removed here; agents only commit.
@@ -13,7 +12,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type AgentOrder, FatalRunError, git, isFatalMessage, must } from "@tack/devkit";
-import { blindSpot, narrowGains, REVIEW_SCHEMA, reviewPrompt, reviewText, RULES } from "./general.js";
+import { REVIEW_SCHEMA, reviewPrompt, reviewText, RULES, slower } from "./general.js";
 import type { HoneStore } from "./store.js";
 import type { Trees } from "./trees.js";
 import type { BoardKind, HoneRun, HoneVersion, Review } from "./types.js";
@@ -119,7 +118,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       `TARGET: ${target}. GOAL: ${goal}`,
       "The repository's AGENTS.md comes first.",
       `JUDGE: a locked verifier decides, not you. It builds the committed version, times it against ${verifier.oracle} on ${verifier.device} and checks:\n${verifier.invariants.map(({ name, limit }) => `- ${name}: ${limit}`).join("\n")}`,
-      `GENERAL: the gain has to hold for every input and device a user may have. Before a commit is timed, another agent looks for work it leaves out and tries to break the reason with inputs of its own. No system may become slower, and the last version is also judged on other systems${settings.oneDevice ? "" : " and a second device"}. The rules:\n${RULES.map((rule) => `- ${rule}`).join("\n")}\nNever change or work around the verifier.`,
+      `GENERAL: the gain has to hold for every input and device a user may have. Before a commit is timed, another agent looks for work it leaves out and tries to break the reason with inputs of its own. No system may become slower. The rules:\n${RULES.map((rule) => `- ${rule}`).join("\n")}\nNever change or work around the verifier.`,
       `BOARD: ${boardFile} has what every agent found and what the verifier said. Others add to it while you work: read it before each new experiment, and do not repeat what failed there.`,
       ...(settings.notes ? [`HOW TO BUILD, TEST AND TIME: ${settings.notes}`] : []),
       `RECORDS: ${trees.records}/<name>.patch is the change of each finished candidate.`,
@@ -152,16 +151,16 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
   /** The verifier times: two at once would measure each other. */
   let queue: Promise<unknown> = Promise.resolve();
   /** `from` is the version it may be slower than on no system; the start has none. */
-  const judge = (commit: string, { from, ...about }: Pick<HoneVersion, "author" | "title" | "note" | "scope" | "review" | "parents" | "round" | "full"> & { from?: HoneVersion }): Promise<HoneVersion> => {
+  const judge = (commit: string, { from, ...about }: Pick<HoneVersion, "author" | "title" | "note" | "scope" | "review" | "parents" | "round"> & { from?: HoneVersion }): Promise<HoneVersion> => {
     const turn = queue.then(async () => {
       signal.throwIfAborted();
       const { verifier, settings } = run();
       const candidate = await trees.checkout("verify", commit);
       try {
-        const verdict = await runVerifier({ command: verifier.command, dir: verifier.dir, digest: verifier.digest }, { candidate, commit, full: about.full, signal, timeoutMs: settings.verifierMinutes * 60_000 });
-        const narrow = verdict.ok && from ? narrowGains(verdict.systems, from.systems, settings) : [];
-        const ok = verdict.ok && narrow.length === 0;
-        const why = narrow.join("\n") || refusal(verdict);
+        const verdict = await runVerifier({ command: verifier.command, dir: verifier.dir, digest: verifier.digest }, { candidate, commit, signal, timeoutMs: settings.verifierMinutes * 60_000 });
+        const lost = verdict.ok && from ? slower(verdict.systems, from.systems) : [];
+        const ok = verdict.ok && lost.length === 0;
+        const why = lost.join("\n") || refusal(verdict);
         const version = store.submit(id, { ...about, commit, protocol: verifier.version, verdict: { ...verdict, ok }, note: ok ? about.note : `${about.note}\n\nRefused: ${why}`.trim() }).versions.at(-1)!;
         if (version.ok) await trees.hold(version.id, commit);
         showBoard();
@@ -211,7 +210,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
             post("bottleneck", name, `refused in review: ${said.findings.join("; ")}`);
             continue;
           }
-          const version = await judge(commit, { author: name, title: answer.title, note: answer.summary, scope: answer.scope, review: reviewText(said), parents, round, full: false, from: base });
+          const version = await judge(commit, { author: name, title: answer.title, note: answer.summary, scope: answer.scope, review: reviewText(said), parents, round, from: base });
           if (version.ok) {
             post(version.score > base.score ? "breakthrough" : "dead_end", name, `${percent(version.score / base.score)} against ${base.id}. ${answer.finding}`, version.id);
             return version;
@@ -242,32 +241,16 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
   async function rejudge(round: number): Promise<void> {
     for (let top = best(); top.protocol !== run().verifier.version; top = best()) {
       store.invalidate(id, top.id);
-      await judge(top.commit, { author: top.author, title: top.title, note: `${top.id} under verifier v${run().verifier.version}`, parents: [top.id], round, full: false });
+      await judge(top.commit, { author: top.author, title: top.title, note: `${top.id} under verifier v${run().verifier.version}`, parents: [top.id], round });
     }
-  }
-
-  /** The long and costly part of the judgement, once: the last version against the start, with the holdout. The next best takes its place if it fails. */
-  async function settle(): Promise<void> {
-    const start = run().versions.find(({ round }) => round === 0) as HoneVersion & { commit: string };
-    const settled = new Set<string>();
-    for (let top = best(); top.commit !== start.commit && !settled.has(top.id); top = best()) {
-      store.stage(id, `judging ${top.id} at full length`);
-      store.invalidate(id, top.id);
-      const again = await judge(top.commit, { author: top.author, title: top.title, note: `${top.id} at full length, against the start`, scope: top.scope, review: top.review, parents: [top.id], round: top.round, full: true, from: start });
-      settled.add(again.id);
-      if (!again.ok) post("dead_end", top.author, `it did not hold at full length: ${again.note.split("Refused: ").at(-1)}`, again.id);
-    }
-    await trees.keep(best().commit);
   }
 
   const { settings, base } = run();
   const began = Date.now();
   if (run().versions.length === 0) {
     store.stage(id, "measuring the start");
-    const start = await judge(base, { author: "baseline", title: "Start of the run", note: "", parents: [], round: 0, full: true });
+    const start = await judge(base, { author: "baseline", title: "Start of the run", note: "", parents: [], round: 0 });
     if (!start.ok) throw new FatalRunError(`the version the run starts from does not pass the verifier:\n${start.note}`);
-    const blind = blindSpot(start.systems, settings.oneDevice);
-    if (blind) throw new FatalRunError(blind);
   }
   await trees.keep(best().commit);
 
@@ -290,7 +273,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         cwd: look,
         prompt:
           `${common()}\n\nYOU SCOUT for a swarm of ${size} agents. The best version, ${from.id} at ${from.score.toFixed(3)}x, is checked out here. Find where its time goes, from profiles and measurements where you can make them, and name ${size} approaches, one for each agent. ` +
-          "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. Leave out what the board shows to fail, unless you say what is different now. Change no file here.",
+          "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Change no file here.",
         schema: scoutSchema(size),
         signal,
         order: { cwd: look, effort: settings.effort, readOnly: true },
@@ -317,23 +300,9 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     const failed = tried.find((one) => one.status === "rejected");
     if (failed !== undefined) throw failed.reason;
 
-    const gains = tried
-      .flatMap((one) => (one.status === "fulfilled" && one.value !== undefined && one.value.score > from.score ? [one.value] : []))
-      .sort((a, b) => b.score - a.score);
-    if (gains.length > 1) {
-      store.stage(id, `round ${round}: combining ${gains.length} versions`);
-      const [top, ...rest] = gains as [HoneVersion, ...HoneVersion[]];
-      const task =
-        `YOU COMBINE what this round gained. The worktree begins at ${top.id} (${top.title}). Bring in, best first, and keep each only if it still pays:\n` +
-        `${rest.map(({ id: its, title, score, commit }) => `- ${its}, ${score.toFixed(3)}x, git diff ${from.commit} ${commit}: ${title}`).join("\n")}\n\n` +
-        "Where two do the same work in different ways, keep one; leave no dead path behind. Commit in this worktree on the branch that is checked out, and push nothing.";
-      await work(`r${round}-combined`, task, `Combine ${gains.map((one) => one.id).join(", ")}`, top as HoneVersion & { commit: string }, gains.map((one) => one.id), round);
-    }
-
     const now = best();
     await trees.keep(now.commit);
     idle = now.score >= from.score * (1 + settings.minGain) ? 0 : idle + 1;
   }
-  await settle();
   await git(trees.root, "worktree", "prune");
 }

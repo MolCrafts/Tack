@@ -16,9 +16,6 @@ export const honePath = (): string => join(resolveTackHome(process.env), "hone",
 export const geomean = (systems: readonly Pick<SystemScore, "ratio">[]): number =>
   Math.exp(systems.reduce((sum, { ratio }) => sum + Math.log(ratio), 0) / systems.length);
 
-/** The holdout does not count; the verifier gives at least one system that does. */
-export const scoreOf = (systems: readonly SystemScore[]): number => geomean(systems.filter(({ holdout }) => !holdout));
-
 /** Recompute frontier flags, best score, and baseline from the ordered version list. */
 export function recomputeFrontier(run: HoneRun): HoneRun {
   let best = 0;
@@ -48,7 +45,7 @@ export interface CreateRunInput extends Pick<HoneRun, "id" | "target" | "goal" |
 }
 
 /** What the verifier said of a commit: the only way a version comes into a run. */
-export interface SubmitVersionInput extends Pick<HoneVersion, "author" | "title" | "note" | "parents" | "round" | "protocol" | "full" | "scope" | "review"> {
+export interface SubmitVersionInput extends Pick<HoneVersion, "author" | "title" | "note" | "parents" | "round" | "protocol" | "scope" | "review"> {
   commit: string;
   verdict: VerifierVerdict;
 }
@@ -131,7 +128,7 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
         ...input,
         id: `v${run.versions.length}`,
         hours: hoursOf(run),
-        score: systems.length > 0 ? scoreOf(systems) : 0,
+        score: systems.length > 0 ? geomean(systems) : 0,
         ok,
         frontier: false,
         marginPct: Math.round(Math.max(0, ...checks.map(({ marginPct }) => marginPct))),

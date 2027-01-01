@@ -32,7 +32,6 @@ const BOARD_KINDS = [
   { id: "breakthrough", label: "Breakthrough", tone: "done" },
   { id: "dead_end", label: "Dead end", tone: "failed" },
   { id: "bottleneck", label: "Bottleneck", tone: "waiting" },
-  { id: "combined", label: "Combined", tone: "working" },
 ];
 
 const kindMeta = (kind) => BOARD_KINDS.find((k) => k.id === kind) ?? { label: kind, tone: "neutral" };
@@ -249,7 +248,6 @@ function TightenVerifierSheet({ run, close, refresh }) {
         run: run.id,
         verifierDir: val("verifierDir"),
         changelog: val("changelog") || undefined,
-        holdoutScope: val("holdoutScope") || undefined,
       },
       () => close(),
     );
@@ -265,10 +263,6 @@ function TightenVerifierSheet({ run, close, refresh }) {
           <label>
             Directory of the stricter verifier (copied and locked; it judges the best version again)
             <Field name="verifierDir" required />
-          </label>
-          <label>
-            Holdout scope (optional)
-            <Field name="holdoutScope" defaultValue={run.verifier.holdoutScope ?? ""} />
           </label>
           {error && <ErrorBar message={error} />}
           <button type="submit" className="tv-primary" disabled={busy}>
@@ -1056,12 +1050,6 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                           <div className="hn-kv">
                             <span className="hn-kv-k">Command</span>
                             <span className="hn-kv-v tv-mono">{run.verifier.command}</span>
-                          </div>
-                        )}
-                        {run.verifier.holdoutScope && (
-                          <div className="hn-kv">
-                            <span className="hn-kv-k">Undisclosed holdout</span>
-                            <span className="hn-kv-v">{run.verifier.holdoutScope}</span>
                           </div>
                         )}
                         {run.verifier.changelog && (
