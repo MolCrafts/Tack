@@ -18,6 +18,7 @@ export interface ClusterStatus {
   /** What molq gives out of it, where molq knows: how big it is. */
   cpus?: number;
   memoryGib?: number;
+  gpus?: number;
 }
 
 /** Asks how big the clusters are and what is on them now. */
@@ -66,6 +67,16 @@ export function nextSize({ size, limit, served, lost, finished, finishedBefore, 
   // Quickly up to where it was never crowded, and one at a time near the size at which it was.
   const up = Math.ceil(size * (crowded === undefined ? 1.25 : 1.1));
   return Math.min(crowded !== undefined && up > crowded * 0.85 ? Math.max(size + 1, Math.floor(crowded * 0.85)) : up, limit);
+}
+
+/**
+ * The clusters for an item: with GPUs where it needs one, else without, so that no GPU is taken, or its machine opened, for work
+ * on the CPU alone. That goes to a GPU machine only when no other answers. One that does not say what it has counts as either.
+ */
+export function suited(clusters: readonly string[], load: ReadonlyMap<string, ClusterStatus>, gpu: boolean): readonly string[] {
+  const fit = clusters.filter((name) => { const gpus = load.get(name)?.gpus; return gpus === undefined || gpus > 0 === gpu; });
+  const open = (name: string) => load.get(name)?.open !== false;
+  return fit.length === 0 || (!gpu && !fit.some(open) && clusters.some(open)) ? clusters : fit;
 }
 
 /** The cluster an item runs on: the one it had, whose builds are there, as long as that is open; else the open one with the least on it for its size. */

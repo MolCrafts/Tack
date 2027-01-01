@@ -152,7 +152,7 @@ export function apply(ctx: Context, row: Partial<WorkflowsConfig>): void {
     if (backlog !== local) steps.log(`backlog: ${backlog.name}`);
     /** What is on the clusters now, and how big they are; one that does not answer is not open. */
     const clusterLoad = async (): Promise<Record<string, ClusterStatus>> => {
-      const sizes = await machine.capacities().catch(() => new Map<string, { cpus: number; memoryGib?: number }>());
+      const sizes = await machine.capacities().catch(() => new Map<string, { cpus: number; gpus: number; memoryGib?: number }>());
       return Object.fromEntries(await Promise.all(clusters.map(async (cluster) => {
         const [running, queued, open] = await Promise.all([machine.jobs(cluster, "running"), machine.jobs(cluster, "queued"), true]).catch(() => [0, 0, false] as const);
         return [cluster, { running, queued, open, ...(open && sizes.get(cluster)) }] as const;

@@ -3,6 +3,9 @@
  * is taken first, as much as this run has room for. When nothing waits, one
  * run at a time takes a census, for everybody: one agent for each area, all at
  * once, and every gap they find goes on the backlog, however many that are.
+ *
+ * A run with `areas` takes the cards of those areas only. The others stay for
+ * a run that has theirs, like cards for a backend this one lacks.
  */
 import type { Entry } from "../backlog/backlog.js";
 import type { Lifecycle } from "./lifecycle.js";
@@ -17,12 +20,27 @@ const PATIENCE = 10;
 
 export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => number) {
   const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, there, needed, demand, repository, branch, usableNames, wake } = run;
-  const { areas, tooling, maxWaves, stallWaves } = settings;
+  const { areas, byArea, tooling, maxWaves, stallWaves } = settings;
   let looked = 0;
-  let elsewhere = 0;
+  let staying = "";
 
   /** Whether this run has every backend the item must deliver: one for a card it lacks waits for a run that has it. */
   const fits = ({ backends = [] }: Item): boolean => backends.every((name) => name === "cpu" || usableNames.includes(name));
+
+  /** The area of this run that a card names, by its id or its name as people write them. */
+  const areaNamed = (named: string): string | undefined => areas.find((area) => [area.id, area.name].some((one) => one.toLowerCase() === named.toLowerCase()))?.id;
+
+  /** Says what waits there and is not for this run, once until that changes. */
+  function tellStaying(unfit: number, others: number, nameless: number): void {
+    const parts = [
+      unfit > 0 && `${unfit} are for backends this run does not have (it has ${usableNames.join(", ")})`,
+      others > 0 && `${others} are of other areas than this run's (${areas.map(({ id }) => id).join(", ")})`,
+      nameless > 0 && `${nameless} name no area (a line "Area: <id>" on the card does)`,
+    ].filter(Boolean);
+    const now = parts.join("; ");
+    if (now !== "" && now !== staying) log(`backlog: of the waiting items ${now}; they stay there`);
+    staying = now;
+  }
 
   /** Takes as many as there is room for; returns their slugs. */
   function fill(items: readonly Item[]): string[] {
@@ -54,10 +72,10 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
     const entries = await demand.list();
     await learn(entries);
     const open = entries.filter(({ item, state: its }) => its === "open" && !taken.has(item.slug)).map(({ item }) => item);
-    const free = open.filter(fits);
-    const unfit = open.length - free.length;
-    if (unfit > 0 && unfit !== elsewhere) log(`backlog: ${unfit} waiting items are for backends this run does not have (it has ${usableNames.join(", ")}); they stay there`);
-    elsewhere = unfit;
+    const ours = byArea ? open.flatMap((item) => { const area = areaNamed(item.area ?? ""); return area === undefined ? [] : [{ ...item, area }]; }) : open;
+    const free = ours.filter(fits);
+    const nameless = byArea ? open.filter(({ area }) => !area).length : 0;
+    tellStaying(ours.length - free.length, open.length - ours.length - nameless, nameless);
     // What an item builds on must be in this tree, or come with it.
     const here = there();
     const comes = new Set([...taken, ...free.map(({ slug }) => slug)]);

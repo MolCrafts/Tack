@@ -246,6 +246,8 @@ export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Chec
     verified,
     sharedFiles,
     areas,
+    /** The person named them: a shared backlog gives this run only the cards of these. `areas` itself may grow in any run. */
+    byArea: areas.length > 0,
     /** What has a lead and a brief of its own: each area, or the target as a whole. */
     fields: areas.length > 0 ? areas : [{ id: targetSlug.replace(/^-+/, "") || "target", name: target }],
     maxAgents: a.max_agents == null ? Infinity : within(a.max_agents, 16),
