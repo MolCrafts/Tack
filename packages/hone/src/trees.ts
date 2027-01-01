@@ -14,6 +14,9 @@ const plain = (name: string): boolean => /^[a-z0-9][a-z0-9-]{0,59}$/.test(name);
 
 export const runKey = (id: string): string => id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+/** Where the records of a run are, whether it still has them or not. */
+export const recordsOf = (root: string, id: string): string => join(root, ".tack", "hone", "runs", runKey(id));
+
 export class Trees {
   readonly root: string;
   readonly records: string;

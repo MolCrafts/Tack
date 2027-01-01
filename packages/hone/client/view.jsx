@@ -30,8 +30,11 @@ const STATUS_BADGE = {
 const fmtSpeed = (n) => `${Number(n ?? 0).toFixed(n < 1 ? 3 : 2)}×`;
 const fmtChange = (x) => `${x < 0 ? "−" : "+"}${Math.abs(x * 100).toFixed(1)}%`;
 
-/** What the version tried, from the name of its agent ("r1-2-pair-parameters"). */
-const nameOf = ({ author }) => (author === "baseline" ? "Start" : author.replace(/^r\d+-\d+-/, "").replaceAll("-", " "));
+/** What an agent tries, from its name ("r1-2-pair-parameters"). */
+const plain = (agent) => agent.replace(/^r\d+-\d+-/, "").replaceAll("-", " ");
+const nameOf = ({ author }) => (author === "baseline" ? "Start" : plain(author));
+const whoOf = (agent) => (agent.startsWith("scout-") ? "scout" : agent.startsWith("review-") ? `review: ${plain(agent.slice(7))}` : plain(agent));
+const timeOf = (at) => new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 const changeFrom = (version, { name, ratio }) => {
   const before = version.systems.find((sys) => sys.name === name);
@@ -415,6 +418,20 @@ function SpeedChart({ run, selectedId, onSelect }) {
   );
 }
 
+function WorkLog({ lines }) {
+  return (
+    <div className="hn-card hn-log" role="log" aria-label="What the agents do">
+      {lines.map((line, i) => (
+        <div key={`${line.at} ${i}`} className="hn-log-line">
+          <span className="tv-mono tv-meta">{timeOf(line.at)}</span>
+          <b>{whoOf(line.agent)}</b>
+          <span>{line.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function View({ sessionId, revision, tabActions, full, toggle, back, chat }) {
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [screen, setScreen] = useState("speed");
@@ -570,6 +587,8 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                       <SpeedChart run={run} selectedId={inspectedVersion?.id ?? null} onSelect={(id) => setSheet({ type: "version", id })} />
                     </div>
                   ))}
+
+                {screen === "speed" && detail.data.log.length > 0 && <WorkLog lines={detail.data.log} />}
 
                 {screen === "verifier" && (
                   <>

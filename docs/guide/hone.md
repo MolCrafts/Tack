@@ -84,6 +84,6 @@ Everything is in the project's `.tack/hone/`:
 | Where | What |
 | --- | --- |
 | `worktrees/<run>/` | one worktree per agent, removed with its branch when the agent ends; all of them when the run ends, is stopped, or was cut off |
-| `runs/<run>/` | the locked verifier, `board.md`, and `<name>.patch`: the change of every candidate, uncommitted work included; [30 days](usage.md#disk) |
+| `runs/<run>/` | the locked verifier, `board.md`, `log.jsonl` (what the agents said while they worked; the panel shows it), and `<name>.patch`: the change of every candidate, uncommitted work included; [30 days](usage.md#disk) |
 
 The list of runs is `$TACK_HOME/hone/runs.json`.

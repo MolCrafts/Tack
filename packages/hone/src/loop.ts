@@ -10,8 +10,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type AgentOrder, FatalRunError, git, isFatalMessage, must } from "@tack/devkit";
+import { type AgentEvent, type AgentOrder, FatalRunError, git, isFatalMessage, must } from "@tack/devkit";
 import { better, ratios, REVIEW_SCHEMA, reviewPrompt, reviewText, RULES, slower, speeds } from "./general.js";
+import { addLog } from "./log.js";
 import type { HoneStore } from "./store.js";
 import type { Trees } from "./trees.js";
 import type { BoardKind, HoneRun, HoneVersion, Review } from "./types.js";
@@ -99,8 +100,14 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
   const run = (): HoneRun => store.get(id)!;
   const boardFile = join(trees.records, "board.md");
   const showBoard = () => writeFileSync(boardFile, boardText(run()));
-  const post = (kind: BoardKind, agent: string, text: string, version?: string) => {
+  const log = (agent: string, text: string) => addLog(trees.records, agent, text);
+  /** What an agent says while it works; its answer, which is JSON, is told once it was judged. */
+  const hear = (agent: string) => ({ type, text }: AgentEvent): void => {
+    if (type === "message" && text && !text.startsWith("{")) log(agent, text);
+  };
+  const post = (kind: BoardKind, agent: string, text: string, version?: string, said = text) => {
     store.post(id, { kind, agent, text, version });
+    log(agent, said);
     showBoard();
   };
   const best = (): HoneVersion & { commit: string } => {
@@ -133,7 +140,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       prompt: reviewPrompt({ goal, from, commit, scope }),
       schema: REVIEW_SCHEMA,
       signal: AbortSignal.any([signal, AbortSignal.timeout(settings.agentMinutes * 60_000)]),
-      order: { cwd, effort: settings.effort },
+      order: { cwd, effort: settings.effort, heard: hear(`review-${name}`) },
     };
     try {
       return (await ask(task).catch((error: unknown) => {
@@ -175,6 +182,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     const { settings } = run();
     const path = await trees.open(name, base.commit);
     store.active(id, 1);
+    log(name, title);
     try {
       let conversation: string | undefined;
       let wrong: string | undefined;
@@ -189,6 +197,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           order: {
             cwd: path,
             effort: settings.effort,
+            heard: hear(name),
             started: (its) => (conversation = its),
             ...(say && conversation !== undefined && { resume: { conversation, say } }),
           },
@@ -217,7 +226,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           const version = await submit(commit, verdict, { ...about, review: said && reviewText(said) });
           if (version.ok) {
             const gains = ratios(version.systems, base.systems).map((its) => `${its.name} ${percent(its.change)}`);
-            post(gained ? "breakthrough" : "dead_end", name, `${gains.join(", ")} against ${base.id}. ${answer.finding}`, version.id);
+            post(gained ? "breakthrough" : "dead_end", name, `${gains.join(", ")} against ${base.id}. ${answer.finding}`, version.id, gains.join(", "));
             return version;
           }
           wrong = `The verifier refused ${commit.slice(0, 12)}:\n${version.note}`;
@@ -282,7 +291,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           "A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),
         signal,
-        order: { cwd: look, effort: run().settings.effort },
+        order: { cwd: look, effort: run().settings.effort, heard: hear(`scout-r${round}`) },
       })) as { bottleneck: string; approaches: Approach[] };
       post("bottleneck", `scout-r${round}`, plan.bottleneck);
       approaches = plan.approaches.slice(0, size);

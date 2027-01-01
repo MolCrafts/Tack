@@ -1,13 +1,15 @@
 /**
  * The Hone panel's HTTP API (`/api/tack/hone`) on DSH Connection's authenticated
- * owner routes. GET lists runs (or returns one run with `?run=`); POST starts
- * runs, posts to the board, locks a stricter verifier, promotes a version, and
+ * owner routes. GET lists runs (or returns one run and its log with `?run=`); POST starts
+ * runs, locks a stricter verifier, promotes a version, and
  * pauses, resumes, ends or stops runs. Versions come from the verifier alone.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { openSession, projectRoot, sessionCwd, sessionExists, type SessionHost } from "@tack/devkit";
+import { readLog } from "./log.js";
 import type { Runner } from "./runner.js";
 import type { HoneStore } from "./store.js";
+import { recordsOf } from "./trees.js";
 import type { VerifierProtocol } from "./types.js";
 
 export const HONE_API = "/api/tack/hone";
@@ -129,7 +131,7 @@ export async function honeRequest(deps: HoneWebDeps, request: Request): Promise<
     if (id !== null) {
       const run = deps.store.get(id);
       if (!run) throw refusal(`Hone run "${id}" not found.`, 404);
-      return Response.json({ run }, { headers });
+      return Response.json({ run, log: readLog(recordsOf(run.cwd, run.id)) }, { headers });
     }
     const session = searchParams.get("session");
     return Response.json(

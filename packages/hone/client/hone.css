@@ -320,6 +320,41 @@
   text-overflow: ellipsis;
 }
 
+/* What the agents say, newest first */
+.tv .hn-log {
+  max-height: 26rem;
+  overflow: auto;
+  gap: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.tv .hn-log-line {
+  display: grid;
+  grid-template-columns: auto 11rem minmax(0, 1fr);
+  gap: 12px;
+  padding: 7px 0;
+  border-top: var(--edge);
+}
+
+.tv .hn-log-line:first-child {
+  border-top: 0;
+}
+
+.tv .hn-log-line b {
+  font-weight: 600;
+}
+
+@container hn-page (max-width: 44rem) {
+  .tv .hn-log-line {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .tv .hn-log-line > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Bar rows */
 .tv .hn-bars {
   display: flex;

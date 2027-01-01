@@ -51,7 +51,7 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
   writeFileSync(join(verifier, "verify.cjs"), VERIFY);
 
   const asked: Asked[] = [];
-  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; effort?: string } | undefined;
+  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; heard?(event: { type: string; text?: string }): void; effort?: string } | undefined;
   const services: Record<string, unknown> = {
     sessionController: { resolveAgent: async () => ({ agent: {} }) },
     subagents: {
@@ -60,6 +60,7 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
         assertObjectJsonSchema(request.outputSchema);
         const its = order(label)!;
         its.started?.(`talk-${label}`);
+        for (const event of [{ type: "alive" }, { type: "command", text: "rg x" }, { type: "message", text: `reading for ${label.replace(/ \w+$/, "")}` }, { type: "message", text: '{"status":"ready"}' }]) its.heard?.(event);
         const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say, effort: its.effort };
         asked.push(one);
         const commit = (engine: object, judge = true) => {
@@ -385,6 +386,26 @@ describe("its API", () => {
     const { run } = (await response.json()) as { run: { id: string; sessionId: string } };
     expect(run.sessionId).toBe("s");
     await w.end(run.id);
+  });
+
+  it("tells what each agent says and what became of it, newest first", async () => {
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      commit({ speed: 1.2, error: 20 });
+      return ready("lists");
+    });
+    const { id } = await w.begin({ agents: 1 });
+    await w.end(id);
+    const response = await honeRequest({ store: w.store, runner: w.runner, provider: "codex", get: w.get }, new Request(`http://local/api/tack/hone?run=${encodeURIComponent(id)}`));
+    const { log } = (await response.json()) as { log: { agent: string; text: string }[] };
+    expect(log.map(({ agent, text }) => `${agent}: ${text}`)).toEqual([
+      "r1-1-lists: a +20.0%",
+      "review-r1-1-lists: reading for review-r1-1-lists",
+      "r1-1-lists: reading for r1-1-lists",
+      "r1-1-lists: lists",
+      "scout-r1: pairs take 80%",
+      "scout-r1: reading for scout-r1",
+    ]);
   });
 
   it("holds each system against itself: none pays for another", () => {
