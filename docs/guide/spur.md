@@ -413,7 +413,7 @@ go into the target branch at once, with the complete tests after that:
 - *Combined.* As branches become green, Tack puts each on the target branch's newest commit and combines them two by two, all pairs at
   once, until one piece is left. This is git alone, in its own store: no worktree, no check, no agent. Each branch keeps a
   merge commit of its own, so one can still be taken out later.
-- *Conflicts.* Where two conflict, the larger goes on, and an agent settles the smaller onto it where git stopped, in a worktree made for that. It builds and tests nothing, and no item is written or reviewed again for it. Git remembers how a conflict was settled
+- *Conflicts.* Where two conflict, the larger goes on, and an agent settles the smaller onto it where git stopped, in a worktree made for that. It builds and tests nothing, and no item is written or reviewed again for it. Where the two ask for opposite things, what is in already stays, and the log says what the other gave up. Git remembers how a conflict was settled
   and settles the same one by itself the next time.
 - *Lists everybody adds to.* Where two branches only added lines at the same place of one of the
   `shared_files`, Tack keeps both additions without an agent.
@@ -422,8 +422,9 @@ go into the target branch at once, with the complete tests after that:
   target branch at; `TACK_CPUS` and `TACK_MEMORY_GIB` are what a job of it should ask for. For spur to learn from it, its job
   begins with `trap 'echo "SPUR_USE wall_s=$SECONDS"; times' EXIT` and the command prints those three lines. Exit code 0 lets it in.
 - *When the check fails*, an agent mends the cause on the combined piece, whoever brought it, and the check runs again. No branch goes back.
-- *When agents do not get there* three times in a row, each branch of the piece goes in by itself. Only one that fails three more times alone
-  goes back to its author.
+- *When agents do not get there* three times in a row on a conflict, each branch of the smaller side is put onto the whole by itself, so that
+  only the one that has the conflict stays behind; after three more it goes back to its author. A piece the check still fails on after eight
+  repairs is taken apart, and its branches go in one at a time.
 - *Not possible just then.* When git does not move the target branch (its checkout has changes
   in the way, say), or it moved during three checks in a row, merging pauses: the log and
   the waiting items say why. It is tried again when that checkout changes, and every 15
