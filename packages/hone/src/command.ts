@@ -8,8 +8,8 @@ import { HONE_API } from "./web.js";
 
 const USAGE = `Usage: tack hone <command> [options]
 
-A swarm makes one component faster. Each round several agents try different
-approaches at the same time, each in its own worktree under .tack/hone/; a
+Makes one component faster. Each round one agent removes the bottleneck, or several
+try different ways at the same time if it is uncertain which is right, each in its own worktree under .tack/hone/; a
 locked verifier judges speed and accuracy; the best version goes on. The
 result is the branch hone/<run>/best. Nothing is merged or pushed.
 
@@ -18,7 +18,7 @@ Commands:
   start <target> --verifier-dir <dir> --verifier <command> [options]
       --args-file <file>        JSON with any of the arguments of a run; options win
       --goal --oracle --device --notes --base --provider --effort <text>
-      --agents <n>              approaches tried at the same time (4)
+      --agents <n>              most approaches tried at the same time (4)
       --rounds <n> --hours <h>  limits of the run (6 rounds, 24 hours)
       --session <id>            join this session instead of a new one
   status <run>                  where it stands, its versions and newest findings

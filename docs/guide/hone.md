@@ -1,8 +1,8 @@
 # Hone
 
-Hone makes one component faster without losing accuracy. A swarm of agents
-tries different approaches at the same time, and a verifier that no agent can
-change judges each one. The design follows
+Hone makes one component faster without losing accuracy. Agents change the
+code, several at the same time where it is uncertain which way is right, and a verifier that no agent can
+change judges each version. The design follows
 [arXiv:2612.15283](https://arxiv.org/abs/2612.15283).
 
 ```sh
@@ -18,8 +18,8 @@ starts a run with the tool `hone_run`.
 
 1. The verifier judges the commit the run begins at. If that does not pass,
    the run ends.
-2. Each round a scout, in a checkout that is thrown away, finds where the time goes and names as many
-   approaches as there are agents. They have to differ in kind.
+2. Each round a scout, in a checkout that is thrown away, finds where the time goes and names what to do:
+   one approach if that is clear. Only if it cannot tell which way is right does it name several, up to `--agents`.
 3. Each agent tries one approach in its own worktree and commits. All read and
    fill one board: what worked, what failed, what the verifier said.
 4. The agent runs the verifier on its final commit, once (`judge.sh` in the run's records). Hone takes that

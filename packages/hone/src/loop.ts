@@ -1,6 +1,6 @@
 /**
- * A run of Hone. Each round a scout names approaches that differ in kind, a
- * swarm of agents tries them at the same time, each in a worktree of its own, and each
+ * A run of Hone. Each round a scout names what to do: one approach if that is clear, several if only
+ * trying shows which is right. Agents try them at the same time, each in a worktree of its own, and each
  * runs the locked verifier on its commit once. Another agent reads the change if it gained (`general.ts`).
  * The best version is where the next round begins.
  *
@@ -60,7 +60,7 @@ export const scoutSchema = (most: number) =>
     bottleneck: string("where the time goes now, with the numbers that show it"),
     approaches: {
       type: "array",
-      description: `${most} approaches, one for each agent`,
+      description: `one if it is clear what to do; more, up to ${most}, only if you cannot tell which of them is right`,
       items: object({
         slug: string("short name: lower-case letters, digits and hyphens"),
         title: string("the approach in one line"),
@@ -277,8 +277,9 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         label: `scout-r${round}`,
         cwd: look,
         prompt:
-          `${common()}\n\nYOU SCOUT for a swarm of ${size} agents. The best version, ${from.id} (${speeds(from.systems)}), is checked out here. Find where its time goes, from profiles and measurements where you can make them, and name ${size} approaches, one for each agent. ` +
-          "They are tried at the same time and independently, so let them differ in kind: another algorithm, another split of the work, another data layout, another way to run on the device; not one idea with different constants. Include at least one that is bold. A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
+          `${common()}\n\nYOU SCOUT. The best version, ${from.id} (${speeds(from.systems)}), is checked out here. Find where its time goes, from profiles and measurements where you can make them, and say what to do about it. ` +
+          `Name ONE approach if the bottleneck and the change it needs are clear; one approach may hold several changes that you are sure of. Name more, up to ${size}, only if you really cannot tell which way is right and only trying them shows it: each gets an agent of its own, they start at the same time, and the best one goes on. Then let them be different answers to the same question, not one idea with different constants, and say in each what makes it uncertain. ` +
+          "A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),
         signal,
         order: { cwd: look, effort: run().settings.effort },
@@ -290,7 +291,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       await trees.close(look);
     }
 
-    store.stage(id, `round ${round}: ${approaches.length} agents at work`, round);
+    store.stage(id, `round ${round}: ${approaches.length} ${approaches.length === 1 ? "agent" : "agents"} at work`, round);
     const all = approaches.map(({ title }) => title);
     const tried = await Promise.allSettled(
       approaches.map(({ slug, title, idea, expected }, index) => {
@@ -298,7 +299,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
         const others = all.filter((_, other) => other !== index);
         const task =
           `YOU TRY ONE APPROACH, in this worktree, which begins at ${from.id}: ${title}\n${idea}\nExpected: ${expected}\n\n` +
-          `Others try these at the same time; leave them alone: ${others.join("; ") || "none"}.\n\n` +
+          (others.length > 0 ? `Others try these at the same time; leave them alone: ${others.join("; ")}.\n\n` : "") +
           "Measure the start first, then change, measure and test until it pays or is shown not to. Keep only what pays. Commit in this worktree on the branch that is checked out; make no other worktree or branch, and push nothing.";
         return work(name, task, title, from, [from.id], round);
       }),

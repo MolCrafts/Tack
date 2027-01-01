@@ -40,7 +40,7 @@ export function apply(ctx: Context, row: Partial<HoneConfig> = {}): void {
   const startTool = defineTool({
     name: "hone_run",
     description:
-      "Make one component faster with a swarm: each round several agents try different approaches at the same time, each in its own git worktree, a locked verifier judges speed and accuracy, and the best goes on. Runs in the background; the result is a branch hone/<run>/best, nothing is merged.",
+      "Make one component faster: each round an agent finds the bottleneck and another removes it, or several try different ways at the same time if it is uncertain which is right, each in its own git worktree, a locked verifier judges speed and accuracy, and the best goes on. Runs in the background; the result is a branch hone/<run>/best, nothing is merged.",
     parameters: {
       target: { type: "string", description: "Component to optimize (e.g. md/engine, potential/lj-cuda)." },
       goal: { type: "string", description: "Objective and constraints." },
