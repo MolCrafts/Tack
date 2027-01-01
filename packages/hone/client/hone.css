@@ -216,68 +216,10 @@
   text-decoration: underline;
 }
 
-/* Series palette for multi-system frontier curves (zero literal colours) */
-.tv .hn-s0 { --series: var(--tack-success); }
-.tv .hn-s1 { --series: var(--tack-warning); }
-.tv .hn-s2 { --series: color-mix(in srgb, var(--tack-accent) 55%, var(--tack-danger)); }
-.tv .hn-s3 { --series: color-mix(in srgb, var(--tack-accent) 50%, var(--tack-success)); }
-.tv .hn-s4 { --series: var(--tack-danger); }
-.tv .hn-s5 { --series: var(--tack-step-research); }
-.tv .hn-s-geo { --series: var(--tack-accent); }
-
-/* Frontier chart & legend */
-.tv .hn-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tv .hn-legend-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: var(--edge);
-  background: var(--tack-canvas);
-  color: var(--tack-ink);
-  font: inherit;
-  font-size: 0.75rem;
-  cursor: pointer;
-  transition: opacity 140ms ease, border-color 140ms ease, background 140ms ease;
-}
-
-.tv .hn-legend-btn[data-active="true"] {
-  border-color: var(--series, var(--tack-accent));
-  background: var(--tack-selection);
-}
-
-.tv .hn-legend-btn[data-dim="true"] {
-  opacity: 0.45;
-}
-
-.tv .hn-legend-swatch {
-  width: 10px;
-  height: 2.5px;
-  border-radius: 999px;
-  background: var(--series, var(--tack-accent));
-}
-
-.tv .hn-legend-btn[data-geo="true"] .hn-legend-swatch {
-  height: 3.5px;
-}
-
-.tv .hn-legend-val {
-  color: var(--tack-muted);
-  font-variant-numeric: tabular-nums;
-}
-
+/* Candidate chart */
 .tv .hn-chart-wrap {
   position: relative;
   width: 100%;
-  overflow: hidden;
 }
 
 .tv .hn-chart-svg {
@@ -292,93 +234,46 @@
   stroke-width: 1;
 }
 
-.tv .hn-base-line {
-  stroke: var(--tack-muted);
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-  opacity: 0.65;
-}
-
-.tv .hn-proto-line {
-  stroke: var(--tack-warning);
-  stroke-width: 1.25;
-  stroke-dasharray: 3 3;
-  opacity: 0.85;
-}
-
 .tv .hn-axis-text {
   fill: var(--tack-muted);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
 
-.tv .hn-step-line {
-  fill: none;
+.tv .hn-line {
+  stroke: var(--tack-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  opacity: 0.5;
+}
+
+.tv .hn-line[data-best="true"] {
   stroke: var(--tack-accent);
   stroke-width: 2.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-  transition: opacity 150ms ease, stroke-width 150ms ease;
-}
-
-.tv .hn-step-line[data-dim="true"] {
-  opacity: 0.18;
-  stroke-width: 1.5;
-}
-
-.tv .hn-sys-line {
-  fill: none;
-  stroke: var(--series, var(--tack-muted));
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-  opacity: 0.72;
-  transition: opacity 150ms ease, stroke-width 150ms ease;
-}
-
-.tv .hn-sys-line[data-focus="true"] {
   opacity: 1;
-  stroke-width: 2.5;
-}
-
-.tv .hn-sys-line[data-dim="true"] {
-  opacity: 0.14;
-}
-
-.tv .hn-step-area {
-  fill: var(--tack-accent);
-  opacity: 0.08;
-  transition: opacity 150ms ease;
-}
-
-.tv .hn-step-area[data-dim="true"] {
-  opacity: 0.02;
 }
 
 .tv .hn-dot {
   cursor: pointer;
-  transition: opacity 140ms ease;
 }
 
-.tv .hn-dot[data-dim="true"] {
-  opacity: 0.18;
+.tv .hn-dot-hit {
+  fill: transparent;
 }
 
 .tv .hn-dot-ok {
-  fill: var(--tack-paper);
-  stroke: var(--series, var(--tack-accent));
-  stroke-width: 2;
-}
-
-.tv .hn-dot-best {
-  fill: var(--series, var(--tack-accent));
+  fill: var(--tack-muted);
   stroke: var(--tack-paper);
   stroke-width: 2;
 }
 
+.tv .hn-dot-ok[data-best="true"] {
+  fill: var(--tack-accent);
+}
+
 .tv .hn-dot-sel {
   fill: none;
-  stroke: var(--series, var(--tack-accent));
+  stroke: var(--tack-accent);
   stroke-width: 1.5;
   opacity: 0.55;
 }
@@ -404,6 +299,10 @@
   font-size: 0.75rem;
   color: var(--tack-ink);
   transform: translate(-50%, calc(-100% - 10px));
+}
+
+.tv .hn-tooltip[data-below="true"] {
+  transform: translate(-50%, 14px);
 }
 
 .tv .hn-tooltip-top {
@@ -443,45 +342,6 @@
   align-items: center;
   gap: 5px;
   color: var(--tack-muted);
-}
-
-.tv .hn-tooltip-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--series, var(--tack-accent));
-  flex: none;
-}
-
-.tv .hn-bar-row-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 4px 6px;
-  margin: -4px -6px;
-  border-radius: var(--r1);
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: background 120ms ease, opacity 140ms ease;
-}
-
-.tv .hn-bar-row-btn:hover {
-  background: var(--tack-tint-neutral);
-}
-
-.tv .hn-bar-row-btn[data-active="true"] {
-  background: var(--tack-selection);
-}
-
-.tv .hn-bar-row-btn[data-dim="true"] {
-  opacity: 0.48;
-}
-
-.tv .hn-fill-series {
-  background: var(--series, var(--tack-accent));
 }
 
 /* Two-column lower grid */

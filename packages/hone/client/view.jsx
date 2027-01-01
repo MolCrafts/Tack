@@ -16,7 +16,7 @@ import { useAction, useJson } from "../../../scripts/plugin-viewers/data.js";
 import { query } from "../../../scripts/plugin-viewers/format.ts";
 import honeCss from "./hone.css";
 
-const { useMemo, useState } = React;
+const { useEffect, useMemo, useRef, useState } = React;
 const endpoint = "api/tack/hone";
 
 const STATUS_BADGE = {
@@ -36,24 +36,9 @@ const BOARD_KINDS = [
 
 const kindMeta = (kind) => BOARD_KINDS.find((k) => k.id === kind) ?? { label: kind, tone: "neutral" };
 const marginTone = (pct, ok = true) => (!ok || pct >= 95 ? "danger" : pct >= 70 ? "warning" : "success");
-const fmtScore = (n) => `${Number(n ?? 0).toFixed(2)}×`;
+const fmtScore = (n) => `${Number(n ?? 0).toFixed(n < 1 ? 3 : 2)}×`;
 const fmtHours = (h) => `+${Number(h ?? 0).toFixed(1)}h`;
-const seriesClass = (index) => `hn-s${index % 6}`;
-
-/** Collect ordered unique benchmark system names across all versions of a run. */
-function collectSystems(versions) {
-  const names = [];
-  const seen = new Set();
-  for (const v of versions ?? []) {
-    for (const sys of v.systems ?? []) {
-      if (sys.name && !seen.has(sys.name)) {
-        seen.add(sys.name);
-        names.push(sys.name);
-      }
-    }
-  }
-  return names;
-}
+const fmtChange = (x) => `${x < 0 ? "−" : "+"}${Math.abs(x * 100).toFixed(1)}%`;
 
 function Sheet({ title, mono, meta, close, children }) {
   return (
@@ -399,278 +384,139 @@ function VersionSheet({ run, version, close, onSelectVersion, onPromote, busy })
   );
 }
 
-function FrontierChart({ run, systemNames, focusSeries, onFocusSeries, selectedId, onSelect }) {
+/** Round steps (1, 2 or 5 times a power of ten) that cover [lo, hi] in about `n` ticks. */
+function ticksOf(lo, hi, n) {
+  const raw = (hi - lo) / n;
+  const unit = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * unit).find((s) => s >= raw);
+  const ticks = [];
+  for (let i = Math.ceil(lo / step - 1e-9); i * step <= hi + step * 1e-9; i++) ticks.push(i * step);
+  return { step, ticks };
+}
+
+/** One line for each agent: from the version it started from to its own, at the time that one was judged. */
+function CandidateChart({ run, selectedId, onSelect }) {
   const [hover, setHover] = useState(null);
-  const [hoverSeries, setHoverSeries] = useState(null);
-  const versions = run.versions ?? [];
-  const activeSeries = focusSeries ?? hoverSeries;
+  const [W, setWidth] = useState(720);
+  const wrap = useRef(null);
+  const { versions } = run;
+  const empty = versions.length === 0;
+
+  useEffect(() => {
+    if (!wrap.current) return undefined;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))));
+    observer.observe(wrap.current);
+    return () => observer.disconnect();
+  }, [empty]);
 
   const geom = useMemo(() => {
-    const W = 720;
     const H = 236;
-    const pad = { top: 16, right: 18, bottom: 26, left: 42 };
-    const iw = W - pad.left - pad.right;
-    const ih = H - pad.top - pad.bottom;
-    const maxH = Math.max(1, ...versions.map((v) => v.hours));
-    const allRatios = versions.flatMap((v) => [v.score, ...(v.systems ?? []).map((s) => s.ratio)]);
-    const maxS = Math.max(run.baselineScore * 1.5, ...allRatios) * 1.12;
-    const xOf = (h) => pad.left + (h / maxH) * iw;
-    const yOf = (s) => pad.top + ih - (s / maxS) * ih;
+    const pad = { top: 20, right: 22, bottom: 26, left: 48 };
+    const minutesOf = (v) => Math.max(0, Date.parse(v.at) - Date.parse(run.startedAt)) / 60_000;
+    const end = Math.max(10, ...versions.map(minutesOf));
+    const inHours = end > 120;
+    const scores = versions.map((v) => v.score).filter((score) => score > 0);
+    const low = Math.min(...scores, run.baselineScore);
+    const high = Math.max(...scores, run.baselineScore);
+    const room = Math.max((high - low) * 0.12, high * 0.02);
+    const [lo, hi] = [Math.max(0, low - room), high + room];
+    const xOf = (minutes) => pad.left + (minutes / end) * (W - pad.left - pad.right);
+    const yOf = (score) => H - pad.bottom - ((Math.max(lo, score) - lo) / (hi - lo)) * (H - pad.top - pad.bottom);
 
-    // Geomean step-frontier path across accepted frontier points
-    let best = run.baselineScore;
-    let stepD = `M ${xOf(0).toFixed(1)} ${yOf(best).toFixed(1)}`;
-    let areaD = `M ${xOf(0).toFixed(1)} ${yOf(0).toFixed(1)} L ${xOf(0).toFixed(1)} ${yOf(best).toFixed(1)}`;
-    for (const v of versions) {
-      if (v.ok && !v.invalidatedBy && v.score > best) {
-        const x = xOf(v.hours).toFixed(1);
-        stepD += ` L ${x} ${yOf(best).toFixed(1)} L ${x} ${yOf(v.score).toFixed(1)}`;
-        areaD += ` L ${x} ${yOf(best).toFixed(1)} L ${x} ${yOf(v.score).toFixed(1)}`;
-        best = v.score;
-      }
-    }
-    const endX = xOf(maxH).toFixed(1);
-    stepD += ` L ${endX} ${yOf(best).toFixed(1)}`;
-    areaD += ` L ${endX} ${yOf(best).toFixed(1)} L ${endX} ${yOf(0).toFixed(1)} Z`;
+    // The best version and all that it was built on.
+    const byId = new Map(versions.map((v) => [v.id, v]));
+    const lineage = new Set();
+    for (let v = byId.get(run.bestVersionId); v && !lineage.has(v.id); v = byId.get(v.parents[0])) lineage.add(v.id);
 
-    // Per-system monotonic step-frontier paths
-    const series = systemNames.map((sysName, idx) => {
-      let sysBase = run.baselineScore;
-      for (const v of versions) {
-        const entry = (v.systems ?? []).find((s) => s.name === sysName);
-        if (entry?.baseline && entry.baseline > 0) {
-          sysBase = entry.baseline;
-          break;
-        }
-      }
-      let sysBest = sysBase;
-      let d = `M ${xOf(0).toFixed(1)} ${yOf(sysBest).toFixed(1)}`;
-      const points = [];
-      for (const v of versions) {
-        const entry = (v.systems ?? []).find((s) => s.name === sysName);
-        if (!entry) continue;
-        const valid = v.ok && !v.invalidatedBy;
-        const isBest = valid && entry.ratio > sysBest;
-        if (isBest) {
-          const x = xOf(v.hours).toFixed(1);
-          d += ` L ${x} ${yOf(sysBest).toFixed(1)} L ${x} ${yOf(entry.ratio).toFixed(1)}`;
-          sysBest = entry.ratio;
-        }
-        points.push({ v, ratio: entry.ratio, cx: xOf(v.hours), cy: yOf(entry.ratio), valid, isBest });
-      }
-      d += ` L ${endX} ${yOf(sysBest).toFixed(1)}`;
-      return { name: sysName, cls: seriesClass(idx), d, best: sysBest, points };
+    const points = versions.map((v) => ({ v, x: xOf(minutesOf(v)), y: yOf(v.score), best: lineage.has(v.id), rejected: !v.ok || Boolean(v.invalidatedBy) }));
+    const at = new Map(points.map((p) => [p.v.id, p]));
+    const lines = points.flatMap((to) => {
+      const from = at.get(to.v.parents[0]);
+      return from ? [{ id: to.v.id, from, to, best: to.best }] : [];
     });
 
-    // Protocol upgrade markers (first version where protocol increased)
-    const protoUpgrades = [];
-    let seenProto = 1;
-    for (const v of versions) {
-      if (v.protocol > seenProto) {
-        protoUpgrades.push({ protocol: v.protocol, x: xOf(v.hours) });
-        seenProto = v.protocol;
-      }
-    }
+    const y = ticksOf(lo, hi, 4);
+    const x = ticksOf(0, inHours ? end / 60 : end, 5);
+    return {
+      H,
+      pad,
+      points,
+      // The best route is drawn over the others.
+      lines: lines.toSorted((a, b) => a.best - b.best),
+      yTicks: y.ticks.map((score) => ({ y: yOf(score), label: `${score.toFixed(Math.max(0, -Math.floor(Math.log10(y.step) + 1e-9)))}×` })),
+      xTicks: x.ticks.map((time) => ({ x: xOf(inHours ? time * 60 : time), label: `${Number(time.toFixed(1))} ${inHours ? "h" : "min"}` })),
+    };
+  }, [run, W]);
 
-    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
-      val: maxS * t,
-      y: yOf(maxS * t),
-    }));
-    const xTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
-      val: maxH * t,
-      x: xOf(maxH * t),
-    }));
+  if (empty) return <div className="hn-empty-inline">No version judged yet.</div>;
 
-    return { W, H, pad, xOf, yOf, stepD, areaD, series, protoUpgrades, yTicks, xTicks };
-  }, [run.baselineScore, versions, systemNames]);
-
-  if (versions.length === 0) {
-    return <div className="hn-empty-inline">No verified candidates yet. Submissions will plot on the frontier as agents report results.</div>;
-  }
-
-  const geoDim = activeSeries !== null && activeSeries !== "__geo__";
-  const toggleSeries = (key) => onFocusSeries(focusSeries === key ? null : key);
+  const from = hover && versions.find((v) => v.id === hover.v.parents[0]);
 
   return (
-    <>
-      {geom.series.length > 0 && (
-        <div className="hn-legend" role="group" aria-label="Filter frontier series" onMouseLeave={() => setHoverSeries(null)}>
-          <button
-            type="button"
-            className="hn-legend-btn hn-s-geo"
-            data-geo="true"
-            data-active={focusSeries === "__geo__" || undefined}
-            data-dim={geoDim || undefined}
-            onMouseEnter={() => setHoverSeries("__geo__")}
-            onClick={() => toggleSeries("__geo__")}
+    <div ref={wrap} className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
+      <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label="Score of each agent's version over time">
+        {geom.yTicks.map((t) => (
+          <g key={t.label}>
+            <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={W - geom.pad.right} y2={t.y} />
+            <text className="hn-axis-text" x={geom.pad.left - 6} y={t.y + 3} textAnchor="end">
+              {t.label}
+            </text>
+          </g>
+        ))}
+        {geom.xTicks.map((t) => (
+          <text key={t.label} className="hn-axis-text" x={t.x} y={geom.H - 6} textAnchor="middle">
+            {t.label}
+          </text>
+        ))}
+        {geom.lines.map((l) => (
+          <line key={l.id} className="hn-line" data-best={l.best || undefined} x1={l.from.x} y1={l.from.y} x2={l.to.x} y2={l.to.y} />
+        ))}
+        {geom.points.map((p) => (
+          <g
+            key={p.v.id}
+            className="hn-dot"
+            onMouseEnter={() => setHover({ v: p.v, left: (p.x / W) * 100, top: (p.y / geom.H) * 100 })}
+            onClick={() => onSelect(p.v.id)}
           >
-            <span className="hn-legend-swatch" />
-            <span>Geomean</span>
-            <span className="hn-legend-val">{fmtScore(run.bestScore)}</span>
-          </button>
-          {geom.series.map((s) => {
-            const focused = activeSeries === s.name;
-            const dim = activeSeries !== null && !focused;
-            return (
-              <button
-                key={s.name}
-                type="button"
-                className={`hn-legend-btn ${s.cls}`}
-                data-active={focusSeries === s.name || undefined}
-                data-dim={dim || undefined}
-                onMouseEnter={() => setHoverSeries(s.name)}
-                onClick={() => toggleSeries(s.name)}
-              >
-                <span className="hn-legend-swatch" />
-                <span>{s.name}</span>
-                <span className="hn-legend-val">{fmtScore(s.best)}</span>
-              </button>
-            );
-          })}
+            <circle className="hn-dot-hit" cx={p.x} cy={p.y} r={12} />
+            {selectedId === p.v.id && <circle className="hn-dot-sel" cx={p.x} cy={p.y} r={8.5} />}
+            {p.rejected ? (
+              <path className="hn-dot-fail" d={`M ${p.x - 4} ${p.y - 4} l 8 8 m 0 -8 l -8 8`} />
+            ) : (
+              <circle className="hn-dot-ok" data-best={p.best || undefined} cx={p.x} cy={p.y} r={4.5} />
+            )}
+            <text className="hn-axis-text" x={p.x} y={p.y - 9} textAnchor="middle">
+              {p.v.id}
+            </text>
+          </g>
+        ))}
+      </svg>
+
+      {hover && (
+        <div
+          className="hn-tooltip"
+          data-below={hover.top < 55 || undefined}
+          style={{ left: `${Math.min(82, Math.max(18, hover.left))}%`, top: `${hover.top}%` }}
+        >
+          <div className="hn-tooltip-top">
+            <strong className="tv-mono">{hover.v.id}</strong>
+            <span className="tv-mono">
+              {fmtScore(hover.v.score)}
+              {from && hover.v.score > 0 && ` · ${fmtChange(hover.v.score / from.score - 1)} on ${from.id}`}
+            </span>
+          </div>
+          <div className="hn-tooltip-title">{hover.v.author}</div>
+          <div className="hn-tooltip-sys">
+            {hover.v.systems.map((sys) => (
+              <div key={sys.name} className="hn-tooltip-row">
+                <span className="hn-tooltip-name">{sys.name}</span>
+                <span className="tv-mono">{fmtScore(sys.ratio)}</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
-
-      <div className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
-        <svg className="hn-chart-svg" viewBox={`0 0 ${geom.W} ${geom.H}`} role="img" aria-label="Multi-system speedup frontier over elapsed hours">
-          {geom.yTicks.map((t, i) => (
-            <g key={i}>
-              <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={geom.W - geom.pad.right} y2={t.y} />
-              <text className="hn-axis-text" x={geom.pad.left - 6} y={t.y + 3} textAnchor="end">
-                {t.val.toFixed(1)}×
-              </text>
-            </g>
-          ))}
-
-          {geom.xTicks.map((t, i) => (
-            <text key={i} className="hn-axis-text" x={t.x} y={geom.H - 6} textAnchor="middle">
-              {t.val.toFixed(0)}h
-            </text>
-          ))}
-
-          {/* Baseline oracle reference line */}
-          <line
-            className="hn-base-line"
-            x1={geom.pad.left}
-            y1={geom.yOf(run.baselineScore)}
-            x2={geom.W - geom.pad.right}
-            y2={geom.yOf(run.baselineScore)}
-          />
-
-          {/* Protocol upgrade markers */}
-          {geom.protoUpgrades.map((p) => (
-            <g key={p.protocol}>
-              <line className="hn-proto-line" x1={p.x} y1={geom.pad.top} x2={p.x} y2={geom.H - geom.pad.bottom} />
-              <text className="hn-axis-text" x={p.x + 4} y={geom.pad.top + 10}>
-                v{p.protocol}
-              </text>
-            </g>
-          ))}
-
-          {/* Per-system frontier lines */}
-          {geom.series.map((s) => {
-            const focused = activeSeries === s.name;
-            const dim = activeSeries !== null && !focused;
-            return (
-              <path
-                key={s.name}
-                className={`hn-sys-line ${s.cls}`}
-                data-focus={focused || undefined}
-                data-dim={dim || undefined}
-                d={s.d}
-              />
-            );
-          })}
-
-          {/* Geomean frontier area + primary step line */}
-          <path className="hn-step-area" data-dim={geoDim || undefined} d={geom.areaD} />
-          <path className="hn-step-line" data-dim={geoDim || undefined} d={geom.stepD} />
-
-          {/* Focused system dots when a single system is highlighted */}
-          {geom.series
-            .filter((s) => activeSeries === s.name)
-            .map((s) =>
-              s.points.map((pt) => {
-                const selected = selectedId === pt.v.id;
-                return (
-                  <g
-                    key={`${s.name}-${pt.v.id}`}
-                    className={`hn-dot ${s.cls}`}
-                    onMouseEnter={() =>
-                      setHover({ v: pt.v, focusName: s.name, focusRatio: pt.ratio, pctX: (pt.cx / geom.W) * 100, pctY: (pt.cy / geom.H) * 100 })
-                    }
-                    onClick={() => onSelect(pt.v.id)}
-                  >
-                    {selected && <circle className="hn-dot-sel" cx={pt.cx} cy={pt.cy} r={8.5} />}
-                    {!pt.valid ? (
-                      <g className="hn-dot-fail">
-                        <line x1={pt.cx - 3.5} y1={pt.cy - 3.5} x2={pt.cx + 3.5} y2={pt.cy + 3.5} />
-                        <line x1={pt.cx + 3.5} y1={pt.cy - 3.5} x2={pt.cx - 3.5} y2={pt.cy + 3.5} />
-                      </g>
-                    ) : (
-                      <circle className={pt.isBest ? "hn-dot-best" : "hn-dot-ok"} cx={pt.cx} cy={pt.cy} r={pt.isBest ? 4.5 : 3.2} />
-                    )}
-                  </g>
-                );
-              }),
-            )}
-
-          {/* Geomean version dots */}
-          {versions.map((v) => {
-            const cx = geom.xOf(v.hours);
-            const cy = geom.yOf(v.score);
-            const rejected = !v.ok || Boolean(v.invalidatedBy);
-            const selected = selectedId === v.id;
-            return (
-              <g
-                key={v.id}
-                className="hn-dot hn-s-geo"
-                data-dim={geoDim || undefined}
-                onMouseEnter={() => setHover({ v, pctX: (cx / geom.W) * 100, pctY: (cy / geom.H) * 100 })}
-                onClick={() => onSelect(v.id)}
-              >
-                {selected && <circle className="hn-dot-sel" cx={cx} cy={cy} r={8.5} />}
-                {rejected ? (
-                  <g className="hn-dot-fail">
-                    <line x1={cx - 3.5} y1={cy - 3.5} x2={cx + 3.5} y2={cy + 3.5} />
-                    <line x1={cx + 3.5} y1={cy - 3.5} x2={cx - 3.5} y2={cy + 3.5} />
-                  </g>
-                ) : (
-                  <circle className={v.frontier ? "hn-dot-best" : "hn-dot-ok"} cx={cx} cy={cy} r={v.frontier ? 4.5 : 3.2} />
-                )}
-              </g>
-            );
-          })}
-        </svg>
-
-        {hover && (
-          <div className="hn-tooltip" style={{ left: `${Math.min(82, Math.max(18, hover.pctX))}%`, top: `${hover.pctY}%` }}>
-            <div className="hn-tooltip-top">
-              <strong className="tv-mono">{hover.v.id}</strong>
-              <span className="tv-mono">
-                {hover.focusName ? `${hover.focusName} ${fmtScore(hover.focusRatio)}` : `Geomean ${fmtScore(hover.v.score)}`}
-              </span>
-            </div>
-            <div className="hn-tooltip-title">{hover.v.title}</div>
-            {hover.v.systems?.length > 0 && (
-              <div className="hn-tooltip-sys">
-                {hover.v.systems.map((sys) => {
-                  const idx = Math.max(0, systemNames.indexOf(sys.name));
-                  return (
-                    <div key={sys.name} className={`hn-tooltip-row ${seriesClass(idx)}`}>
-                      <span className="hn-tooltip-name">
-                        <span className="hn-tooltip-dot" />
-                        {sys.name}
-                      </span>
-                      <span className="tv-mono">{fmtScore(sys.ratio)}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -678,7 +524,6 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [screen, setScreen] = useState("frontier");
   const [boardFilter, setBoardFilter] = useState("all");
-  const [focusSeries, setFocusSeries] = useState(null);
   const [sheet, setSheet] = useState(null); // null | { type: "start" | "version" | "board" | "verifier", id?: string }
 
   const listUrl = query(endpoint, !back && sessionId ? { session: sessionId } : null);
@@ -701,8 +546,6 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
     if (run.bestVersionId) return run.versions.find((v) => v.id === run.bestVersionId) ?? null;
     return run.versions.find((v) => v.ok && !v.invalidatedBy) ?? null;
   }, [run]);
-
-  const systemNames = useMemo(() => collectSystems(run?.versions), [run]);
 
   const inspectedVersion = sheet?.type === "version" && run ? run.versions.find((v) => v.id === sheet.id) ?? null : null;
 
@@ -733,7 +576,6 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
               items={runs}
               select={(id) => {
                 setSelectedRunId(id);
-                setFocusSeries(null);
                 setSheet(null);
               }}
             />
@@ -858,16 +700,13 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                   <>
                     <div className="hn-card">
                       <div className="hn-card-head">
-                        <h3 className="hn-card-title">Speedup Frontier vs {run.verifier.oracle}</h3>
+                        <h3 className="hn-card-title">Each agent's version vs {run.verifier.oracle}</h3>
                         <span className="hn-card-sub">
                           Baseline {fmtScore(run.baselineScore)} · Protocol v{run.verifier.version}
                         </span>
                       </div>
-                      <FrontierChart
+                      <CandidateChart
                         run={run}
-                        systemNames={systemNames}
-                        focusSeries={focusSeries}
-                        onFocusSeries={setFocusSeries}
                         selectedId={inspectedVersion?.id ?? null}
                         onSelect={(id) => setSheet({ type: "version", id })}
                       />
@@ -890,19 +729,9 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                         {bestVersion?.systems?.length ? (
                           <div className="hn-bars">
                             {bestVersion.systems.map((sys) => {
-                              const idx = Math.max(0, systemNames.indexOf(sys.name));
                               const maxRatio = Math.max(run.baselineScore, ...bestVersion.systems.map((s) => s.ratio), 1);
-                              const active = focusSeries === sys.name;
-                              const dim = focusSeries !== null && !active;
                               return (
-                                <button
-                                  key={sys.name}
-                                  type="button"
-                                  className={`hn-bar-row-btn ${seriesClass(idx)}`}
-                                  data-active={active || undefined}
-                                  data-dim={dim || undefined}
-                                  onClick={() => setFocusSeries(active ? null : sys.name)}
-                                >
+                                <div key={sys.name} className="hn-bar-row">
                                   <div className="hn-bar-meta">
                                     <span className="hn-bar-name">
                                       {sys.name}
@@ -915,11 +744,11 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                                   </div>
                                   <div className="hn-track">
                                     <div
-                                      className="hn-fill hn-fill-series"
+                                      className="hn-fill"
                                       style={{ width: `${Math.min(100, (sys.ratio / maxRatio) * 100)}%` }}
                                     />
                                   </div>
-                                </button>
+                                </div>
                               );
                             })}
                           </div>
