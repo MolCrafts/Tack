@@ -287,9 +287,11 @@ function ticksOf(lo, hi, n) {
   return { step, ticks };
 }
 
+const seriesOf = (index) => `hn-s${index % 6}`;
+
 /**
  * Every system over time. A line goes from the version an agent started from to its own, at the time that one was
- * judged. What the best version is built on has the colour of its system; what was not taken is grey.
+ * judged, in the colour of its system: solid if the best version is built on it, dashed if it was not taken.
  */
 function SpeedChart({ run, selectedId, onSelect }) {
   const [hover, setHover] = useState(null);
@@ -304,7 +306,7 @@ function SpeedChart({ run, selectedId, onSelect }) {
 
   const geom = useMemo(() => {
     const H = 420;
-    const pad = { top: 16, right: 64, bottom: 26, left: 48 };
+    const pad = { top: 16, right: 16, bottom: 26, left: 48 };
     const { versions } = run;
     const minutesOf = (v) => Math.max(0, Date.parse(v.at) - Date.parse(run.startedAt)) / 60_000;
     const end = Math.max(10, ...versions.map(minutesOf));
@@ -327,7 +329,7 @@ function SpeedChart({ run, selectedId, onSelect }) {
         key: `${v.id} ${sys.name}`,
         v,
         sys,
-        color: `hn-s${names.indexOf(sys.name) % 6}`,
+        color: seriesOf(names.indexOf(sys.name)),
         x: xOf(minutesOf(v)),
         y: yOf(sys.ratio),
         taken: taken.has(v.id),
@@ -339,10 +341,6 @@ function SpeedChart({ run, selectedId, onSelect }) {
       const from = at.get(`${to.v.parents[0]} ${to.sys.name}`);
       return from ? [{ ...to, from }] : [];
     });
-    // A name stands beside the newest point of its system, clear of the one above it.
-    const labels = points.filter((p) => p.v.id === run.bestVersionId).toSorted((a, b) => a.y - b.y);
-    labels.forEach((p, i) => (labels[i] = { ...p, labelY: Math.max(p.y + 4, i > 0 ? labels[i - 1].labelY + 13 : 0) }));
-
     const y = ticksOf(lo, hi, 6);
     const x = ticksOf(0, inHours ? end / 60 : end, 6);
     const over = (a, b) => a.taken - b.taken;
@@ -352,7 +350,6 @@ function SpeedChart({ run, selectedId, onSelect }) {
       names,
       points: points.toSorted(over),
       lines: lines.toSorted(over),
-      labels,
       yTicks: y.ticks.map((ratio) => ({ y: yOf(ratio), label: `${ratio.toFixed(Math.max(0, -Math.floor(Math.log10(y.step) + 1e-9)))}×` })),
       xTicks: x.ticks.map((time) => ({ x: xOf(inHours ? time * 60 : time), label: `${Number(time.toFixed(1))} ${inHours ? "h" : "min"}` })),
     };
@@ -361,59 +358,63 @@ function SpeedChart({ run, selectedId, onSelect }) {
   const from = hover && run.versions.find((v) => v.id === hover.v.parents[0]);
 
   return (
-    <div ref={wrap} className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
-      <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label={`Speed against ${run.verifier.oracle} over time`}>
-        {geom.yTicks.map((t) => (
-          <g key={t.label}>
-            <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={W - geom.pad.right} y2={t.y} />
-            <text className="hn-axis-text" x={geom.pad.left - 6} y={t.y + 3} textAnchor="end">
+    <>
+      <div className="hn-legend">
+        {geom.names.map((name, index) => (
+          <span key={name} className={seriesOf(index)}>
+            {name}
+          </span>
+        ))}
+      </div>
+      <div ref={wrap} className="hn-chart-wrap" onMouseLeave={() => setHover(null)}>
+        <svg className="hn-chart-svg" viewBox={`0 0 ${W} ${geom.H}`} role="img" aria-label={`Speed against ${run.verifier.oracle} over time`}>
+          {geom.yTicks.map((t) => (
+            <g key={t.label}>
+              <line className="hn-grid-line" x1={geom.pad.left} y1={t.y} x2={W - geom.pad.right} y2={t.y} />
+              <text className="hn-axis-text" x={geom.pad.left - 6} y={t.y + 3} textAnchor="end">
+                {t.label}
+              </text>
+            </g>
+          ))}
+          {geom.xTicks.map((t) => (
+            <text key={t.label} className="hn-axis-text" x={t.x} y={geom.H - 6} textAnchor="middle">
               {t.label}
             </text>
-          </g>
-        ))}
-        {geom.xTicks.map((t) => (
-          <text key={t.label} className="hn-axis-text" x={t.x} y={geom.H - 6} textAnchor="middle">
-            {t.label}
-          </text>
-        ))}
-        {geom.lines.map((l) => (
-          <line key={l.key} className={`hn-line ${l.color}`} data-taken={l.taken || undefined} x1={l.from.x} y1={l.from.y} x2={l.x} y2={l.y} />
-        ))}
-        {geom.points.map((p) => (
-          <g key={p.key} className={`hn-dot ${p.color}`} onMouseEnter={() => setHover(p)} onClick={() => { setHover(null); onSelect(p.v.id); }}>
-            <circle className="hn-dot-hit" cx={p.x} cy={p.y} r={10} />
-            {selectedId === p.v.id && <circle className="hn-dot-sel" cx={p.x} cy={p.y} r={8.5} />}
-            {p.refused ? (
-              <path className="hn-dot-fail" d={`M ${p.x - 4} ${p.y - 4} l 8 8 m 0 -8 l -8 8`} />
-            ) : (
-              <circle className="hn-dot-ok" data-taken={p.taken || undefined} cx={p.x} cy={p.y} r={4.5} />
-            )}
-          </g>
-        ))}
-        {geom.labels.map((p) => (
-          <text key={p.key} className="hn-line-label" x={p.x + 11} y={p.labelY}>
-            {p.sys.name}
-          </text>
-        ))}
-      </svg>
+          ))}
+          {geom.lines.map((l) => (
+            <line key={l.key} className={`hn-line ${l.color}`} data-taken={l.taken || undefined} x1={l.from.x} y1={l.from.y} x2={l.x} y2={l.y} />
+          ))}
+          {geom.points.map((p) => (
+            <g key={p.key} className={`hn-dot ${p.color}`} onMouseEnter={() => setHover(p)} onClick={() => { setHover(null); onSelect(p.v.id); }}>
+              <circle className="hn-dot-hit" cx={p.x} cy={p.y} r={10} />
+              {selectedId === p.v.id && <circle className="hn-dot-sel" cx={p.x} cy={p.y} r={8.5} />}
+              {p.refused ? (
+                <path className="hn-dot-fail" d={`M ${p.x - 4} ${p.y - 4} l 8 8 m 0 -8 l -8 8`} />
+              ) : (
+                <circle className="hn-dot-ok" data-taken={p.taken || undefined} cx={p.x} cy={p.y} r={4.5} />
+              )}
+            </g>
+          ))}
+        </svg>
 
-      {hover && (
-        <div
-          className="hn-tooltip"
-          data-below={hover.y < geom.H / 2 || undefined}
-          style={{ left: `${Math.min(88, Math.max(12, (hover.x / W) * 100))}%`, top: `${hover.y}px` }}
-        >
-          <div className="hn-tooltip-top">
-            <strong>{hover.sys.name}</strong>
-            <span className="tv-mono">
-              {fmtSpeed(hover.sys.ratio)}
-              {from && ` ${changeFrom(from, hover.sys)}`}
-            </span>
+        {hover && (
+          <div
+            className="hn-tooltip"
+            data-below={hover.y < geom.H / 2 || undefined}
+            style={{ left: `${Math.min(88, Math.max(12, (hover.x / W) * 100))}%`, top: `${hover.y}px` }}
+          >
+            <div className="hn-tooltip-top">
+              <strong>{hover.sys.name}</strong>
+              <span className="tv-mono">
+                {fmtSpeed(hover.sys.ratio)}
+                {from && ` ${changeFrom(from, hover.sys)}`}
+              </span>
+            </div>
+            <div className="hn-tooltip-title">{nameOf(hover.v)}</div>
           </div>
-          <div className="hn-tooltip-title">{nameOf(hover.v)}</div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </>
   );
 }
 

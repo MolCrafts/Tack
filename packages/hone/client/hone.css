@@ -218,23 +218,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tv .hn-line-label {
-  fill: var(--tack-ink);
-  font-size: 12px;
-  font-weight: 500;
+.tv .hn-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 0.8125rem;
+}
+
+.tv .hn-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tv .hn-legend > span::before {
+  content: "";
+  width: 16px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--series);
 }
 
 .tv .hn-line {
-  stroke: var(--tack-muted);
+  stroke: var(--series);
   stroke-width: 1.5;
   stroke-linecap: round;
-  opacity: 0.5;
+  stroke-dasharray: 5 5;
 }
 
 .tv .hn-line[data-taken="true"] {
-  stroke: var(--series);
   stroke-width: 2.5;
-  opacity: 1;
+  stroke-dasharray: none;
 }
 
 .tv .hn-dot {
@@ -246,13 +260,15 @@
 }
 
 .tv .hn-dot-ok {
-  fill: var(--tack-muted);
-  stroke: var(--tack-paper);
-  stroke-width: 2;
+  fill: var(--tack-paper);
+  stroke: var(--series);
+  stroke-width: 1.5;
 }
 
 .tv .hn-dot-ok[data-taken="true"] {
   fill: var(--series);
+  stroke: var(--tack-paper);
+  stroke-width: 2;
 }
 
 .tv .hn-dot-sel {
