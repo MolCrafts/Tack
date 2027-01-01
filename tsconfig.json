@@ -29,6 +29,7 @@
     "packages/attach/src",
     "packages/attach/scripts",
     "packages/spur/src",
+    "packages/hone/src",
     "packages/devkit/src",
     "packages/compute/src",
     "packages/footage/src",

@@ -57,6 +57,7 @@ import {
   Shield,
   Funnel,
   ChartNetwork,
+  Gauge,
 } from "lucide";
 import { menuKey, menuOffset } from "./menu.ts";
 import style from "./parts.css";
@@ -105,6 +106,7 @@ const icons = {
   settings: SlidersHorizontal,
   research: FlaskConical,
   spur: Workflow,
+  hone: Gauge,
   rein: Bot,
   "pull-request": GitPullRequest,
   branch: GitBranch,

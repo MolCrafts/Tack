@@ -59,6 +59,8 @@ const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
 /** Spur on DSH's workflow engine, run on those providers, with the Spur panel and `tack spur`. */
 const TACK_BUNDLE_SPUR = "@tack/spur";
+/** Hone: single-component iterative optimization with frontier, shared board, immutable verifier, and `tack hone`. */
+const TACK_BUNDLE_HONE = "@tack/hone";
 /** MCP servers from $TACK_HOME/mcp.json, each through DSH's own MCP client; every profile. */
 const TACK_BUNDLE_MCP = "@tack/mcp";
 /** The one writer of molab Plans (`lab_plan_*`); every profile. */
@@ -73,7 +75,7 @@ const TACK_BUNDLE_TASKFORGE = "@tack/taskforge";
 /** The main harness: the session's agent runs on Codex or Claude Code (routes codex/…, claude-code/…), not DSH's router. */
 const TACK_BUNDLE_MAIN = "@tack/main";
 /** One-shot subagent providers, after the app bundles and before Tack policy; then rein, which reviews, and spur, which runs on them all. */
-const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_REIN, TACK_BUNDLE_SPUR];
+const RUNTIME_AGENT_PLUGINS = [RUNTIME_BUNDLE_CLAUDE, TACK_BUNDLE_CODEX, TACK_BUNDLE_MAIN, TACK_BUNDLE_SUBAGENTS, TACK_BUNDLE_REIN, TACK_BUNDLE_SPUR, TACK_BUNDLE_HONE];
 
 /**
  * Tack profile templates: the ordered bundle stack each named profile starts
@@ -119,6 +121,7 @@ export const HOST_PLANE: Readonly<Record<string, "host" | "app" | "tools">> = {
   [TACK_BUNDLE_RESEARCH]: "app",
   [TACK_BUNDLE_RESEARCH_RUN]: "app",
   [TACK_BUNDLE_SPUR]: "tools",
+  [TACK_BUNDLE_HONE]: "tools",
   [TACK_BUNDLE_COMPUTE]: "tools",
   [TACK_BUNDLE_LAB]: "tools",
   [TACK_BUNDLE_MCP]: "tools",

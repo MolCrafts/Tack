@@ -1,0 +1,7 @@
+# Hone: single-component iterative optimization over parallel worktrees,
+# a shared message board, and an immutable external verifier.
+- insert:
+    - id: tack-hone
+      name: '@tack/hone'
+      config:
+        provider: codex

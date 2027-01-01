@@ -1,0 +1,122 @@
+/**
+ * Core types for `@tack/hone`: single-component performance optimization with
+ * parallel exploration, a shared agent message board, and an immutable external
+ * verifier (inspired by arXiv:2612.15283v1).
+ */
+
+export type HoneStatus = "running" | "paused" | "completed" | "stopped";
+
+export interface SystemScore {
+  name: string;
+  atoms?: string;
+  /** Speedup relative to the reference oracle (e.g. 4.32 means 4.32x OpenMM). */
+  ratio: number;
+  /** Baseline ratio before this run began. */
+  baseline?: number;
+  /** Absolute throughput readout (e.g. "5,702 ns/day"). */
+  throughput?: string;
+}
+
+export interface PhysicsCheck {
+  name: string;
+  /** Percentage of the allowed error budget consumed (0..100+); >100 fails. */
+  marginPct: number;
+  /** Human-readable measured value or limit (e.g. "0.0096 kcal/mol/atom/ns"). */
+  detail?: string;
+  ok: boolean;
+}
+
+export interface HoldoutResult {
+  passed: number;
+  total: number;
+  note?: string;
+}
+
+export interface HoneVersion {
+  id: string;
+  /** Elapsed agent-work hours when this version was verified. */
+  hours: number;
+  /** Geometric mean of system speedups vs reference oracle. */
+  score: number;
+  /** Whether the immutable verifier accepted this version under its protocol. */
+  ok: boolean;
+  /** Whether this version achieved a new all-time best on the frontier. */
+  frontier: boolean;
+  /** Highest accuracy margin percentage consumed across all physics checks. */
+  marginPct: number;
+  /** Verifier protocol version that judged this submission (e.g. 1, 2). */
+  protocol: number;
+  /** If a newer protocol invalidated an earlier submission. */
+  invalidatedBy?: number;
+  commit?: string;
+  author: string;
+  title: string;
+  note: string;
+  parents: string[];
+  systems: SystemScore[];
+  checks: PhysicsCheck[];
+  holdout?: HoldoutResult;
+  at: string;
+}
+
+export type BoardKind = "breakthrough" | "dead_end" | "bottleneck" | "combined";
+
+export interface BoardPost {
+  id: string;
+  kind: BoardKind;
+  version?: string;
+  agent: string;
+  hours: number;
+  text: string;
+  at: string;
+}
+
+export interface VerifierProtocol {
+  version: number;
+  /** Immutable SHA or digest of the locked verifier script/config. */
+  digest: string;
+  /** Command run outside the agent worktree (optionally via molq). */
+  command?: string;
+  /** Separate GPU / compute target description (e.g. "NVIDIA L40S · molq"). */
+  device: string;
+  /** Reference oracle name (e.g. "OpenMM"). */
+  oracle: string;
+  /** Physics invariant specifications displayed to maintainers. */
+  invariants: { name: string; limit: string }[];
+  holdoutScope?: string;
+  changelog?: string;
+  updatedAt: string;
+}
+
+export interface HoneRun {
+  id: string;
+  /** Target component name (e.g. "md/acemd-engine" or "potential/lj-cuda"). */
+  target: string;
+  goal: string;
+  sessionId: string;
+  cwd: string;
+  provider: string;
+  status: HoneStatus;
+  agents: { active: number; max: number };
+  baselineScore: number;
+  bestScore: number;
+  bestVersionId?: string;
+  promotedVersionId?: string;
+  startedAt: string;
+  updatedAt: string;
+  verifier: VerifierProtocol;
+  versions: HoneVersion[];
+  board: BoardPost[];
+}
+
+export interface HoneConfig {
+  provider: string;
+  persist: boolean;
+}
+
+export function parseHoneConfig(row: Partial<HoneConfig>): HoneConfig {
+  return {
+    provider: typeof row.provider === "string" && row.provider.trim() ? row.provider.trim() : "codex",
+    persist: row.persist ?? true,
+  };
+}
