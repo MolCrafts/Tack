@@ -1,6 +1,7 @@
 /** Config, and the host lookups the tools and the panel share. */
 import type { SessionHost } from "@tack/devkit";
 import type { Launched, LaunchRequest } from "./launch.js";
+import type { StopPolicy } from "./loop/types.js";
 import type { RunBoard } from "./runs.js";
 
 /** The one route of the panel and of `tack spur` (./web.ts). */
@@ -44,6 +45,6 @@ export function needRein(get: SessionHost): void {
 
 export interface Workflows {
   board: RunBoard;
-  /** `resume` names a run that ended: the new one starts with everything it finished, and `gpus` is the budget somebody named for that. `background: false`: the caller waits for the result. */
-  run(request: Pick<LaunchRequest, "args" | "parent" | "toolCall" | "signal"> & { resume?: string; gpus?: number; provider?: string; background?: boolean }): Launched & { provider: string };
+  /** `resume` names a run that ended: the new one starts with everything it finished, and `gpus` is the budget somebody named for that. `stop`: how it is to end, as the run before it was told. `background: false`: the caller waits for the result. */
+  run(request: Pick<LaunchRequest, "args" | "parent" | "toolCall" | "signal"> & { resume?: string; stop?: StopPolicy; gpus?: number; provider?: string; background?: boolean }): Launched & { provider: string };
 }

@@ -56,7 +56,7 @@ const protectedRules =
 
 /** The settings under which two runs can be compared, beside those of ./tuning.ts. */
 const COMPARED = [
-  "target", "goal", "oracle", "mode", "workload", "forbidden", "sharedFiles", "tooling", "newItems", "splitAfter", "auditSample", "namedBackends", "requestedBackends",
+  "target", "goal", "oracle", "mode", "workload", "forbidden", "sharedFiles", "tooling", "newItems", "splitAfter", "splitBefore", "auditSample", "namedBackends", "requestedBackends",
   "remoteOn", "localOn", "compute", "clusters", "agents", "maxAgents", "ahead", "cpuFirst", "allowBuildOnly", "requirePerf", "minSpeedup", "gpuMinSpeedup",
   "maxItemAttempts", "deliver", "merge", "mergeBatch",
 ] as const satisfies readonly (keyof Settings)[];

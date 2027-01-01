@@ -29,7 +29,7 @@ const SLOWER = { times: 1.5, minutes: 5 };
 export type Merging = ReturnType<typeof merging>;
 
 export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, movedOn, takenOut }: Landings, { owed, keepOwed, finishItems }: Lastly) {
-  const { state, settings, past, branch, gates, journal, repository, office, signal, log, fact, tell, spawn, item, writing, mergeQueue, reconciling, breakers, knownRed, untested, clashes, settled, taken, rounds, inHand, inFlight, wait, wake } = run;
+  const { state, settings, past, branch, gates, journal, repository, office, signal, log, fact, tell, spawn, item, writing, mergeQueue, reconciling, breakers, knownRed, untested, clashes, settled, taken, rounds, held, inHand, inFlight, wait, wake } = run;
   const { newItems, splitAfter } = settings;
 
   /** The last red suites led to a test of a newer commit, not to a search. */
@@ -287,7 +287,10 @@ export function merging(run: Run, { take, giveBack }: Lifecycle, { round, land, 
   /** Files that conflict again and again hold everybody up: over the limit, splitting one becomes the next item. */
   function count(files: readonly string[]): void {
     if (files.length > 0) journal.write({ e: "clash", files: [...files] });
+    // A branch that began before a file was divided conflicts with that once: no reason to divide it again.
+    const divided = held().flatMap(({ rewrites }) => rewrites);
     for (const file of files) {
+      if (gates.overlap([file], divided) !== undefined) continue;
       clashes[file] = (clashes[file] ?? 0) + 1;
       const slug = `split-${file.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
       if (clashes[file] < splitAfter || gates.claimOf([file]).length === 0) continue;

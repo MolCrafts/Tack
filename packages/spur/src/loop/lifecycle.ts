@@ -13,8 +13,8 @@ import { DECIDED, decided, type Done, type Item, type Outcome, OWNER, type Retry
 export type Lifecycle = ReturnType<typeof lifecycle>;
 
 export function lifecycle(run: Run) {
-  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, journal, repository, signal, log, item, pool, writing, approving, mergeQueue, parked, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, touchesOf, resting, there, wake, spawn, demand } = run;
-  const { agents, cpuFirst, newItems, maxItemAttempts } = settings;
+  const { state, settings, usableNames, branch, verifyFp, gates, calls, leads, journal, repository, signal, log, item, pool, writing, approving, mergeQueue, parked, depsGraph, claims, settled, areaOf, taken, rounds, tell, told, touchesOf, isSplit, held, resting, there, wake, spawn, demand } = run;
+  const { agents, cpuFirst, newItems, splitBefore, maxItemAttempts } = settings;
 
   /** Records what an item builds on, and says what it has to wait for: its lead (OWNER) where they wait for each other. */
   function link(task: Task, prereqs: readonly string[]): { on: string[]; cycle?: string } {
@@ -60,6 +60,34 @@ export function lifecycle(run: Run) {
     else if (first) pool.unshift(one);
     else pool.push(one);
     if (next) take({ ...task, item: next });
+  }
+
+  /**
+   * Files that several items name which nobody has begun: each would put its own branches into the same functions, and
+   * every merge would be a conflict. One item per area divides them by capability first; the others wait (run.ts `conflict`).
+   */
+  function divide(): void {
+    if (!newItems) return;
+    const waiting = [...pool, ...[...parked.values()].map(({ task }) => task)].filter((task) => !isSplit(task.item) && !task.begun && task.retry === undefined && !task.item.continue_branch);
+    const users = new Map<string, Item[]>();
+    for (const { item: one, touches } of waiting) for (const file of touches) users.set(file, [...(users.get(file) ?? []), one]);
+    const divided = held().flatMap(({ rewrites }) => rewrites);
+    const crowded = [...users].filter(([file, its]) => its.length >= splitBefore && gates.overlap([file], divided) === undefined);
+    /** Where most of its items are. */
+    const home = (its: readonly Item[]) => its.map(({ area }) => area).reduce((best, area) => (its.filter((one) => one.area === area).length > its.filter((one) => one.area === best).length ? area : best));
+    for (const [area, files] of Map.groupBy(crowded, ([, its]) => home(its))) {
+      const paths = files.map(([file]) => file);
+      const its = [...new Set(files.flatMap(([, some]) => some))];
+      const slug = ["split", area?.toLowerCase().replace(/[^a-z0-9]+/g, "-"), `w${rounds.census}`].filter(Boolean).join("-");
+      if (taken.has(slug)) continue;
+      log(`${its.length} waiting items name the same ${paths.length} files: ${slug} divides them first (${paths.join(", ")})`);
+      take({ item: {
+        slug, area, kind: "refactor", backends: ["cpu"], touches: paths, files: paths.join(", "),
+        title: `Give every capability its own place in ${paths.length === 1 ? paths[0] : `${paths.length} files that ${its.length} items are about to change`}`,
+        rationale: `${its.length} items wait for this: ${its.map((one) => `${one.slug} (${one.title})`).join("; ")}`,
+        acceptance: "Each of the waiting items can be done by adding files of its own, with at most one line in a file that another one edits. Divided by capability, not by function: what belongs to one capability is together behind one interface, the common code calls that interface and names no capability, and lists that every capability adds to are collected from one file per capability. Names that users see, results and speed unchanged.",
+      }, round: rounds.census, touches: [], rewrites: [] }, true);
+    }
   }
 
   /** The most attempts any part of the run gave it; an item merged by an earlier part is known only from the record. */
@@ -457,5 +485,5 @@ export function lifecycle(run: Run) {
     }
   }
 
-  return { take, add, setAside, undecided, decide, writeTask, settle, giveBack, finish, unpark };
+  return { take, divide, add, setAside, undecided, decide, writeTask, settle, giveBack, finish, unpark };
 }
