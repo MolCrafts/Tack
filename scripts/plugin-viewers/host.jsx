@@ -1,14 +1,35 @@
 // Register a session tab and optional main panel. Bundled by build.mjs.
 import { Icon } from "./parts.jsx";
 import { ChatDock, togglePluginFullscreen } from "./chat.js";
+import { read } from "./data.js";
+import { query } from "./format.ts";
+
+/**
+ * A session that holds runs of a plugin is about them: the plugin's tab opens
+ * with it. Once for each session and page load: a tab that was closed stays closed.
+ */
+function openWithSession({ sidebarRight }, kind, runs) {
+  const { mounted, openTabs } = sidebarRight;
+  const seen = new Set();
+  async function look() {
+    const session = mounted.getSnapshot();
+    if (session === undefined || seen.has(session)) return;
+    seen.add(session);
+    const { runs: own = [] } = await read(query(runs, { session })).catch(() => ({}));
+    const open = openTabs.getSnapshot().some((tab) => tab.sessionId === session && tab.kind === kind);
+    if (own.length > 0 && !open && mounted.getSnapshot() === session) sidebarRight.openTab(kind);
+  }
+  void look();
+  return mounted.subscribe(() => void look());
+}
 
 /**
  * @param {string} kind
  * @param {string} title
  * @param {any} View
- * @param {{ order?: number, description?: string, activate?: (...args: any[]) => any }} [options]
+ * @param {{ order?: number, description?: string, runs?: string, activate?: (...args: any[]) => any }} [options] `runs`: where the plugin lists the runs of a session
  */
-export function plugin(kind, title, View, { order, description, activate } = {}) {
+export function plugin(kind, title, View, { order, description, runs, activate } = {}) {
   const id = "@tack/" + kind,
     key = "tack-" + kind,
     chat = "tack." + kind + ".chat",
@@ -89,6 +110,7 @@ export function plugin(kind, title, View, { order, description, activate } = {})
         );
         slot({ name: panel, inject: () => ({ back: () => ctx.layout.selectPanel(null) }) }, Main);
       }
+      if (runs) ctx.effect(() => openWithSession(ctx, kind, runs), key + ": opens with its session");
       activate?.(ctx);
     },
   };

@@ -676,7 +676,7 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
   const [focusSeries, setFocusSeries] = useState(null);
   const [sheet, setSheet] = useState(null); // null | { type: "start" | "version" | "board" | "verifier", id?: string }
 
-  const listUrl = query(endpoint, { session: sessionId });
+  const listUrl = query(endpoint, !back && sessionId ? { session: sessionId } : null);
   const list = useJson(listUrl, revision, 6000);
   const runs = list.data?.runs ?? [];
   const activeRunId = selectedRunId && runs.some((r) => r.id === selectedRunId) ? selectedRunId : runs[0]?.id ?? null;

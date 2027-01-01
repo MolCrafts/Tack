@@ -56,7 +56,8 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
     docs: [{ file: "report.md", cls: "Report", body: "# Evidence", links: [] }],
     assets: [{ id: "bundle", title: "Result package", execution: "e01", task: "sample" }],
   };
-  let off = false;
+  let off = false,
+    begun = false;
   const actions = [];
   await page.route(/\/api\/(rein|tack\/(compute|taskforge|spur))(\?|$)/, (route) => {
     const req = route.request(),
@@ -94,6 +95,7 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
         if (waiting) waiting.sessionId = url.searchParams.get("session");
       }
       if (url.searchParams.has("run")) assert.equal(url.searchParams.get("run"), board.runs[0].id);
+      if (!begun) return route.fulfill({ json: { ...board, runs: [] } });
       return route.fulfill({ json: url.searchParams.has("run") ? { run: board.runs[0] } : board });
     }
     if (url.pathname.endsWith("compute")) return route.fulfill({ json: { jobs } });
@@ -169,9 +171,10 @@ await browserTests("web", async ({ page, pane, button, node, capture, geometry, 
   await search.clear();
   await button("Collapse sidebar").click();
   await button("Open sidebar").click();
-  await button("Open right sidebar").click();
-  await page.getByRole("menuitem", { name: /Spur/ }).waitFor();
-  await page.getByText("Spur", { exact: true }).last().click();
+  // A session with runs opens with their panel; one without leaves the column closed.
+  await button("Open right sidebar").waitFor();
+  begun = true;
+  await page.reload();
   await pane.locator(".ad-swarm").waitFor();
   // The circles stand one after the other: to the right, or down where their names have no room beside each other.
   const flow = await pane.locator(".ad-swarm-svg").evaluate((svg) => {
