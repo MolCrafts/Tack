@@ -38,6 +38,10 @@ Every run belongs to a session, wherever it starts:
 - **From the browser:** choose **Spur** under the composer or in the pane's
   **New tab** menu. Start a run in the open conversation with JSON `args` and a worker provider.
 
+Open the session of a run and its panel opens beside it. So several runs, also of
+other plugins such as Hone, go on in one `tack web`: each has its session, and
+the session list is where you go from one to the next.
+
 The Spur panel begins with the agents at work, the speed gates that are met among
 those measured, the target branch with its last complete suites, and the items
 merged per hour. A target branch whose suites failed stands under that. Below, every item is a mark
