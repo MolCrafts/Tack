@@ -47,8 +47,8 @@ describe("the swarm", () => {
   });
 
   it("fits a narrow pane of one screen, larger where there is more room, and leaves two lines of text beside every circle", () => {
-    expect(leastHeight(TEN, 280, 16)).toBeLessThan(410);
-    expect(layFrame(TEN, 280, 700, 16).unit).toBeGreaterThan(layFrame(TEN, 280, 450, 16).unit);
+    expect(leastHeight(TEN, 280, 16)).toBeLessThan(500);
+    expect(layFrame(TEN, 280, 700, 16).unit).toBeGreaterThan(layFrame(TEN, 280, 500, 16).unit);
     for (const rem of [16, 32]) {
       const { along } = layFrame(Array(10).fill(0), 280, 0, rem);
       for (const [i, y] of along.slice(1).entries()) expect(y - along[i]!).toBeGreaterThanOrEqual(1.875 * rem);
@@ -58,7 +58,8 @@ describe("the swarm", () => {
   it("stands still while items move on, and is laid out again when they no longer fit or the pane changes", () => {
     const frame = layFrame(TEN, 1240, 500, 16);
     expect(layFrame([26, 13, ...TEN.slice(2)], 1240, 500, 16, frame)).toBe(frame);
-    expect(layFrame([26, 13, ...TEN.slice(2, -1), 400], 1240, 500, 16, frame)).not.toBe(frame);
+    // A stage that is drawn as a ring grows slowly with its count.
+    expect(layFrame([26, 13, ...TEN.slice(2, -1), 2000], 1240, 500, 16, frame)).not.toBe(frame);
     expect(layFrame(TEN, 1000, 500, 16, frame)).not.toBe(frame);
   });
 

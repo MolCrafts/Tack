@@ -15,6 +15,8 @@ import { footageRequest } from "../../packages/footage/src/web.ts";
 import { SESSION, swarmOf } from "../footage-fixture.ts";
 
 const T = Date.UTC(2026, 11, 25, 12);
+/** A file goes by the real clock: what began at T has to stay, whenever the test runs. */
+const KEPT = { bytes: 50 * 2 ** 20, days: 1e6 };
 const dirs: string[] = [];
 const temp = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "footage-"));
@@ -77,7 +79,7 @@ describe("what an engine does by itself", () => {
 describe("the record", () => {
   it("keeps who called what in one file that only its owner reads", async () => {
     const path = join(temp(), "footage.db");
-    const footage = await Footage.open(path);
+    const footage = await Footage.open(path, KEPT);
     footage.recordAll([
       { id: "s/1", kind: "tool", name: "subagent_codex", plugin: "DSH", agent: "s", at: T },
       // The child's first command is heard before the child itself.
@@ -105,7 +107,7 @@ describe("the record", () => {
 
   it("ends what a process left open when that process is gone, but no job and no item", async () => {
     const path = join(temp(), "footage.db");
-    const first = await Footage.open(path);
+    const first = await Footage.open(path, KEPT);
     first.recordAll([
       { id: "a", kind: "agent", session: "s", at: T },
       { id: "a/1", kind: "command", agent: "a", at: T + 100 },
@@ -113,7 +115,7 @@ describe("the record", () => {
       { id: "i", kind: "item", session: "s", at: T },
     ]);
     first.close();
-    const next = await Footage.open(path);
+    const next = await Footage.open(path, KEPT);
     const rows = Object.fromEntries(next.all("SELECT * FROM calls WHERE kind != 'session'").map((row) => [row.kind, [row.outcome, row.ms]]));
     expect(rows).toEqual({ agent: ["cut", 100], command: ["cut", 0], job: [null, null], item: [null, null] });
     next.close();
@@ -121,7 +123,7 @@ describe("the record", () => {
 
   it("stays within its days and its size, and gives the space back", async () => {
     const path = join(temp(), "footage.db");
-    const footage = await Footage.open(path, { bytes: 300_000, days: 1e6 });
+    const footage = await Footage.open(path, { ...KEPT, bytes: 300_000 });
     const many = Array.from({ length: 12_000 }, (_, n): Activity => ({ id: `c${n}`, kind: "command", name: "rg", agent: "a", outcome: "ok", ms: 1, at: T + n }));
     footage.recordAll(many);
     footage.prune();

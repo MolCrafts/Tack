@@ -861,11 +861,6 @@
       "class": "engine",
       "decision": "use"
     },
-    "@deepseek-ai/dsh-sdk-protocol": {
-      "group": "sdk",
-      "class": "support",
-      "decision": "use"
-    },
     "@deepseek-ai/dsh-session": {
       "group": "core",
       "class": "engine",
