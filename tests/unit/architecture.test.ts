@@ -47,8 +47,8 @@ describe("the rules of AGENTS.md", () => {
     }
   });
 
-  it("a harness SDK is imported in @tack/harness and @tack/codex only", () => {
-    const others = IMPORTS.filter(({ target, package: name }) => /^@(anthropic-ai|openai)\//u.test(target) && !["harness", "codex"].includes(name));
+  it("a harness SDK is imported in @tack/harness and the two subagent providers only", () => {
+    const others = IMPORTS.filter(({ target, package: name }) => /^@(anthropic-ai|openai)\//u.test(target) && !["harness", "codex", "claude"].includes(name));
     expect(others).toEqual([]);
   });
 

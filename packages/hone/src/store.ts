@@ -1,87 +1,61 @@
 /**
  * Persistent store for `@tack/hone` runs (`$TACK_HOME/hone/runs.json`).
- * Computes geometric-mean speedup scores, monotonic Pareto frontiers, and
- * protocol-tightening invalidations atomically via `@tack/lab`.
+ * Each change is written at once via `@tack/lab`, with the best version of the run.
  */
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { resolveTackHome } from "@tack/devkit";
 import { readState, writeAtomic } from "@tack/lab";
-import type { BoardKind, BoardPost, HoldoutResult, HoneRun, HoneStatus, HoneVersion, PhysicsCheck, SystemScore, VerifierProtocol } from "./types.js";
+import { better } from "./general.js";
+import type { BoardKind, BoardPost, HoneRun, HoneSettings, HoneStatus, HoneVersion, VerifierProtocol } from "./types.js";
+import type { VerifierVerdict } from "./verifier.js";
 
 export const honePath = (): string => join(resolveTackHome(process.env), "hone", "runs.json");
 
-/** Geometric mean of positive speed ratios; falls back to 1 when empty. */
-export function geomean(systems: readonly Pick<SystemScore, "ratio">[]): number {
-  const valid = systems.map((s) => s.ratio).filter((r) => Number.isFinite(r) && r > 0);
-  if (valid.length === 0) return 1;
-  const sumLog = valid.reduce((sum, r) => sum + Math.log(r), 0);
-  return Math.round(Math.exp(sumLog / valid.length) * 100) / 100;
+/** The best version: each that counts is held against the best before it, system by system. */
+export function withBest(run: HoneRun): HoneRun {
+  let best: HoneVersion | undefined;
+  for (const version of run.versions) {
+    if (version.ok && version.invalidatedBy === undefined && (best === undefined || better(version.systems, best.systems))) best = version;
+  }
+  return { ...run, bestVersionId: best?.id };
 }
 
-/** Recompute frontier flags, best score, and baseline from the ordered version list. */
-export function recomputeFrontier(run: HoneRun): HoneRun {
-  let best = 0;
-  let bestId: string | undefined;
-  const versions = run.versions.map((v) => {
-    const valid = v.ok && v.invalidatedBy === undefined;
-    const isNewBest = valid && v.score > best;
-    if (isNewBest) {
-      best = v.score;
-      bestId = v.id;
-    }
-    return { ...v, frontier: isNewBest };
-  });
-  const baseline = versions.find((v) => v.ok && v.invalidatedBy === undefined)?.score ?? run.baselineScore;
-  return {
-    ...run,
-    versions,
-    baselineScore: baseline,
-    bestScore: best || baseline,
-    bestVersionId: bestId,
-  };
+export interface CreateRunInput extends Pick<HoneRun, "id" | "target" | "goal" | "sessionId" | "cwd" | "provider" | "base" | "branch" | "settings"> {
+  agents: number;
+  verifier: Omit<VerifierProtocol, "version" | "updatedAt">;
 }
 
-export interface CreateRunInput {
-  target: string;
-  goal?: string;
-  sessionId: string;
-  cwd: string;
-  provider: string;
-  agents?: number;
-  oracle?: string;
-  device?: string;
-  verifierCommand?: string;
-  baselineScore?: number;
-  invariants?: { name: string; limit: string }[];
-  holdoutScope?: string;
+/** What the verifier said of a commit: the only way a version comes into a run. */
+export interface SubmitVersionInput extends Pick<HoneVersion, "author" | "title" | "note" | "parents" | "round" | "protocol" | "scope" | "review"> {
+  commit: string;
+  verdict: VerifierVerdict;
 }
 
-export interface SubmitVersionInput {
-  id?: string;
-  hours?: number;
-  score?: number;
-  ok: boolean;
-  commit?: string;
-  author: string;
-  title: string;
-  note?: string;
-  parents?: string[];
-  systems?: SystemScore[];
-  checks?: PhysicsCheck[];
-  holdout?: HoldoutResult;
-}
+/** What may change when a run goes on. A model belongs to its provider: a new provider without one begins with its own. */
+export type RunChanges = Partial<Pick<HoneSettings, "model" | "effort" | "notes" | "profile" | "rounds"> & Pick<HoneRun, "provider">>;
 
 export interface HoneStore {
   list(sessionId?: string | null): HoneRun[];
   get(id: string): HoneRun | undefined;
   create(input: CreateRunInput): HoneRun;
   submit(runId: string, input: SubmitVersionInput): HoneRun;
-  post(runId: string, post: { kind: BoardKind; agent: string; text: string; version?: string; hours?: number }): HoneRun;
-  tightenVerifier(runId: string, update: Partial<Pick<VerifierProtocol, "digest" | "command" | "device" | "invariants" | "holdoutScope" | "changelog">> & { invalidateIds?: string[] }): HoneRun;
+  post(runId: string, post: { kind: BoardKind; agent: string; text: string; version?: string }): HoneRun;
+  tighten(runId: string, verifier: Partial<VerifierProtocol> & Pick<VerifierProtocol, "dir" | "digest">): HoneRun;
+  /** A version that an older verifier accepted does not count until the present one has judged it. */
+  invalidate(runId: string, versionId: string): HoneRun;
   promote(runId: string, versionId: string): HoneRun;
-  setStatus(runId: string, status: HoneStatus): HoneRun;
+  setStatus(runId: string, status: HoneStatus, stage?: string): HoneRun;
+  stage(runId: string, stage: string, round?: number): HoneRun;
+  /** For the agents that start from now on, and how many rounds there are in all. */
+  change(runId: string, changes: RunChanges): HoneRun;
+  /** So many more agents are at work. */
+  active(runId: string, change: number): HoneRun;
 }
+
+export const newRunId = (target: string): string => `${target.replace(/[^a-z0-9/_-]+/gi, "-").replace(/^-|-$/g, "") || "hone"}-${randomUUID().slice(0, 6)}`;
+
+const hoursOf = (run: HoneRun): number => Math.round((Math.max(0, Date.now() - Date.parse(run.startedAt)) / 3_600_000) * 10) / 10;
 
 export function createHoneStore(path?: string, warn: (message: string) => void = () => undefined): HoneStore {
   const loaded =
@@ -92,7 +66,7 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
         (data) => typeof data === "object" && data !== null && Array.isArray((data as { runs?: unknown }).runs),
       )?.runs) ||
     [];
-  const runs = new Map<string, HoneRun>(loaded.map((r) => [r.id, recomputeFrontier(r)]));
+  const runs = new Map<string, HoneRun>(loaded.map((r) => [r.id, withBest(r)]));
 
   const persist = () => {
     if (!path) return;
@@ -106,7 +80,7 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
   };
 
   const save = (run: HoneRun): HoneRun => {
-    const updated = recomputeFrontier({ ...run, updatedAt: new Date().toISOString() });
+    const updated = withBest({ ...run, updatedAt: new Date().toISOString() });
     runs.set(updated.id, updated);
     persist();
     return updated;
@@ -118,124 +92,47 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
         .filter((r) => !sessionId || r.sessionId === sessionId)
         .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     get: (id) => runs.get(id),
-    create: (input) => {
+    create: ({ agents, verifier, ...input }) => {
       const now = new Date().toISOString();
-      const id = `${input.target.replace(/[^a-z0-9/_-]+/gi, "-").replace(/^-|-$/g, "") || "hone"}-${randomUUID().slice(0, 6)}`;
-      const baseScore = input.baselineScore ?? 1.0;
-      const run: HoneRun = {
-        id,
-        target: input.target,
-        goal: input.goal?.trim() || `Optimize ${input.target} against ${input.oracle ?? "reference oracle"}`,
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-        provider: input.provider,
+      return save({
+        ...input,
         status: "running",
-        agents: { active: Math.min(input.agents ?? 8, 8), max: input.agents ?? 8 },
-        baselineScore: baseScore,
-        bestScore: baseScore,
-        bestVersionId: "v0",
+        stage: "starting",
+        round: 0,
+        agents: { active: 0, max: agents },
         startedAt: now,
         updatedAt: now,
-        verifier: {
-          version: 1,
-          digest: `sha256:${randomUUID().replaceAll("-", "").slice(0, 12)}`,
-          command: input.verifierCommand,
-          device: input.device ?? "molq · dedicated GPU",
-          oracle: input.oracle ?? "reference",
-          invariants: input.invariants ?? [
-            { name: "Accuracy RMSE", limit: "≤ 1.0× tolerance" },
-            { name: "Conservation / stability", limit: "≤ 1.0× drift limit" },
-          ],
-          holdoutScope: input.holdoutScope ?? "Undisclosed holdout suite",
-          updatedAt: now,
-        },
-        versions: [
-          {
-            id: "v0",
-            hours: 0,
-            score: baseScore,
-            ok: true,
-            frontier: true,
-            marginPct: 0,
-            protocol: 1,
-            author: "baseline",
-            title: `Baseline (${input.target})`,
-            note: "Initial reference measurement before agent optimization.",
-            parents: [],
-            systems: [],
-            checks: [],
-            at: now,
-          },
-        ],
+        verifier: { ...verifier, version: 1, updatedAt: now },
+        versions: [],
         board: [],
-      };
-      return save(run);
+      });
     },
-    submit: (runId, input) => {
+    submit: (runId, { verdict: { ok, systems, checks }, ...input }) => {
       const run = requireRun(runId);
-      const now = new Date().toISOString();
-      const nextNum = run.versions.length;
-      const id = input.id?.trim() || `v${nextNum}`;
-      const systems = input.systems ?? [];
-      const checks = input.checks ?? [];
-      const computedScore = input.score ?? (systems.length > 0 ? geomean(systems) : run.bestScore);
-      const marginPct = checks.length > 0 ? Math.round(Math.max(...checks.map((c) => c.marginPct))) : 0;
-      const hours = input.hours ?? Math.round(((Date.now() - Date.parse(run.startedAt)) / 3_600_000) * 10) / 10;
       const version: HoneVersion = {
-        id,
-        hours: Math.max(0, hours),
-        score: computedScore,
-        ok: input.ok && checks.every((c) => c.ok),
-        frontier: false,
-        marginPct,
-        protocol: run.verifier.version,
-        commit: input.commit,
-        author: input.author,
-        title: input.title,
-        note: input.note ?? "",
-        parents: input.parents ?? (run.bestVersionId ? [run.bestVersionId] : []),
+        ...input,
+        id: `v${run.versions.length}`,
+        hours: hoursOf(run),
+        ok,
+        marginPct: Math.round(Math.max(0, ...checks.map(({ marginPct }) => marginPct))),
         systems,
         checks,
-        holdout: input.holdout,
-        at: now,
+        at: new Date().toISOString(),
       };
       return save({ ...run, versions: [...run.versions, version] });
     },
-    post: (runId, input) => {
+    post: (runId, { text, ...input }) => {
       const run = requireRun(runId);
-      const now = new Date().toISOString();
-      const hours = input.hours ?? Math.round(((Date.now() - Date.parse(run.startedAt)) / 3_600_000) * 10) / 10;
-      const entry: BoardPost = {
-        id: randomUUID().slice(0, 8),
-        kind: input.kind,
-        version: input.version,
-        agent: input.agent,
-        hours: Math.max(0, hours),
-        text: input.text.trim(),
-        at: now,
-      };
+      const entry: BoardPost = { ...input, id: randomUUID().slice(0, 8), hours: hoursOf(run), text: text.trim(), at: new Date().toISOString() };
       return save({ ...run, board: [entry, ...run.board] });
     },
-    tightenVerifier: (runId, update) => {
+    tighten: (runId, verifier) => {
       const run = requireRun(runId);
-      const nextVersion = run.verifier.version + 1;
-      const now = new Date().toISOString();
-      const invalidated = new Set(update.invalidateIds ?? []);
-      const versions = run.versions.map((v) =>
-        invalidated.has(v.id) ? { ...v, ok: false, invalidatedBy: nextVersion } : v,
-      );
-      const verifier: VerifierProtocol = {
-        ...run.verifier,
-        version: nextVersion,
-        digest: update.digest ?? `sha256:${randomUUID().replaceAll("-", "").slice(0, 12)}`,
-        command: update.command ?? run.verifier.command,
-        device: update.device ?? run.verifier.device,
-        invariants: update.invariants ?? run.verifier.invariants,
-        holdoutScope: update.holdoutScope ?? run.verifier.holdoutScope,
-        changelog: update.changelog ?? run.verifier.changelog,
-        updatedAt: now,
-      };
-      return save({ ...run, verifier, versions });
+      return save({ ...run, verifier: { ...run.verifier, ...verifier, version: run.verifier.version + 1, updatedAt: new Date().toISOString() } });
+    },
+    invalidate: (runId, versionId) => {
+      const run = requireRun(runId);
+      return save({ ...run, versions: run.versions.map((v) => (v.id === versionId ? { ...v, invalidatedBy: run.verifier.version } : v)) });
     },
     promote: (runId, versionId) => {
       const run = requireRun(runId);
@@ -244,10 +141,24 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
       if (!target.ok || target.invalidatedBy !== undefined) throw Object.assign(new Error(`Version "${versionId}" is not verified and cannot be promoted.`), { status: 422 });
       return save({ ...run, promotedVersionId: versionId });
     },
-    setStatus: (runId, status) => {
+    setStatus: (runId, status, stage) => {
       const run = requireRun(runId);
-      const active = status === "running" ? run.agents.max : 0;
-      return save({ ...run, status, agents: { ...run.agents, active } });
+      return save({ ...run, status, ...(stage !== undefined && { stage }) });
+    },
+    change: (runId, { provider, ...settings }) => {
+      const run = requireRun(runId);
+      const said = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+      const { model, ...rest } = run.settings;
+      const same = provider === undefined || provider === run.provider;
+      return save({ ...run, provider: provider ?? run.provider, settings: { ...rest, ...(same && model && { model }), ...said } });
+    },
+    stage: (runId, stage, round) => {
+      const run = requireRun(runId);
+      return save({ ...run, stage, ...(round !== undefined && { round }) });
+    },
+    active: (runId, change) => {
+      const run = requireRun(runId);
+      return save({ ...run, agents: { ...run.agents, active: Math.max(0, run.agents.active + change) } });
     },
   };
 }

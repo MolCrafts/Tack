@@ -46,7 +46,7 @@ const RUNTIME_BUNDLE_WEB = "@deepseek-ai/dsh-web-app";
 const TACK_BUNDLE_UI = "@tack/ui";
 /** Built-in DSH plugin: owner-only `attach.*` Remote methods for coding agents that drive a web host. */
 const TACK_BUNDLE_ATTACH = "@tack/attach";
-/** DSH's published Claude Code plugin. Tack loads that package's own patch. */
+/** DSH's published Claude Code plugin: its tool. Its provider gives way to `@tack/claude` (TACK_BUNDLE_SUBAGENTS). */
 const RUNTIME_BUNDLE_CLAUDE = "@deepseek-ai/dsh-subagent-claude-code";
 /** Tack's Codex provider over the official app-server protocol, behind DSH's `subagent_codex` tool. */
 const TACK_BUNDLE_CODEX = "@tack/codex";
@@ -55,7 +55,7 @@ const TACK_BUNDLE_RUN = "@tack/run";
 const TACK_BUNDLE_SUPERVISE = "@tack/supervise";
 const TACK_BUNDLE_RESEARCH = "@tack/research-profile";
 const TACK_BUNDLE_RESEARCH_RUN = "@tack/research-run";
-/** Tack policy over the subagent providers (Claude Code permission mode, waiting on jobs). */
+/** Tack policy over the subagent providers (its own Claude Code provider, waiting on jobs). */
 const TACK_BUNDLE_SUBAGENTS = "@tack/subagents";
 /** Spur on DSH's workflow engine, run on those providers, with the Spur panel and `tack spur`. */
 const TACK_BUNDLE_SPUR = "@tack/spur";
@@ -190,7 +190,7 @@ export interface SubagentRow {
 
 const SUBAGENT_PACKAGES: Readonly<Record<string, SubagentRow["kind"]>> = {
   "@tack/codex": "codex",
-  "@deepseek-ai/dsh-subagent-claude-code": "claude-code",
+  "@tack/claude": "claude-code",
   "@deepseek-ai/dsh-subagent-spawn-in-process": "spawn",
 };
 

@@ -22,14 +22,16 @@ used as published. It is a TypeScript npm-workspaces monorepo (ESM, Node
 | `packages/attach/` | `@tack/attach`: owner-only `attach.*` Remote methods (sessions, tasks, plan mode, answers, jobs, a session's tools, `describeAgentApi`) behind `tack run --attach`, `tack agent` and `tack mcp serve` |
 | `packages/main/` | `@tack/main`: the main harness — the session's agent runs on Codex or Claude Code as LLM routes `codex/…`, `claude-code/…` (one native turn per step, DSH tools over a per-session MCP bridge); DeepSeek's routes are off |
 | `packages/codex/` | `@tack/codex`: Codex as a DSH subagent provider over the official `codex app-server` protocol |
+| `packages/claude/` | `@tack/claude`: Claude Code as a DSH subagent provider over the Claude Agent SDK; `bundles/subagents` mounts it in the place of DSH's own |
 | `packages/mcp/` | `@tack/mcp`: the MCP servers of `$TACK_HOME/mcp.json` (`tack mcp`), keys from the credential store or key files, each run by DSH's `dsh-mcp-client`; in every profile |
 | `packages/harness/` | `@tack/harness`: Tack's harness layer: a cordis host for plugins (`tools`/`instructions`/`roles` services) run on a switchable harness (Codex app-server, Claude Agent SDK) with plugin tools served over MCP; headless official-CLI descriptions for compute jobs; Harbor-layout records and ATIF via Harbor's converters |
 | `packages/spur/` | `@tack/spur`: the spur loop, run in this process with a journal per run (`src/loop/`: `run.ts` holds what a run knows, `lifecycle.ts` moves an item, `merging.ts`, `census.ts` and `closing.ts` are its rounds, `dispatch.ts` fills the places; above the workers `lead.ts` answers for an area and `chief.ts` for the run, with the area briefs of `briefs.ts`; five agent roles, each one conversation: chief, census, lead, worker, reviewer (`steps.ts`); ledger, checks, merges and clean-up are done by program; `src/backlog/` is where items wait: the run's own ledger, or a Plane or GitHub board that several runs share; `src/checkout.ts` finds the project root and decides which runs exclude each other), each agent a small run of DSH's workflow engine; `spur_run`, `tack spur`, the Spur panel |
 | `packages/compute/` | `@tack/compute`: Tack's side of compute: it keeps molq's shared service up and names no cluster (clusters, budgets, accounts and presets are molq's; `compute_guide` shows agents what molq has), and keeps the ledger of the jobs Tack's own plugins submit, each carried in its session as a DSH job; `tack compute` |
 | `packages/footage/` | `@tack/footage`: who called what, when and for how long, in one SQLite file (`$TACK_HOME/footage.db`), and the Footage panel (swarm, calls, one agent). It hears DSH's events and `report()` of `@tack/devkit` (`src/activity.ts`), which a plugin calls for what happens inside its agents; names and times only, never arguments, prompts, paths or contents; in every profile |
 | `packages/taskforge/` | `@tack/taskforge`: authors research questions as Harbor tasks (Stage01–08), blind-solves and grades them as molq jobs; batches run in `tack web`. A validation plan's next step is decided in `src/solve/plan.ts` and carried out in `src/solve/pipeline.ts`; the job watcher is `src/watch.ts`. A person's stop is `<task>/stopped.json` (`src/shared/stop.ts`), a package has one digest (`src/flow/digest.ts`), and task records are written under `src/shared/lock.ts` |
-| `packages/rein/` | `@tack/rein`: Rein reads (reviews, answers) and changes nothing. It is a second row of `@tack/codex` (provider `rein`, its role in `cordis.patch.yml`), in every profile before spur, which asks it only to approve a `chief_change`; `src/` is only its GitHub bot, off until `bot.enabled`, which asks the same provider through `ctx.subagents` (`src/delegate.ts`) |
-| `packages/devkit/` | `@tack/devkit`: library shared by spur and rein: terminal commands reach `tack web` (starting it when needed; `src/web-client.ts` is the one place that keeps logins), and every run opens or joins a session there; `src/agent-order.ts` is how a plugin tells the provider of an agent its effort, the conversation to go on in and that it may only read, which DSH's workflow engine cannot pass on; `guard/git` keeps every commit under the name git is configured with; ships the Judicious skills that Rein and spur's workers are pointed to (`skills/judicious`, a verbatim copy) |
+| `packages/rein/` | `@tack/rein`: Rein reads (reviews, answers) and changes nothing. It is a second row of `@tack/codex` (provider `rein`, its role in `cordis.patch.yml`), in every profile before spur, which asks it only to approve a `chief_change`; `src/` is only its GitHub bot, off until `bot.enabled`, which asks the same provider through `delegate` of `@tack/devkit` |
+| `packages/hone/` | `@tack/hone`: makes one component faster ([guide](docs/guide/hone.md)): a swarm tries different approaches at the same time (`src/loop.ts`), each agent in a worktree that `src/trees.ts` makes and removes under `.tack/hone/`, and only the locked verifier (`src/verifier.ts`) lets a version count; `tack hone`, the tools `hone_run` and `hone_board`, and the Hone panel |
+| `packages/devkit/` | `@tack/devkit`: library shared by spur, rein and hone: terminal commands reach `tack web` (starting it when needed; `src/web-client.ts` is the one place that keeps logins), and every run opens or joins a session there; `src/agent-order.ts` is how a plugin tells the provider of an agent its model and effort, the conversation to go on in and that it may only read, which DSH's workflow engine cannot pass on; `src/delegate.ts` asks one agent through `ctx.subagents`, `src/git.ts` runs git; `guard/git` keeps every commit under the name git is configured with; ships the Judicious skills that Rein and spur's workers are pointed to (`skills/judicious`, a verbatim copy) |
 | `packages/lab/` | `@tack/lab`: writes plugin runs, documents and files in molab's on-disk workspace format (workspace · workflow · knowledge) without depending on molab; the records follow the session's DSH workspace. As the `tack-lab` plugin (every profile) it is the one writer of molab Plans: `lab_plan_*`, `tack lab plan`; a Plan grows by appended segments. It never writes over a project's own `index.md`, and `knowledge()` refuses a Plan |
 | `packages/research/` | `@tack/research`: plain `molab_*` tools (runtime-neutral `ToolSpec`s in `src/tools/`, DSH adapter in `src/dsh/`); every execution a session starts kept in a ledger and carried as a `research` job there (`src/session/`); the Research canvas (`client/`) |
 | `packages/molplot/` | viewer capability (`molplot_*`) |
@@ -85,22 +87,22 @@ are specified in `docs/specs/taskforge.md`.
   (`tests/unit/closure.test.ts`).
 - **Only Tack's runtime adapters import `@deepseek-ai/*`**: `packages/tack`
   (`src/runtime/` only), `packages/attach`, `packages/spur`,
-  `packages/codex`, `packages/compute`, `packages/footage`, `packages/harness`,
-  `packages/main`, `packages/mcp` and `packages/research` (`src/dsh/` only).
+  `packages/claude`, `packages/codex`, `packages/compute`, `packages/footage`, `packages/harness`,
+  `packages/hone`, `packages/main`, `packages/mcp` and `packages/research` (`src/dsh/` only).
   Every other package names the few services it uses structurally. Research
   tools are runtime-neutral `ToolSpec`s behind a `dsh/` adapter.
 - **Packages meet by name.** No source reaches into another package by a
   relative path; browser clients share `scripts/plugin-viewers/`. This rule, the
   two about imports and the table above are checked by
   `tests/unit/architecture.test.ts`.
-- **Delegation goes through DSH's own subagent tools.** Claude Code and the
-  in-process subagent are DSH's plugins; `@tack/codex` is the only place that
-  implements DSH's subagent contract or depends on `@openai/*`. There is one
+- **Delegation goes through DSH's own subagent tools.** The in-process
+  subagent is DSH's plugin; `@tack/codex` and `@tack/claude` are the only places
+  that implement DSH's subagent contract, and the first alone depends on `@openai/*`. There is one
   client of `codex app-server` and one vendored copy of its protocol,
   `@tack/harness/codex`; the copy must match the installed Codex release
   (`tests/unit/runtime-pins.test.ts`; `packages/harness/scripts/codex-protocol.mjs`
   regenerates it). Tack drives no subagent
-  itself and wraps no SDK outside the harness layer. `@tack/harness` is the one place that
+  itself and wraps no SDK outside the harness layer and those two. `@tack/harness` is the one place that
   runs agents for Tack's own plugins (Codex by spawning the CLI's app-server,
   Claude Code through `@anthropic-ai/claude-agent-sdk`); plugins never import
   a harness SDK (docs/specs/taskforge.md §3).

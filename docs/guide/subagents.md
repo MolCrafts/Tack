@@ -1,16 +1,15 @@
 # Subagents and the main harness
 
-Claude Code is DeepSeek Harness's own plugin,
-`@deepseek-ai/dsh-subagent-claude-code`, pinned to the same runtime version as
-the rest of DSH. Codex is Tack's `@tack/codex`: a provider that speaks the
+Claude Code is Tack's `@tack/claude`: a provider over the Claude Agent SDK,
+behind the tool of DSH's own plugin, `@deepseek-ai/dsh-subagent-claude-code`.
+That plugin's provider is off: it takes no output schema, model, effort or
+conversation to go on in, and says nothing while it works. Codex is Tack's `@tack/codex`: a provider that speaks the
 official `codex app-server` protocol to the current Codex release it depends
 on, behind DSH's own subagent tool. It replaces
 `@deepseek-ai/dsh-subagent-codex`, which pins an old Codex client that current
 ChatGPT-account models refuse and reports failures only as categories.
 `@tack/codex` passes Codex's own error message, error code and model through,
-and supports an output schema. Tack puts both on every profile and loads each
-package's own `cordis.patch.yml`; existing profiles move from the DSH plugin
-to `@tack/codex` when they next load.
+and supports an output schema. Both are on every profile.
 
 A second row of `@tack/codex`, with a `providerName` and `instructions` of its
 own, is a specialist: the same engine that is told who it is before every task.
@@ -21,9 +20,8 @@ The plugins register `subagent_claude_code` (provider `claude-code`) and
 `subagent_codex` (provider `codex`). A call starts the child and returns its
 id; the runtime delivers the result back to the parent. Tack's
 `@tack/subagents` layer, on every profile after the providers, sets two
-things. Claude Code runs in `auto` mode: the provider's own default, `dontAsk`,
-denies every permission prompt, so a child could neither write a file nor run
-a command; `auto` hands each request to Claude Code's permission classifier,
+things. Claude Code runs in `auto` mode, which hands each request to its own
+permission classifier,
 and the child's own user and project settings (hooks included) still apply.
 And while an agent has a subagent or a background job running, a `sleep` in
 DSH's own shell tool is refused with the way to wait: end the turn (the
@@ -98,7 +96,7 @@ its row fixes; set either in the profile's `cordis.patch.yml`:
 - id: subagent-codex
   config:
     model: gpt-6.2-astra
-- id: subagent-claude-code
+- id: tack-claude-code
   config:
     model: claude-fable-5-2
 ```
