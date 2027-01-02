@@ -117,6 +117,11 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     return found as HoneVersion & { commit: string };
   };
 
+  const mind = (): Pick<AgentOrder, "model" | "effort"> => {
+    const { model, effort } = run().settings;
+    return { ...(model && { model }), ...(effort && { effort }) };
+  };
+
   const common = (): string => {
     const { target, goal, verifier, settings } = run();
     return [
@@ -125,6 +130,8 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       `JUDGE: \`sh ${judgeScript(trees.records, verifier)}\` in your worktree builds your commit, times it against ${verifier.oracle} on ${verifier.device} and checks it. Its result counts and nobody runs it again: run it once, when your commit is final, and see it end before you answer. Until then time only what you change, on one small input. It checks:\n${verifier.invariants.map(({ name, limit }) => `- ${name}: ${limit}`).join("\n")}`,
       `GENERAL: the gain has to hold for every input and device a user may have; another agent reads a change that gained and looks for work it leaves out without a check. No system may become slower. The rules:\n${RULES.map((rule) => `- ${rule}`).join("\n")}\nNever change or work around the verifier.`,
       `BOARD: ${boardFile} has what every agent found and what the verifier said. Others add to it while you work: read it before each new experiment, and do not repeat what failed there.`,
+      "SAY in one or two plain sentences what you do next and what you found, at the start and then at each step that matters: people follow the work by that.",
+      "Where you rely on how the device, its compiler or a library behaves, read its documentation instead of trusting your memory.",
       ...(settings.notes ? [`HOW TO BUILD, TEST AND TIME: ${settings.notes}`] : []),
       `RECORDS: ${trees.records}/<name>.patch is the change of each finished candidate.`,
     ].join("\n\n");
@@ -140,7 +147,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       prompt: reviewPrompt({ goal, from, commit, scope }),
       schema: REVIEW_SCHEMA,
       signal: AbortSignal.any([signal, AbortSignal.timeout(settings.agentMinutes * 60_000)]),
-      order: { cwd, effort: settings.effort, heard: hear(`review-${name}`) },
+      order: { cwd, ...mind(), heard: hear(`review-${name}`) },
     };
     try {
       return (await ask(task).catch((error: unknown) => {
@@ -196,7 +203,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           signal: AbortSignal.any([signal, AbortSignal.timeout(settings.agentMinutes * 60_000)]),
           order: {
             cwd: path,
-            effort: settings.effort,
+            ...mind(),
             heard: hear(name),
             started: (its) => (conversation = its),
             ...(say && conversation !== undefined && { resume: { conversation, say } }),
@@ -291,7 +298,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           "A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),
         signal,
-        order: { cwd: look, effort: run().settings.effort, heard: hear(`scout-r${round}`) },
+        order: { cwd: look, ...mind(), heard: hear(`scout-r${round}`) },
       })) as { bottleneck: string; approaches: Approach[] };
       post("bottleneck", `scout-r${round}`, plan.bottleneck);
       approaches = plan.approaches.slice(0, size);

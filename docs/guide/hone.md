@@ -34,10 +34,17 @@ less than 1%. The result is the branch `hone/<run>/best`. Hone merges
 and pushes nothing.
 
 `pause` holds a run before its next round, `finish` ends it after this one, and `stop`
-ends it now. `resume` also carries on a run that was stopped or failed, from its best version.
+ends it now. `resume` also carries on a run that was stopped, failed or ended, from its best version.
 A run that was cut off with Tack goes on by itself when `tack web` starts again; the round it was in is lost,
-its versions, board and patches are not. With
-`--effort high` the agents that start from then on think harder.
+its versions, board and patches are not.
+
+`resume` may change who works from then on, and how long; the record of the run goes on:
+
+```sh
+tack hone resume <run> --provider claude-code --model claude-opus-5-6 --effort high --rounds 12
+```
+
+`--rounds` is how many there are in all, `--notes` replaces the notes.
 
 ## A gain for everyone
 

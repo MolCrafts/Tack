@@ -32,6 +32,9 @@ export interface SubmitVersionInput extends Pick<HoneVersion, "author" | "title"
   verdict: VerifierVerdict;
 }
 
+/** What may change when a run goes on. A model belongs to its provider: a new provider without one begins with its own. */
+export type RunChanges = Partial<Pick<HoneSettings, "model" | "effort" | "notes" | "rounds"> & Pick<HoneRun, "provider">>;
+
 export interface HoneStore {
   list(sessionId?: string | null): HoneRun[];
   get(id: string): HoneRun | undefined;
@@ -44,8 +47,8 @@ export interface HoneStore {
   promote(runId: string, versionId: string): HoneRun;
   setStatus(runId: string, status: HoneStatus, stage?: string): HoneRun;
   stage(runId: string, stage: string, round?: number): HoneRun;
-  /** For the agents that start from now on. */
-  setEffort(runId: string, effort: string): HoneRun;
+  /** For the agents that start from now on, and how many rounds there are in all. */
+  change(runId: string, changes: RunChanges): HoneRun;
   /** So many more agents are at work. */
   active(runId: string, change: number): HoneRun;
 }
@@ -142,9 +145,12 @@ export function createHoneStore(path?: string, warn: (message: string) => void =
       const run = requireRun(runId);
       return save({ ...run, status, ...(stage !== undefined && { stage }) });
     },
-    setEffort: (runId, effort) => {
+    change: (runId, { provider, ...settings }) => {
       const run = requireRun(runId);
-      return save({ ...run, settings: { ...run.settings, effort } });
+      const said = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+      const { model, ...rest } = run.settings;
+      const same = provider === undefined || provider === run.provider;
+      return save({ ...run, provider: provider ?? run.provider, settings: { ...rest, ...(same && model && { model }), ...said } });
     },
     stage: (runId, stage, round) => {
       const run = requireRun(runId);

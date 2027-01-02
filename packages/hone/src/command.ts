@@ -17,18 +17,20 @@ Commands:
   list                          the runs
   start <target> --verifier-dir <dir> --verifier <command> [options]
       --args-file <file>        JSON with any of the arguments of a run; options win
-      --goal --oracle --device --notes --base --provider --effort <text>
+      --goal --oracle --device --notes --base --provider --model --effort <text>
       --agents <n>              most approaches tried at the same time (4)
       --rounds <n> --hours <h>  limits of the run (6 rounds, 24 hours)
       --session <id>            join this session instead of a new one
   status <run>                  where it stands, its versions and newest findings
-  pause | resume <run>          between rounds; resume also carries on a run that stopped,
-                                with --effort <text> for the agents from then on
+  pause | resume <run>          between rounds; resume also carries on a run that stopped or ended,
+                                with --provider --model --effort --notes <text> for the agents
+                                from then on and --rounds <n> for how many there are in all
   finish <run>                  end after this round
   stop <run>                    end now; what the agents were at is kept as patches
   promote <run> <version>       mark a verified version for review`;
 
-const TEXT = ["goal", "oracle", "device", "notes", "base", "provider", "effort", "session"] as const;
+const TEXT = ["goal", "oracle", "device", "notes", "base", "provider", "model", "effort", "session"] as const;
+const CHANGE = ["provider", "model", "effort", "notes", "rounds"] as const;
 const COUNT = ["agents", "rounds", "hours"] as const;
 const STEER: Record<string, string> = { pause: "pause", resume: "resume", finish: "complete", stop: "stop" };
 
@@ -90,10 +92,10 @@ export async function run(argv: readonly string[], ctx: CommandContext): Promise
   }
 
   if (sub in STEER) {
-    const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: sub === "resume" ? { effort: { type: "string" } } : {} });
+    const { positionals, values } = parseArgs({ args: rest, allowPositionals: true, options: sub === "resume" ? Object.fromEntries(CHANGE.map((name) => [name, { type: "string" as const }])) : {} });
     const id = positionals[0];
     if (!id) throw new CommandError(`Usage: tack hone ${sub} <run>`);
-    const { run: its } = (await webApi(deps, web, HONE_API, { body: { action: STEER[sub], run: id, ...values } })) as { run: Shown };
+    const { run: its } = (await webApi(deps, web, HONE_API, { body: { action: STEER[sub], run: id, ...values, ...(values.rounds !== undefined && { rounds: Number(values.rounds) }) } })) as { run: Shown };
     ctx.out(`${its.id}: ${its.status}, ${its.stage}\n`);
     return;
   }

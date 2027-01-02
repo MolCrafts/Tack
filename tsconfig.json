@@ -24,6 +24,7 @@
     "packages/*/rslib.config.ts",
     "packages/research/src",
     "packages/molplot/src",
+    "packages/claude/src",
     "packages/codex/src",
     "packages/mcp/src",
     "packages/attach/src",

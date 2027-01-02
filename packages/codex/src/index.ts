@@ -113,12 +113,13 @@ class CodexProvider implements SubagentProvider {
     const target = recordTarget(cwd, this.config.activityDir);
     const order = request.label === undefined ? undefined : (this.ctx as unknown as { bail(event: string, label: string): AgentOrder | undefined }).bail(AGENT_ORDER, request.label);
     const readOnly = sandboxed(this.config, order);
+    const model = order?.model ?? this.config.model;
     if (readOnly) await needSandbox();
     return startCodexRun(request, {
       cwd,
       // One that may have to be gone on with later is kept by Codex.
       ephemeral: target.kind === "directory" && order?.started === undefined,
-      ...(this.config.model !== undefined && { model: this.config.model }),
+      ...(model !== undefined && { model }),
       ...(this.config.effort !== undefined && { effort: this.config.effort }),
       ...(this.config.instructions !== undefined && { instructions: this.config.instructions }),
       permissionMode: this.config.permissionMode,

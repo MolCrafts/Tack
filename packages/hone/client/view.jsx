@@ -80,6 +80,7 @@ function StartSheet({ data, sessionId, close, select, refresh }) {
         verifierCommand: val("verifierCommand"),
         notes: val("notes") || undefined,
         provider: val("provider") || data.provider,
+        model: val("model") || undefined,
       },
       (res) => {
         if (res?.runId) select(res.runId);
@@ -137,16 +138,22 @@ function StartSheet({ data, sessionId, close, select, refresh }) {
             <TextArea name="notes" />
           </label>
           {providerList.length > 0 && (
-            <label>
-              Worker provider
-              <Select name="provider" defaultValue={data.provider}>
-                {providerList.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <div className="hn-form-row">
+              <label>
+                Worker provider
+                <Select name="provider" defaultValue={data.provider}>
+                  {providerList.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label>
+                Model (optional)
+                <Field name="model" />
+              </label>
+            </div>
           )}
           {error && <ErrorBar message={error} />}
           <button type="submit" className="tv-primary" disabled={busy}>

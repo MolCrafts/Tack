@@ -29,6 +29,7 @@ interface Asked {
   cwd: string;
   prompt: string;
   resumed?: string;
+  model?: string;
   effort?: string;
 }
 type Agent = (asked: Asked, commit: (engine: object, judge?: boolean) => void) => object | Promise<object>;
@@ -51,18 +52,20 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
   writeFileSync(join(verifier, "verify.cjs"), VERIFY);
 
   const asked: Asked[] = [];
-  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; heard?(event: { type: string; text?: string }): void; effort?: string } | undefined;
+  const providers: string[] = [];
+  let order!: (label: string) => { resume?: { say: string }; started?(conversation: string): void; heard?(event: { type: string; text?: string }): void; model?: string; effort?: string } | undefined;
   const services: Record<string, unknown> = {
     sessionController: { resolveAgent: async () => ({ agent: {} }) },
     subagents: {
-      list: () => ["codex"],
-      startActivation: async ({ label, signal, request }: { label: string; signal: AbortSignal; request: { cwd: string; prompt: { text: string }[]; outputSchema: unknown } }) => {
+      list: () => ["codex", "claude-code"],
+      startActivation: async ({ provider, label, signal, request }: { provider: string; label: string; signal: AbortSignal; request: { cwd: string; prompt: { text: string }[]; outputSchema: unknown } }) => {
         assertObjectJsonSchema(request.outputSchema);
         const its = order(label)!;
         its.started?.(`talk-${label}`);
         for (const event of [{ type: "alive" }, { type: "command", text: "rg x" }, { type: "message", text: `reading for ${label.replace(/ \w+$/, "")}` }, { type: "message", text: '{"status":"ready"}' }]) its.heard?.(event);
-        const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say, effort: its.effort };
+        const one: Asked = { label: label.replace(/ \w+$/, ""), cwd: request.cwd, prompt: request.prompt[0]!.text, resumed: its.resume?.say, model: its.model, effort: its.effort };
         asked.push(one);
+        providers.push(provider);
         const commit = (engine: object, judge = true) => {
           writeFileSync(join(one.cwd, "engine.json"), JSON.stringify(engine));
           git(one.cwd, "commit", "-qam", one.label);
@@ -86,7 +89,7 @@ function world(agent: Agent, review?: (asked: Asked) => object | undefined) {
     while (["running", "paused"].includes(store.get(id)!.status) || existsSync(join(dir, ".tack", "hone", "worktrees"))) await new Promise((resolve) => setTimeout(resolve, 20));
     return store.get(id)!;
   };
-  return { dir, git, store, runner, begin, end, asked, verifier, get: (name: string) => services[name] };
+  return { dir, git, store, runner, begin, end, asked, providers, verifier, get: (name: string) => services[name] };
 }
 
 const clean = (w: ReturnType<typeof world>, branches: string[]) => {
@@ -246,13 +249,33 @@ describe("a run of hone", () => {
     hang = false;
     expect(w.asked.every(({ effort }) => effort === undefined)).toBe(true);
     const before = w.asked.length;
-    w.runner.resume(run.id, "high");
+    w.runner.resume(run.id, { effort: "high" });
     const ended = await w.end(run.id);
     expect(ended).toMatchObject({ status: "completed", round: 3 });
     expect(w.asked.slice(before).every(({ effort }) => effort === "high")).toBe(true);
     expect(speed(ended)).toBeCloseTo(1.4);
     expect(ended.versions[0]!.round).toBe(0);
     clean(w, [run.branch]);
+  });
+
+  it("adds rounds to a run that ended, with another provider and model", async () => {
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      commit({ speed: label.startsWith("r1") ? 1.2 : 1.4, error: 20 });
+      return ready("lists");
+    });
+    const { id } = await w.begin({ model: "first" });
+    const before = await w.end(id);
+    expect(() => w.runner.resume(id)).toThrow(/has done 1 rounds/);
+    const asked = w.asked.length;
+    w.runner.resume(id, { provider: "claude-code", model: "second", rounds: 2 });
+    const ended = await w.end(id);
+    expect(ended).toMatchObject({ status: "completed", round: 2, provider: "claude-code" });
+    expect(ended.versions.slice(0, before.versions.length)).toEqual(before.versions);
+    expect(w.asked.map(({ model }) => model)).toEqual(w.asked.map((_, index) => (index < asked ? "first" : "second")));
+    expect(w.providers).toEqual(w.asked.map((_, index) => (index < asked ? "codex" : "claude-code")));
+    const runs = join(w.dir, ".tack", "hone", "runs");
+    expect(readFileSync(join(runs, readdirSync(runs)[0]!, "log.jsonl"), "utf8")).toContain("From here on claude-code, second");
   });
 
   it("does a round again whose scout failed", async () => {

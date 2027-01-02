@@ -2,8 +2,9 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { delegate, type DelegateHost, must, projectRoot } from "@tack/devkit";
+import { addLog } from "./log.js";
 import { honeLoop } from "./loop.js";
-import { type HoneStore, newRunId } from "./store.js";
+import { type HoneStore, newRunId, type RunChanges } from "./store.js";
 import { Trees } from "./trees.js";
 import { DEFAULTS, type HoneRun, type HoneSettings, type VerifierProtocol } from "./types.js";
 import { lockVerifier } from "./verifier.js";
@@ -35,6 +36,7 @@ const COUNTS = ["rounds", "hours", "patience", "agentMinutes", "verifierMinutes"
 
 function settingsOf(request: StartRequest): HoneSettings {
   const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, request[key as keyof HoneSettings] ?? value])) as unknown as HoneSettings;
+  if (request.model) settings.model = request.model;
   if (request.effort) settings.effort = request.effort;
   for (const key of COUNTS) if (!(settings[key] > 0)) throw new Error(`${key} must be more than 0`);
   if (!(settings.repairs >= 0) || !(settings.minGain >= 0)) throw new Error("repairs and minGain must be 0 or more");
@@ -91,13 +93,15 @@ export class Runner {
     return run;
   }
 
-  /** Goes on from the best version, with the board and the versions it has; `effort` is for the agents that start from now on. */
-  resume(id: string, effort?: string): HoneRun {
+  /** Goes on from the best version, with the board and the versions it has; `changes` are for the agents that start from now on, and more rounds. */
+  resume(id: string, changes: RunChanges = {}): HoneRun {
     const run = this.store.get(id);
     if (run === undefined) throw Object.assign(new Error(`Hone run "${id}" not found.`), { status: 404 });
-    if (effort) this.store.setEffort(id, effort);
+    const rounds = changes.rounds ?? run.settings.rounds;
+    if (!this.live.has(id) && run.round >= rounds) throw new Error(`${id} has done ${run.round} rounds: say with \`rounds\` how many there are to be in all`);
+    const { provider, settings } = this.store.change(id, changes);
+    if (changes.provider || changes.model || changes.effort) addLog(new Trees(run.cwd, id).records, "hone", `From here on ${[provider, settings.model, settings.effort].filter(Boolean).join(", ")}`);
     if (this.live.has(id)) return this.store.setStatus(id, "running");
-    if (run.round >= run.settings.rounds) throw new Error(`${id} has done its ${run.settings.rounds} rounds; start a new run from its branch ${run.branch}`);
     this.launch(this.store.setStatus(id, "running", "starting"));
     return this.store.get(id)!;
   }
@@ -167,7 +171,7 @@ export class Runner {
     for (const one of left) this.log.warn(`${id}: left on disk: ${one}`);
   }
 
-  private launch({ id, cwd, sessionId, provider }: HoneRun): void {
+  private launch({ id, cwd, sessionId }: HoneRun): void {
     const abort = new AbortController();
     const live: Live = { abort, ending: false, done: Promise.resolve() };
     this.live.set(id, live);
@@ -179,7 +183,7 @@ export class Runner {
           trees: new Trees(cwd, id),
           signal: abort.signal,
           ending: () => live.ending,
-          ask: async (task) => (await this.ask(sessionId, { ...task, provider })).structured,
+          ask: async (task) => (await this.ask(sessionId, { ...task, provider: this.store.get(id)!.provider })).structured,
         });
         const { bestVersionId } = this.store.get(id)!;
         this.store.setStatus(id, "completed", `best ${bestVersionId}`);

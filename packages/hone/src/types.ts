@@ -103,6 +103,8 @@ export interface HoneSettings {
   repairs: number;
   agentMinutes: number;
   verifierMinutes: number;
+  /** Unsaid, the provider's own. */
+  model?: string;
   effort?: string;
   /** How to build, test and time here, for every agent. */
   notes: string;

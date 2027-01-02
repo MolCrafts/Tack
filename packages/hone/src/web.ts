@@ -83,6 +83,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
         device: text("device"),
         invariants: limits(body.invariants),
         notes: text("notes"),
+        model: text("model"),
         effort: text("effort"),
         agents: amount(body.agents),
         rounds: amount(body.rounds),
@@ -111,7 +112,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
     case "complete": {
       if (!isText(body.run)) throw refusal("run is required.");
       const { run } = body;
-      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, text("effort")) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
+      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, { provider: text("provider"), model: text("model"), effort: text("effort"), notes: text("notes"), rounds: amount(body.rounds) }) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
     }
     default:
       throw refusal(`action must be one of run, verifier, promote, pause, resume, stop, complete`);
