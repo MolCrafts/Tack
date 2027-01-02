@@ -224,8 +224,8 @@ export class ParetoAllocator {
 
   /**
    * What the next job asks for: the first job of a kind gets its share of the machine as it is filled now, every later one the size
-   * that follows from the logs of the project's jobs before it, round after round. Memory is its share of the machine too, however
-   * few cores pay, and never below a peak that was seen.
+   * that follows from the logs of the project's jobs before it, round after round. Memory goes with the cores it asks for, so that
+   * jobs fill a machine's cores before they use up its memory on paper, and is never below a peak that was seen.
    */
   recommend({ slug, taskClass, backend, clusters, clusterLoad, stickyCluster, items, defaults }: ParetoQuery) {
     const assigned = new Map(stickyCluster === undefined ? [] : [[slug, stickyCluster]]);
@@ -253,10 +253,11 @@ export class ParetoAllocator {
       : scaling === undefined ? ["share", "nothing measured yet: its share of the machine as it is filled now"]
       : waiting ? ["scaling", `from the logs of ${history.length} job(s) of this project: ${Math.round(scaling.serial)} s run on one core, ${Math.round(scaling.parallel)} core s divide; jobs are waiting, so what pays: ${pays}, at most the share of ${share}`]
       : ["spare", `no job is waiting for cores: the whole share; ${pays} would pay if there were, from the logs of ${history.length} job(s) of this project`];
+    const cpus = pays === undefined || !waiting ? share : Math.min(pays, share);
     const point: ResourcePoint = {
       cluster,
-      cpus: pays === undefined || !waiting ? share : Math.min(pays, share),
-      memory_gib: Math.min(machine.memoryGib, Math.max(1, Math.floor((machine.memoryGib * share) / machine.cpus), minMemoryGib ?? 1)),
+      cpus,
+      memory_gib: Math.min(machine.memoryGib, Math.max(1, Math.floor((machine.memoryGib * cpus) / machine.cpus), minMemoryGib ?? 1)),
       gpus: taskClass === "build" || backend === "cpu" || idle ? 0 : defaults.gpus,
       time_limit_seconds: Math.max(defaults.timeLimit, ...late),
     };

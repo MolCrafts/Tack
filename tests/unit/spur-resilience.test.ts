@@ -865,9 +865,9 @@ describe("Pareto resource brain and log-driven allocation", () => {
     expect(recommend(wide)).toMatchObject({ basis: "spare", point: { cluster: "m", cpus: 168, memory_gib: 400 } });
     // Seven jobs are there and two wait: an eighth of 168 cores is left to it, less than would pay.
     expect(recommend(wide, { running: 5, queued: 2 })).toMatchObject({ basis: "scaling", point: { cpus: 21 } });
-    // Mostly one core, 100 s, and 100 core seconds that divide: with others waiting it takes one, and its share of the memory all the same.
+    // Mostly one core, 100 s, and 100 core seconds that divide: with others waiting it takes one, and the memory of one.
     const narrow = report("narrow", 8, 113, "3m20.000s 0m0.500s");
-    expect(recommend(narrow, { running: 5, queued: 2 }).point).toMatchObject({ cpus: 1, memory_gib: 50 });
+    expect(recommend(narrow, { running: 5, queued: 2 }).point).toMatchObject({ cpus: 1, memory_gib: 2 });
     expect(recommend(narrow, { running: 7 }).point.cpus).toBe(21);
     // A job that kept its one core busy asks for more the next time: one core is no dead end.
     expect(recommend(report("full", 1, 7000, "115m0.000s 1m0.000s"), { running: 5, queued: 2 }).point.cpus).toBeGreaterThan(20);
