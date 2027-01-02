@@ -191,6 +191,8 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     const path = await trees.open(name, base.commit);
     store.active(id, 1);
     log(name, title);
+    // What the reviewer refused last. It was judged, so it is a version too, unless a repair takes its place.
+    let refused: (() => Promise<unknown>) | undefined;
     try {
       let conversation: string | undefined;
       let wrong: string | undefined;
@@ -229,8 +231,10 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
           if (said && said.findings.length > 0) {
             wrong = `The reviewer refused ${commit.slice(0, 12)}:\n${said.findings.join("\n")}`;
             post("bottleneck", name, `refused in review: ${said.findings.join("; ")}`);
+            refused = () => submit(commit, { ...verdict, ok: false, note: said.findings.join("\n") }, { ...about, review: reviewText(said) });
             continue;
           }
+          refused = undefined;
           const version = await submit(commit, verdict, { ...about, review: said && reviewText(said) });
           if (version.ok) {
             const gains = ratios(version.systems, base.systems).map((its) => `${its.name} ${percent(its.change)}`);
@@ -254,6 +258,7 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
       return undefined;
     } finally {
       store.active(id, -1);
+      if (!signal.aborted) await refused?.();
       await trees.record(path, name, base.commit);
       await trees.close(path);
     }
