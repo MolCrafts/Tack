@@ -26,6 +26,7 @@ starts a run with the tool `hone_run`.
    result and runs nothing again.
 5. If it gained, another agent reads the change ([below](#a-gain-for-everyone)). An agent refused
    by the verifier or the reviewer is told why and may repair it twice, in the same conversation.
+   What stays refused is kept as a version that is not taken: a dashed line in the chart, with the reason on a click.
 6. The best version is where the next round begins. What else gained stays on the board, and the next scout may
    bring it in as an approach.
 

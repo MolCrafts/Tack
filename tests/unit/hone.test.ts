@@ -161,6 +161,23 @@ describe("a run of hone", () => {
     clean(w, [run.branch]);
   });
 
+  it("keeps what its reviewer refused to the end as one version that is not taken", async () => {
+    let tries = 1;
+    const w = world(
+      ({ label }, commit) => {
+        if (label.startsWith("scout")) return approaches("mirror");
+        commit({ speed: (tries += 1), error: 10 });
+        return ready("half of a symmetric system");
+      },
+      () => reviewed("engine.json:1 computes half and mirrors it"),
+    );
+    const { id } = await w.begin({ agents: 1, rounds: 1 });
+    const ended = await w.end(id);
+    expect(tries).toBe(4);
+    expect(ended).toMatchObject({ bestVersionId: "v0", versions: [{ ok: true }, { ok: false, round: 1, parents: ["v0"], systems: [{ ratio: 4 }] }] });
+    expect(ended.versions[1]!.note).toContain("Refused: engine.json:1 computes half");
+  });
+
   it("judges a commit once: its author runs it, and a change that gained nothing is not reviewed", async () => {
     const w = world(({ label, resumed }, commit) => {
       if (label.startsWith("scout")) return approaches("lists");
