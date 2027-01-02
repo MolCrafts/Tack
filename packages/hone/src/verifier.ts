@@ -83,7 +83,10 @@ cd '${dir}'
 {
 ${command}
 } | tee "$result.part"
-mv "$result.part" "$result"
+case $(grep . "$result.part" | tail -n 1) in
+  "{"*) mv "$result.part" "$result" ;;
+  *) rm "$result.part"; echo "the verifier gave no verdict: run it again" >&2; exit 1 ;;
+esac
 `,
   );
   return path;

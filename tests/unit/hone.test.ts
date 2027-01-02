@@ -164,11 +164,15 @@ describe("a run of hone", () => {
   it("judges a commit once: its author runs it, and a change that gained nothing is not reviewed", async () => {
     const w = world(({ label, resumed }, commit) => {
       if (label.startsWith("scout")) return approaches("lists");
-      if (resumed) execFileSync("sh", [resumed.match(/sh (\S+judge\.sh)/)![1]!], { cwd: w.asked.at(-1)!.cwd });
-      else commit({ speed: 0.99, error: 10 }, false);
+      if (resumed) {
+        const judge = (env = {}) => execFileSync("sh", [resumed.match(/sh (\S+judge\.sh)/)![1]!], { cwd: w.asked.at(-1)!.cwd, env: { ...process.env, ...env }, stdio: "pipe" });
+        // A judgement that was cut off is none: the next one runs the verifier.
+        expect(() => judge({ CUT: "1" })).toThrow("no verdict");
+        judge();
+      } else commit({ speed: 0.99, error: 10 }, false);
       return ready("lists");
     });
-    writeFileSync(join(w.verifier, "verify.cjs"), `require("node:fs").appendFileSync(${JSON.stringify(join(w.verifier, "count"))}, "x");${VERIFY}`);
+    writeFileSync(join(w.verifier, "verify.cjs"), `if (process.env.CUT) process.exit(1);require("node:fs").appendFileSync(${JSON.stringify(join(w.verifier, "count"))}, "x");${VERIFY}`);
     const { id } = await w.begin({ agents: 1 });
     const ended = await w.end(id);
     expect(w.asked.find(({ resumed }) => resumed)!.resumed).toContain("Nobody judged");
