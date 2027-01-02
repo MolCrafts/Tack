@@ -33,7 +33,7 @@ export interface SubmitVersionInput extends Pick<HoneVersion, "author" | "title"
 }
 
 /** What may change when a run goes on. A model belongs to its provider: a new provider without one begins with its own. */
-export type RunChanges = Partial<Pick<HoneSettings, "model" | "effort" | "notes" | "rounds"> & Pick<HoneRun, "provider">>;
+export type RunChanges = Partial<Pick<HoneSettings, "model" | "effort" | "notes" | "profile" | "rounds"> & Pick<HoneRun, "provider">>;
 
 export interface HoneStore {
   list(sessionId?: string | null): HoneRun[];

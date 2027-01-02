@@ -355,6 +355,41 @@
   }
 }
 
+.tv .hn-stages {
+  overflow-x: auto;
+}
+
+.tv .hn-stages table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tv .hn-stages :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: var(--edge);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tv .hn-stages th:first-child {
+  text-align: left;
+}
+
+.tv .hn-stages thead th {
+  color: var(--tack-muted);
+}
+
+.tv .hn-stages tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+
+.tv .hn-stages td[data-lost="true"] b {
+  color: var(--tack-danger);
+}
+
 /* Bar rows */
 .tv .hn-bars {
   display: flex;

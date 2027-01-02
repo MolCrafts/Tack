@@ -18,19 +18,20 @@ Commands:
   start <target> --verifier-dir <dir> --verifier <command> [options]
       --args-file <file>        JSON with any of the arguments of a run; options win
       --goal --oracle --device --notes --base --provider --model --effort <text>
+      --profile <command>       tells where the time goes, ours against the reference, before each round
       --agents <n>              most approaches tried at the same time (4)
       --rounds <n> --hours <h>  limits of the run (6 rounds, 24 hours)
       --session <id>            join this session instead of a new one
   status <run>                  where it stands, its versions and newest findings
   pause | resume <run>          between rounds; resume also carries on a run that stopped or ended,
-                                with --provider --model --effort --notes <text> for the agents
+                                with --provider --model --effort --notes --profile <text> for the agents
                                 from then on and --rounds <n> for how many there are in all
   finish <run>                  end after this round
   stop <run>                    end now; what the agents were at is kept as patches
   promote <run> <version>       mark a verified version for review`;
 
-const TEXT = ["goal", "oracle", "device", "notes", "base", "provider", "model", "effort", "session"] as const;
-const CHANGE = ["provider", "model", "effort", "notes", "rounds"] as const;
+const TEXT = ["goal", "oracle", "device", "notes", "base", "provider", "model", "effort", "profile", "session"] as const;
+const CHANGE = ["provider", "model", "effort", "notes", "profile", "rounds"] as const;
 const COUNT = ["agents", "rounds", "hours"] as const;
 const STEER: Record<string, string> = { pause: "pause", resume: "resume", finish: "complete", stop: "stop" };
 

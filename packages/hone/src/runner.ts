@@ -38,6 +38,7 @@ function settingsOf(request: StartRequest): HoneSettings {
   const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, request[key as keyof HoneSettings] ?? value])) as unknown as HoneSettings;
   if (request.model) settings.model = request.model;
   if (request.effort) settings.effort = request.effort;
+  if (request.profile) settings.profile = request.profile;
   for (const key of COUNTS) if (!(settings[key] > 0)) throw new Error(`${key} must be more than 0`);
   if (!(settings.repairs >= 0) || !(settings.minGain >= 0)) throw new Error("repairs and minGain must be 0 or more");
   return settings;

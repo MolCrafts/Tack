@@ -13,6 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type AgentEvent, type AgentOrder, FatalRunError, git, isFatalMessage, must } from "@tack/devkit";
 import { better, ratios, REVIEW_SCHEMA, reviewPrompt, reviewText, RULES, slower, speeds } from "./general.js";
 import { addLog } from "./log.js";
+import { losses, type Profile, profile, profileText } from "./profile.js";
 import type { HoneStore } from "./store.js";
 import type { Trees } from "./trees.js";
 import type { BoardKind, HoneRun, HoneVersion, Review } from "./types.js";
@@ -258,6 +259,33 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     }
   }
 
+  /** Where the time goes, here and in the reference. A profile that fails costs the round its target, not the run. */
+  async function measure(candidate: string, { commit, id: version }: HoneVersion & { commit: string }): Promise<Profile | undefined> {
+    const { settings, cwd, verifier } = run();
+    if (!settings.profile) return undefined;
+    store.stage(id, `profiling against ${verifier.oracle}`);
+    try {
+      const found = await profile(settings.profile, { cwd, candidate, commit, records: trees.records, signal, timeoutMs: settings.verifierMinutes * 60_000 });
+      const most = losses(found).slice(0, 3).map(({ name, loss }) => `${name} ${(loss * 100).toFixed(0)}%`);
+      post("bottleneck", "profile", `${version} against ${verifier.oracle}:\n${profileText(found, verifier.oracle)}`, version, `Of our step, lost against ${verifier.oracle}: ${most.join(", ")}`);
+      return found;
+    } catch (error) {
+      signal.throwIfAborted();
+      log("profile", error instanceof Error ? error.message : String(error));
+      return undefined;
+    }
+  }
+
+  /** What the scout is to work on: the largest loss. */
+  const target = (where: Profile): string => {
+    const { oracle } = run().verifier;
+    return (
+      `Its time was measured stage by stage against ${oracle} on the same device and inputs; do not measure that again:\n\n${profileText(where, oracle)}\n\n` +
+      `Work on the stage at the top, where most is lost. First find out why ${oracle} needs less there: how much work each of the two does (pairs, tiles, blocks, passes, bytes, rebuilds), and how fast each does it; read the source of ${oracle} or its published method, and measure what is missing. Take the method from it, never its code. Then name the change that closes that gap, in the structure of the stage if that is where it comes from, not a small saving beside it. ` +
+      "Take a lower stage only if you show with numbers that the one above cannot be made faster now. Say how much of the loss in the table the change wins back, and from which counts or times that follows. "
+    );
+  };
+
   /** A stricter verifier judges the best version again before anything is built on it. */
   async function rejudge(round: number): Promise<void> {
     for (let top = best(); top.protocol !== run().verifier.version; top = best()) {
@@ -289,11 +317,13 @@ export async function honeLoop({ store, id, trees, ask, signal: stop, ending, pa
     const look = await trees.checkout("scout", from.commit);
     let approaches: Approach[];
     try {
+      const where = await measure(look, from);
       const plan = (await ask({
         label: `scout-r${round}`,
         cwd: look,
         prompt:
-          `${common()}\n\nYOU SCOUT. The best version, ${from.id} (${speeds(from.systems)}), is checked out here. Find where its time goes, from profiles and measurements where you can make them, and say what to do about it. ` +
+          `${common()}\n\nYOU SCOUT. The best version, ${from.id} (${speeds(from.systems)}), is checked out here. ` +
+          (where ? target(where) : "Find where its time goes, from profiles and measurements where you can make them, and say what to do about it. ") +
           `Name ONE approach if the bottleneck and the change it needs are clear; one approach may hold several changes that you are sure of. Name more, up to ${size}, only if you really cannot tell which way is right and only trying them shows it: each gets an agent of its own, they start at the same time, and the best one goes on. Then let them be different answers to the same question, not one idea with different constants, and say in each what makes it uncertain. ` +
           "A gain of an earlier round that is on the board but not in this version may be brought in as an approach; its patch is in the records. Leave out what the board shows to fail, unless you say what is different now. Commit nothing: this checkout is thrown away.",
         schema: scoutSchema(size),

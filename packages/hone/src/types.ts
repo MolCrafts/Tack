@@ -106,6 +106,8 @@ export interface HoneSettings {
   /** Unsaid, the provider's own. */
   model?: string;
   effort?: string;
+  /** Shell command, run in the project, that tells where the time of a step goes in `HONE_CANDIDATE_CWD` and in the reference (`profile.ts`). */
+  profile?: string;
   /** How to build, test and time here, for every agent. */
   notes: string;
 }

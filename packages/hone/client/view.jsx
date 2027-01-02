@@ -425,6 +425,49 @@ function SpeedChart({ run, selectedId, onSelect }) {
   );
 }
 
+/** Each stage of a step, the largest loss first. */
+function Stages({ profile, losses, oracle }) {
+  const { systems } = profile;
+  const cells = (of) =>
+    systems.map((sys) => {
+      const { ours, reference } = of(sys) ?? { ours: 0, reference: 0 };
+      return (
+        <td key={sys.name} data-lost={ours > reference || undefined}>
+          <b>{ours.toFixed(0)}</b> / {reference.toFixed(0)}
+        </td>
+      );
+    });
+  return (
+    <div className="hn-card hn-stages">
+      <table>
+        <thead>
+          <tr>
+            <th>µs per step, ours / {oracle}</th>
+            {systems.map(({ name }) => (
+              <th key={name}>{name}</th>
+            ))}
+            <th>Lost</th>
+          </tr>
+        </thead>
+        <tbody>
+          {losses.map(({ name, loss }) => (
+            <tr key={name}>
+              <th>{name}</th>
+              {cells(({ stages }) => stages.find((stage) => stage.name === name))}
+              <td>{loss > 0 ? `${(loss * 100).toFixed(0)}%` : "–"}</td>
+            </tr>
+          ))}
+          <tr>
+            <th>Whole step</th>
+            {cells(({ step }) => step)}
+            <td />
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function WorkLog({ lines }) {
   return (
     <div className="hn-card hn-log" role="log" aria-label="What the agents do">
@@ -594,6 +637,8 @@ export default function View({ sessionId, revision, tabActions, full, toggle, ba
                       <SpeedChart run={run} selectedId={inspectedVersion?.id ?? null} onSelect={(id) => setSheet({ type: "version", id })} />
                     </div>
                   ))}
+
+                {screen === "speed" && detail.data.profile && <Stages profile={detail.data.profile} losses={detail.data.losses} oracle={run.verifier.oracle} />}
 
                 {screen === "speed" && detail.data.log.length > 0 && <WorkLog lines={detail.data.log} />}
 

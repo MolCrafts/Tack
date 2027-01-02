@@ -7,6 +7,7 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { openSession, projectRoot, sessionCwd, sessionExists, type SessionHost } from "@tack/devkit";
 import { readLog } from "./log.js";
+import { losses, readProfile } from "./profile.js";
 import type { Runner } from "./runner.js";
 import type { HoneStore } from "./store.js";
 import { recordsOf } from "./trees.js";
@@ -83,6 +84,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
         device: text("device"),
         invariants: limits(body.invariants),
         notes: text("notes"),
+        profile: text("profile"),
         model: text("model"),
         effort: text("effort"),
         agents: amount(body.agents),
@@ -112,7 +114,7 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
     case "complete": {
       if (!isText(body.run)) throw refusal("run is required.");
       const { run } = body;
-      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, { provider: text("provider"), model: text("model"), effort: text("effort"), notes: text("notes"), rounds: amount(body.rounds) }) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
+      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, { provider: text("provider"), model: text("model"), effort: text("effort"), notes: text("notes"), profile: text("profile"), rounds: amount(body.rounds) }) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
     }
     default:
       throw refusal(`action must be one of run, verifier, promote, pause, resume, stop, complete`);
@@ -132,7 +134,10 @@ export async function honeRequest(deps: HoneWebDeps, request: Request): Promise<
     if (id !== null) {
       const run = deps.store.get(id);
       if (!run) throw refusal(`Hone run "${id}" not found.`, 404);
-      return Response.json({ run, log: readLog(recordsOf(run.cwd, run.id)) }, { headers });
+      const records = recordsOf(run.cwd, run.id);
+      // The newest version that was profiled: the best one, until the next round profiles what it starts from.
+      const profiled = run.versions.toReversed().flatMap(({ commit }) => (commit && readProfile(records, commit)) || [])[0];
+      return Response.json({ run, log: readLog(records), ...(profiled && { losses: losses(profiled), profile: profiled }) }, { headers });
     }
     const session = searchParams.get("session");
     return Response.json(

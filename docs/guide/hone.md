@@ -46,6 +46,23 @@ tack hone resume <run> --provider claude-code --model claude-opus-5-6 --effort h
 
 `--rounds` is how many there are in all, `--notes` replaces the notes.
 
+## Where the time goes
+
+`--profile "<command>"` lets each round begin with a measurement and not with a guess. Hone runs the command in
+the project before the scout starts; `HONE_CANDIDATE_CWD` is a checkout of the best version. Its last line on
+stdout says, for every system, where the time of a step goes in that version and in the reference:
+
+```json
+{"systems": [{"name": "dhfr", "step": {"ours": 254.3, "reference": 155.0},
+              "stages": [{"name": "pair forces", "ours": 65.6, "reference": 40.1}]}]}
+```
+
+The stages are put in the order of what each loses against the reference. The scout gets the table, works on
+the stage at the top, and has to find out why the reference needs less there; it takes a lower one only if it
+shows with numbers that the one above cannot be made faster now. The panel shows the same table.
+`tack hone resume <run> --profile …` adds it to a run that exists. A commit is profiled once; if the
+command fails, the log says why and the scout looks for itself.
+
 ## A gain for everyone
 
 A test shows only what its inputs show. An engine that computes half of a

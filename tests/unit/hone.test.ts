@@ -258,6 +258,35 @@ describe("a run of hone", () => {
     clean(w, [run.branch]);
   });
 
+  it("profiles the best version against the reference before a round, and sends the scout to the largest loss", async () => {
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      commit({ speed: label.startsWith("r1") ? 1.2 : 1.4, error: 20 });
+      return ready("lists");
+    });
+    const said = { systems: [{ name: "a", step: { ours: 200, reference: 100 }, stages: [{ name: "small", ours: 120, reference: 100 }, { name: "large", ours: 80, reference: 10 }] }] };
+    const count = join(temp(), "count");
+    const { id } = await w.begin({ rounds: 2, profile: `test -f "$HONE_CANDIDATE_CWD/engine.json" && echo x >> ${count} && echo '${JSON.stringify(said)}'` });
+    await w.end(id);
+    expect(readFileSync(count, "utf8")).toBe("x\nx\n");
+    for (const { prompt } of w.asked.filter(({ label }) => label.startsWith("scout"))) {
+      expect(prompt).toMatch(/whole step \| 200\.0 \/ 100\.0[\s\S]*large \| 80\.0 \/ 10\.0 \| 35\.0%[\s\S]*small \| 120\.0 \/ 100\.0 \| 10\.0%/);
+    }
+    const response = await honeRequest({ store: w.store, runner: w.runner, provider: "codex", get: w.get }, new Request(`http://local/api/tack/hone?run=${encodeURIComponent(id)}`));
+    expect(((await response.json()) as { losses: { name: string }[] }).losses.map(({ name }) => name)).toEqual(["large", "small"]);
+  });
+
+  it("does not lose the run to a profile that fails", async () => {
+    const w = world(({ label }, commit) => {
+      if (label.startsWith("scout")) return approaches("lists");
+      commit({ speed: 1.2, error: 20 });
+      return ready("lists");
+    });
+    const { id } = await w.begin({ profile: "echo no card >&2; exit 3" });
+    expect(await w.end(id)).toMatchObject({ status: "completed", round: 1 });
+    expect(w.asked[0]!.prompt).toContain("Find where its time goes");
+  });
+
   it("adds rounds to a run that ended, with another provider and model", async () => {
     const w = world(({ label }, commit) => {
       if (label.startsWith("scout")) return approaches("lists");
