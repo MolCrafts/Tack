@@ -32,6 +32,7 @@
     "@deepseek-ai/dsh-web-app": "0.2.1-rc.5",
     "@tack/attach": "0.1.0",
     "@tack/base": "0.6.0",
+    "@tack/claude": "0.1.0",
     "@tack/codex": "0.1.0",
     "@tack/compute": "0.1.0",
     "@tack/devkit": "0.1.0",

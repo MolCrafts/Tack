@@ -11,9 +11,9 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { runProcess } from "@tack/devkit";
+import { git, must, runProcess, worktrees } from "@tack/devkit";
 import { joinAdditions } from "./additions.js";
-import { git, must, repository, worktrees } from "./git.js";
+import { repository } from "./git.js";
 import type { ResourcePoint } from "./pareto.js";
 
 export interface Ran {

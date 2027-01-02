@@ -44,7 +44,7 @@ describe("research profile", () => {
   });
 
   it("leaves the subagent tools on, Codex through @tack/codex", () => {
-    for (const id of ["subagent-claude-code", "subagent-codex", "tool-subagent-claude-code", "tool-subagent-codex"]) {
+    for (const id of ["tack-claude-code", "subagent-codex", "tool-subagent-claude-code", "tool-subagent-codex"]) {
       expect(row(id).disabled, id).toBeUndefined();
     }
     expect(row("subagent-codex").name).toBe("@tack/codex");

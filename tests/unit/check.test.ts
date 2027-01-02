@@ -17,11 +17,11 @@ describe("tack check", () => {
   it("finds the enabled subagent rows, inside presets too, and turns them into checks with their models", () => {
     const rows = findSubagentRows([
       { id: "subagent-codex", name: "@tack/codex", config: { model: "gpt-6.3-astra", effort: "high", env: { A: "1" } } },
-      { id: "subagent-claude-code", name: "@deepseek-ai/dsh-subagent-claude-code", config: { permissionMode: "auto" } },
+      { id: "tack-claude-code", name: "@tack/claude", config: { permissionMode: "auto" } },
       { id: "off", name: "@tack/codex", disabled: true },
       { id: "preset", name: "@deepseek-ai/dsh-agent-preset", config: { plugins: [{ id: "spawn", name: "@deepseek-ai/dsh-subagent-spawn-in-process" }] } },
     ]);
-    expect(rows.map((row) => [row.id, row.kind])).toEqual([["subagent-codex", "codex"], ["subagent-claude-code", "claude-code"], ["spawn", "spawn"]]);
+    expect(rows.map((row) => [row.id, row.kind])).toEqual([["subagent-codex", "codex"], ["tack-claude-code", "claude-code"], ["spawn", "spawn"]]);
     expect(profileTargets(rows)).toEqual([
       { kind: "main", label: "main" },
       { kind: "codex", label: "subagent codex", model: "gpt-6.3-astra", effort: "high", env: { A: "1" } },

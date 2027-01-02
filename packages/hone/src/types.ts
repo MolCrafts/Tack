@@ -4,7 +4,7 @@
  * verifier (inspired by arXiv:2612.15283v1).
  */
 
-export type HoneStatus = "running" | "paused" | "completed" | "stopped";
+export type HoneStatus = "running" | "paused" | "completed" | "stopped" | "failed";
 
 export interface SystemScore {
   name: string;
@@ -26,26 +26,26 @@ export interface PhysicsCheck {
   ok: boolean;
 }
 
-export interface HoldoutResult {
-  passed: number;
-  total: number;
-  note?: string;
+/** What an agent that did not write the change says of it. */
+export interface Review {
+  /** The work it no longer does, and why it may. */
+  saved: string;
+  tried: string;
+  findings: string[];
 }
 
 export interface HoneVersion {
   id: string;
   /** Elapsed agent-work hours when this version was verified. */
   hours: number;
-  /** Geometric mean of system speedups vs reference oracle. */
-  score: number;
   /** Whether the immutable verifier accepted this version under its protocol. */
   ok: boolean;
-  /** Whether this version achieved a new all-time best on the frontier. */
-  frontier: boolean;
   /** Highest accuracy margin percentage consumed across all physics checks. */
   marginPct: number;
   /** Verifier protocol version that judged this submission (e.g. 1, 2). */
   protocol: number;
+  /** The round that made it; 0 is the start. */
+  round: number;
   /** If a newer protocol invalidated an earlier submission. */
   invalidatedBy?: number;
   commit?: string;
@@ -55,11 +55,13 @@ export interface HoneVersion {
   parents: string[];
   systems: SystemScore[];
   checks: PhysicsCheck[];
-  holdout?: HoldoutResult;
+  /** For which inputs it gains, in its author's words. */
+  scope?: string;
+  review?: string;
   at: string;
 }
 
-export type BoardKind = "breakthrough" | "dead_end" | "bottleneck" | "combined";
+export type BoardKind = "breakthrough" | "dead_end" | "bottleneck";
 
 export interface BoardPost {
   id: string;
@@ -73,20 +75,44 @@ export interface BoardPost {
 
 export interface VerifierProtocol {
   version: number;
-  /** Immutable SHA or digest of the locked verifier script/config. */
+  /** SHA-256 of all files of the locked copy. */
   digest: string;
-  /** Command run outside the agent worktree (optionally via molq). */
-  command?: string;
+  /** The locked copy, beside the run's records. */
+  dir: string;
+  /** Runs in `dir`; its environment names what it judges (`runVerifier`). */
+  command: string;
   /** Separate GPU / compute target description (e.g. "NVIDIA L40S · molq"). */
   device: string;
   /** Reference oracle name (e.g. "OpenMM"). */
   oracle: string;
   /** Physics invariant specifications displayed to maintainers. */
   invariants: { name: string; limit: string }[];
-  holdoutScope?: string;
   changelog?: string;
   updatedAt: string;
 }
+
+/** What bounds a run. */
+export interface HoneSettings {
+  rounds: number;
+  /** No new round after so many hours. */
+  hours: number;
+  /** Rounds in a row in which no system gained `minGain`. */
+  patience: number;
+  minGain: number;
+  /** How often an agent may mend what the verifier refused. */
+  repairs: number;
+  agentMinutes: number;
+  verifierMinutes: number;
+  /** Unsaid, the provider's own. */
+  model?: string;
+  effort?: string;
+  /** Shell command, run in the project, that tells where the time of a step goes in `HONE_CANDIDATE_CWD` and in the reference (`profile.ts`). */
+  profile?: string;
+  /** How to build, test and time here, for every agent. */
+  notes: string;
+}
+
+export const DEFAULTS: HoneSettings = { rounds: 6, hours: 24, patience: 2, minGain: 0.01, repairs: 2, agentMinutes: 240, verifierMinutes: 120, notes: "" };
 
 export interface HoneRun {
   id: string;
@@ -97,9 +123,15 @@ export interface HoneRun {
   cwd: string;
   provider: string;
   status: HoneStatus;
+  /** What it does now, or why it ended. */
+  stage: string;
+  round: number;
+  /** The commit it began at. */
+  base: string;
+  /** The branch that holds its best version. */
+  branch: string;
+  settings: HoneSettings;
   agents: { active: number; max: number };
-  baselineScore: number;
-  bestScore: number;
   bestVersionId?: string;
   promotedVersionId?: string;
   startedAt: string;

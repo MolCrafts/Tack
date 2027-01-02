@@ -1,7 +1,6 @@
 /** The bot's readers as children of a task's session, over a stub of DSH's subagents. */
 import { describe, expect, it } from "@rstest/core";
-import { AGENT_ORDER, type AgentEvent, type AgentOrder } from "../../packages/devkit/src/index.ts";
-import { delegate } from "../../packages/rein/src/delegate.ts";
+import { AGENT_ORDER, type AgentEvent, type AgentOrder, delegate } from "../../packages/devkit/src/index.ts";
 import type { ReadSpec } from "../../packages/rein/src/reading.ts";
 
 type End = { output?: string; structured?: unknown; stopReason?: string; diagnostic?: string };
@@ -30,7 +29,7 @@ function host(end: End | "hangs" | "refuses", { providers = ["codex", "rein"], a
   };
   const read = delegate({ get: (name) => services[name], on: (event, one) => void (event === AGENT_ORDER && (listener = one)) });
   const events: AgentEvent[] = [];
-  const ask = (more: Partial<ReadSpec> = {}, session = "p") => read(session, { effort: "high", cwd: "/checkout", label: "answer a/b#1", prompt: "Read.", signal: new AbortController().signal, onEvent: (event) => void events.push(event), ...more });
+  const ask = (more: Partial<ReadSpec> = {}, session = "p") => read(session, { provider: "rein", cwd: "/checkout", label: "answer a/b#1", prompt: "Read.", signal: new AbortController().signal, order: { effort: "high", readOnly: true, heard: (event) => void events.push(event) }, ...more });
   return { ask, specs, orders, events, agent, disposed: () => disposed, order: (label: string) => listener(label) };
 }
 

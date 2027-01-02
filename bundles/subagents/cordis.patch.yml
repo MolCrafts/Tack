@@ -2,11 +2,13 @@
 # bundles that insert them.
 
 # ── Claude Code ──────────────────────────────────────────────────────────────
-# Every Claude Code subagent runs unattended. The provider's default,
-# `dontAsk`, denies every permission prompt, so a delegated task could not
-# write a file or run a command. `auto` lets Claude Code's own permission
-# classifier decide each request; project and user settings (hooks such as a
-# workspace's policy guards) still apply.
+# The provider is Tack's `@tack/claude`: it takes an output schema, a model, an
+# effort and a conversation to go on in, and tells what the agent does while it
+# works. DSH's own can do none of that and stays off; its tool is used as it is.
+#
+# Every Claude Code subagent runs unattended. `auto` lets Claude Code's own
+# permission classifier decide each request; project and user settings (hooks
+# such as a workspace's policy guards) still apply.
 #
 # A Claude Code subagent is one query: when its turn ends the provider tears
 # the child down, and anything it left running in the background dies with
@@ -15,12 +17,16 @@
 # and the child sees them finish; the shell timeout is raised to fit a
 # workflow run (default 10 min, at most 2 h per command).
 - id: subagent-claude-code
-  config:
-    permissionMode: auto
-    env:
-      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
-      BASH_DEFAULT_TIMEOUT_MS: "600000"
-      BASH_MAX_TIMEOUT_MS: "7200000"
+  disabled: true
+- insert:
+    - id: tack-claude-code
+      name: '@tack/claude'
+      config:
+        permissionMode: auto
+        env:
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          BASH_DEFAULT_TIMEOUT_MS: "600000"
+          BASH_MAX_TIMEOUT_MS: "7200000"
 
 # ── Waiting on subagents ─────────────────────────────────────────────────────
 # A subagent is a background job: its owner is notified when it settles.

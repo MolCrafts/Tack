@@ -1,14 +1,17 @@
 /**
  * The Hone panel's HTTP API (`/api/tack/hone`) on DSH Connection's authenticated
- * owner routes. GET lists runs (or returns one run with `?run=`); POST creates
- * runs, submits verified candidates, posts to the shared message board, tightens
- * the immutable verifier protocol, promotes frontier winners, or pauses/stops runs.
+ * owner routes. GET lists runs (or returns one run and its log with `?run=`); POST starts
+ * runs, locks a stricter verifier, promotes a version, and
+ * pauses, resumes, ends or stops runs. Versions come from the verifier alone.
  */
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { openSession, sessionCwd, type SessionHost } from "@tack/devkit";
+import { openSession, projectRoot, sessionCwd, sessionExists, type SessionHost } from "@tack/devkit";
+import { readLog } from "./log.js";
+import { losses, readProfile } from "./profile.js";
+import type { Runner } from "./runner.js";
 import type { HoneStore } from "./store.js";
-import type { BoardKind, HoldoutResult, PhysicsCheck, SystemScore } from "./types.js";
-import { runExternalVerifier } from "./verifier.js";
+import { recordsOf } from "./trees.js";
+import type { VerifierProtocol } from "./types.js";
 
 export const HONE_API = "/api/tack/hone";
 
@@ -33,26 +36,33 @@ export interface HoneWebContext {
 
 export interface HoneWebDeps {
   store: HoneStore;
+  runner: Pick<Runner, "start" | "resume" | "pause" | "stop" | "finish" | "tighten">;
   provider: string;
   get: SessionHost;
 }
 
 const refusal = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const amount = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const limits = (v: unknown): VerifierProtocol["invariants"] | undefined => (Array.isArray(v) ? v.filter((one) => isRecord(one) && isText(one.name) && isText(one.limit)) : undefined);
 const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 const providers = (get: SessionHost): string[] => (get("subagents") as { list(): string[] } | undefined)?.list() ?? [];
 
 async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<object> {
-  const { store, get } = deps;
+  const { store, runner, get } = deps;
+  const text = (key: string) => (isText(body[key]) ? body[key] : undefined);
   const action = String(body.action ?? "");
   switch (action) {
     case "run": {
       if (!isText(body.target)) throw refusal("target must be a non-empty string.");
+      if (!isText(body.verifierDir) || !isText(body.verifierCommand)) throw refusal("verifierDir and verifierCommand are required: without a verifier nothing counts.");
       let sessionId = isText(body.session) ? body.session : undefined;
       let cwd = isText(body.workspace) ? body.workspace : process.cwd();
       if (!sessionId) {
-        const opened = await openSession<Agent>(get, cwd, `Hone: ${body.target}`);
-        sessionId = opened.sessionId;
+        // One session for a target: its next run joins the last one.
+        const target = body.target.trim();
+        const last = store.list().find((run) => run.target === target && run.cwd === projectRoot(cwd))?.sessionId;
+        sessionId = last !== undefined && (await sessionExists(get, last)) ? last : (await openSession<Agent>(get, cwd, `Hone: ${target}`)).sessionId;
       } else {
         try {
           const agent = (get("sessionController") as { getAgent?(id: string): Agent } | undefined)?.getAgent?.(sessionId);
@@ -61,85 +71,38 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
           // Keep default cwd if session lookup is unavailable.
         }
       }
-      const run = store.create({
+      const run = await runner.start({
         target: body.target.trim(),
-        goal: isText(body.goal) ? body.goal : undefined,
+        goal: text("goal"),
         sessionId,
         cwd,
-        provider: isText(body.provider) ? body.provider : deps.provider,
-        agents: typeof body.agents === "number" && body.agents >= 1 ? Math.floor(body.agents) : 8,
-        oracle: isText(body.oracle) ? body.oracle : undefined,
-        device: isText(body.device) ? body.device : undefined,
-        verifierCommand: isText(body.verifierCommand) ? body.verifierCommand : undefined,
-        baselineScore: typeof body.baselineScore === "number" && body.baselineScore > 0 ? body.baselineScore : 1.0,
+        provider: text("provider") ?? deps.provider,
+        base: text("base"),
+        verifierDir: body.verifierDir,
+        verifierCommand: body.verifierCommand,
+        oracle: text("oracle"),
+        device: text("device"),
+        invariants: limits(body.invariants),
+        notes: text("notes"),
+        profile: text("profile"),
+        model: text("model"),
+        effort: text("effort"),
+        agents: amount(body.agents),
+        rounds: amount(body.rounds),
+        hours: amount(body.hours),
+        patience: amount(body.patience),
+        minGain: amount(body.minGain),
+        repairs: amount(body.repairs),
+        agentMinutes: amount(body.agentMinutes),
+        verifierMinutes: amount(body.verifierMinutes),
       });
       return { runId: run.id, run };
     }
-    case "submit": {
-      if (!isText(body.run)) throw refusal("run is required.");
-      if (!isText(body.title)) throw refusal("title is required.");
-      const existing = store.get(body.run);
-      if (!existing) throw refusal(`Hone run "${body.run}" not found.`, 404);
-      let ok = typeof body.ok === "boolean" ? body.ok : true;
-      let systems = Array.isArray(body.systems) ? (body.systems as SystemScore[]) : [];
-      let checks = Array.isArray(body.checks) ? (body.checks as PhysicsCheck[]) : [];
-      let holdout = isRecord(body.holdout) ? (body.holdout as unknown as HoldoutResult) : undefined;
-      let note = isText(body.note) ? body.note : "";
-      if (isText(body.candidateCwd) && existing.verifier.command) {
-        const verdict = await runExternalVerifier(existing.verifier.command, {
-          cwd: existing.cwd,
-          candidateCwd: body.candidateCwd,
-          commit: isText(body.commit) ? body.commit : undefined,
-        });
-        ok = verdict.ok;
-        systems = verdict.systems;
-        checks = verdict.checks;
-        holdout = verdict.holdout ?? holdout;
-        note = verdict.note ?? note;
-      }
-      const run = store.submit(body.run, {
-        id: isText(body.id) ? body.id : undefined,
-        hours: typeof body.hours === "number" ? body.hours : undefined,
-        score: typeof body.score === "number" ? body.score : undefined,
-        ok,
-        commit: isText(body.commit) ? body.commit : undefined,
-        author: isText(body.author) ? body.author : "agent",
-        title: body.title,
-        note,
-        parents: Array.isArray(body.parents) ? body.parents.filter(isText) : undefined,
-        systems,
-        checks,
-        holdout,
-      });
-      return { run };
-    }
-    case "board": {
-      if (!isText(body.run)) throw refusal("run is required.");
-      if (!isText(body.text)) throw refusal("text is required.");
-      const kind = (["breakthrough", "dead_end", "bottleneck", "combined"].includes(String(body.kind))
-        ? String(body.kind)
-        : "bottleneck") as BoardKind;
-      const run = store.post(body.run, {
-        kind,
-        agent: isText(body.agent) ? body.agent : "agent",
-        text: body.text,
-        version: isText(body.version) ? body.version : undefined,
-        hours: typeof body.hours === "number" ? body.hours : undefined,
-      });
-      return { run };
-    }
     case "verifier": {
       if (!isText(body.run)) throw refusal("run is required.");
-      const run = store.tightenVerifier(body.run, {
-        digest: isText(body.digest) ? body.digest : undefined,
-        command: isText(body.command) ? body.command : undefined,
-        device: isText(body.device) ? body.device : undefined,
-        holdoutScope: isText(body.holdoutScope) ? body.holdoutScope : undefined,
-        changelog: isText(body.changelog) ? body.changelog : undefined,
-        invariants: Array.isArray(body.invariants) ? (body.invariants as { name: string; limit: string }[]) : undefined,
-        invalidateIds: Array.isArray(body.invalidateIds) ? body.invalidateIds.filter(isText) : undefined,
-      });
-      return { run };
+      if (!isText(body.verifierDir)) throw refusal("verifierDir is required.");
+      const changes = { command: text("command"), device: text("device"), changelog: text("changelog"), invariants: limits(body.invariants) };
+      return { run: runner.tighten(body.run, body.verifierDir, Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined))) };
     }
     case "promote": {
       if (!isText(body.run) || !isText(body.version)) throw refusal("run and version are required.");
@@ -150,11 +113,11 @@ async function act(deps: HoneWebDeps, body: Record<string, unknown>): Promise<ob
     case "stop":
     case "complete": {
       if (!isText(body.run)) throw refusal("run is required.");
-      const next = action === "pause" ? "paused" : action === "resume" ? "running" : action === "complete" ? "completed" : "stopped";
-      return { run: store.setStatus(body.run, next) };
+      const { run } = body;
+      return { run: action === "pause" ? runner.pause(run) : action === "resume" ? runner.resume(run, { provider: text("provider"), model: text("model"), effort: text("effort"), notes: text("notes"), profile: text("profile"), rounds: amount(body.rounds) }) : action === "complete" ? runner.finish(run) : await runner.stop(run) };
     }
     default:
-      throw refusal(`action must be one of run, submit, board, verifier, promote, pause, resume, stop, complete`);
+      throw refusal(`action must be one of run, verifier, promote, pause, resume, stop, complete`);
   }
 }
 
@@ -171,20 +134,23 @@ export async function honeRequest(deps: HoneWebDeps, request: Request): Promise<
     if (id !== null) {
       const run = deps.store.get(id);
       if (!run) throw refusal(`Hone run "${id}" not found.`, 404);
-      return Response.json({ run }, { headers });
+      const records = recordsOf(run.cwd, run.id);
+      // The newest version that was profiled: the best one, until the next round profiles what it starts from.
+      const profiled = run.versions.toReversed().flatMap(({ commit }) => (commit && readProfile(records, commit)) || [])[0];
+      return Response.json({ run, log: readLog(records), ...(profiled && { losses: losses(profiled), profile: profiled }) }, { headers });
     }
     const session = searchParams.get("session");
     return Response.json(
       {
         provider: deps.provider,
         providers: providers(deps.get),
-        runs: deps.store.list(session).map(({ id: runId, target, status, bestScore, baselineScore, updatedAt, sessionId }) => ({
+        runs: deps.store.list(session).map(({ id: runId, target, status, stage, round, updatedAt, sessionId }) => ({
           id: runId,
           name: target,
           target,
           status,
-          bestScore,
-          baselineScore,
+          stage,
+          round,
           updatedAt,
           sessionId,
         })),

@@ -140,10 +140,11 @@ what Tack cannot read, a link, and another user's directory stay.
 | What | Kept |
 | --- | --- |
 | `.tack/.molq/jobs/` what a job itself wrote in its directory | 7 days, and never while Tack's compute ledger has the job open; molq removes its own files when the job ends |
-| `.tack/worktrees/`, `.tack/spur/worktrees/<project>/` | spur removes the worktree of an item at its merge; that of one that failed or was cut off stays 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count); `tack tidy` says which and why |
+| `.tack/worktrees/`, `.tack/spur/worktrees/<project>/`, `.tack/hone/worktrees/<run>/` | spur removes the worktree of an item at its merge, [hone](hone.md) all of a run at its end; that of one that failed or was cut off stays 7 idle days; the branch always stays. Never one with uncommitted work, with commits on no branch, or with files git ignores that no build or tool makes again (caches, `build/`, `node_modules/` and the like do not count); `tack tidy` says which and why |
 | `.tack/spur/evidence/` | one archive per item after 2 idle days, removed after 30 |
 | `.tack/spur/backlog.git` ([a shared backlog](spur.md#backlog)) | kept: one small repository with who has which item; what others gave up goes from it with each run |
 | `.tack/spur/areas/` ([area briefs](spur.md#what-an-agent-knows)) | kept: one file per area, at most 10,000 characters |
+| `.tack/hone/runs/<run>/` ([Hone](hone.md)) | 30 days: the locked verifier, the board, a patch of each candidate |
 | `.tack/tmp/` | 2 days |
 | `projects/taskforge/work/<batch>/<item>/<task>/`: `work/validation-archive/`, `work/scales/`, `atif/vN/trajectories.zip` ([Taskforge](../../packages/taskforge/README.md)) | 30 days after the task's delivery; a task not delivered keeps them, and the rest of a task always stays |
 | `/tmp/tack-work/<target>-<checkout key>/<slug>/` (builds) | gone when the item ends; else 2 days, and 100 GiB in all |

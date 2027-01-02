@@ -45,7 +45,7 @@ function row(profile: string, id: string): DumpRow {
 }
 
 const SUBAGENTS = [
-  { providerId: "subagent-claude-code", provider: "@deepseek-ai/dsh-subagent-claude-code", toolId: "tool-subagent-claude-code", providerName: "claude-code", toolName: "subagent_claude_code" },
+  { providerId: "tack-claude-code", provider: "@tack/claude", toolId: "tool-subagent-claude-code", providerName: "claude-code", toolName: "subagent_claude_code" },
   { providerId: "subagent-codex", provider: "@tack/codex", toolId: "tool-subagent-codex", providerName: "codex", toolName: "subagent_codex" },
   { providerId: "subagent-rein", provider: "@tack/codex", toolId: "tool-subagent-rein", providerName: "rein", toolName: "subagent_rein" },
 ] as const;
@@ -80,8 +80,10 @@ describe.each(["default", "supervise"])("profile %s", (profile) => {
   });
 
   it("loads each official subagent plugin's provider and tool", () => {
+    expect(row(profile, "subagent-claude-code").disabled).toBe("true");
     for (const plugin of SUBAGENTS) {
       expect(row(profile, plugin.providerId).name).toBe(plugin.provider);
+      expect(row(profile, plugin.providerId).disabled).toBeUndefined();
       if (plugin.providerId === "subagent-rein") expect(row(profile, plugin.providerId).lines.join("\n")).toContain("readOnly: true");
       const tool = row(profile, plugin.toolId);
       expect(tool.name).toBe("@deepseek-ai/dsh-tool-subagent");

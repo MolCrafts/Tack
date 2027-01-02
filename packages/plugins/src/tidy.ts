@@ -6,7 +6,7 @@
  *   <project>/.tack/.molq/jobs/       7 days: what a job itself wrote in its
  *                                     directory (molq removes its own files);
  *                                     never a job the compute ledger has open
- *   <project>/.tack/worktrees/, .tack/spur/worktrees/<project>/  7 days idle, and only when nothing in it
+ *   <project>/.tack/worktrees/, .tack/spur/worktrees/<project>/, .tack/hone/worktrees/<run>/  7 days idle, and only when nothing in it
  *                                     is held nowhere else: uncommitted or
  *                                     ignored files, commits of no branch
  *   <project>/.tack/spur/evidence/ one archive per item after 2 idle days,
@@ -16,6 +16,8 @@
  *                                     every run brings up to date
  *   <project>/.tack/spur/areas/       kept: one brief per area, of at most
  *                                     five parts of 2,000 characters
+ *   <project>/.tack/hone/runs/<run>/  30 days: the locked verifier, the board and the
+ *                                     patches of its candidates
  *   <project>/.tack/tmp/, /tmp/tack-work/  2 days; tack-work 100 GiB in all,
  *                                     the longest idle go first
  *   <project>/projects/taskforge/work/<batch>/<item>/<task>/  30 days after the
@@ -251,6 +253,7 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
     due.push(
       ...older(join(root, ".molq", "jobs"), now - 7 * DAY, (name) => open !== undefined && !open.has(name)),
       ...older(join(root, "tmp"), now - 2 * DAY),
+      ...older(join(root, "hone", "runs"), now - 30 * DAY),
       ...deliveredLeftovers(project, now - 30 * DAY).map((path) => ({ path, before: Number.POSITIVE_INFINITY })),
     );
     for (const target of entries(join(root, "spur", "evidence"))) {
@@ -266,9 +269,9 @@ export async function tidy({ home, projects, tmp, work, now = Date.now(), dryRun
         }
       }
     }
-    // Spur removes its own at the merge; these are what a run that was cut off left.
-    const spurs = join(root, "spur", "worktrees");
-    const trees = [join(root, "worktrees"), ...entries(spurs).map(({ name }) => join(spurs, name))].flatMap((dir) => entries(dir).map(({ name }) => join(dir, name)));
+    // Spur removes its own at the merge and hone at the end of a run; these are what one that was cut off left.
+    const grouped = ["spur", "hone"].map((plugin) => join(root, plugin, "worktrees")).flatMap((dir) => entries(dir).map(({ name }) => join(dir, name)));
+    const trees = [join(root, "worktrees"), ...grouped].flatMap((dir) => entries(dir).map(({ name }) => join(dir, name)));
     for (const tree of trees) {
       if (!existsSync(join(tree, ".git"))) {
         if ((await lastChange(tree, now - 7 * DAY)) >= now - 7 * DAY) continue;
