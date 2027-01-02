@@ -621,6 +621,21 @@ describe("what keeps branches from meeting", () => {
     expect([...run.value.landed].sort()).toEqual([...all.slice(1), "split-a"]);
   });
 
+  it("divides files that several new items name, before any of them begins", async () => {
+    const items = all.map((slug) => ({ ...ITEM, slug, ...(OWN.includes(slug) && { touches: ["src/scf.py", "src/scf.h"] }) }));
+    const slugs = [...all, "split-w1"];
+    const reply = happy({ deliver: (prompt) => ({ status: "ok", summary: "", merged: slugs.filter((slug) => prompt.includes(`"slug":"${slug}"`)), failed: [] }) }, items);
+    const run = await runSpur({ max_waves: 1, agents: 4, research_ahead: 9 }, reply);
+    expect(run.logs).toContain("3 waiting items name the same 2 files: split-w1 divides them first (src/scf.py, src/scf.h)");
+    expect(run.facts.items["split-w1"]).toMatchObject({ backends: ["cpu"] });
+    const written = run.labels.filter((label) => label.startsWith("impl-"));
+    expect(written[0]).toBe("impl-split-w1");
+    const merged = run.logs.findIndex((line) => line.startsWith("merged split-w1"));
+    for (const slug of OWN) expect(run.logs.findIndex((line) => line.startsWith(`writing ${slug}:`))).toBeGreaterThan(merged);
+    expect([...run.value.landed].sort()).toEqual([...slugs].sort());
+    expect((await runSpur({ max_waves: 1, agents: 4, research_ahead: 9, split_before: 4 }, happy(mergesAll, items))).facts.items["split-w1"]).toBeUndefined();
+  });
+
   it("leaves no place empty because two items change the same file: git merges it", async () => {
     const items = ["a", "b"].map((slug) => ({ ...ITEM, slug, touches: ["src/hf.py"] }));
     const base = happy(mergesAll, items);

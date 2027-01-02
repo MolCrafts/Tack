@@ -18,7 +18,7 @@ const TURN_MS = 60_000;
 /** Looks at what another run has claimed and items here wait for, before a census is taken all the same. */
 const PATIENCE = 10;
 
-export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => number) {
+export function sharedCensus(run: Run, { take, divide, unpark }: Lifecycle, room: () => number) {
   const { state, settings, gates, calls, journal, office, briefs, log, phase, fact, begin, busy, wait, parked, depsGraph, remoteMerged, claims, settled, areaOf, taken, proposed, rounds, held, there, needed, demand, repository, branch, usableNames, wake } = run;
   const { areas, byArea, tooling, maxWaves, stallWaves } = settings;
   let looked = 0;
@@ -46,6 +46,7 @@ export function sharedCensus(run: Run, { take, unpark }: Lifecycle, room: () => 
   function fill(items: readonly Item[]): string[] {
     const some = gates.evenly(items.map((item) => ({ item })), held()).slice(0, Math.max(room(), 1));
     for (const { item } of some) take({ item, round: rounds.census, touches: [], rewrites: [] });
+    divide();
     if (some.length > 0) wake();
     return some.map(({ item }) => item.slug);
   }

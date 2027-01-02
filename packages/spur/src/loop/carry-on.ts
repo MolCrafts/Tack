@@ -6,13 +6,18 @@ import { type Queued, type Run, stateOf } from "./run.js";
 import { type Done, type Item, OWNER, type Task } from "./types.js";
 
 export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { takenOut }: Landings, { mend }: Merging): Promise<void> {
-  const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, touchesOf, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
+  const { state, settings, past, journal, repository, branch, trunk, usableNames, verifyFp, log, fact, tell, told, touchesOf, gates, claims, spawn, pool, mergeQueue, parked, depsGraph, untested, settled, areaOf, taken, rounds, of, landed, inHand, demand } = run;
   const { verified, branchPrefix, newItems, tooling } = settings;
   /** Only its merge is left. */
   const queue = (task: Task, done: Done) => {
     const impl = { status: "green" as const, summary: "verified in an earlier run", branch: done.branch, worktree_path: done.worktree };
     mergeQueue.push({ task: { ...task, begun: true }, work: { item: task.item, required: done.backends!, impl, earlier: true, handover: done.handover }, done });
     taken.add(task.item.slug);
+  };
+  /** What its branch changed stays taken until that is merged, as before the cut. */
+  const hold = async (task: Task, its = `${branchPrefix}${task.item.slug}`) => {
+    task.touches = [...new Set([...task.touches, ...gates.claimOf(await repository.changed(branch, its))])];
+    claims.set(task.item.slug, { touches: task.touches, rewrites: task.rewrites });
   };
   settled.push(...past.settled);
   state.booked = past.closed;
@@ -41,7 +46,9 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     if (its.area) areaOf.set(its.slug, its.area);
     if (!past.open.some((other) => other.item.slug === its.slug)) journal.write({ e: "queued", item: its, round: 0 });
     tell(its.slug, { ...told(its, 0), state: "green", note: one.note ?? "verified in an earlier run" });
-    queue({ item: its, round: 0, touches: [], rewrites: [] }, {
+    const task: Task = { item: its, round: 0, touches: [], rewrites: [] };
+    await hold(task, kept);
+    queue(task, {
       slug: its.slug, kind: its.kind, branch: kept, worktree: one.worktree, verified_commit: one.commit, backends: its.backends ?? usableNames, closes: its.closes!, repairs: 0, evidence: [],
       speed: one.note ?? "timed in an earlier run", accuracy: "verified in an earlier run",
     });
@@ -70,6 +77,7 @@ export async function carryOn(run: Run, { giveBack, unpark }: Lifecycle, { taken
     const waitsOn = [...new Set([...on, ...after])];
     const attempt = (retry?.attempt ?? 0) + 1;
     const cached = waitsOn.length === 0 ? past.verified[one.slug] : undefined;
+    if (code && waitsOn.length === 0) await hold(task, cached?.done.branch ?? retry?.branch ?? one.continue_branch);
     if (cached !== undefined && (await stands(cached))) {
       queue(task, { ...cached.done, backends: cached.done.backends ?? one.backends ?? usableNames });
       tell(one.slug, { state: "green", attempt, note: cached.done.speed });

@@ -47,6 +47,8 @@ export interface Args {
   new_items?: boolean;
   /** How often branches may conflict in one file before splitting it becomes an item (6). */
   split_after?: number;
+  /** When this many items that nobody has begun name one file, it is divided by capability first and they wait for that (3). */
+  split_before?: number;
   /** Census rounds (3); null for no limit: until no gap is left or no new item is found. After the last one nothing is retried. */
   max_waves?: number | null;
   /** Branches an earlier run verified and did not merge. */
@@ -242,6 +244,7 @@ export function readSettings(a: Args = {}, molq: MolqClient, checkout: Pick<Chec
     tooling: a.tooling !== false,
     newItems: a.new_items !== false,
     splitAfter: within(a.split_after ?? 6, 2),
+    splitBefore: within(a.split_before ?? 3, 2),
     maxWaves: a.max_waves === null ? Infinity : within(a.max_waves ?? 3, 1, 200),
     verified,
     sharedFiles,

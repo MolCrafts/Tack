@@ -39,6 +39,8 @@ export interface LoopDeps {
   /** Runtime provenance, supplied by the plugin when local changes are enabled. */
   runtime?: { revision: string | null; process: string; started: number };
   journal: Journal;
+  /** How the run is to end, where the one it carries on was told (./control.ts). */
+  stop?: StopPolicy;
   /** The checkout. */
   cwd: string;
   repository: Repository;
@@ -284,7 +286,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   const gates = gatesOf(settings);
   /** The files an item edits, as far as the census knows: a file that is split belongs to nobody else meanwhile. */
   const touchesOf = (item: Item): Pick<Task, "touches" | "rewrites"> => {
-    const touches = gates.claimOf([...(item.touches ?? []), ...(isSplit(item) && item.files ? [item.files] : [])]);
+    const touches = gates.claimOf([...(item.touches ?? []), ...(isSplit(item) && !item.touches?.length && item.files ? [item.files] : [])]);
     return { touches, rewrites: isSplit(item) ? touches : [] };
   };
   /** Approved, and not in the target branch yet. */
@@ -399,7 +401,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
   // Two items may edit one file: git merges it, and the merge step settles the rest. Only a rewrite needs the file alone.
   const conflict = (task: Task) => {
     // A branch that goes on has its edits already: waiting would spare no conflict.
-    if (task.retry !== undefined || task.item.continue_branch) return undefined;
+    if (task.retry !== undefined || task.begun || task.item.continue_branch) return undefined;
     for (const [slug, other] of claims) {
       const path = slug === task.item.slug ? undefined : (gates.overlap(task.touches, other.rewrites) ?? gates.overlap(task.rewrites, other.touches));
       if (path !== undefined) return { slug, path };
@@ -472,7 +474,7 @@ export async function openRun(steps: HostSteps, deps: LoopDeps) {
     gates, places, calls, office, briefs, leads, trunk, item, demand,
     pool, writing, approving, mergeQueue, reconciling, breakers, knownRed, parked, depsGraph, remoteMerged, claims, untested, clashes, waits,
     settled, areaOf, taken, sightings, proposed, regressions, rounds, busy,
-    of, landed, tell, told, isTooling, touchesOf, plain, placed, held, there, needed, skipped, conflict, crowd, resting, inHand, inFlight, affordable,
+    of, landed, tell, told, isTooling, isSplit, touchesOf, plain, placed, held, there, needed, skipped, conflict, crowd, resting, inHand, inFlight, affordable,
     running, spawn, withLedger, begin, next, wake,
   };
 }

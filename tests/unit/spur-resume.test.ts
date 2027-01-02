@@ -481,6 +481,32 @@ describe("what the repository says", () => {
     expect(run.logs.indexOf("merged a (round 1)")).toBeLessThan(run.logs.findIndex((line) => line.startsWith("writing split-b")));
   });
 
+  /** A run cut off when a's branch was there and nobody had begun the other. */
+  const cut = (other: object) => {
+    const journal = Journal.open("one");
+    journal.write({ e: "census", round: 1, gaps: 0 });
+    journal.write({ e: "queued", item: { ...ITEM, slug: "a", continue_branch: "spur/a" } as never, round: 1 });
+    journal.write({ e: "queued", item: { ...ITEM, ...other } as never, round: 1 });
+    return journal;
+  };
+  const changing: Partial<Repository> = { changed: async (_target, branch) => (branch === "spur/a" ? ["src/core.cpp"] : []) };
+
+  it("remembers after a cut which files a branch changed: nobody divides them before it is merged", async () => {
+    const w = world(["a", "split-b"]);
+    const reply: Reply = (prompt, label) => (label === "impl-split-b" ? { ...(w.reply(prompt, label) as object), branch: "spur/split-b", worktree_path: "/w/split-b" } : w.reply(prompt, label));
+    const run = await runSpur({ max_waves: 1, agents: 3 }, reply, { repository: { ...w.git, ...changing }, journal: cut({ slug: "split-b", kind: "refactor", files: "src/core.cpp" }) });
+    expect(run.logs).toContain("waiting split-b: a is changing src/core.cpp");
+    expect(run.logs.indexOf("merged a (round 1)")).toBeLessThan(run.logs.findIndex((line) => line.startsWith("writing split-b")));
+    expect([...run.value.landed].sort()).toEqual(["a", "split-b"]);
+  });
+
+  it("finishes only what was begun when it is carried on with that stop", async () => {
+    const w = world(["a", "b"]);
+    const run = await runSpur({ max_waves: 1, agents: 3 }, w.reply, { repository: { ...w.git, ...changing }, journal: cut({ slug: "b" }), stop: "after_items" });
+    expect(run.value.landed).toEqual(["a"]);
+    expect(run.labels).not.toContain("impl-b");
+  });
+
   it("reads a real repository", async () => {
     const dir = scratch();
     const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });

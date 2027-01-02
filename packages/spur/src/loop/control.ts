@@ -85,6 +85,7 @@ export function control({ state, busy, trunk, places, running, journal, signal, 
         return STOPS[message.policy];
     }
   });
+  if (deps.stop !== undefined) stop(deps.stop);
   if (steps.ending.aborted) end();
   else steps.ending.addEventListener("abort", end, { once: true });
 }
